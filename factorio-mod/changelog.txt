@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.271
+  Changes:
+    - upkeep_surplus.lua: a hold (M.hold) -- the controller's parts made ahead for a build of
+      several steps are no surplus while held: a placeable item above its 2-stack keep was put
+      back into its store between the build's steps, when no build task of hers was ready
+      (factorio-ai smoke 1128d: 136 pipe-to-ground made, 85 left at the pipeline's first leg,
+      the last leg short). A hold ends when dropped (count 0) or at its deadline (logged);
+      storage.upkeep.surplus.hold is created for older saves.
+    - task.lua: /fac_upkeep_hold <id> <item> <count> <ticks> (a count above 0 needs ticks
+      above 0; an unknown item is refused); replies {item, count, until}.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.270
   Changes:
     - task_pool_machine_steps.lua: a new "take_belt" step (a player's pick-up off a belt): at a

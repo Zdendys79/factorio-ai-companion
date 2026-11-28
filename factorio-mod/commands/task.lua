@@ -5,6 +5,7 @@ local priority = require("commands.priority")
 local build_plan = require("commands.build_plan")
 local upkeep = require("commands.upkeep")
 local feed_regs = require("commands.upkeep_feed_regs")
+local surplus = require("commands.upkeep_surplus")
 local upkeep_status = require("commands.upkeep_status")
 local team = require("commands.team")
 
@@ -47,6 +48,30 @@ commands.add_command("fac_upkeep_feed", nil, function(cmd)
     local x, y = tonumber(args[2]), tonumber(args[3])
     if not x or not y then u.error_response(FEED_USAGE); return end
     local out = feed_regs.register(c, x, y, args[4], id)
+    out.id = id
+    u.json_response(out, id)
+  end)
+end)
+
+-- Usage: /fac_upkeep_hold <id> <item> <count> <ticks> -- the controller holds `count` of
+-- `item` in her inventory for a build of its own, for `ticks` ticks (the hold's deadline):
+-- the surplus upkeep (commands/upkeep_surplus.lua) puts none of it away meanwhile; a count
+-- of 0 drops the hold.
+local HOLD_USAGE = "Usage: fac_upkeep_hold <id> <item> <count> <ticks>"
+commands.add_command("fac_upkeep_hold", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)$", cmd.parameter)
+    if not args[1] then u.error_response(HOLD_USAGE); return end
+    local id = u.find_companion(args[1])
+    if not id then u.not_found(); return end
+    local count, ticks = tonumber(args[3]), tonumber(args[4])
+    if not prototypes.item[args[2]] then
+      u.error_response("fac_upkeep_hold: no item " .. args[2]); return
+    end
+    if count > 0 and ticks <= 0 then
+      u.error_response("fac_upkeep_hold: a hold needs a deadline (ticks > 0)"); return
+    end
+    local out = surplus.hold(id, args[2], count, ticks)
     out.id = id
     u.json_response(out, id)
   end)

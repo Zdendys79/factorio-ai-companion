@@ -19,7 +19,9 @@
 -- the run. Not while a build / relocate / dismantle task of hers is ready
 -- (upkeep_stock.building: its parts may be what she holds); an open task not being
 -- acted on is cancelled then, or when no longer wanted. A failed task holds its chest
--- off FAIL_BACKOFF_TICKS for that item.
+-- off FAIL_BACKOFF_TICKS for that item. What the controller holds for a build of its
+-- own (M.hold, /fac_upkeep_hold: parts it made ahead for a build of several steps, which
+-- may lie above the keep between its steps) is no surplus until the hold's deadline.
 local u = require("commands.init")
 local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
@@ -57,10 +59,11 @@ M.LOG_BOOKS = {nostore = NOSTORE_LOG_TICKS}
 function M.init()
   -- storage.upkeep.surplus = {tasks = {[cid] = {[item] = task_id}}, into = {[cid] =
   --   {[item] = "x,y"}}, backoff = {[cid] = {["x,y|item"] = until_tick}}, search =
-  --   {[cid] = {[item] = the tick the next store search may run}}}
+  --   {[cid] = {[item] = the tick the next store search may run}}, hold = {[cid] =
+  --   {[item] = {count, until}}} (M.hold)}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.surplus or {}
-  for _, k in ipairs({"tasks", "into", "backoff", "search", "asked"}) do
+  for _, k in ipairs({"tasks", "into", "backoff", "search", "asked", "hold"}) do
     s[k] = s[k] or {}
   end
   storage.upkeep.surplus = s
@@ -70,6 +73,34 @@ end
 local function per(t, cid)
   t[cid] = t[cid] or {}
   return t[cid]
+end
+
+-- What the controller holds of `item` for her now (M.hold): 0 once its deadline passed
+-- (the hold dropped then).
+local function held(s, cid, item)
+  local h = s.hold[cid] and s.hold[cid][item]
+  if not h then return 0 end
+  if game.tick >= h["until"] then
+    s.hold[cid][item] = nil
+    log(string.format("[ai-companion] upkeep surplus: the hold of %d %s for companion %s "
+                      .. "ended at its deadline", h.count, item, tostring(cid)))
+    return 0
+  end
+  return h.count
+end
+
+-- The controller holds `count` of `item` in her inventory for a build of its own for
+-- `ticks` ticks (its deadline): no surplus deposit takes them meanwhile. A count of 0
+-- drops the hold. Returns the hold {item, count, until} (until nil when dropped).
+function M.hold(cid, item, count, ticks)
+  local s = M.init()
+  local mine = per(s.hold, cid)
+  if count <= 0 then
+    mine[item] = nil
+    return {item = item, count = 0}
+  end
+  mine[item] = {count = count, ["until"] = game.tick + ticks}
+  return {item = item, count = count, ["until"] = mine[item]["until"]}
 end
 
 local function pos_key(e)
@@ -188,7 +219,7 @@ function M.scan(cid, c, acting, log_once)
       if t and t.reserved then
         own = (t.reserved[item] or 0) - ((t.consumed and t.consumed[item]) or 0)
       end
-      local have = inv.get_item_count(item) - R.get(cid, item) + own
+      local have = inv.get_item_count(item) - R.get(cid, item) + own - held(s, cid, item)
       local keep = prototypes.item[item].place_result and M.PLACEABLE_KEEP or M.KEEP_SHARE
       if Stock.is_stock_item(item) then keep = M.STOCK_KEEP end
       if have > keep * stack then
