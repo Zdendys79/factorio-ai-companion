@@ -31,7 +31,11 @@
 --   {type="verify_tile", resource=NAME}                -> aborts task if patch gone
 --   {type="place", which=/x,y/ref/candidates={{x=,y=,dir=},...}, entity=NAME, dir=N,
 --                  mirror=true|nil, filter=ITEM|nil,
---                  ug="input"|"output"|nil}              -> horizontal mirror (live-
+--                  ug="input"|"output"|nil, dir16=0-15|nil}
+--                                                       -> dir16: a rail's, signal's or
+--                                                             stop's sixteen-way direction
+--                                                             (rail_parts.lua), over dir;
+--                                                             mirror: horizontal mirror (live-
 --                                                             verified: burner-mining-drill's
 --                                                             own drop_position flips side);
 --                                                             an inserter's filter 1 (0.16.186);
@@ -41,7 +45,10 @@
 --                                                             she walks along (0.16.192,
 --                                                             task_pool_lay.lua; a build
 --                                                             plan's expand makes it)
---   {type="remove", which=/x,y/ref=, entity=NAME}
+--   {type="remove", which=/x,y/ref=, entity=NAME, dir16=0-15|nil}
+--                                                       -> dir16: a rail's, signal's or
+--                                                             stop's direction (a crossing's
+--                                                             two rails share a centre)
 --   {type="fuel", which=/x,y/ref=, item=NAME, count=N, swap=true|nil}
 --                                                       -> swap: the target's other fuel
 --                                                          into her inventory first
@@ -166,6 +173,7 @@ local fetch = require("commands.task_pool_fetch")
 local lay = require("commands.task_pool_lay")
 local escape = require("commands.escape")
 local pickup = require("commands.task_pool_remove")
+local rail_parts = require("commands.rail_parts")
 
 -- an ensure_item craft waits at most this long for her crafting queue to empty
 local CRAFT_QUEUE_WAIT_TICKS = 1800
@@ -630,8 +638,8 @@ function M.tick()
         if t and st.placed and st.position then
           local s = t.steps[t.cursor]
           t.placed = t.placed or {}
-          t.placed[#t.placed + 1] = {entity = s and s.entity, x = st.position.x,
-                                     y = st.position.y}
+          t.placed[#t.placed + 1] = rail_parts.record(s and s.entity, st.position,
+                                                      st.direction)
         end
         storage.build_queues[cid] = nil
       end
@@ -747,6 +755,15 @@ function M.tick()
         -- the explicit step.dir (simple 0-3) translated to the engine's direction
         local place_dir = 0
         if step.dir ~= nil then place_dir = u.dir_map[step.dir] end
+        if step.dir16 ~= nil then
+          if not rail_parts.valid_index(step.dir16) then
+            ledger.step_failed(active.task_id, "place: dir16 must be 0-15",
+                               active.step_start_tick, active.step_start_walked)
+            storage.active_step[cid] = nil
+            goto continue
+          end
+          place_dir = rail_parts.direction(step.dir16)
+        end
         -- candidates (2026-07-07, live-caught): a SINGLE precomputed {x,y,dir}
         -- position (e.g. an inserter placed 1 tile from a chest read via
         -- read_drop_position) can intermittently collide -- observed twice
@@ -925,9 +942,13 @@ function M.tick()
           active.remove_result = nil
         else
           local pos = step_target_pos(t, step)
+          local want_dir = rail_parts.valid_index(step.dir16)
+                           and rail_parts.direction(step.dir16) or nil
           local target = pos and entity_at.find(c.entity.surface, step.entity, pos,
-                                                c.entity.force)
-          if not pos then
+                                                c.entity.force, want_dir)
+          if step.dir16 ~= nil and not want_dir then
+            ok, err = false, "remove: dir16 must be 0-15"
+          elseif not pos then
             ok, err = false, "remove: no target position resolved"
           elseif not target then
             -- "Not found" first: a caller tells a part already gone from a real
@@ -1136,14 +1157,14 @@ function M.tick()
         elseif step.which == "secondary" and st.position then
           t.ctx.sx, t.ctx.sy = st.position.x, st.position.y
         end
-        -- the placed entity's item is used up: out of the shared reservations (ledger)
-        ledger.consume(t, step.entity, 1)
+        -- the placed entity's item is used up: out of the shared reservations (ledger;
+        -- a rail's placing item, rail_parts.item_of)
+        ledger.consume(t, rail_parts.item_of(step.entity))
         -- what the task put down, at its REAL position (build_plan.placed: what to pick
         -- up again after a task that did not finish -- for any task, a candidate's place too)
         if st.position then
           t.placed = t.placed or {}
-          t.placed[#t.placed + 1] = {entity = step.entity, x = st.position.x,
-                                     y = st.position.y}
+          t.placed[#t.placed + 1] = rail_parts.record(step.entity, st.position, st.direction)
         end
         -- step_ticks: see the "ensure_item" cursor-advance site (near line 404) for
         -- the full rationale. This is the "place" step's own completion point.

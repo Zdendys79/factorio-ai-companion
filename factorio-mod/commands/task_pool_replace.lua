@@ -15,6 +15,7 @@ local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
 local replace_check = require("commands.replace_check")
+local rail_parts = require("commands.rail_parts")
 
 local M = {}
 
@@ -39,8 +40,10 @@ function M.run_replace(c, t, step)
     return false, "replace: no " .. step.old .. " at the target"
   end
   local inv = c.entity.get_main_inventory()
-  if inv.get_item_count(step.entity) < 1 then
-    return false, "replace: no " .. step.entity .. " in her inventory"
+  -- (the item that places the new building and how many: rail_parts.item_of)
+  local item, n = rail_parts.item_of(step.entity)
+  if inv.get_item_count(item) < n then
+    return false, "replace: no " .. n .. " " .. item .. " in her inventory"
   end
   local at, dir, mirror = old.position, old.direction, old.mirroring
   -- (what comes back to her: the OLD building -- one that does not fit her inventory
@@ -61,16 +64,15 @@ function M.run_replace(c, t, step)
     return false, "replace: the " .. step.entity .. " was not built"
   end
   -- never a free build: the NEW item taken (counted above, the same tick)
-  if c.entity.remove_item{name = step.entity, count = 1} < 1 then
-    u.log_error("replace: the " .. step.entity .. " item was gone after the build",
-                "task_pool")
-    return false, "replace: the " .. step.entity .. " item vanished"
+  if c.entity.remove_item{name = item, count = n} < n then
+    u.log_error("replace: the " .. item .. " item was gone after the build", "task_pool")
+    return false, "replace: the " .. item .. " item vanished"
   end
   if inv.get_item_count(step.old) <= back_before then
     u.log_error("replace: the old " .. step.old .. " did not come back into her inventory"
                 .. " (full? spilled at the spot)", "task_pool")
   end
-  ledger.consume(t, step.entity, 1)
+  ledger.consume(t, item, n)
   t.placed = t.placed or {}
   t.placed[#t.placed + 1] = {entity = step.entity, x = new.position.x, y = new.position.y}
   return true, nil

@@ -10,6 +10,7 @@ local u = require("commands.init")
 local R = require("commands.reservations")
 local priority = require("commands.priority")
 local build_plan = require("commands.build_plan")
+local rail_parts = require("commands.rail_parts")
 local events = require("commands.events")
 local activity = require("commands.activity")
 local journal = require("commands.task_journal")
@@ -55,8 +56,9 @@ local function derive_needs(steps, upto, mode)
     local s = steps[i]
     if s.type == "place" or s.type == "replace" then
       -- (a replace takes its NEW building's item as a place does -- the OLD one comes
-      -- back to her, not needed)
-      needs[s.entity] = (needs[s.entity] or 0) + 1
+      -- back to her, not needed; a rail by its placing item -- rail_parts.item_of)
+      local item, n = rail_parts.item_of(s.entity)
+      needs[item] = (needs[item] or 0) + n
     elseif s.type == "lay" then
       -- (a run of belt pieces, task_pool_lay.lua: every piece, as place steps, for
       -- "places" -- task_ready compares the cumulative reservation, which a laid piece
@@ -70,7 +72,8 @@ local function derive_needs(steps, upto, mode)
            and not (mode == "required" and s.optional) then
       needs[s.item] = (needs[s.item] or 0) + (s.count or 1)
     elseif s.type == "remove" then
-      needs[s.entity] = (needs[s.entity] or 0) - 1
+      local item, n = rail_parts.item_of(s.entity)
+      needs[item] = (needs[item] or 0) - n
     end
   end
   for item, count in pairs(needs) do

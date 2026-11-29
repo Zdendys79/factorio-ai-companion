@@ -33,7 +33,10 @@
 -- exists for her only once the one before it is done (task_pool.lua: the cursor).
 --
 -- Plan JSON: {"name": "...", "resource": "iron-ore" | nil,
---   "pieces": [{"entity": NAME, "x": X, "y": Y, "dir": 0-3, "role": "primary" |
+--   "pieces": [{"entity": NAME, "x": X, "y": Y, "dir": 0-3, "direction16": 0-15 | nil
+--               (a rail, rail signal or train stop only: the game's sixteen-way
+--               direction it is placed with, dir its cardinal part direction16 // 4 --
+--               commands/rail_parts.lua), "role": "primary" |
 --               "secondary" | nil, "mirror": true | nil, "recipe": NAME | nil,
 --               "filter": ITEM | nil, "ug": "input" | "output" | nil,
 --               "splitter": {"input": SIDE, "output": SIDE, "filter": ITEM} | nil (SIDE
@@ -56,6 +59,7 @@ local chest_roles = require("commands.chest_roles")
 local replace_check = require("commands.replace_check")
 local build_area = require("commands.build_area")
 local landfill_tile = require("commands.landfill_tile")
+local rail_parts = require("commands.rail_parts")
 local u = require("commands.init")
 
 local M = {}
@@ -69,31 +73,54 @@ local function needs_ground(proto)
   return mask ~= nil and mask.layers ~= nil and mask.layers["water_tile"] == true
 end
 
+-- A piece's sixteen-way direction index: its direction16, else its dir's cardinal one.
+local function dir16_of(p)
+  return p.direction16 or (p.dir or 0) * 4
+end
+
+-- The tiles {x, y} (top-left corners) under piece `p` of prototype `proto`: a rail,
+-- signal or stop's by its sixteen-way box (rail_parts.tiles), any other's by its tile size
+-- turned by its dir.
+local function footprint_tiles(p, proto)
+  if rail_parts.TYPES[proto.type] then return rail_parts.tiles(p.entity, p, dir16_of(p)) end
+  local w, h = proto.tile_width or 1, proto.tile_height or 1
+  if (p.dir or 0) % 2 == 1 then w, h = h, w end
+  local out = {}
+  for tx = math.floor(p.x - w / 2 + 1e-6), math.ceil(p.x + w / 2 - 1e-6) - 1 do
+    for ty = math.floor(p.y - h / 2 + 1e-6), math.ceil(p.y + h / 2 - 1e-6) - 1 do
+      out[#out + 1] = {x = tx, y = ty}
+    end
+  end
+  return out
+end
+
 -- The tiles {x, y} (top-left corners) under the pieces of `plan` on `surface` that the
 -- landfill must fill first (landfill_tile.fillable), each once -- under every piece that
 -- cannot stand on water, an optional one left out (it is skipped if it cannot stand) --
 -- from the shore outward (each tile after one beside it that is ground or filled
--- before it, so she always stands within reach of the next); and the first piece (its
--- index) on water the landfill may not fill, or nil.
+-- before it, so she always stands within reach of the next); the first piece (its
+-- index) on water the landfill may not fill, or nil; and the first piece on ground the
+-- map has not generated yet (no tile to read there), or nil.
 local function water_under(plan, surface)
   local result = landfill_tile.result()
-  local water, seen, bad = {}, {}, nil
+  local water, seen, bad, unseen = {}, {}, nil, nil
   for i, p in ipairs(plan.pieces) do
     local proto = prototypes.entity[p.entity]
     if needs_ground(proto) and not p.optional then
-      local w, h = proto.tile_width or 1, proto.tile_height or 1
-      if (p.dir or 0) % 2 == 1 then w, h = h, w end
-      for tx = math.floor(p.x - w / 2 + 1e-6), math.ceil(p.x + w / 2 - 1e-6) - 1 do
-        for ty = math.floor(p.y - h / 2 + 1e-6), math.ceil(p.y + h / 2 - 1e-6) - 1 do
-          local key = tx .. "," .. ty
-          if not seen[key] then
-            seen[key] = true
-            local tile = surface.get_tile(tx, ty)
-            if landfill_tile.fillable(tile, result) then
-              water[key] = {x = tx, y = ty}
-            elseif tile.collides_with("water_tile") and not bad then
-              bad = i
-            end
+      for _, t in ipairs(footprint_tiles(p, proto)) do
+        local key = t.x .. "," .. t.y
+        if not seen[key] then
+          seen[key] = true
+          local tile = nil
+          if surface.is_chunk_generated({math.floor(t.x / 32), math.floor(t.y / 32)}) then
+            tile = surface.get_tile(t.x, t.y)
+          end
+          if not (tile and tile.valid) then
+            if not unseen then unseen = i end
+          elseif landfill_tile.fillable(tile, result) then
+            water[key] = {x = t.x, y = t.y}
+          elseif tile.collides_with("water_tile") and not bad then
+            bad = i
           end
         end
       end
@@ -104,8 +131,8 @@ local function water_under(plan, surface)
   local function beside_ground(t)
     for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
       local k = (t.x + d[1]) .. "," .. (t.y + d[2])
-      if done[k] or (not water[k]
-          and not surface.get_tile(t.x + d[1], t.y + d[2]).collides_with("water_tile")) then
+      local nb = not done[k] and not water[k] and surface.get_tile(t.x + d[1], t.y + d[2])
+      if done[k] or (nb and nb.valid and not nb.collides_with("water_tile")) then
         return true
       end
     end
@@ -128,20 +155,19 @@ local function water_under(plan, surface)
       done[r.k], left[r.k] = true, nil
     end
   end
-  return out, bad
+  return out, bad, unseen
 end
 
--- The item that places entity `name`, or nil plus the reason: plans place only entities
--- whose own item places them (derive_needs counts a place step's entity as its item).
+-- The item that places entity `name` and how many of it one placement takes, or nil
+-- plus the reason: any entity some item places, by its items_to_place_this
+-- (rail_parts.item_of -- the same item the task's reservations, the place step and the
+-- pick-up count).
 local function placing_item(name)
   local proto = prototypes.entity[name]
   if not proto then return nil, "unknown entity " .. tostring(name) end
   local items = proto.items_to_place_this
   if not items or not items[1] then return nil, name .. " is placed by no item" end
-  if items[1].name ~= name then
-    return nil, name .. " is placed by " .. items[1].name .. ", not by its own item"
-  end
-  return name
+  return rail_parts.item_of(name)
 end
 
 -- A piece's recipe checked (0.16.174 review): the recipe known, the piece an assembling
@@ -181,12 +207,26 @@ local function check(plan, force)
       return "piece " .. i .. ": x / y missing"
     end
     if type(p.entity) ~= "string" then return "piece " .. i .. ": entity missing" end
-    local _, err = placing_item(p.entity)
-    if err then return "piece " .. i .. ": " .. err end
+    local item, why = placing_item(p.entity)
+    if not item then return "piece " .. i .. ": " .. why end
     if p.dir ~= nil and not (p.dir == 0 or p.dir == 1 or p.dir == 2 or p.dir == 3) then
       return "piece " .. i .. ": dir must be 0-3"
     end
-    local outside = build_area.refusal(p.entity, p, u.dir_map[p.dir or 0])
+    local rail = rail_parts.is_rail(p.entity)
+    if p.direction16 ~= nil then
+      if not rail then
+        return "piece " .. i .. ": direction16 is for a rail, rail signal or train stop only"
+      end
+      if not rail_parts.valid_index(p.direction16) then
+        return "piece " .. i .. ": direction16 must be 0-15"
+      end
+      if p.dir ~= nil and p.dir ~= math.floor(p.direction16 / 4) then
+        return "piece " .. i .. ": dir must be direction16 // 4"
+      end
+    end
+    -- (the build area's bound holds the base and its mining, not the rails: they stand on
+    -- the +-750 lines and beyond -- factorio-ai game rules 105, 106)
+    local outside = not rail and build_area.refusal(p.entity, p, u.dir_map[p.dir or 0])
     if outside then return "piece " .. i .. ": " .. outside end
     if p.role ~= nil and not ROLES[p.role] then
       return "piece " .. i .. ": role must be primary or secondary"
@@ -289,8 +329,12 @@ function M.expand(plan, force, surface)
   if type(plan) ~= "table" then return nil, "a plan must be an object" end
   local err, locked = check(plan, force)
   if err then return nil, (locked and M.LOCKED_PREFIX or "build plan:") .. " " .. err end
-  local water, bad = {}, nil
-  if surface then water, bad = water_under(plan, surface) end
+  local water, bad, unseen = {}, nil, nil
+  if surface then water, bad, unseen = water_under(plan, surface) end
+  if unseen then
+    return nil, "build plan: piece " .. unseen .. " (" .. plan.pieces[unseen].entity
+                .. ") on ground the map has not generated yet"
+  end
   if bad then
     return nil, "build plan: piece " .. bad .. " (" .. plan.pieces[bad].entity
                 .. ") on water the landfill cannot fill"
@@ -307,13 +351,16 @@ function M.expand(plan, force, surface)
   if #water > 0 then
     order[1], counts[LANDFILL] = LANDFILL, #water
   end
+  -- (counted in items: a curved rail takes three rails -- placing_item)
   for _, p in ipairs(plan.pieces) do
-    if not counts[p.entity] then order[#order + 1] = p.entity end
-    counts[p.entity] = (counts[p.entity] or 0) + 1
+    local item, n = placing_item(p.entity)
+    if not counts[item] then order[#order + 1] = item end
+    counts[item] = (counts[item] or 0) + n
   end
   local given = {}
   for _, r in ipairs(plan.removals or {}) do
-    given[r.entity] = (given[r.entity] or 0) + 1
+    local item, n = rail_parts.item_of(r.entity)
+    given[item] = (given[item] or 0) + n
   end
   local steps = {}
   -- 1. the parts the removals will not give back (the old buildings stand meanwhile)
@@ -384,8 +431,11 @@ function M.expand(plan, force, surface)
       local p = g.piece
       -- (an optional piece that cannot be placed is skipped and the task goes on: a coal
       -- line's units -- one blocked unit must not undo the whole line)
+      -- (dir16: a rail, signal or stop's sixteen-way direction -- rail_parts)
       steps[#steps + 1] = {type = "place", entity = p.entity, x = p.x, y = p.y,
-                           dir = p.dir or 0, which = p.role, mirror = p.mirror or nil,
+                           dir = p.dir or math.floor(dir16_of(p) / 4),
+                           dir16 = rail_parts.is_rail(p.entity) and dir16_of(p) or nil,
+                           which = p.role, mirror = p.mirror or nil,
                            filter = p.filter, ug = p.ug, optional = p.optional or nil,
                            splitter = p.splitter,
                            chest = p.chest_role and {role = p.chest_role, item = p.chest_item,

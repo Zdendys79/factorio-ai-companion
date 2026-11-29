@@ -1,5 +1,7 @@
 -- The entity a task step means at a position (the task pool's "remove" step; its
 -- pick-up itself: task_pool_remove.lua).
+local rail_parts = require("commands.rail_parts")
+
 local M = {}
 
 -- how far off an entity's selection box a requested position may lie: callers pass a
@@ -11,8 +13,11 @@ local BOX_MARGIN = 0.25
 -- the first found -- radius 1 round a belt tile also matches its 4 neighbours, in no
 -- particular order), and only if `pos` lies on it (within BOX_MARGIN of its selection
 -- box): when nothing of that name is there, the nearest match is a neighbour, which a
--- pick-up must not mine. Returns the entity or nil.
-function M.find(surface, name, pos, force)
+-- pick-up must not mine. `direction` (a defines.direction, optional): only one facing it
+-- counts (a rail crossing holds two straight rails at one centre; a straight or
+-- half-diagonal rail turned half round is the same rail -- rail_parts.same_direction).
+-- Returns the entity or nil.
+function M.find(surface, name, pos, force, direction)
   -- (her own force; the neutral one for the crash site's wrecks, which belong to it, and
   -- for a tree or a rock the step names at its own position -- factorio-ai game rule 20:
   -- the base's passages kept free of them; never any other neutral thing)
@@ -24,7 +29,10 @@ function M.find(surface, name, pos, force)
   local t, td = nil, nil
   for _, e in ipairs(es) do
     local d = (e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2
-    if not td or d < td then t, td = e, d end
+    if (not td or d < td)
+       and (direction == nil or rail_parts.same_direction(name, e.direction, direction)) then
+      t, td = e, d
+    end
   end
   if not t then return nil end
   local bb, m = t.selection_box, BOX_MARGIN

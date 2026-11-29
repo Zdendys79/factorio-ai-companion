@@ -11,6 +11,7 @@ local clearing = require("commands.clearing")
 local body_collision = require("commands.body_collision")
 local escape = require("commands.escape")
 local build_area = require("commands.build_area")
+local rail_parts = require("commands.rail_parts")
 
 local valid_companion = core.valid_companion
 local process_queue = core.process_queue
@@ -20,7 +21,7 @@ local M = {}
 local BUILD_TICKS = 60
 
 -- Entity types that block character movement (used for approach-position search).
--- These MUST be valid Factorio 2.0 prototype TYPE names, not entity names — a
+-- These MUST be valid Factorio 2.0 prototype TYPE names, not entity names -- a
 -- single invalid string makes find_entities_filtered{type=...} raise and (without
 -- the pcall in control.lua) would crash the whole tick scheduler. Notably:
 -- steam-engine's type is "generator"; chests are "container"/"logistic-container".
@@ -234,16 +235,22 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
 
   local dir = direction or defines.direction.north
   if position then
-    local outside = build_area.refusal(entity_name,
-      {x = position.x or position[1], y = position.y or position[2]}, dir)
+    local at = {x = position.x or position[1], y = position.y or position[2]}
+    -- (a rail, signal or stop has no bound: factorio-ai game rules 105, 106)
+    local outside = not rail_parts.is_rail(entity_name)
+                    and build_area.refusal(entity_name, at, dir)
     if outside then
       u.log_error("build queue: " .. outside, "build_queue")
       return {error = outside}
     end
   end
+  -- (the item that places it: its own, or a rail's "rail", several for a curved one)
+  local item, item_count = rail_parts.item_of(entity_name)
   local inv = c.entity.get_main_inventory()
-  if inv.get_item_count(entity_name) < 1 then
-    return {error = "No " .. entity_name .. " in inventory"}
+  if inv.get_item_count(item) < item_count then
+    if item == entity_name then return {error = "No " .. entity_name .. " in inventory"} end
+    return {error = string.format("No %s in inventory (%d for %s)", item, item_count,
+                                  entity_name)}
   end
 
   -- Find safe approach position and start walking there
@@ -253,6 +260,9 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
 
   storage.build_queues[cid] = {
     entity = entity_name,
+    -- item, item_count: what one placement spends (rail_parts.item_of)
+    item = item,
+    item_count = item_count,
     position = position,
     direction = dir,
     -- mirror (2026-07-18, coal-mining-row task): horizontal mirroring for
@@ -588,8 +598,9 @@ function M.tick_build_queues()
 
       -- Re-check the item is STILL in inventory right before placing (it may have been consumed
       -- during the walk -- crafted away / dropped). Never create a building for free.
-      if c.entity.get_main_inventory().get_item_count(q.entity) < 1 then
-        q.failed = "No " .. q.entity .. " in inventory"
+      local item, item_count = q.item or q.entity, q.item_count or 1
+      if c.entity.get_main_inventory().get_item_count(item) < item_count then
+        q.failed = "No " .. item .. " in inventory"
         q.run_end_tick = game.tick
         q.state = "failed"
         return false
@@ -611,11 +622,19 @@ function M.tick_build_queues()
         q.state = "failed"
         return false
       end
-      -- Only keep the building if a real item was actually consumed; else remove it (no free build).
+      -- Only keep the building if its real items were consumed; else remove it (no free
+      -- build) and give back what was taken.
       local destroyed = false
-      if placed and c.entity.remove_item{name = q.entity, count = 1} < 1 then
-        placed.destroy()
-        destroyed = true
+      if placed then
+        local got = c.entity.remove_item{name = item, count = item_count}
+        if got < item_count then
+          if got > 0 and c.entity.insert{name = item, count = got} < got then
+            u.log_error(string.format("build queue: %d %s taken for %s not all given back",
+              got, item, q.entity), "build_queue")
+          end
+          placed.destroy()
+          destroyed = true
+        end
       end
       if not placed then
         q.failed = "create_entity returned nil"
@@ -638,6 +657,7 @@ function M.tick_build_queues()
       -- real one) can end up overlapping the first entity's real footprint. (placed is
       -- guaranteed valid here -- the destroyed case returned above already.)
       q.placed_position = {x = placed.position.x, y = placed.position.y}
+      q.placed_direction = placed.direction
       -- an inserter's filter (0.16.186; commands/inserter_filter.lua)
       if q.filter then
         local why = inserter_filter.apply(placed, q.filter, c.entity)
@@ -687,6 +707,7 @@ function M.get_build_status(cid)
   if q.state == "done" then
     storage.build_queues[cid] = nil
     return {active = false, placed = true, position = q.placed_position,
+      direction = q.placed_direction,
       run_start_tick = q.run_start_tick, run_end_tick = q.run_end_tick}
   end
   if q.state == "failed" then

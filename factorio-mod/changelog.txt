@@ -1,4 +1,23 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.273
+  Changes:
+    - A build plan places anything an item places (factorio-ai game rule 106): every piece
+      by its items_to_place_this item and count (a straight rail one "rail", a half-diagonal
+      two, a curved three) -- the ensure steps, the reservations (task_pool_ledger), the
+      place step's spend (queues_build), the replace step and the pick-up count that item.
+    - Rails, rail signals and train stops (rail_parts.lua, new): a piece's optional
+      direction16 (0-15, its dir the cardinal part) places it facing one of sixteen ways; its
+      footprint for the water read and the clearing by its turned collision box (a diagonal
+      one bounded by the circle round it); the placed record keeps dir16 and the pick-up can
+      match it; rails share tiles as the game allows. Rails, signals and stops stand outside
+      the build area (rules 105, 106: the rail square on the +-750 lines and beyond).
+    - build_plan.lua: a piece on ground the map has not generated yet is refused ("on ground
+      the map has not generated yet") instead of an invalid tile read.
+    - build_area.lua: the bound is +-742 (rule 105: the cross-piece is 16 wide, 8 a side).
+    - upkeep.lua restarts_supply: a drill mining coal keeps the dry-belt hand rescue only
+      until the electric mining drill is researched (rule 104: a dry burner coal line is
+      replaced by an electric one then); a boiler keeps it.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.272
   Changes:
     - build_area.lua (new): the build area of factorio-ai game rule 99 (1), +-744 on both

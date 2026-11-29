@@ -152,13 +152,17 @@ function M.init()
 end
 
 -- Whether the burner `e` keeps the hand rescue of a dry supply line: a boiler (the
--- plant's power -- electric drills cannot restart a dead plant) or a drill mining its own
--- fuel (a burner coal line whose belt ran dry restarts only by hand).
+-- plant's power -- electric drills cannot restart a dead plant) or, until the electric
+-- mining drill is researched, a drill mining its own fuel (a burner coal line whose belt
+-- ran dry restarts only by hand). Once it is researched such a line is replaced by an
+-- electric one (factorio-ai game rule 104), not restarted.
 local function restarts_supply(e)
   if e.type == "boiler" then return true end
   if e.type ~= "mining-drill" then return false end
   local target = e.mining_target
-  return target ~= nil and target.valid and target.name == "coal"
+  if not (target ~= nil and target.valid and target.name == "coal") then return false end
+  local recipe = e.force.recipes["electric-mining-drill"]
+  return not (recipe and recipe.enabled)
 end
 
 local function key_of(e)

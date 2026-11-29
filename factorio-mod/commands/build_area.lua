@@ -1,11 +1,11 @@
--- The build area (factorio-ai game rules 99 (1) and 100 (7)): every build stands within
+-- The build area (factorio-ai game rules 99 (1), 100 (7), 105): every build stands within
 -- +-BOUND on both map coordinates -- the base and all its mining inside the square of
--- +-750 less the rail cross-piece's half width; deposits beyond it reach the base by
+-- +-750 less the rail cross-piece's half width (8 of 16); deposits beyond it reach the base by
 -- train only. Python's site searches keep inside it; this is the last check before a
 -- placement, and the belt route search treats the ground outside as blocked.
 local M = {}
 
-M.BOUND = 744
+M.BOUND = 742
 
 -- Whether an entity `name` at its centre `pos` facing `dir` (a defines.direction) would
 -- reach outside the build area. An entity the game does not know is judged by its centre.

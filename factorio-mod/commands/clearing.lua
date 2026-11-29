@@ -13,6 +13,7 @@
 local u = require("commands.init")
 local inv_watch = require("commands.inventory_watch")
 local Surplus = require("commands.upkeep_surplus")
+local rail_parts = require("commands.rail_parts")
 
 local M = {}
 
@@ -35,14 +36,20 @@ local function key(e)
 end
 
 -- The entity's collision box on the build's direction, padded by half a tile (the area
--- queues_build.clear_build_area always used).
+-- queues_build.clear_build_area always used); a rail, signal or stop's by its
+-- sixteen-way box (rail_parts.box).
 local function footprint(entity_name, position, direction)
   local proto = prototypes.entity[entity_name]
   if not proto or not proto.collision_box then return nil end
-  local bb = proto.collision_box
-  local x1, y1, x2, y2 = bb.left_top.x, bb.left_top.y, bb.right_bottom.x, bb.right_bottom.y
-  for _ = 1, math.floor((direction or 0) / 4 + 0.5) % 4 do
-    x1, y1, x2, y2 = -y1, x1, -y2, x2
+  local x1, y1, x2, y2
+  if rail_parts.TYPES[proto.type] then
+    x1, y1, x2, y2 = rail_parts.box(entity_name, {x = 0, y = 0}, rail_parts.index(direction))
+  else
+    local bb = proto.collision_box
+    x1, y1, x2, y2 = bb.left_top.x, bb.left_top.y, bb.right_bottom.x, bb.right_bottom.y
+    for _ = 1, math.floor((direction or 0) / 4 + 0.5) % 4 do
+      x1, y1, x2, y2 = -y1, x1, -y2, x2
+    end
   end
   return {
     {x = position.x + math.min(x1, x2) - 0.5, y = position.y + math.min(y1, y2) - 0.5},
