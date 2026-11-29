@@ -10,6 +10,7 @@ local inv_watch = require("commands.inventory_watch")
 local clearing = require("commands.clearing")
 local body_collision = require("commands.body_collision")
 local escape = require("commands.escape")
+local build_area = require("commands.build_area")
 
 local valid_companion = core.valid_companion
 local process_queue = core.process_queue
@@ -232,6 +233,14 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
   end
 
   local dir = direction or defines.direction.north
+  if position then
+    local outside = build_area.refusal(entity_name,
+      {x = position.x or position[1], y = position.y or position[2]}, dir)
+    if outside then
+      u.log_error("build queue: " .. outside, "build_queue")
+      return {error = outside}
+    end
+  end
   local inv = c.entity.get_main_inventory()
   if inv.get_item_count(entity_name) < 1 then
     return {error = "No " .. entity_name .. " in inventory"}

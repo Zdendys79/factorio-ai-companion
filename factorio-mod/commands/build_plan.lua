@@ -15,6 +15,9 @@
 --   4. the fill items ensured, optional (best effort, as the fills themselves: a fill
 --      item she cannot get leaves the build standing -- the inserts put in what she
 --      has; the task's step_errors say so);
+--   (before 5: the water under the pieces filled -- factorio-ai game rule 98 (e), as the
+--    clearing of trees and rocks: the landfill counted into steps 1 and 3, one lay step
+--    of tile pieces over the water tiles in the pieces' order, task_pool_lay.lua)
 --   5. one place step per piece, in the plan's order (role -> which: the task's ctx
 --      records the placed position; a run of belt pieces is one lay step instead --
 --      belt_runs.lua, task_pool_lay.lua), a piece with a recipe followed by its
@@ -51,10 +54,82 @@ local splitter_settings = require("commands.splitter_settings")
 local belt_runs = require("commands.belt_runs")
 local chest_roles = require("commands.chest_roles")
 local replace_check = require("commands.replace_check")
+local build_area = require("commands.build_area")
+local landfill_tile = require("commands.landfill_tile")
+local u = require("commands.init")
 
 local M = {}
 
 local ROLES = {primary = true, secondary = true}
+
+-- Whether entity prototype `proto` cannot stand on water (its collision mask holds the
+-- water tile layer -- an offshore pump's does not: it stands on the water by design).
+local function needs_ground(proto)
+  local mask = proto and proto.collision_mask
+  return mask ~= nil and mask.layers ~= nil and mask.layers["water_tile"] == true
+end
+
+-- The tiles {x, y} (top-left corners) under the pieces of `plan` on `surface` that the
+-- landfill must fill first (landfill_tile.fillable), each once -- under every piece that
+-- cannot stand on water, an optional one left out (it is skipped if it cannot stand) --
+-- from the shore outward (each tile after one beside it that is ground or filled
+-- before it, so she always stands within reach of the next); and the first piece (its
+-- index) on water the landfill may not fill, or nil.
+local function water_under(plan, surface)
+  local result = landfill_tile.result()
+  local water, seen, bad = {}, {}, nil
+  for i, p in ipairs(plan.pieces) do
+    local proto = prototypes.entity[p.entity]
+    if needs_ground(proto) and not p.optional then
+      local w, h = proto.tile_width or 1, proto.tile_height or 1
+      if (p.dir or 0) % 2 == 1 then w, h = h, w end
+      for tx = math.floor(p.x - w / 2 + 1e-6), math.ceil(p.x + w / 2 - 1e-6) - 1 do
+        for ty = math.floor(p.y - h / 2 + 1e-6), math.ceil(p.y + h / 2 - 1e-6) - 1 do
+          local key = tx .. "," .. ty
+          if not seen[key] then
+            seen[key] = true
+            local tile = surface.get_tile(tx, ty)
+            if landfill_tile.fillable(tile, result) then
+              water[key] = {x = tx, y = ty}
+            elseif tile.collides_with("water_tile") and not bad then
+              bad = i
+            end
+          end
+        end
+      end
+    end
+  end
+  -- (outward from the shore: breadth first from the tiles beside ground)
+  local out, done, ring = {}, {}, {}
+  local function beside_ground(t)
+    for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+      local k = (t.x + d[1]) .. "," .. (t.y + d[2])
+      if done[k] or (not water[k]
+          and not surface.get_tile(t.x + d[1], t.y + d[2]).collides_with("water_tile")) then
+        return true
+      end
+    end
+    return false
+  end
+  local left = {}
+  for k, t in pairs(water) do left[k] = t end
+  while next(left) do
+    ring = {}
+    for k, t in pairs(left) do
+      if beside_ground(t) then ring[#ring + 1] = {k = k, t = t} end
+    end
+    if #ring == 0 then
+      for k, t in pairs(left) do ring[#ring + 1] = {k = k, t = t} end
+    end
+    table.sort(ring, function(a, b)
+      return a.t.y < b.t.y or (a.t.y == b.t.y and a.t.x < b.t.x) end)
+    for _, r in ipairs(ring) do
+      out[#out + 1] = r.t
+      done[r.k], left[r.k] = true, nil
+    end
+  end
+  return out, bad
+end
 
 -- The item that places entity `name`, or nil plus the reason: plans place only entities
 -- whose own item places them (derive_needs counts a place step's entity as its item).
@@ -111,6 +186,8 @@ local function check(plan, force)
     if p.dir ~= nil and not (p.dir == 0 or p.dir == 1 or p.dir == 2 or p.dir == 3) then
       return "piece " .. i .. ": dir must be 0-3"
     end
+    local outside = build_area.refusal(p.entity, p, u.dir_map[p.dir or 0])
+    if outside then return "piece " .. i .. ": " .. outside end
     if p.role ~= nil and not ROLES[p.role] then
       return "piece " .. i .. ": role must be primary or secondary"
     end
@@ -206,12 +283,30 @@ end
 
 -- The task's steps of `plan` (this file's header), or nil plus the reason it is refused
 -- ("build plan: ...", or LOCKED_PREFIX for a recipe not unlocked yet). `force`: her
--- force (a piece's recipe checked unlocked).
-function M.expand(plan, force)
+-- force (a piece's recipe checked unlocked); `surface`: where the plan is built (the
+-- water under it read there).
+function M.expand(plan, force, surface)
   if type(plan) ~= "table" then return nil, "a plan must be an object" end
   local err, locked = check(plan, force)
   if err then return nil, (locked and M.LOCKED_PREFIX or "build plan:") .. " " .. err end
+  local water, bad = {}, nil
+  if surface then water, bad = water_under(plan, surface) end
+  if bad then
+    return nil, "build plan: piece " .. bad .. " (" .. plan.pieces[bad].entity
+                .. ") on water the landfill cannot fill"
+  end
+  local LANDFILL = landfill_tile.ITEM
+  if #water > 0 then
+    local recipe = force and force.recipes[LANDFILL]
+    if force and not (recipe and recipe.enabled) then
+      return nil, "build plan: " .. #water .. " water tile(s) under the pieces and the "
+                  .. LANDFILL .. " recipe not unlocked yet"
+    end
+  end
   local order, counts = {}, {}
+  if #water > 0 then
+    order[1], counts[LANDFILL] = LANDFILL, #water
+  end
   for _, p in ipairs(plan.pieces) do
     if not counts[p.entity] then order[#order + 1] = p.entity end
     counts[p.entity] = (counts[p.entity] or 0) + 1
@@ -258,6 +353,15 @@ function M.expand(plan, force)
   for _, item in ipairs(fill_order) do
     steps[#steps + 1] = {type = "ensure_item", item = item, count = fill_counts[item],
                          optional = true}
+  end
+  -- the water under the pieces filled first (before 5, the header)
+  if #water > 0 then
+    local tiles = {}
+    for i, w in ipairs(water) do
+      tiles[i] = {entity = landfill_tile.ITEM, x = w.x + 0.5, y = w.y + 0.5, dir = 0,
+                  tile = true}
+    end
+    steps[#steps + 1] = {type = "lay", pieces = tiles}
   end
   -- (a run of two or more belt pieces, each following the last, is one lay step: laid
   -- as she walks along, no build wait per piece -- belt_runs.lua, task_pool_lay.lua)

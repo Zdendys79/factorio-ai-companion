@@ -7,13 +7,18 @@
 -- positions, directions and underground sides are the plan's (Python's); the mod only
 -- lays them.
 --
--- Step: {type = "lay", pieces = {{entity, x, y, dir = 0-3, ug = "input"|"output"|nil},
---        ...}, laid = N (pieces laid so far; nil = 0, set by this module)}.
+-- Step: {type = "lay", pieces = {{entity, x, y, dir = 0-3, ug = "input"|"output"|nil,
+--        tile = true|nil}, ...}, laid = N (pieces laid so far; nil = 0, set by this
+--        module)}. A tile piece (build_plan.lua's landfill, factorio-ai game rule 98 (e):
+--        the water under a build filled first) is the item `entity` placed as its tile on
+--        the tile under (x, y), only where that tile is water.
 -- The task's active step carries the lay's walk: state "laying", walking (a walk of
 -- its own runs), approach_deadline, approach_tries, and the no-progress sample
 -- (lay_since, lay_pos, lay_inv, lay_laid).
 
 local u = require("commands.init")
+local build_area = require("commands.build_area")
+local landfill_tile = require("commands.landfill_tile")
 local queues = require("commands.queues")
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
@@ -92,13 +97,63 @@ local function walk_ahead(cid, c, active, step, done)
   end
 end
 
+-- Fill the tile under the tile piece `p` (Step above) where she stands within reach.
+-- Returns nil when it is ground (filled now: its item used, its reservation consumed;
+-- or no water there any more: nothing used, its reservation let go), or the failure
+-- reason.
+local function place_tile(c, t, p, done, total)
+  local surf = c.entity.surface
+  local tx, ty = math.floor(p.x), math.floor(p.y)
+  if build_area.tile_outside(tx, ty) then
+    return string.format("outside the build area (+-%d): %s at (%s,%s)", build_area.BOUND,
+                         p.entity, tx, ty)
+  end
+  local item = prototypes.item[p.entity]
+  local result = item and item.place_as_tile_result
+  if not result then return p.entity .. " places no tile" end
+  local tile = surf.get_tile(tx, ty)
+  if not tile.collides_with("water_tile") then
+    -- (ground already: nothing used, its reservation let go)
+    ledger.consume(t, p.entity, 1)
+    return nil
+  end
+  if p.entity == landfill_tile.ITEM and not landfill_tile.fillable(tile, result) then
+    return string.format("%s cannot fill the %s at (%s,%s)", p.entity, tile.name, tx, ty)
+  end
+  if c.entity.get_main_inventory().get_item_count(p.entity) < 1 then
+    return string.format("Out of %s mid-build (%d/%d placed)", p.entity, done, total)
+  end
+  -- never a free build: the real item used first, given back if the tile did not take
+  if c.entity.remove_item{name = p.entity, count = 1} < 1 then
+    return "item vanished before consuming"
+  end
+  -- (fish swim off as a player's landfill makes them; anything else on the water --
+  -- a building -- keeps the tile water)
+  local fish_only = true
+  for _, e in pairs(surf.find_entities_filtered{area = {{tx, ty}, {tx + 1, ty + 1}}}) do
+    if e.type ~= "fish" then fish_only = false; break end
+  end
+  surf.set_tiles({{name = result.result.name, position = {tx, ty}}}, true,
+                 fish_only or "abort_on_collision", true, true)
+  if surf.get_tile(tx, ty).name ~= result.result.name then
+    c.entity.insert{name = p.entity, count = 1}
+    return string.format("%s not placed at (%s,%s): something stands on the water",
+                         p.entity, tx, ty)
+  end
+  ledger.consume(t, p.entity, 1)
+  return nil
+end
+
 -- Place the piece `p` where she stands within reach. Returns nil when it stands (its
 -- item used, its reservation consumed, recorded in t.placed), or the failure reason.
 local function place(cid, c, t, p, done, total, st)
+  if p.tile then return place_tile(c, t, p, done, total) end
   local surf = c.entity.surface
   local inv = c.entity.get_main_inventory()
   local pos = {x = p.x, y = p.y}
   local dir = u.dir_map[p.dir or 0] or defines.direction.north
+  local outside = build_area.refusal(p.entity, pos, dir)
+  if outside then return outside end
   -- (the tile cleared by her, in real time: commands/clearing.lua -- not from afar)
   if clearing.step(cid, c, st, p.entity, pos, dir) == "busy" then return CLEARING end
   if inv.get_item_count(p.entity) < 1 then

@@ -22,8 +22,9 @@ local M = {}
 -- companion.py's get_recipe_ingredients; queues.start_gather/start_craft), so
 -- there is no longer a reason to keep this Python's job). Recursively resolves
 -- missing INGREDIENTS first (bottom-up, exactly like ColdStartOpening.ensure_item,
--- spatial_demo.py) via an explicit stack in ctx.ensure_stack, bounded to depth
--- ENSURE_ITEM_MAX_DEPTH -- a raw/minable resource (no recipe) is gathered via the
+-- spatial_demo.py) via an explicit stack in ctx.ensure_stack, ending with the recipe
+-- tree (an item already on the stack below is a recipe loop and fails; no depth cap)
+-- -- a raw/minable resource (no recipe) is gathered via the
 -- existing gather_queues machinery, a non-hand-craftable recipe (smelting) fails
 -- fast instead of wasting a doomed start_craft attempt, and wood (no
 -- gather()-compatible resource-tile path -- trees are type="tree", not
@@ -31,7 +32,6 @@ local M = {}
 -- Should normally be the FIRST step of a task whose later place/fuel steps
 -- consume the same item, so the whole task is self-sufficient once submitted.
 local HAND_CRAFTABLE_CATEGORIES = {["crafting"] = true, ["hand-crafting"] = true}
-local ENSURE_ITEM_MAX_DEPTH = 4     -- mirrors ColdStartOpening.ensure_item's own _depth cap (spatial_demo.py)
 local WOOD_CHOP_MAX_TREES = 10      -- mirrors _chop_wood's own max_trees bound (spatial_demo.py)
 -- ENSURE_ITEM_GATHER_MAX_ATTEMPTS (2026-07-17, independent-review-caught HIGH-
 -- severity gap before this feature ever shipped): the raw-resource gather path
@@ -161,9 +161,10 @@ function M.start_ensure_item_action(c, cid, t)
     Stores.clear(cid, need.item)
     return "satisfied"
   end
-  if #stack > ENSURE_ITEM_MAX_DEPTH then
-    return nil, "ensure_item recursion depth exceeded for " .. need.item ..
-      " (likely a recipe-chain or naming problem, not a normal case)"
+  for i = 1, #stack - 1 do
+    if stack[i].item == need.item then
+      return nil, "ensure_item: a recipe loop through " .. need.item
+    end
   end
   if need.item == "wood" and not need.no_pull then
     -- (Zdendys 2026-11-09: wood first from the stores -- the supply chests --, only then
@@ -372,6 +373,14 @@ function M.start_ensure_item_action(c, cid, t)
   -- (a far piece's ingredients: crafted on the spot too, booked with no shelf)
   local quiet = (why == "far" or why == "far-part") and "far-part"
                 or (why == "exempt" and "exempt") or nil
+  -- (a recipe her force has not unlocked cannot be crafted -- get_craftable_count counts
+  -- only the ingredients, begin_crafting then makes nothing and the step would ask again
+  -- for ever: in 2.1 even copper-cable starts locked)
+  local unlocked = c.entity.force.recipes[need.item]
+  if not (unlocked and unlocked.enabled) then
+    return nil, "ensure_item: the " .. need.item .. " recipe is not unlocked yet and no "
+                .. "place holds it"
+  end
   -- (crafts for the shortfall only, not the whole count -- live: holding 4 of 5 gears
   -- she crafted 5 more, her plates fetched for them)
   local craft_count = math.ceil((need.count - held(need.item)) / recipe.yield)

@@ -16,6 +16,7 @@
 -- matched 0 of 491 ore tiles, so it never blocked ore/coal/stone (only crude oil, whose
 -- collision box is large, could have matched) and was removed.
 local reserved = require("commands.reserved_tiles")
+local build_area = require("commands.build_area")
 
 local M = {}
 
@@ -103,10 +104,11 @@ local function make_is_blocked(surf, force)
     local key = tile_key(x, y)
     local cached = cache[key]
     if cached ~= nil then return cached end
-    local blocked = not surf.can_place_entity{
-      name = "transport-belt", position = {x, y},
-      direction = defines.direction.north, force = force
-    }
+    local blocked = build_area.tile_outside(math.floor(x), math.floor(y))
+      or not surf.can_place_entity{
+        name = "transport-belt", position = {x, y},
+        direction = defines.direction.north, force = force
+      }
     cache[key] = blocked
     return blocked
   end

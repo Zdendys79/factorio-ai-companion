@@ -151,6 +151,16 @@ function M.init()
   Regs.init()
 end
 
+-- Whether the burner `e` keeps the hand rescue of a dry supply line: a boiler (the
+-- plant's power -- electric drills cannot restart a dead plant) or a drill mining its own
+-- fuel (a burner coal line whose belt ran dry restarts only by hand).
+local function restarts_supply(e)
+  if e.type == "boiler" then return true end
+  if e.type ~= "mining-drill" then return false end
+  local target = e.mining_target
+  return target ~= nil and target.valid and target.name == "coal"
+end
+
 local function key_of(e)
   return string.format("%.1f,%.1f", e.position.x, e.position.y)
 end
@@ -377,6 +387,14 @@ local function scan(cid, c)
         -- burners with 130 s of fuel 120 times; it is hers once its fuel runs low)
         if f.other_ok or own_t >= M.LINE_DRY_S then
           down[key_of(e)] = nil
+        elseif not is_off(e) and not restarts_supply(e) and down_twice(key_of(e), "line") then
+          -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
+          -- line's supply is what is repaired)
+          log_once("underfed", cid, key_of(e), UNDERFED_LOG_TICKS,
+                   string.format("[UNDERFED] %s at %s: its supply line delivers nothing "
+                                 .. "(%s), %.0f s of fuel left -- not fed by hand (a belt "
+                                 .. "leads to it): its line's supply is to be repaired",
+                                 e.name, key_of(e), tostring(f.why), own_t))
         elseif not is_off(e) and down_twice(key_of(e), "line") then
           local need = need_of(e)
           if need then

@@ -15,6 +15,10 @@ function M.start_craft(cid, recipe, count)
   local proto = prototypes.recipe[recipe]
   if not proto then return {error = "Unknown recipe: " .. recipe} end
 
+  local unlocked = c.entity.force.recipes[recipe]
+  if not (unlocked and unlocked.enabled) then
+    return {error = "Recipe not unlocked yet: " .. recipe}
+  end
   local craftable = c.entity.get_craftable_count(recipe)
   if craftable < 1 then return {error = "Missing ingredients"} end
 
@@ -52,6 +56,8 @@ function M.tick_craft_queues()
 
     local crafted = c.entity.begin_crafting{recipe = q.recipe, count = 1}
     if crafted < 1 then
+      u.log_error(string.format("craft queue: begin_crafting of %s made nothing (%d of %d "
+                                .. "crafted)", q.recipe, q.crafted, q.target), "craft_queue")
       q.run_end_tick = game.tick
       return true
     end

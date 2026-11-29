@@ -8,6 +8,7 @@ local machine_empty = require("commands.machine_empty")
 local inv_watch = require("commands.inventory_watch")
 local machine_recipe = require("commands.machine_recipe")
 local body_collision = require("commands.body_collision")
+local build_area = require("commands.build_area")
 
 -- the controller's queued build, started by the scheduler (controller_requests.lua)
 requests.register("place", function(cid, a)
@@ -52,6 +53,8 @@ commands.add_command("fac_building_place", nil, function(cmd)
     if proto and proto.collision_box and body_collision.blocks(c.entity, name, {x = x, y = y}, dir) then
       u.json_response({id = id, error = "companion on build site -- move off first"}); return
     end
+    local outside = build_area.refusal(name, {x = x, y = y}, dir)
+    if outside then u.json_response({id = id, error = outside}); return end
     if not surf.can_place_entity{name = name, position = {x=x, y=y}, direction = dir, force = c.entity.force} then
       u.json_response({id = id, error = "Cannot place"}); return
     end

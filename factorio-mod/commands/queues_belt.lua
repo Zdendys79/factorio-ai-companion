@@ -17,6 +17,7 @@ local core = require("commands.queues_core")
 local requests = require("commands.controller_requests")
 local build = require("commands.queues_build")
 local clearing = require("commands.clearing")
+local build_area = require("commands.build_area")
 local events = require("commands.events")
 
 local M = {}
@@ -288,6 +289,13 @@ function M.tick_belt_queues()
     -- crude pipeline "Cannot place pipe-to-ground" 47 pieces in)
     -- (the tile's centre: node x / y is its corner -- the padded area then stays on it)
     -- (she clears it herself, in real time -- commands/clearing.lua; not from afar)
+    local outside = build_area.refusal(item, pos, node.dir)
+    if outside then
+      u.log_error("belt queue: " .. outside, "belt_queue")
+      q.failed = outside
+      q.run_end_tick = game.tick
+      q.state = "failed"; return false
+    end
     q.clear = q.clear or {}
     if clearing.step(cid, c, q.clear, item, {x = node.x + 0.5, y = node.y + 0.5},
                      node.dir) == "busy" then

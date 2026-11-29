@@ -115,7 +115,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     local primary = type(steps) == "table" and steps.primary == true
     if type(steps) == "table" and type(steps.plan) == "table" then
       kind, name = steps.kind, steps.plan.name
-      local expanded, err = build_plan.expand(steps.plan, c.entity.force)
+      local expanded, err = build_plan.expand(steps.plan, c.entity.force, c.entity.surface)
       if not expanded then
         u.error_response(err .. " (companion #" .. id .. ")", "task_submit")
         return

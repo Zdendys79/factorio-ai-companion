@@ -106,8 +106,8 @@
 -- companion.py's get_recipe_ingredients; queues.start_gather/start_craft), so
 -- there is no longer a reason to keep this Python's job). Recursively resolves
 -- missing INGREDIENTS first (bottom-up, exactly like ColdStartOpening.ensure_item,
--- spatial_demo.py) via an explicit stack in ctx.ensure_stack, bounded to depth
--- ENSURE_ITEM_MAX_DEPTH -- a raw/minable resource (no recipe) is gathered via the
+-- spatial_demo.py) via an explicit stack in ctx.ensure_stack, ending with the recipe
+-- tree (a recipe loop fails) -- a raw/minable resource (no recipe) is gathered via the
 -- existing gather_queues machinery, a non-hand-craftable recipe (smelting) fails
 -- fast instead of wasting a doomed start_craft attempt, and wood (no
 -- gather()-compatible resource-tile path -- trees are type="tree", not

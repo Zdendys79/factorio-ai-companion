@@ -1,4 +1,28 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.272
+  Changes:
+    - build_area.lua (new): the build area of factorio-ai game rule 99 (1), +-744 on both
+      coordinates: a plan piece outside it is refused at the plan check (build_plan.lua), and
+      so is a build queue start, a lay piece, a belt queue node and a direct place; the belt
+      route search (pathfind.lua) treats the tiles outside as blocked.
+    - Landfill as a preparation step (game rules 98 (e), 99 (8)): build_plan.lua's expand
+      finds the water under every piece that cannot stand on water (its collision mask holds
+      the water layer; an optional piece left out) and adds the landfill to the parts and one
+      lay step of tile pieces before the placing, from the shore outward; a plan on water the
+      landfill may not fill, or with the landfill recipe locked, is refused. landfill_tile.lua
+      (new): the tiles the landfill may fill by the item's own placement rule.
+      task_pool_lay.lua: a tile piece is filled where she stands within reach, her item used
+      (given back when the tile did not take), fish swim off; a tile already ground uses
+      nothing and lets its reservation go. The build area is checked before her clearing.
+    - task_pool_ensure_item.lua: the recursion depth cap (4) is replaced by a recipe-loop
+      check -- a long-handed inserter's tree is five levels down to the copper plate; a
+      hand-craftable item whose recipe her force has not unlocked fails the step at once.
+    - queues_craft.lua: start_craft refuses a locked recipe; a begin_crafting that makes
+      nothing is logged.
+    - upkeep.lua: a belt-fed burner whose belt delivers nothing is no longer fed by hand
+      (game rule 99 (5)) -- logged as UNDERFED, its line's supply to be repaired -- except a
+      boiler and a drill mining coal (restarts_supply: the plant's and the coal lines' restart).
+    - task.lua: build_plan.expand gets her surface.
 Version: 0.16.271
   Changes:
     - upkeep_surplus.lua: a hold (M.hold) -- the controller's parts made ahead for a build of
