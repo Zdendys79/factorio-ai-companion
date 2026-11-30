@@ -1,4 +1,26 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.275
+  Changes:
+    - A build never waits on her own body: whenever it lies on the footprint -- after the
+      clearing walked her to a tree, rock or loose item there, or at the placement -- she
+      steps off it first (at most two step-aways, as before), with no collision retry,
+      clearing or way-out check meanwhile. Before, the clearing could leave her standing on
+      the footprint and the placement then retried the clearing, or the way-out check
+      judged her closed in: the build failed on her own body, or waited on it with no end.
+    - The collision retry's clearing is bounded: its window grows by the clearing's own
+      bound of one target (clearing.TARGET_TICKS, as the remove step's deadline) for each
+      tree, rock or loose item on the footprint when the retry began (clearing.count_on);
+      a clearing that stayed busy renewed the 60-tick window forever. A clearing that ends
+      in the retry -- cut off, done, or the piece placeable meanwhile -- has her walk and
+      mining stopped; her body is not judged while it works, a wait for room in her
+      inventory is no stall for the no-progress backstop, and once it is done the way-out
+      check runs again from where she stands.
+    - A failed placement's dump of what stands there covers the whole footprint, its corners
+      too (a radius of 1.5 missed a body or a piece at a 3x3 machine's corner).
+    - The task-pool diagnostic (/fac_task_pool_diag) carries the build queue's state: its
+      state, step-away and escape counters, targets and deadlines. The failure's log gives
+      the ticks its retries took (it always said 60).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.274
   Changes:
     - A hand gather judges a tile by the pathfinder's verdict: no route to it even with the

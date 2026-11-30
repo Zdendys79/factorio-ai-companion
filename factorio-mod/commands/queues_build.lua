@@ -148,6 +148,17 @@ local function step_away_distance(entity_name)
   return math.sqrt(hx * hx + hy * hy) + 2
 end
 
+-- The radius round a build's centre that covers its whole footprint (its collision box's
+-- half diagonal plus her body's half side): a failure's dump of what stands there.
+local function footprint_radius(entity_name)
+  local proto = prototypes.entity[entity_name]
+  if not proto or not proto.collision_box then return 1.5 end
+  local bb = proto.collision_box
+  local hx = math.max(math.abs(bb.left_top.x), math.abs(bb.right_bottom.x))
+  local hy = math.max(math.abs(bb.left_top.y), math.abs(bb.right_bottom.y))
+  return math.sqrt(hx * hx + hy * hy) + 0.2
+end
+
 -- Bounded retry count (2026-07-13): a genuinely-blocked tile (occupied by something
 -- OTHER than the companion herself) must still fail normally rather than looping
 -- forever stepping away pointlessly -- this caps how many step-away-and-retry cycles
@@ -162,6 +173,23 @@ local MAX_ESCAPE_MOVES = 2
 -- re-approaches after she drifted out of reach in the BUILDING state, each with a fresh
 -- deadline -- bounded so a build cannot loop approaching/clearing/building forever
 local MAX_REAPPROACH = 3
+
+-- Her body off the footprint before a placement (Zdendys: "the companion must never block
+-- her own construction, whatever the building is"): when her body overlaps it
+-- (commands/body_collision.lua, a read of the prototypes), she walks to a step-away spot
+-- (each one counts against MAX_SELF_COLLISION_STEP_AWAY); false when no spot exists.
+local function step_off_footprint(cid, c, q, surf)
+  local spot = step_away_spot(surf, q.position, step_away_distance(q.entity), c.entity.position)
+  if not spot then return false end
+  q.self_collision_step_away_count = (q.self_collision_step_away_count or 0) + 1
+  clearing.release(cid, c)                 -- (a clearing's walk or mining ends here)
+  q.clear = nil
+  storage.walking_queues[cid] = {target = spot}
+  q.step_away_target = spot
+  q.state = "stepping_away"
+  q.step_away_deadline = u.approach_deadline(c.entity.position, spot)
+  return true
+end
 -- the entity types that carry a character standing on them
 local BELT_TYPES = {"transport-belt", "underground-belt", "splitter", "linked-belt",
                     "loader", "loader-1x1", "lane-splitter"}
@@ -431,6 +459,13 @@ function M.tick_build_queues()
       end
       q.clear = nil
       inv_watch.gained(c.entity)
+      -- (the clearing walked her onto the footprint: off it before the placement -- the
+      -- building state below fails the build once the step-aways are spent)
+      if body_collision.blocks(c.entity, q.entity, q.position, q.direction)
+         and (q.self_collision_step_away_count or 0) < MAX_SELF_COLLISION_STEP_AWAY
+         and step_off_footprint(cid, c, q, surf) then
+        return false
+      end
       q.state = "building"
       q.tick_start = game.tick
       -- Fresh collision-retry window for THIS building attempt (2026-07-13): without
@@ -442,6 +477,7 @@ function M.tick_build_queues()
       -- (it would immediately re-evaluate self-collision/fail again with zero actual
       -- retry ticks elapsed).
       q.collision_retry_deadline = nil
+      q.collision_clear_until, q.clear_target, q.collision_clear_left = nil, nil, nil
       return false
     end
 
@@ -494,6 +530,28 @@ function M.tick_build_queues()
       -- always something else and could never be cleared by an in-place wait alone. A
       -- genuinely permanent OTHER-cause collision still correctly fails, just after a
       -- few retries instead of the very first check, exactly as before.
+      -- HER OWN BODY on the footprint: she steps off it first (step_off_footprint) --
+      -- no collision retry, no clearing and no way-out check while she is the blocker;
+      -- after MAX_SELF_COLLISION_STEP_AWAY step-aways that left her on it, the build fails
+      -- (not while the collision retry's clearing works: it may walk her across the
+      -- footprint to what lies on it -- once it is done, this check comes next)
+      if not q.clear and body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
+        local count = q.self_collision_step_away_count or 0
+        if count < MAX_SELF_COLLISION_STEP_AWAY and step_off_footprint(cid, c, q, surf) then
+          return false
+        end
+        local why = count >= MAX_SELF_COLLISION_STEP_AWAY
+          and string.format("%d step-away(s) made, she is on it again", count)
+          or "no dry step-away spot"
+        u.log_error(string.format("build queue: %s at (%.1f,%.1f): her own body is on the "
+          .. "footprint, %s (she at (%.1f,%.1f))", q.entity, q.position.x, q.position.y, why,
+          c.entity.position.x, c.entity.position.y), "build_queue")
+        q.failed = string.format("Cannot place (collision): her own body, %s, %s at (%.1f,%.1f)",
+                                 why, q.entity, q.position.x, q.position.y)
+        q.run_end_tick = game.tick
+        q.state = "failed"
+        return false
+      end
       -- KEEP THE WAY OUT (factorio-ai game rule 93, escape.lua): a piece that would close
       -- her in the build is placed from a spot that keeps her way out -- she walks there
       -- first (at most MAX_ESCAPE_MOVES times, then the build fails, logged)
@@ -537,34 +595,34 @@ function M.tick_build_queues()
           -- would never clear it before the 60-tick budget runs out.
           q.clear_skip = q.clear_skip or {}
           q.clear = q.clear or {skip = q.clear_skip}
-          if clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy" then
-            q.collision_retry_deadline = game.tick + 60     -- (she is still clearing)
+          -- (she is still clearing: the window grows by the clearing's own bound of one
+          -- target -- clearing.TARGET_TICKS -- for each tree, rock or loose item that lay on
+          -- the footprint when the retry began, so a clearing that stays busy ends here)
+          if not q.collision_clear_until then
+            -- (+1: the first target's start renews the window too)
+            q.collision_clear_left = clearing.count_on(surf, q.entity, q.position, q.direction) + 1
+            q.collision_clear_until = game.tick + clearing.TARGET_TICKS
+          elseif q.clear.target ~= q.clear_target and (q.collision_clear_left or 0) > 1 then
+            q.collision_clear_left = q.collision_clear_left - 1
+            q.collision_clear_until = game.tick + clearing.TARGET_TICKS
+          end
+          q.clear_target = q.clear.target
+          if game.tick < q.collision_clear_until
+             and clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy" then
+            q.collision_retry_deadline = game.tick + 60
+            -- (a wait for room in her inventory: bounded by the clearing, not a stall for
+            -- the stale backstop -- as in the clearing state)
+            if q.clear and q.clear.relief then q._stale_ticks = 0 end
             return false
           end
+          clearing.release(cid, c)               -- (its walk and mining end with it)
+          q.escape_checked = nil                 -- (she may stand elsewhere: the way out again)
           q.clear = nil
           inv_watch.gained(c.entity)
           return false
         end
-        -- SELF-COLLISION STEP-AWAY (Zdendys: "the companion must never block her own
-        -- construction, whatever the building is"): when her own body overlaps the
-        -- footprint (commands/body_collision.lua, a read of the prototypes -- she is not
-        -- moved to find out), she walks away and back and the collision check gets a
-        -- fresh retry window, bounded to MAX_SELF_COLLISION_STEP_AWAY attempts; with
-        -- another obstruction the build fails normally below.
-        local clear_without_self = body_collision.blocks(
-          c.entity, q.entity, q.position, q.direction)
-        q.self_collision_step_away_count = q.self_collision_step_away_count or 0
-        local tries_left = q.self_collision_step_away_count < MAX_SELF_COLLISION_STEP_AWAY
-        local step_away = clear_without_self and tries_left
-          and step_away_spot(surf, q.position, step_away_distance(q.entity), c.entity.position)
-        if step_away then
-          q.self_collision_step_away_count = q.self_collision_step_away_count + 1
-          storage.walking_queues[cid] = {target = step_away}
-          q.step_away_target = step_away
-          q.state = "stepping_away"
-          q.step_away_deadline = u.approach_deadline(c.entity.position, step_away)
-          return false
-        end
+        clearing.release(cid, c)
+        local on_her = body_collision.blocks(c.entity, q.entity, q.position, q.direction)
         -- Diagnostic (2026-07-08, task #35): a bare "Cannot place (collision)" carried
         -- zero forensic info in every prior occurrence -- log what's ACTUALLY at the
         -- target once retries are exhausted, including whether the companion's own
@@ -577,18 +635,18 @@ function M.tick_build_queues()
         -- find_entities_filtered can never reveal since tiles aren't entities.
         -- Logging the tile name closes that blind spot.
         -- (the nearby-name dump and the tile check come from the shared u.dump_context())
-        local diag = u.dump_context(surf, q.position, {radius = 1.5, companion = c.entity})
+        -- (the search covers the whole footprint, its corners too)
+        local diag = u.dump_context(surf, q.position, {radius = footprint_radius(q.entity),
+                                                       companion = c.entity})
         u.log_error(string.format(
-          "build queue: Cannot place %s at (%.1f,%.1f) tile=%s after %d retry ticks " ..
-          "(self_collision_clear=%s, step_away_attempts=%d) -- nearby: %s",
-          q.entity, q.position.x, q.position.y, diag.tile, 60, tostring(clear_without_self),
-          q.self_collision_step_away_count, table.concat(diag.nearby, ",")),
+          "build queue: Cannot place %s at (%.1f,%.1f) tile=%s after %d ticks of retries " ..
+          "(her body on it=%s, step-aways made=%d) -- nearby: %s",
+          q.entity, q.position.x, q.position.y, diag.tile, game.tick - q.tick_start - BUILD_TICKS,
+          tostring(on_her),
+          q.self_collision_step_away_count or 0, table.concat(diag.nearby, ",")),
           "build_queue")
-        -- her own body was the blocker but no dry spot to step away to: say so (review)
         -- (what stands there travels with the failure: Python logs it at the task's end)
-        q.failed = ((clear_without_self and tries_left)
-          and "Cannot place (collision): her own body, and no dry step-away spot"
-          or "Cannot place (collision)")
+        q.failed = "Cannot place (collision)"
           .. string.format(" %s at (%.1f,%.1f) tile=%s nearby: %s", q.entity, q.position.x,
                            q.position.y, diag.tile, table.concat(diag.nearby, ","):sub(1, 200))
         q.run_end_tick = game.tick
@@ -596,6 +654,11 @@ function M.tick_build_queues()
         return false
       end
 
+      -- (placeable now while the retry's clearing still works beside the box: it ends)
+      if q.clear then
+        clearing.release(cid, c)
+        q.clear = nil
+      end
       -- Re-check the item is STILL in inventory right before placing (it may have been consumed
       -- during the walk -- crafted away / dropped). Never create a building for free.
       local item, item_count = q.item or q.entity, q.item_count or 1

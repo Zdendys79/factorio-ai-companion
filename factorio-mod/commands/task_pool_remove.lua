@@ -9,9 +9,8 @@ local inv_watch = require("commands.inventory_watch")
 
 local M = {}
 
--- the longest one pick-up lasts in all (clearing's own bounds: a walk 1200, a mining 900,
--- a relief 3600 ticks)
-M.DEADLINE_TICKS = 5700
+-- the longest one pick-up lasts in all (clearing's own bound of one target)
+M.DEADLINE_TICKS = clearing.TARGET_TICKS
 
 -- Start the pick-up of `target` in the active step.
 function M.begin(c, active, target)

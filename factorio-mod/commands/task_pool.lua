@@ -1391,6 +1391,20 @@ function M.get_diag(cid)
       controller_walk = controller_walk_held(cid),
     },
   }
+  -- the build queue's own state (where a place step stands: approaching, clearing,
+  -- building, stepping_away, escaping -- and its bounded counters)
+  local bq = storage.build_queues and storage.build_queues[cid]
+  if bq then
+    out.build = {state = bq.state, entity = bq.entity, position = bq.position,
+                 step_away_count = bq.self_collision_step_away_count,
+                 escape_moves = bq.escape_moves, reapproach_count = bq.reapproach_count,
+                 step_away_target = bq.step_away_target, approach = bq.approach,
+                 approach_deadline = bq.approach_deadline,
+                 step_away_deadline = bq.step_away_deadline,
+                 collision_retry_deadline = bq.collision_retry_deadline,
+                 collision_clear_until = bq.collision_clear_until,
+                 clearing = bq.clear ~= nil, failed = bq.failed}
+  end
   if active and active.task_id then
     local t = storage.tasks[active.task_id]
     if t then

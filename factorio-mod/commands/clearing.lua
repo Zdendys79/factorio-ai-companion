@@ -60,6 +60,8 @@ end
 -- parts, tools stay) -- raw material and surplus only.
 local RELIEF_ITEMS = {"wood", "stone", "iron-ore", "copper-ore", "coal", "stone-brick"}
 M.ROOM_TICKS = 3600        -- the longest she waits for a chest or a walk to one
+-- the longest the work on one target lasts in all: its walk, its mining, a relief
+M.TARGET_TICKS = M.WALK_TICKS + M.MINE_TICKS + M.ROOM_TICKS
 
 -- Whether her inventory takes what mining `o` yields (also the walk's clearing, control.lua):
 -- each item product's amount (its most) fits -- the room left in its part stacks first,
@@ -316,6 +318,15 @@ local function work(cid, c, st, best, best_d, kind)
     e.mining_state = {mining = true, position = spot}
   end
   return "busy"
+end
+
+-- How many trees, rocks and loose items lie on the footprint of `entity_name` at
+-- `position` now (what a clearing of it has to work through).
+function M.count_on(surf, entity_name, position, direction)
+  local area = footprint(entity_name, position, direction)
+  if not area then return 0 end
+  return surf.count_entities_filtered{area = area, type = OBSTACLE_TYPES}
+    + surf.count_entities_filtered{area = area, type = "item-entity"}
 end
 
 -- One cycle of the clearing of the footprint of `entity_name` at `position`.
