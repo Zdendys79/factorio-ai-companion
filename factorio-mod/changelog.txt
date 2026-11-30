@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.277
+  Changes:
+    - An inserter's filter in a build plan may name several items as "a|b|..." (one item as
+      before): the plan check wants each a known item and the inserter's filter count
+      covering them; all are set in slots 1..n with use_filters on and read back; any
+      mismatch, or an empty list, takes the inserter back as before. A fuel inserter now
+      takes coal, wood, solid fuel, rocket fuel and nuclear fuel (factorio-ai game rule
+      110: any burner burns any fuel; the game has no "any fuel" placeholder for an
+      inserter's filter -- probed live).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.276
   Changes:
     - A step-off from the footprint after a clearing pass that worked on a tree, rock or

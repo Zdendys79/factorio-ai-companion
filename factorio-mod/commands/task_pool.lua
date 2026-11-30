@@ -30,7 +30,7 @@
 --   {type="set_position", x=, y=}                       -> ctx.px, ctx.py
 --   {type="verify_tile", resource=NAME}                -> aborts task if patch gone
 --   {type="place", which=/x,y/ref/candidates={{x=,y=,dir=},...}, entity=NAME, dir=N,
---                  mirror=true|nil, filter=ITEM|nil,
+--                  mirror=true|nil, filter=ITEM|"ITEM|..."|nil,
 --                  ug="input"|"output"|nil, dir16=0-15|nil}
 --                                                       -> dir16: a rail's, signal's or
 --                                                             stop's sixteen-way direction
@@ -38,7 +38,8 @@
 --                                                             mirror: horizontal mirror (live-
 --                                                             verified: burner-mining-drill's
 --                                                             own drop_position flips side);
---                                                             an inserter's filter 1 (0.16.186);
+--                                                             an inserter's filters (0.16.186;
+--                                                             several as "a|b": 0.16.277);
 --                                                             an underground belt's side
 --   {type="lay", pieces={{entity=, x=, y=, dir=0-3, ug=|nil},...}, laid=N|nil}
 --                                                       -> a run of belt pieces laid as

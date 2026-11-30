@@ -38,7 +38,7 @@
 --               direction it is placed with, dir its cardinal part direction16 // 4 --
 --               commands/rail_parts.lua), "role": "primary" |
 --               "secondary" | nil, "mirror": true | nil, "recipe": NAME | nil,
---               "filter": ITEM | nil, "ug": "input" | "output" | nil,
+--               "filter": ITEM | "ITEM|ITEM|..." | nil, "ug": "input" | "output" | nil,
 --               "splitter": {"input": SIDE, "output": SIDE, "filter": ITEM} | nil (SIDE
 --               "left" | "none" | "right"; commands/splitter_settings.lua),
 --               "chest_role": "store" | "surplus" | nil, "chest_item": ITEM (with
@@ -54,6 +54,7 @@
 --   "removals": [{"entity": NAME, "x": X, "y": Y}, ...] | nil}
 
 local splitter_settings = require("commands.splitter_settings")
+local inserter_filter = require("commands.inserter_filter")
 local belt_runs = require("commands.belt_runs")
 local chest_roles = require("commands.chest_roles")
 local replace_check = require("commands.replace_check")
@@ -256,12 +257,18 @@ local function check(plan, force)
       end
     end
     if p.filter ~= nil then
-      if type(p.filter) ~= "string" or not prototypes.item[p.filter] then
-        return "piece " .. i .. ": filter must be a known item"
+      -- (one item, or several as "a|b": inserter_filter.items)
+      local names = type(p.filter) == "string" and inserter_filter.items(p.filter) or {}
+      if #names == 0 then return "piece " .. i .. ": filter must name known items" end
+      for _, name in ipairs(names) do
+        if not prototypes.item[name] then
+          return "piece " .. i .. ": filter must name known items (" .. name .. ")"
+        end
       end
       local e = prototypes.entity[p.entity]
-      if e.type ~= "inserter" or (e.filter_count or 0) < 1 then
-        return "piece " .. i .. ": " .. p.entity .. " takes no filter"
+      if e.type ~= "inserter" or (e.filter_count or 0) < #names then
+        return "piece " .. i .. ": " .. p.entity .. " takes no filter of " .. #names
+          .. " item(s)"
       end
     end
     -- a splitter's priorities and filter, set as it is placed (commands/splitter_settings.lua)

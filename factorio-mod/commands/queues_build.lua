@@ -219,7 +219,8 @@ end
 -- Start a smart build: auto-approach + auto-clear + place
 -- State machine: approaching -> clearing -> building -> done
 
--- `filter` (0.16.186, optional): an inserter's one item filter, set as it is placed.
+-- `filter` (0.16.186, optional): an inserter's item filter -- one item or several, "a|b"
+-- (inserter_filter.items) -- set as it is placed.
 -- `ug` (0.16.191, optional): an underground belt's side, "input" or "output" (a raw
 -- place step can carry it too, so it is checked here, not only by build_plan.lua).
 -- The keep-off owners whose ground no build takes but their own pieces (Python's
