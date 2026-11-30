@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.279
+  Changes:
+    - The feed upkeep feeds nothing by hand into a furnace a mining drill of another
+      resource drops into (still mining, no fuel), with no dry source proven for the
+      furnace's item: that furnace belongs to the other ore's line, and the item of its
+      last recipe fed by hand went onto the line's belt as the wrong plate (factorio-ai
+      smoke 1128x: copper plates on an iron line's belt clogged the blue science block).
+      Logged once per furnace in a new "foreign" book (old saves get it on init).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.278
   Changes:
     - Transport belts are a bulk material: their store chest has no slot limit (factorio-ai

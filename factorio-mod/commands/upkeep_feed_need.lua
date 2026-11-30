@@ -160,6 +160,7 @@ local function feed_need(e, recipe, b, seen, c)
     -- (a line feeds it now: no fill of hers goes on -- review)
     b.down[key], b.filling[key] = nil, nil
     if b.mined then b.mined[key] = nil end
+    if b.foreign then b.foreign[key] = nil end
     b.lines[key] = game.tick
     return nil
   elseif line == "mined_out" then
@@ -173,6 +174,19 @@ local function feed_need(e, recipe, b, seen, c)
       log(string.format("[ai-companion] upkeep feed: the drill into the %s at %s is mined "
                         .. "out -- not fed by hand (the controller's to replace)", e.name,
                         pos_key(e)))
+    end
+    return nil
+  elseif line == "foreign" then
+    -- (a drill of another ore drops into it: not fed by hand -- that item there goes
+    -- onto the line's belt as the wrong plate; judged again after LINE_RECHECK_TICKS,
+    -- logged once while it lasts)
+    b.down[key], b.filling[key] = nil, nil
+    b.lines[key] = game.tick
+    if b.foreign and not b.foreign[key] then
+      b.foreign[key] = true
+      log(string.format("[ai-companion] upkeep feed: a drill of another ore drops into the "
+                        .. "%s at %s -- no %s fed by hand (%s)", e.name, pos_key(e), item,
+                        table.concat(why or {}, " ")))
     end
     return nil
   elseif line == "dry" then

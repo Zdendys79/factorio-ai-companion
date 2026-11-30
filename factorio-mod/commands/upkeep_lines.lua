@@ -79,7 +79,10 @@ end
 -- standing, a source without fuel or power), "mined_out" (a drill dropping into it
 -- whose resource is gone and no other source but pickups never seen holding anything:
 -- the controller's to replace -- Zdendys 2026-11-09: no hand supply once drills exist;
--- it was fed by hand meanwhile) or nil (none: hers to feed); and the
+-- it was fed by hand meanwhile), "foreign" (no source proven for it, but a drill of
+-- another resource, still mining and no fuel, drops into it: a line of that other ore --
+-- `item` fed by hand there smelts onto the line's belt as the wrong plate) or nil (none:
+-- hers to feed); and the
 -- status names of its sources for the item (for the log).
 -- An inserter whose pickup holds only other items is no line for `item` (the fuel
 -- inserter from a coal belt -- an empty pickup by what it last held, `memory`: see
@@ -90,6 +93,7 @@ function M.input_line(machine, item, memory)
   -- seen holding it, a hand holding it; one only "unknown" does not outweigh a mined-out
   -- drill)
   local found, why, mined_out, known_dry = nil, {}, false, false
+  local foreign = false              -- (a drill of another resource, still mining)
   for _, src in pairs(sources) do
     local into = src.valid and F.drops_into(src, box)
     if src.valid and not into then
@@ -128,11 +132,19 @@ function M.input_line(machine, item, memory)
       elseif gone then
         why[#why + 1] = src.name .. ":mined-out"
       else
+        -- (foreign: a drill with a resource it mines whose product is no fuel -- a coal
+        -- drill dropping into a burner feeds its fuel slot, not its input; a drill with no
+        -- target read is no proof of another ore)
+        if src.type == "mining-drill" and src.mining_target and src.mining_target.valid
+           and not F.mines_fuel(src) then
+          foreign = true
+        end
         why[#why + 1] = src.name .. ":not-for-" .. item
       end
     end
   end
   if mined_out and not known_dry then return "mined_out", why end
+  if foreign and not known_dry then return "foreign", why end
   return found, why
 end
 

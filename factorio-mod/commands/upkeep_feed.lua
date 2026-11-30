@@ -75,7 +75,7 @@ M.LOG_BOOKS = {noline = HAND_KEEP_TICKS}
 
 -- her books kept per surface (review: a visit to another surface wiped them -- the
 -- hand-fed list and the back-off doubling were lost)
-local SURFACE_BOOKS = {"down", "lines", "backoff", "hand", "filling", "mined"}
+local SURFACE_BOOKS = {"down", "lines", "backoff", "hand", "filling", "mined", "foreign"}
 
 function M.init()
   -- storage.upkeep.feed = {tasks = {[cid] = {[key] = task_id}}; per surface index s:
@@ -83,7 +83,8 @@ function M.init()
   --   {[cid] = {[s] = {[key] = tick a line was seen}}}, backoff = {[cid] = {[s] = {[key] =
   --   {until_tick, n}}}}, hand = {[cid] = {[s] = {[pos] = {item, tick}}}}, filling =
   --   {[cid] = {[s] = {[key] = true: a fill in chunks goes on to full}}}, mined = {[cid]
-  --   = {[s] = {[key] = true: its drill mined out, logged}}}; unknown =
+  --   = {[s] = {[key] = true: its drill mined out, logged}}}, foreign = {[cid] = {[s] =
+  --   {[key] = true: a drill of another ore drops into it, logged}}}; unknown =
   --   {[cid] = {[pos] = tick}} (rebuilt each scan; scanned = {[cid] = the surface index
   --   of her last scan}), picks = {[unit number]
   --   = {tick, items}: what an inserter's pickup last held -- upkeep_lines},
@@ -91,7 +92,7 @@ function M.init()
   storage.upkeep = storage.upkeep or {}
   local f = storage.upkeep.feed or {}
   for _, k in ipairs({"tasks", "down", "lines", "backoff", "hand", "filling", "mined",
-                      "unknown", "scanned", "picks"}) do
+                      "foreign", "unknown", "scanned", "picks"}) do
     f[k] = f[k] or {}
   end
   -- (the hand cap's list of furnaces left unfed and its log book -- before 0.16.176:
@@ -208,7 +209,7 @@ function M.scan(cid, c, acting, log_once)
   local mine = per(f.tasks, cid)
   local b = {down = per_surface(f.down, cid, s), lines = per_surface(f.lines, cid, s),
              mine = mine, picks = f.picks, filling = per_surface(f.filling, cid, s),
-             mined = per_surface(f.mined, cid, s)}
+             mined = per_surface(f.mined, cid, s), foreign = per_surface(f.foreign, cid, s)}
   local off, hand = per_surface(f.backoff, cid, s), per_surface(f.hand, cid, s)
   -- (rebuilt every scan: a furnace gone leaves no entry behind; the status shows them
   -- only for the surface they were made on -- review)
@@ -233,7 +234,7 @@ function M.scan(cid, c, acting, log_once)
   -- (book entries of furnaces gone are dropped -- a line fed again was dropped by
   -- feed_need; a registration only by its own surface's scan: review -- a visit to
   -- another surface wiped every registration)
-  for _, book in pairs({b.down, b.lines, off, b.filling, b.mined}) do
+  for _, book in pairs({b.down, b.lines, off, b.filling, b.mined, b.foreign}) do
     for key in pairs(book) do
       if not seen[key] then book[key] = nil end
     end
