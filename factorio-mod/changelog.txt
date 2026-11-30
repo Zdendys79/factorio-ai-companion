@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.280
+  Changes:
+    - The task pool's take_belt step takes `purge = true`: the item off every lane of the
+      belt, underground or splitter covering the tile, wherever on the run and however few
+      (no belt-end or full-lane rule then); taking none is no failure. factorio-ai's belt
+      auditor sends it for an item no consumer of a belt takes, stuck at its dead end (a
+      wrong plate on a one-item belt stops every machine at its end for good).
+    - Her spills (an item her inventory has no room for: a recipe change, a filter or
+      splitter setting failed, a take off a belt) never land on a belt any more
+      (allow_belts = false): a spill on a belt is a contamination.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.279
   Changes:
     - The feed upkeep feeds nothing by hand into a furnace a mining drill of another

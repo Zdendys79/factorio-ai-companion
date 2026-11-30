@@ -32,7 +32,8 @@ local function return_items(c, machine, removed, tag)
     if got < it.count then
       -- (no force: spilled items marked for deconstruction would call robots)
       c.entity.surface.spill_item_stack{position = machine.position,
-        stack = {name = it.name, count = it.count - got, quality = it.quality}}
+        stack = {name = it.name, count = it.count - got, quality = it.quality},
+        allow_belts = false, use_start_position_on_failure = true}
       u.log_error(string.format("set_recipe: %d %s from the %s spilled (her inventory full)",
                                 it.count - got, it.name, machine.name), tag)
     end

@@ -75,6 +75,10 @@ end
 -- backed up) -- a production fed by the belt keeps priority (factorio-ai game rule 11
 -- answer 2). Never more than her inventory takes; taking none fails the step (the
 -- upkeep's back-off). Result {extracted, item}.
+-- purge=true (factorio-ai's belt auditor: an item no consumer of the belt takes, stuck on
+-- it): the item off every lane of the belt, underground or splitter covering the tile at
+-- (x, y), wherever on the run and however few -- taking none is no failure then (the
+-- lanes moved on since the read).
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_take_belt(c, t, step)
   local pos, item, count, err = resolve(t, step)
@@ -83,9 +87,15 @@ function M.run_take_belt(c, t, step)
   local left = math.min(count, inv.get_insertable_count(item))
   local got = 0
   local belts = {}
-  for _, b in pairs(c.entity.surface.find_entities_filtered{
-      type = "transport-belt", position = pos, radius = 1.5, force = c.entity.force}) do
-    if M.belt_end(b) then belts[#belts + 1] = b end
+  if step.purge then
+    belts = c.entity.surface.find_entities_filtered{
+      type = {"transport-belt", "underground-belt", "splitter"}, force = c.entity.force,
+      area = {{pos.x - 0.3, pos.y - 0.3}, {pos.x + 0.3, pos.y + 0.3}}}
+  else
+    for _, b in pairs(c.entity.surface.find_entities_filtered{
+        type = "transport-belt", position = pos, radius = 1.5, force = c.entity.force}) do
+      if M.belt_end(b) then belts[#belts + 1] = b end
+    end
   end
   table.sort(belts, function(a, b)
     return (a.position.x - pos.x) ^ 2 + (a.position.y - pos.y) ^ 2
@@ -95,20 +105,23 @@ function M.run_take_belt(c, t, step)
       if left < 1 then break end
       local line = b.get_transport_line(i)
       local n = 0
-      if line.get_item_count(item) >= M.BELT_FULL_LANE then
+      if step.purge or line.get_item_count(item) >= M.BELT_FULL_LANE then
         n = line.remove_item{name = item, count = left}
       end
       if n > 0 then
         local put = inv.insert{name = item, count = n}
         if put < n then
+          -- (never onto a belt: a spill there is the contamination this takes off)
           c.entity.surface.spill_item_stack{position = c.entity.position,
-                                            stack = {name = item, count = n - put}}
+                                            stack = {name = item, count = n - put},
+                                            enable_looted = true, allow_belts = false,
+                                            use_start_position_on_failure = true}
         end
         got, left = got + n, left - n
       end
     end
   end
-  if got < 1 then
+  if got < 1 and not step.purge then
     return false, "take_belt: no belt end with a full lane of " .. item .. " there (nothing taken)"
   end
   return true, nil, {extracted = got, item = item}

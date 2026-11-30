@@ -46,7 +46,8 @@ function M.apply(placed, item, char)
   placed.destroy()
   local back = char.insert{name = name, count = 1}
   if back < 1 then
-    surf.spill_item_stack{position = at, stack = {name = name, count = 1}}
+    surf.spill_item_stack{position = at, stack = {name = name, count = 1},
+                          allow_belts = false, use_start_position_on_failure = true}
   end
   u.log_error("build queue: filter " .. item .. " on " .. name .. " failed: "
               .. tostring(err) .. " -- taken back (item returned: " .. back .. ")",
