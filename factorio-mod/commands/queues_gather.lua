@@ -414,6 +414,9 @@ function M.tick_gather_queues()
         end
         u.log_error(why, "gather_queue")
         q.run_end_tick = game.tick
+        if q.walk and storage.walking_queues[cid] == q.walk then
+          storage.walking_queues[cid] = nil      -- (its own walk ends with it)
+        end
         q.state = "done"; return false   -- no reachable patch left after retrying -> done, return what we have
       end
       local mp = e.prototype.mineable_properties
@@ -440,6 +443,7 @@ function M.tick_gather_queues()
       -- neighborhood" -- see MINE_ADJACENT_RANGE comment above (native mining needs real
       -- adjacency, confirmed live 2026-07-03).
       storage.walking_queues[cid] = {target = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position}
+      q.walk = storage.walking_queues[cid]     -- (its walk: the pathfinder's verdict on it)
       q.state = "approach"
       -- DIAGNOSTIC (2026-07-11 extension -- see MINE_DIAG_CAP/STATUS comment above):
       -- the fresh per-attempt mine_diag buffer now starts HERE, at the very beginning
@@ -455,6 +459,7 @@ function M.tick_gather_queues()
 
     if q.state == "approach" then
       local d_to_target = u.distance(c.entity.position, q.entity_pos)
+      if q.walk and q.walk.path then q.no_route_run = 0 end   -- (a route: the run ends)
       -- DIAGNOSTIC (2026-07-11 extension, see comment at the "find"->"approach"
       -- transition above): per-cycle sample of the WALKING phase, same cadence
       -- (every TICK_INTERVAL=5 ticks) and buffer as the "mine" phase's own samples
@@ -480,6 +485,7 @@ function M.tick_gather_queues()
         end
         -- (cleared or nothing came down: the walk to the tile goes on from where she stands)
         storage.walking_queues[cid] = {target = q.entity_pos}
+        q.walk = storage.walking_queues[cid]
         q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
         return false
       end
@@ -510,11 +516,66 @@ function M.tick_gather_queues()
       if d_to_target <= MINE_ADJACENT_RANGE then
         storage.walking_queues[cid] = nil
         c.entity.walking_state = {walking = false}
+        q.no_route_run = 0                      -- (a tile reached: the run of verdicts ends)
         q.state = "mine"
         -- (mine_diag buffer already started at the "find"->"approach" transition
         -- above -- 2026-07-11 extension -- so it is deliberately NOT reset again here;
         -- this keeps the walking-phase trace attached to the mine-phase trace that
         -- follows, for the SAME candidate, in one continuous buffer.)
+      elseif q.walk and q.walk == storage.walking_queues[cid] and q.walk.no_path_tick then
+        -- the pathfinder found no route to this tile even with its wide goal tolerance:
+        -- this one tile is unreachable now (blacklisted at once -- the deadline below
+        -- would walk the straight line toward it until it ran out), the next candidate
+        -- tried. A verdict is about her start and the tile together: a second one in a
+        -- row may come from where she stands (a shore, a ring of trees) -- then once per
+        -- gather her entity is respawned on a free spot (as the deadline's stall guard
+        -- does) and both tiles are judged again from there; two in a row again after it
+        -- end the gather (no tile condemned for her spot)
+        q.no_route_run = (q.no_route_run or 0) + 1
+        q.blacklist = q.blacklist or {}
+        if q.no_route_run >= 2 and q._no_route_respawned then
+          -- (two in a row again after the respawn: her spot still the likelier cause --
+          -- the gather ends with what it has and condemns no more tiles)
+          if q.last_no_route then q.blacklist[q.last_no_route] = nil end
+          u.log_error(string.format(
+            "gather_queues: no route to '%s' twice in a row again after her respawn for "
+            .. "companion %d -- the gather ends, no more tiles blacklisted", q.resource, cid),
+            "gather_no_route")
+          q.walk = nil
+          storage.walking_queues[cid] = nil
+          c.entity.walking_state = {walking = false}
+          q.run_end_tick = game.tick
+          q.state = "done"
+          return false
+        end
+        if q.no_route_run >= 2 and not q._no_route_respawned then
+          q._no_route_respawned = true
+          q.no_route_run = 0
+          if q.last_no_route then q.blacklist[q.last_no_route] = nil end
+          q.last_no_route = nil
+          if respawn_companion_entity(cid, c) then
+            storage.walking_queues[cid] = {target = q.walk.target}
+            q.walk = storage.walking_queues[cid]
+            q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
+            u.log_error(string.format(
+              "gather_queues: no route to '%s' twice in a row for companion %d -- her "
+              .. "entity respawned on a free spot, the tiles judged again", q.resource, cid),
+              "gather_no_route")
+          else
+            q.walk = nil                -- (no respawn: this tile by the deadline below)
+          end
+          return false
+        end
+        u.log_error(string.format(
+          "gather_queues: no route to '%s' at (%.1f,%.1f) for companion %d -- that tile "
+          .. "blacklisted, the next one tried", q.resource, q.entity_pos.x, q.entity_pos.y,
+          cid), "gather_no_route")
+        q.last_no_route = _tile_key(q.entity_pos)
+        q.blacklist[q.last_no_route] = true
+        q.walk = nil
+        storage.walking_queues[cid] = nil
+        c.entity.walking_state = {walking = false}
+        q.state = "find"
       elseif game.tick >= (q.approach_deadline or 0) + u.clearing_grace(cid) then   -- cannot reach this patch -> blacklist + try next
         -- APPROACH-STALL-RESPAWN (2026-07-13): mirrors the identical guard added to
         -- process_queue's generic UNIVERSAL_STALE_TICKS backstop above (see its own much
@@ -535,6 +596,7 @@ function M.tick_gather_queues()
             q.entity_pos.x, q.entity_pos.y, cid), "gather_queue")
           return false
         end
+        q.no_route_run = 0                      -- (no verdict: the run of verdicts ends)
         q.blacklist = q.blacklist or {}
         -- NARROWED to the single candidate tile only (2026-07-21, Zdendys's own
         -- explicit decision after discussing the tradeoff live): the original

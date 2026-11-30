@@ -517,6 +517,10 @@ script.on_event(defines.events.on_script_path_request_finished, function(ev)
       q.path_failed_tick = nil
       return
     end
+    -- the pathfinder's verdict, even with the wide goal tolerance: no route to the
+    -- target (not a "try again later" of a busy pathfinder) -- a gather judges its tile
+    -- unreachable by it (queues_gather)
+    if not ev.try_again_later then q.no_path_tick = game.tick end
     -- DIAGNOSTIC (task #49, 2026-07-09): distinguishes "pathfinder genuinely found no
     -- route" (this branch) from "needs to destroy something" (above) and from "still
     -- pending" -- the three collapse into identical straight-line+bypass behavior today,

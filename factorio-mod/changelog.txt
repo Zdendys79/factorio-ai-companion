@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.274
+  Changes:
+    - A hand gather judges a tile by the pathfinder's verdict: no route to it even with the
+      wide goal tolerance (not a busy pathfinder's "try again later") blacklists that one
+      tile at once, instead of a straight-line walk toward it until its approach deadline;
+      a second verdict in a row respawns her entity once per gather on a free spot (her own
+      spot may be the cause) and both tiles are judged again from there.
+    - A gather's own walk ends with it: when no reachable patch is left, when the queues'
+      no-progress backstop stops it, and when its task is cancelled or ends through the
+      ledger (an ensuring step's gather is marked done, its own walk and her mining
+      stopped) -- left running, the walk kept her busy with no task to serve and no other
+      task started.
+    - The stray compiler output factorio-mod/commands/luac.out removed (luac.out ignored).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.273
   Changes:
     - A build plan places anything an item places (factorio-ai game rule 106): every piece

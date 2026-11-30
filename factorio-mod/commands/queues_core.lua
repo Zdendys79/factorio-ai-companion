@@ -374,6 +374,10 @@ function M.process_queue(queue_name, processor)
           -- generic backstop has no status getter that consumes a "done" state written
           -- from HERE, so they keep the original immediate-delete behavior.
           if queue_name == "gather_queues" or queue_name == "fuel_queues" then
+            -- (a gather's own walk stops with it -- only its own: queues_gather q.walk)
+            if q.walk and storage.walking_queues[cid] == q.walk then
+              storage.walking_queues[cid] = nil
+            end
             q.state = "done"
             M.emit_end(queue_name, cid, q, "the queues' no-progress backstop")
           elseif queue_name == "belt_queues" then

@@ -226,11 +226,29 @@ M.get_task_status = ledger.get_task_status
 -- on it -- left in the pool, it would still run later, unseen). Status "cancelled",
 -- its reservations released (ledger.cancel_task); when it is her current step, the
 -- step is dropped: her walk to it stopped (the step's own walk, its wood or fetch walk), a
--- build it started ended (no entity placed after the cancel). A gather or craft
--- queue a step started while ensuring an item ends by itself, with its own walk, as
--- for the upkeep's cancellations (independent review: stopping that walk made the
--- gather blacklist a reachable tile). Returns {cancelled = true} or
+-- build it started ended (no entity placed after the cancel), a hand gather it started
+-- ended with its own walk and her mining (end_step_gather -- a gather with no task to
+-- serve holds her; ended, not only its walk stopped, so it does not judge its tile
+-- unreachable).
+-- A craft queue a step started ends by itself. Returns {cancelled = true} or
 -- {cancelled = false, status | error}.
+-- The hand gather an ensuring step started, ended with the step: the gather queue done
+-- and its own walk stopped (queues_gather q.walk: only that walk; a gather saved by an
+-- older version keeps no q.walk -- her walk then is its own, the step holding her). Not
+-- stamped with an end tick: no reader waits for it.
+local function end_step_gather(cid)
+  local g = storage.gather_queues and storage.gather_queues[cid]
+  if not g or g.state == "done" then return end
+  g.state = "done"
+  local c = u.get_companion(cid)
+  -- (her mining stops with it: a done gather no longer runs the step that stops it)
+  if c and c.entity.mining_state.mining then c.entity.mining_state = {mining = false} end
+  local walk = storage.walking_queues and storage.walking_queues[cid]
+  if walk and (g.walk == nil or walk == g.walk) then
+    if c then clearing.release(cid, c) else storage.walking_queues[cid] = nil end
+  end
+end
+
 function M.cancel_task(task_id)
   local t = storage.tasks[task_id]
   if not t then return {cancelled = false, error = "no task " .. tostring(task_id)} end
@@ -242,6 +260,9 @@ function M.cancel_task(task_id)
       or active.state == "laying"
       or (active.state == "ensuring" and active.ensuring_kind == "fetch_walk")
     if active.state == "building" then storage.build_queues[t.cid] = nil end
+    if active.state == "ensuring" and active.ensuring_kind == "gather" then
+      end_step_gather(t.cid)
+    end
     if active.state == "building" or (active.state == "acting" and active.cand_clear)
        or active.state == "removing"
        or (active.state == "ensuring" and active.ensuring_kind == "chop") then
@@ -629,6 +650,9 @@ function M.tick()
       if active.state == "walking" or active.state == "laying" or (active.state == "ensuring"
           and active.ensuring_kind == "fetch_walk") then
         clearing.release(cid, c)         -- (the walk's obstacle mining stops with it)
+      end
+      if active.state == "ensuring" and active.ensuring_kind == "gather" then
+        end_step_gather(cid)             -- (as M.cancel_task)
       end
       -- (a build it started ends too -- as M.cancel_task: no entity placed after it;
       -- one that finished in this same tick before the task ended -- the needs
