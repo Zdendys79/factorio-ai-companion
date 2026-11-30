@@ -346,8 +346,8 @@ function M.start_ensure_item_action(c, cid, t)
   -- production's shortfall is booked for Python (hand_craft_policy.note). need.quiet:
   -- why its root's craft was no shortfall (its ingredients' crafts are none either).
   -- no_pull: the step takes nothing from places.
-  -- (need.quiet holds only "exempt" / "far-part": "before" and "exempt_all" are judged
-  -- afresh -- automation may finish, the mall row come up, during a long step)
+  -- (need.quiet holds only "exempt" / "far-part" / "noroom-part": "before" and "exempt_all"
+  -- are judged afresh -- automation may finish, the mall row come up, during a long step)
   local why = need.quiet or Policy.reason(c.entity.force, need.item)
   if not need.no_pull and not need.far then
     local kind = from_places(c, t, need, held, why ~= "before")
@@ -370,8 +370,15 @@ function M.start_ensure_item_action(c, cid, t)
     end
   end
   if need.far and why == nil then why = "far" end
-  -- (a far piece's ingredients: crafted on the spot too, booked with no shelf)
+  -- (no room for the item in her inventory: no place was searched -- the craft is booked
+  -- "noroom", not as a production's shortfall)
+  if why == nil and not need.no_pull and inv.get_insertable_count(need.item) <= 0 then
+    why = "noroom"
+  end
+  -- (a far piece's ingredients: crafted on the spot too, booked with no shelf; so a no-room
+  -- craft's: her full inventory made the root's craft, not a production)
   local quiet = (why == "far" or why == "far-part") and "far-part"
+                or ((why == "noroom" or why == "noroom-part") and "noroom-part")
                 or (why == "exempt" and "exempt") or nil
   -- (a recipe her force has not unlocked cannot be crafted -- get_craftable_count counts
   -- only the ingredients, begin_crafting then makes nothing and the step would ask again

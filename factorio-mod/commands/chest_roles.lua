@@ -32,10 +32,11 @@ M.BUFFER_SLOTS = 2          -- the slots of a store (buffer) chest: 2 stacks (ga
 -- The materials building takes in quantity, and coal: their stores are not limited (game
 -- rule 74, Zdendys: plates, gears, cables -- "all materials needed in quantity when
 -- building"; coal added by him; landfill too, game rule 83: "3 bedny (ocelove) bez
--- nastaveneho limitu objemu").
+-- nastaveneho limitu objemu"; transport belts: every line and route takes hundreds).
 M.BULK = {["iron-plate"] = true, ["copper-plate"] = true, ["steel-plate"] = true,
           ["stone-brick"] = true, ["iron-gear-wheel"] = true, ["copper-cable"] = true,
-          ["electronic-circuit"] = true, ["pipe"] = true, ["coal"] = true, ["landfill"] = true}
+          ["electronic-circuit"] = true, ["pipe"] = true, ["coal"] = true, ["landfill"] = true,
+          ["transport-belt"] = true}
 M.AT = {consumer = true, belt = true, central = true}
 
 local function book()

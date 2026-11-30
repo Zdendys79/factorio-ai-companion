@@ -42,6 +42,12 @@ commands.add_command("fac_item_craft", nil, function(cmd)
       if count == 0 then
         u.json_response({id = id, crafted = 0, taken = taken, item = item}); return
       end
+      -- (no room left for the item in her inventory -- none at all, or filled by the take:
+      -- the places at hand could not give the rest; booked "noroom", not as a production's
+      -- shortfall)
+      if why == nil and c.entity.get_main_inventory().get_insertable_count(item) <= 0 then
+        why = "noroom"
+      end
     end
     if c.entity.get_craftable_count(recipe) < count then
       local missing = {}

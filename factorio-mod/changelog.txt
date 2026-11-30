@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.278
+  Changes:
+    - Transport belts are a bulk material: their store chest has no slot limit (factorio-ai
+      game rule 74 -- the materials building takes in quantity; a 200-belt store ran empty
+      under every line build and the rest was made by hand). A save's stores are set again
+      when the mod changes.
+    - A hand craft made while her inventory has no room for the item (no place could be
+      searched) is booked in its own "noroom" book of the hand-craft policy, not as a
+      production's shortfall; /fac_upkeep's hand_policy carries it.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.277
   Changes:
     - An inserter's filter in a build plan may name several items as "a|b|..." (one item as
