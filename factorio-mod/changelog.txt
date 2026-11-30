@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.276
+  Changes:
+    - A step-off from the footprint after a clearing pass that worked on a tree, rock or
+      loose item there costs nothing against the build's two step-aways -- at most once
+      for each such thing on the footprint at the build's first clearing (her inventory full,
+      the clearing walked her onto the footprint item after item and the build failed on
+      her body with the items still there). A collision retry's clearing under way ends when
+      she is sent back within reach.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.275
   Changes:
     - A build never waits on her own body: whenever it lies on the footprint -- after the

@@ -177,11 +177,13 @@ local MAX_REAPPROACH = 3
 -- Her body off the footprint before a placement (Zdendys: "the companion must never block
 -- her own construction, whatever the building is"): when her body overlaps it
 -- (commands/body_collision.lua, a read of the prototypes), she walks to a step-away spot
--- (each one counts against MAX_SELF_COLLISION_STEP_AWAY); false when no spot exists.
-local function step_off_footprint(cid, c, q, surf)
+-- (`counted`: it counts against MAX_SELF_COLLISION_STEP_AWAY); false when no spot exists.
+local function step_off_footprint(cid, c, q, surf, counted)
   local spot = step_away_spot(surf, q.position, step_away_distance(q.entity), c.entity.position)
   if not spot then return false end
-  q.self_collision_step_away_count = (q.self_collision_step_away_count or 0) + 1
+  if counted then
+    q.self_collision_step_away_count = (q.self_collision_step_away_count or 0) + 1
+  end
   clearing.release(cid, c)                 -- (a clearing's walk or mining ends here)
   q.clear = nil
   storage.walking_queues[cid] = {target = spot}
@@ -450,7 +452,15 @@ function M.tick_build_queues()
       -- or loose item, stands within reach and mines it in real time -- Zdendys: the
       -- trees were removed from afar without her moving: cheating)
       q.clear_skip = q.clear_skip or {}          -- (what she gave up on stays given up)
-      q.clear = q.clear or {skip = q.clear_skip}
+      if not q.clear then
+        q.clear = {skip = q.clear_skip}
+        -- (the step-offs a clearing that walked her onto the footprint may cost without
+        -- counting: one for each tree, rock or loose item on it at the build's first
+        -- clearing -- each is cleared or given up once)
+        q.free_step_offs = q.free_step_offs
+          or clearing.count_on(surf, q.entity, q.position, q.direction)
+      end
+      if q.clear.target then q.clear_worked = true end
       if clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy" then
         -- (she is making room in her inventory for what she mines: a wait the clearing
         -- itself bounds -- clearing.ROOM_TICKS -- not a stall for the stale backstop)
@@ -459,11 +469,15 @@ function M.tick_build_queues()
       end
       q.clear = nil
       inv_watch.gained(c.entity)
-      -- (the clearing walked her onto the footprint: off it before the placement -- the
-      -- building state below fails the build once the step-aways are spent)
+      -- (the clearing walked her onto the footprint: off it before the placement -- free
+      -- while the clearing worked on something there, within q.free_step_offs; else
+      -- counted, the building state below failing the build once they are spent)
+      local worked = q.clear_worked and (q.free_step_offs or 0) > 0
+      q.clear_worked = nil
       if body_collision.blocks(c.entity, q.entity, q.position, q.direction)
-         and (q.self_collision_step_away_count or 0) < MAX_SELF_COLLISION_STEP_AWAY
-         and step_off_footprint(cid, c, q, surf) then
+         and (worked or (q.self_collision_step_away_count or 0) < MAX_SELF_COLLISION_STEP_AWAY)
+         and step_off_footprint(cid, c, q, surf, not worked) then
+        if worked then q.free_step_offs = q.free_step_offs - 1 end
         return false
       end
       q.state = "building"
@@ -497,6 +511,11 @@ function M.tick_build_queues()
           q.run_end_tick = game.tick
           q.state = "failed"
           return false
+        end
+        -- (a collision retry's clearing under way ends here: its walk, mining and target)
+        if q.clear then
+          clearing.release(cid, c)
+          q.clear = nil
         end
         local approach = find_approach_pos(surf, c.entity.position, q.position, reach)
         storage.walking_queues[cid] = {target = approach}
@@ -537,7 +556,7 @@ function M.tick_build_queues()
       -- footprint to what lies on it -- once it is done, this check comes next)
       if not q.clear and body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
         local count = q.self_collision_step_away_count or 0
-        if count < MAX_SELF_COLLISION_STEP_AWAY and step_off_footprint(cid, c, q, surf) then
+        if count < MAX_SELF_COLLISION_STEP_AWAY and step_off_footprint(cid, c, q, surf, true) then
           return false
         end
         local why = count >= MAX_SELF_COLLISION_STEP_AWAY
