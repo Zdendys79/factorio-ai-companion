@@ -53,7 +53,10 @@ commands.add_command("fac_building_place", nil, function(cmd)
     if proto and proto.collision_box and body_collision.blocks(c.entity, name, {x = x, y = y}, dir) then
       u.json_response({id = id, error = "companion on build site -- move off first"}); return
     end
-    local outside = build_area.refusal(name, {x = x, y = y}, dir)
+    -- the scout's own wooden chest may stand on her way, outside the build area too
+    -- (factorio-ai game rule 118: she puts her surplus wood into it and walks on)
+    local outside = not (c.role == "scout" and name == "wooden-chest")
+      and build_area.refusal(name, {x = x, y = y}, dir)
     if outside then u.json_response({id = id, error = outside}); return end
     if not surf.can_place_entity{name = name, position = {x=x, y=y}, direction = dir, force = c.entity.force} then
       u.json_response({id = id, error = "Cannot place"}); return

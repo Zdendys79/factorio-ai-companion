@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.282
+  Changes:
+    - fac_building_place lets the scout's (role "scout") wooden chest through the build-area
+      check: factorio-ai game rule 118 -- she puts her surplus wood into a chest of her own
+      on her way, outside the build area too (Python keeps it off the rail grid's lines).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.281
   Changes:
     - Her surplus by factorio-ai game rule 11: iron and copper ore are a surplus whole (ore 0;
