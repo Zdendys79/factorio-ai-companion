@@ -3,8 +3,8 @@
 -- huge stocks). Called by the upkeep's scan (commands/upkeep.lua) every SCAN_TICKS for a
 -- companion with upkeep on.
 --
--- Every item she holds but coal and wood (the upkeep's own fuels) -- her stock items
--- (upkeep_stock: plates, steel, bricks) only above STOCK_KEEP stacks, their own band lies
+-- Every item she holds but coal and wood (the upkeep's own fuels; ore: none kept) -- her
+-- stock items (upkeep_stock: plates, steel, bricks) only above STOCK_KEEP stacks, their own band lies
 -- below -- : above KEEP_SHARE of a stack (a placeable item: PLACEABLE_KEEP stacks)
 -- in her inventory, less what open tasks reserved, the surplus down to TARGET_SHARE of a
 -- stack below that keep goes -- by chest role, Zdendys's two kinds (chest_roles.lua) --
@@ -35,8 +35,12 @@ local M = {}
 M.ITEMS = {"stone", "iron-ore", "copper-ore"}
 -- every other item she holds is a surplus above a stack too (factorio-ai
 -- docs/stores_and_buffers.md stage 2; Zdendys: hand crafting needs no huge stocks) --
--- but not the fuels the upkeep itself keeps and feeds (coal, wood: their own rules)
+-- but not the fuels the upkeep itself keeps and feeds (coal, wood: their own rules; the
+-- controller deposits her wood surplus)
 M.NOT_SURPLUS = {coal = true, wood = true}
+-- items she keeps none of beyond what tasks reserved and the controller holds (game
+-- rule 11: ore only for a feed she does by hand)
+M.KEEP_NONE = {["iron-ore"] = true, ["copper-ore"] = true}
 -- a placeable item (belts, poles, pipes...) Python crafts ahead for its builds: a
 -- surplus only above this many stacks (its next routes take it from her hand)
 M.PLACEABLE_KEEP = 2
@@ -222,10 +226,12 @@ function M.scan(cid, c, acting, log_once)
       local have = inv.get_item_count(item) - R.get(cid, item) + own - held(s, cid, item)
       local keep = prototypes.item[item].place_result and M.PLACEABLE_KEEP or M.KEEP_SHARE
       if Stock.is_stock_item(item) then keep = M.STOCK_KEEP end
+      -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack, 1.7 for a
+      -- placeable item; a KEEP_NONE item all of it)
+      local target = math.floor((keep - M.KEEP_SHARE + M.TARGET_SHARE) * stack)
+      if M.KEEP_NONE[item] then keep, target = 0, 0 end
       if have > keep * stack then
-        -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack, 1.7 for a
-        -- placeable item)
-        local surplus = have - math.floor((keep - M.KEEP_SHARE + M.TARGET_SHARE) * stack)
+        local surplus = have - target
         wanted[item] = surplus
         local next_search = per(s.search, cid)[item]
         if not mine[item] and open < M.MAX_TASKS

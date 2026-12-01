@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.281
+  Changes:
+    - Her surplus by factorio-ai game rule 11: iron and copper ore are a surplus whole (ore 0;
+      a hand feed's ore is reserved by its task or held by the controller).
+    - A recipe switch whose returned items (the machine's input and output, the ingredients
+      of a craft under way; per item and quality, less what her part-filled stacks take)
+      need more slots than her inventory has free is refused and logged, nothing switched
+      (the caller tries again) -- no spill.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.280
   Changes:
     - The task pool's take_belt step takes `purge = true`: the item off every lane of the
