@@ -402,7 +402,7 @@ local function walk_start(e)
   local p = e.position
   -- her own box exactly (half 0.2): a margin would shift starts that are merely near water
   if not u.char_spot_blocked(e.surface, p, 0.2) then return p, false end
-  local free = u.dry_char_spot(e.surface, p, 2)
+  local free = u.dry_char_spot(e.surface, p, 2, e)
   if not free then
     u.log_error(string.format("walk start (%.2f,%.2f) overlaps a blocking tile and no dry "
       .. "tile centre within 2 -- path from her position", p.x, p.y), "walk_start_wet")

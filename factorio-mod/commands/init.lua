@@ -161,11 +161,48 @@ function M.char_spot_blocked(surf, p, half)
 end
 
 -- The nearest free spot for a character within `radius` of p that is a dry tile centre
--- (force_to_tile_center: her box then lies inside one tile), or nil.
-function M.dry_char_spot(surf, p, radius)
-  local free = surf.find_non_colliding_position("character", p, radius, 0.5, true)
-  if free and not M.char_spot_blocked(surf, free) then return free end
+-- (her box then lies inside one tile), or nil. Every tile centre within the radius is
+-- tried, nearest first: the engine's find_non_colliding_position is transition-aware and
+-- answers a shore WATER tile's centre as free, and one answer rejected as wet left the
+-- dry tile beside it unused (a walk from a lake shore then had no start). `ignore`: an
+-- entity that does not count as an obstacle (the walking character herself).
+function M.dry_char_spot(surf, p, radius, ignore)
+  local cx, cy = math.floor(p.x), math.floor(p.y)
+  local r = math.ceil(radius)
+  local cands = {}
+  for dx = -r, r do
+    for dy = -r, r do
+      local c = {x = cx + dx + 0.5, y = cy + dy + 0.5}
+      local d2 = (c.x - p.x) ^ 2 + (c.y - p.y) ^ 2
+      if d2 <= radius * radius then cands[#cands + 1] = {c = c, d2 = d2} end
+    end
+  end
+  table.sort(cands, function(a, b) return a.d2 < b.d2 end)
+  for _, cand in ipairs(cands) do
+    local c = cand.c
+    if not M.char_spot_blocked(surf, c) and not M.char_spot_taken(surf, c, ignore) then
+      return c
+    end
+  end
   return nil
+end
+
+-- Whether an entity a character collides with stands on the box (half 0.3) round the tile
+-- centre c, `ignore` left out: its collision mask shares a layer with the character's
+-- (player, train, is_object -- an offshore pump on the shore has no "player" layer, a
+-- train neither), the game's own rule for two colliding masks.
+function M.char_spot_taken(surf, c, ignore)
+  local mine = prototypes.entity["character"].collision_mask.layers
+  for _, e in pairs(surf.find_entities_filtered{
+      area = {{c.x - 0.3, c.y - 0.3}, {c.x + 0.3, c.y + 0.3}}}) do
+    if e ~= ignore then
+      local mask = e.prototype.collision_mask
+      for layer in pairs(mask and mask.layers or {}) do
+        if mine[layer] then return true end
+      end
+    end
+  end
+  return false
 end
 
 -- Contexts that report what the mod does as usual, not a fault: they are only counted

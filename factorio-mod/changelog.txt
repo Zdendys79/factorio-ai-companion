@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.283
+  Bugfixes:
+    - A walk from a lake shore got no start: u.dry_char_spot took the one answer of the
+      engine's find_non_colliding_position, which is transition-aware and gave a shore WATER
+      tile's centre, rejected it as wet and gave up -- the dry empty tile beside her was never
+      tried, every path request started "wet" and found no path (factorio-ai smoke 1128ai:
+      the scout ~400 walk_start_wet a run). Every tile centre within the radius is tried
+      now, nearest first, dry and with no entity on it whose collision mask shares a layer
+      with the character's (u.char_spot_taken: an offshore pump has no "player" layer), the
+      walking character herself left out. Live check
+      (factorio-ai scripts/live_verify_scout_shore_start_2026_12_01.py): walk_start_wet
+      402 -> 444 with the old mod, 400 -> 400 with this one, the path asked from the dry
+      start (walk_start_shifted 723 -> 807).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.282
   Changes:
     - fac_building_place lets the scout's (role "scout") wooden chest through the build-area
