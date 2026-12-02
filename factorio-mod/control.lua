@@ -890,7 +890,13 @@ local function process_walking_queues()
           -- ahead and the character isn't yet "stuck" by the moved<0.3 measure -- search
           -- right at the WAYPOINT instead, so a mineable tree/rock blocking it gets
           -- targeted before the character ever walks into it.
-          if q.path[q.path_idx].needs_destroy_to_reach and not q.clearing_target then
+          -- a spot found without a mineable blocker (a cliff) is searched and logged once
+          -- a walk: this runs every update while she heads for the waypoint, and a re-path
+          -- flags the same spot again (nil-safe: q.unclearable is made on first use)
+          local spot = q.path[q.path_idx].needs_destroy_to_reach
+                       and string.format("%d,%d", math.floor(goal.x), math.floor(goal.y))
+          if spot and not q.clearing_target
+             and not (q.unclearable and q.unclearable[spot]) then
             local blocker = minable_ahead(e, q, find_clearable_obstacles(e.surface, goal, 2),
                                           goal, nil, nil)
             if blocker then
@@ -911,6 +917,8 @@ local function process_walking_queues()
               -- which needs cliff-explosives (a separate mechanic, not handled here).
               -- Logged distinctly so this stays a visible, trackable case instead of
               -- silently stalling with no diagnostic trail.
+              q.unclearable = q.unclearable or {}
+              q.unclearable[spot] = true
               u.log_error(string.format(
                 "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) but "
                 .. "no mineable tree/rock found there -- likely a cliff (needs explosives, "

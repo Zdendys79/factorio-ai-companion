@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.284
+  Bugfixes:
+    - A path waypoint flagged needs_destroy_to_reach with no tree or rock to mine there (a
+      cliff) was searched and logged on every walk update while she headed for it, and again
+      after every re-path of the same walk (factorio-ai smoke 1128ak: walk_path_unclearable
+      33,252 for the scout, who walked on). Such a spot is searched and logged once a walk
+      now (q.unclearable, made on first use: nil-safe for a walk saved before).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.283
   Bugfixes:
     - A walk from a lake shore got no start: u.dry_char_spot took the one answer of the
