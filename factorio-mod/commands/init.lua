@@ -386,13 +386,29 @@ function M.clearing_grace(cid)
   return (q and q.clearing_ticks) or 0
 end
 
+-- the 8-way direction by the signs of a step on x and y (get_direction's `lateral`)
+local DIR_BY_SIGNS = {
+  ["1,0"] = defines.direction.east, ["1,1"] = defines.direction.southeast,
+  ["0,1"] = defines.direction.south, ["-1,1"] = defines.direction.southwest,
+  ["-1,0"] = defines.direction.west, ["-1,-1"] = defines.direction.northwest,
+  ["0,-1"] = defines.direction.north, ["1,-1"] = defines.direction.northeast}
+
 -- The 8-way walking direction from `from` toward `to`, or nil when `to` lies within
 -- `dead` (default 0.5) on both axes. A walker steering onto a precise spot passes a
 -- smaller `dead` (control.lua: the shifted walk start, which can lie under 0.5 away).
-function M.get_direction(from, to, dead)
+-- With `lateral` (control.lua: a tight waypoint) an axis counts only when `to` lies more
+-- than `lateral` off on it: a goal 0.4 aside and 2 ahead is a diagonal (she squares up
+-- before a gap), one 0.2 aside is straight on.
+function M.get_direction(from, to, dead, lateral)
   local dx, dy = to.x - from.x, to.y - from.y
   local dz = dead or 0.5
   if math.abs(dx) < dz and math.abs(dy) < dz then return nil end
+  if lateral then
+    local sx = math.abs(dx) > lateral and (dx > 0 and 1 or -1) or 0
+    local sy = math.abs(dy) > lateral and (dy > 0 and 1 or -1) or 0
+    local d = DIR_BY_SIGNS[sx .. "," .. sy]
+    if d then return d end
+  end
   local deg = math.atan2(dy, dx) * 180 / math.pi
   if deg < 0 then deg = deg + 360 end
   local dirs = {

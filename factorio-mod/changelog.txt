@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.285
+  Bugfixes:
+    - A walk through a gap between machines cut the corner into a machine: every path
+      waypoint counted as reached 2 tiles off, and the 8-way direction snapped a goal 0.4
+      aside and 2 ahead to straight on. On a belt between two drill rows she pressed into a
+      drill's corner, the belt carried her back, and the walk re-pathed for good (factorio-ai
+      smoke 1128an: walk_path_repath_after_stuck 12,405, stuck from tick 1.59M to the end).
+      A tight waypoint -- a cliff within 2.5 tiles or anything that blocks her (by collision
+      mask) within 1 tile -- is now reached only within 0.75 and steered onto with 0.3 slack
+      across her way (u.get_direction's new `lateral`). The cliff-only reach 0.6 is folded
+      into it (0.75 covers the 0.5 dead zone on both axes: no stand inside it unreached).
+      Known limit: the 0.3 slack and 0.75 reach fit her base speed (~0.75 tile a 5-tick
+      update); at an exoskeleton's speed she may weave or step past a tight waypoint.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.284
   Bugfixes:
     - A path waypoint flagged needs_destroy_to_reach with no tree or rock to mine there (a

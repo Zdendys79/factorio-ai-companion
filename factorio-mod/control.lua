@@ -58,10 +58,16 @@ local PATH_WIDE_RADIUS = 6
 -- first, short enough that a persistently-blocked companion escalates to a
 -- full re-path within a few real seconds, not tens of seconds.
 local WAYPOINT_STALL_REPATH_TICKS = 150
--- a path waypoint within WAYPOINT_CLIFF_R of a cliff counts as reached only within
--- WAYPOINT_CLIFF_REACH (the others within 2): no corner cut into a cliff's end
+-- a TIGHT path waypoint -- a cliff within WAYPOINT_CLIFF_R, or anything that blocks her
+-- within WAYPOINT_TIGHT_R tiles of it (a gap between machines) -- counts as reached only
+-- within WAYPOINT_TIGHT_REACH (the others within 2), and she is steered onto it with
+-- WAYPOINT_TIGHT_LATERAL slack across her way: no corner cut into a cliff's end or a
+-- machine's corner. The reach covers get_direction's 0.5 dead zone on both axes (0.71),
+-- so she never stands within the dead zone of a waypoint not yet reached.
 local WAYPOINT_CLIFF_R = 2.5
-local WAYPOINT_CLIFF_REACH = 0.6
+local WAYPOINT_TIGHT_R = 1
+local WAYPOINT_TIGHT_REACH = 0.75
+local WAYPOINT_TIGHT_LATERAL = 0.3
 
 local function init_storage()
   storage.companion_messages = storage.companion_messages or {}
@@ -532,6 +538,25 @@ script.on_event(defines.events.on_script_path_request_finished, function(ev)
   end
 end)
 
+-- Whether a path waypoint is tight: a cliff within WAYPOINT_CLIFF_R, or an entity whose
+-- collision mask meets her own within WAYPOINT_TIGHT_R tiles (belts, ghosts, items on the
+-- ground and characters do not block her: not counted).
+local function waypoint_tight(e, wp)
+  local s = e.surface
+  if s.count_entities_filtered{type = "cliff", position = wp, radius = WAYPOINT_CLIFF_R} > 0 then
+    return true
+  end
+  local mine = e.prototype.collision_mask.layers
+  local r = WAYPOINT_TIGHT_R
+  for _, other in pairs(s.find_entities_filtered{
+      area = {{wp.x - r, wp.y - r}, {wp.x + r, wp.y + r}}, type = "character", invert = true}) do
+    for layer in pairs(other.prototype.collision_mask.layers) do
+      if mine[layer] then return true end
+    end
+  end
+  return false
+end
+
 -- Walking queues: follow a pathfinder route around obstacles when available, with
 -- straight-line + perpendicular bypass as the fallback for small obstacles.
 local function process_walking_queues()
@@ -864,16 +889,12 @@ local function process_walking_queues()
             if sd >= 0.3 and not stalled
                and u.char_spot_blocked(e.surface, e.position, 0.2) then break end
           else
-            -- a waypoint beside a cliff is reached only close by: from 2 tiles off she
-            -- cut its corner and walked into the cliff's end (factorio-ai live: a far
-            -- pipeline leg past a cliff line -- every re-path gave the same waypoints, she
-            -- stalled until the queues' backstop ended the route). Computed once each.
+            -- a tight waypoint (beside a cliff or a machine) is reached only close by:
+            -- from 2 tiles off she cut its corner into the obstacle (a cliff's end; a
+            -- drill's corner over a belt, which then carried her back). Computed once each.
             local wpe = q.path[q.path_idx]
-            if wpe.near_cliff == nil then
-              wpe.near_cliff = e.surface.count_entities_filtered{type = "cliff",
-                position = wp, radius = WAYPOINT_CLIFF_R} > 0
-            end
-            if u.distance(e.position, wp) >= (wpe.near_cliff and WAYPOINT_CLIFF_REACH or 2) then
+            if wpe.tight == nil then wpe.tight = waypoint_tight(e, wp) end
+            if u.distance(e.position, wp) >= (wpe.tight and WAYPOINT_TIGHT_REACH or 2) then
               break
             end
           end
@@ -1004,7 +1025,10 @@ local function process_walking_queues()
 
       -- onto the shifted start: no 0.5 dead zone (it can lie closer than that)
       local onto_start = q.start_shifted and q.path and q.path_idx == 1
-      local dir_to_target = u.get_direction(e.position, goal, onto_start and 0.05 or nil)
+      -- onto a tight waypoint: squared up across her way (no 22.5-degree snap past it)
+      local tight = q.path and q.path_idx and q.path[q.path_idx] and q.path[q.path_idx].tight
+      local dir_to_target = u.get_direction(e.position, goal, onto_start and 0.05 or nil,
+                                            tight and WAYPOINT_TIGHT_LATERAL or nil)
 
       if q.clearing_target and q.clearing_target.valid and e.mining_state.mining
          and e.selected == q.clearing_target and e.can_reach_entity(q.clearing_target) then
