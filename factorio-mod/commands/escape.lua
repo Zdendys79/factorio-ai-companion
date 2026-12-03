@@ -1,4 +1,4 @@
--- Keep the way out free while building (factorio-ai docs/game_rules.md rule 93): a piece
+-- Keep the way out free while building (factorio-ai docs/game_principles.md P7, old rule 93): a piece
 -- must not close her in the build.
 --
 -- Before a piece that stands in a character's way is placed, a flood over the tiles round
