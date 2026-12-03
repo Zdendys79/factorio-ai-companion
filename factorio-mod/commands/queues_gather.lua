@@ -186,8 +186,13 @@ local NON_BUILDING_TYPES = {
   cliff = true, ["item-entity"] = true, ["item-request-proxy"] = true,
   unit = true, ["unit-spawner"] = true,
 }
+-- (the tile's own square: an area search meets every building whose box covers part of
+-- it -- a position+radius search meets an entity only by its centre, so a 3x3 drill whose
+-- centre lies 1.4 tiles off still covers the tile it misses)
 local function building_covers_tile(surf, position)
-  for _, e in ipairs(surf.find_entities_filtered{position = position, radius = 1}) do
+  local x, y = position.x, position.y
+  for _, e in ipairs(surf.find_entities_filtered{
+      area = {{x - 0.45, y - 0.45}, {x + 0.45, y + 0.45}}}) do
     if e.valid and not NON_BUILDING_TYPES[e.type] then return true end
   end
   return false

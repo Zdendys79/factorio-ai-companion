@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.286
+  Bugfixes:
+    - A gather picked a coal tile under a drill: its check for a building over the tile
+      searched by position and radius 1, which meets an entity only by its centre, so a
+      3x3 drill whose centre lies about 1.4 tiles off was missed and she tried to mine an
+      unselectable tile again and again (factorio-ai smoke 1128ba: stuck at a coal mine).
+      The check now searches the tile's own square (an area search meets every building
+      whose box covers part of it). Live check on the stuck state: 15 coal gathered; smoke
+      1128bb PASS.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.285
   Bugfixes:
     - A walk through a gap between machines cut the corner into a machine: every path
