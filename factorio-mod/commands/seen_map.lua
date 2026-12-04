@@ -10,6 +10,12 @@
 --   * a working radar sees its 7x7 chunks (max_distance_of_nearby_sector_revealed 3) and scans one
 --     further chunk out to 14 (max_distance_of_sector_revealed) every SECTOR_TICKS (10 MJ a sector
 --     at 300 kW), nearest first.
+-- The map is shared (Zdendys: what Nyara, Serine and the radars have found is shown to every
+-- player, and what a player has found counts as seen for them): a chunk newly seen by a
+-- companion or a radar is also charted for the force "player" (a player's map shows it) -- the
+-- game keeps a chart only while a player is connected, so the record is charted in batches
+-- whenever someone is, and a player who joins later gets the whole of it -- and a chunk charted
+-- round a connected player is booked seen.
 -- A save made before the record gets the chunks of what the force built booked once.
 -- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)).
 local M = {}
@@ -19,6 +25,8 @@ M.GENERATE_RADIUS = 5      -- chunks round a companion generated (a player: 20, 
 M.RADAR_NEAR_R = 3         -- chunks round a radar's chunk (7x7)
 M.RADAR_FAR_R = 14         -- chunks a radar's sector scan reaches
 M.SECTOR_TICKS = 2000      -- ticks a sector scan takes (10 MJ / 300 kW)
+M.PLAYER_R = 6             -- chunks round a connected player looked at for charted ones (13x13)
+M.CHART_BATCH = 150        -- seen chunks charted for the players' map per update
 M.EVERY = 60               -- ticks between two updates
 M.RADAR_LIST_TICKS = 600   -- the radars looked up again this often
 
@@ -36,7 +44,12 @@ local function mark(surf, seen, cx, cy, r)
     for y = cy - r, cy + r do
       local k = x .. "," .. y
       if not seen[k] then
-        if surf.is_chunk_generated({x, y}) then seen[k] = game.tick else all = false end
+        if surf.is_chunk_generated({x, y}) then
+          seen[k] = game.tick
+          storage.seen_chart_dirty = true
+        else
+          all = false
+        end
       end
     end
   end
@@ -90,11 +103,41 @@ local function seed_from_buildings()
       if not seen[k] then seen[k] = game.tick end
     end
   end
+  storage.seen_chart_dirty = true
+end
+
+-- the chunks of the record not yet charted for the players' map, up to a batch (a chunk charted
+-- is remembered in storage.seen_charted, so each is charted once)
+function M.chart_seen()
+  if not storage.seen_chart_dirty then return end       -- (everything seen is charted)
+  storage.seen_charted = storage.seen_charted or {}
+  local left = M.CHART_BATCH
+  for si, seen in pairs(storage.seen_chunks or {}) do
+    local surf = game.surfaces[si]
+    local done = storage.seen_charted[si] or {}
+    storage.seen_charted[si] = done
+    if surf then
+      for k in pairs(seen) do
+        if not done[k] then
+          local cx, cy = k:match("^(%-?%d+),(%-?%d+)$")
+          if cx then
+            local x, y = tonumber(cx) * 32, tonumber(cy) * 32
+            game.forces.player.chart(surf, {{x, y}, {x + 31.99, y + 31.99}})   -- (this chunk only)
+          end
+          done[k] = true
+          left = left - 1
+          if left <= 0 then return end
+        end
+      end
+    end
+  end
+  storage.seen_chart_dirty = false      -- (a whole pass found nothing more; a new seen chunk sets it)
 end
 
 function M.tick()
   if game.tick % M.EVERY ~= 0 then return end
   if not storage.seen_seeded then seed_from_buildings() end
+  if storage.seen_chart_dirty == nil then storage.seen_chart_dirty = true end   -- (a save made before this)
   for _, c in pairs(storage.companions or {}) do
     local e = c.entity
     if e and e.valid then
@@ -104,6 +147,26 @@ function M.tick()
       e.surface.request_to_generate_chunks(p, M.GENERATE_RADIUS)
     end
   end
+  -- (what a player's own game charted round him: seen, as for any companion)
+  for _, pl in pairs(game.connected_players) do
+    if pl.valid and pl.surface then
+      local seen = book(pl.surface.index)
+      local cx, cy = math.floor(pl.position.x / 32), math.floor(pl.position.y / 32)
+      for x = cx - M.PLAYER_R, cx + M.PLAYER_R do
+        for y = cy - M.PLAYER_R, cy + M.PLAYER_R do
+          local k = x .. "," .. y
+          if not seen[k] and pl.force.is_chunk_charted(pl.surface, {x, y}) then
+            seen[k] = game.tick
+            -- (already on the map: not charted again)
+            storage.seen_charted = storage.seen_charted or {}
+            storage.seen_charted[pl.surface.index] = storage.seen_charted[pl.surface.index] or {}
+            storage.seen_charted[pl.surface.index][k] = true
+          end
+        end
+      end
+    end
+  end
+  if #game.connected_players > 0 then M.chart_seen() end
   storage.radar_scan = storage.radar_scan or {}
   for _, r in pairs(radars()) do
     if r.valid and r.status == defines.entity_status.working then

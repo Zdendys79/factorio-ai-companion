@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.288
+  Features:
+    - The seen map is shared with the players' map (factorio-ai principle P28; Zdendys: what
+      Nyara, Serine and the radars found is shown to every player, and what a player found is
+      known to them). The record of seen chunks is charted for the force "player" in batches
+      while a player is connected (the game keeps no chart with none connected, so a player
+      joining later gets the whole record), and a chunk charted round a connected player is
+      booked as seen. Headless check: smokes 1204t and 1204v PASS with no Lua error; that the
+      chart reaches a real player's map can only be seen in a run with a player connected.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.286
   Bugfixes:
     - A gather picked a coal tile under a drill: its check for a building over the tile
