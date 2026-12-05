@@ -979,6 +979,11 @@ function M.tick()
             -- "Not found" first: a caller tells a part already gone from a real
             -- failure by it (CompanionAPI.pick_up)
             ok, err = false, "Not found: no " .. step.entity .. " at the target"
+          elseif entity_at.player_built(target) then
+            -- (a player's build: judged by its function, never taken down for its shape;
+            -- "Kept" is no "Not found": the caller must not take it for gone)
+            ok, err = false, "Kept: the " .. step.entity .. " at the target was built by a "
+              .. "player -- not taken down"
           else
             pickup.begin(c, active, target)
           end

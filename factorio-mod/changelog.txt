@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.289
+  Features:
+    - A building a human player placed (LuaEntity.last_user set) is never taken down or replaced for its
+      shape (factorio-ai principle P6; Zdendys: what somebody else builds a little differently must be
+      judged by whether it works, not demolished). The task pool's remove step answers "Kept: ..." for
+      it (not "Not found": the bot must not take it for gone) and the replace step skips it. Her own
+      scripted builds carry no last_user (checked live: 48 of 48), so nothing of hers is refused.
+    - A [HANDMINE] log line says what is hand-mined, how much and for which kind of task (the cause of
+      a hand mining beside a working production is read from the log).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.288
   Features:
     - The seen map is shared with the players' map (factorio-ai principle P28; Zdendys: what

@@ -43,4 +43,11 @@ function M.find(surface, name, pos, force, direction)
   return t
 end
 
+-- Whether a human player placed the entity (last_user is set only by a player's own placement;
+-- her builds and the scripted ones leave it nil -- checked live). What a player built is never
+-- taken down for its shape (factorio-ai principle P6): the pick-up and the replace step keep it.
+function M.player_built(e)
+  return e ~= nil and e.valid and e.last_user ~= nil
+end
+
 return M

@@ -294,6 +294,11 @@ function M.start_ensure_item_action(c, cid, t)
       return nil, "could not gather enough " .. need.item .. " after " ..
         ENSURE_ITEM_GATHER_MAX_ATTEMPTS .. " attempts (likely scarce/unreachable)"
     end
+    -- (what is hand-mined, for which task: the log that tells a hand mining beside a working
+    -- production what asked for it)
+    log("[ai-companion] [HANDMINE] " .. deficit .. " " .. need.item .. " for a "
+        .. tostring(t.kind) .. " task (attempt " .. t.ctx.gather_attempts[need.item] .. "): no "
+        .. "store holds it and no drill of it with a chest stands")
     local r = queues.start_gather(cid, need.item, deficit, nil, true)
     if r.error then return nil, r.error end
     return "gather"

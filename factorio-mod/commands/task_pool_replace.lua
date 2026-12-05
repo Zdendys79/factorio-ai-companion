@@ -16,6 +16,7 @@ local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
 local replace_check = require("commands.replace_check")
 local rail_parts = require("commands.rail_parts")
+local entity_at = require("commands.entity_at")
 
 local M = {}
 
@@ -34,7 +35,8 @@ function M.run_replace(c, t, step)
   for _, e in pairs(surf.find_entities_filtered{name = step.old, position = pos,
                                                 radius = REPLACE_RADIUS, force = force}) do
     local d = u.distance(e.position, pos)
-    if e.valid and d < best then old, best = e, d end
+    -- (a player's build is never replaced for its tier: P6)
+    if e.valid and d < best and not entity_at.player_built(e) then old, best = e, d end
   end
   if not old then
     return false, "replace: no " .. step.old .. " at the target"
