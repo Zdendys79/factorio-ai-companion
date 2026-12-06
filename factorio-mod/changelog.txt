@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.290
+  Features:
+    - /fac_inserter_wire <cid> <ix> <iy> <tx> <ty> <signal> <comparator> <constant>: joins an inserter to
+      another entity (a chest) by a green wire and enables it only while the condition holds on what that
+      entity reads (factorio-ai: the plant's belt inserter works only while the fuel chest is empty,
+      "everything < 1"; the sushi mall's limited inserters). Measured live: a burner inserter takes the wire
+      and the condition; "anything < 1" stays off on an empty chest (no signal), "everything < 1" is on.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.289
   Features:
     - A building a human player placed (LuaEntity.last_user set) is never taken down or replaced for its

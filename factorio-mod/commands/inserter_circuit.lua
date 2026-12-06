@@ -1,0 +1,86 @@
+-- /fac_inserter_wire <cid> <ix> <iy> <tx> <ty> <signal> <comparator> <constant> -- joins the inserter at
+-- (ix, iy) to the entity at (tx, ty) by a GREEN circuit wire and makes the inserter work only while
+-- `signal` <comparator> <constant> holds on what that entity's circuit connector reads (a chest: its
+-- contents). `signal`: "everything", "anything", "each" (the game's three wildcards) or an item name;
+-- comparator: one of < > = <= >= != (ASCII; the game reads <= >= != back as one character).
+-- Why (factorio-ai docs/power_plant_blueprint.md, docs/sushi_mall.md): a boiler's belt inserter works only
+-- while the plant's fuel chest is empty (his blueprint), a mall inserter only while the belt holds fewer than
+-- N of an item. Measured live (factorio-ai scripts/probe_inserter_circuit_gate_2026_12_05.py, 2.1.26): a
+-- burner inserter takes the wire and the condition; "everything < 1" enables it while the chest is empty and
+-- disables it with one item in; "anything < 1" stays DISABLED on an empty chest (no signal at all).
+-- Reply {id, wired, entity, target, condition} or {error}. The nearest inserter and target are taken (not
+-- the first of a radius query); both must stand within her reach.
+local u = require("commands.init")
+
+local WILD = {everything = "signal-everything", anything = "signal-anything", each = "signal-each"}
+-- the ASCII spelling asked for -> what the game reads back (it stores <=, >=, != as one character)
+local COMPARATORS = {["<"] = "<", [">"] = ">", ["="] = "=", ["<="] = "\226\137\164",
+                     [">="] = "\226\137\165", ["!="] = "\226\137\160"}
+
+-- Entity types that are never a wire's target (ore under a chest, her body, items on the ground).
+local NOT_TARGET = {resource = true, character = true, ["item-entity"] = true, ["entity-ghost"] = true}
+
+local function nearest(surface, x, y, filter, skip)
+  filter.position = {x = x, y = y}
+  filter.radius = 1
+  local best, bd = nil, 1e18
+  for _, e in ipairs(surface.find_entities_filtered(filter)) do
+    if e.valid and e ~= skip and not NOT_TARGET[e.type] then
+      local d = (e.position.x - x) ^ 2 + (e.position.y - y) ^ 2
+      if d < bd then bd, best = d, e end
+    end
+  end
+  return best
+end
+
+-- The signal id of `name`: a wildcard (virtual), else an item.
+local function signal_id(name)
+  if WILD[name] then return {type = "virtual", name = WILD[name]} end
+  if prototypes.item[name] then return {type = "item", name = name} end
+  return nil
+end
+
+commands.add_command("fac_inserter_wire", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args(
+      "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)%s+(%S+)%s+([%d-]+)$",
+      cmd.parameter)
+    local id, c = u.find_companion(args[1])
+    if not id then u.not_found(); return end
+    local ix, iy, tx, ty = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
+    local signal, comparator, constant = args[6], args[7], tonumber(args[8])
+    if not (ix and iy and tx and ty and constant) then u.error_response("Invalid arguments"); return end
+    if not COMPARATORS[comparator] then u.error_response("Unknown comparator " .. comparator); return end
+    local sid = signal_id(signal)
+    if not sid then u.error_response("Unknown signal " .. signal); return end
+    local surface = c.entity.surface
+    local ins = nearest(surface, ix, iy, {type = "inserter"})
+    if not ins then u.json_response({id = id, error = "No inserter"}); return end
+    local target = nearest(surface, tx, ty, {}, ins)
+    if not target then u.json_response({id = id, error = "No target"}); return end
+    local reach = c.entity.reach_distance or 10
+    if u.distance(c.entity.position, ins.position) > reach
+        or u.distance(c.entity.position, target.position) > reach then
+      u.json_response({id = id, error = "Too far"}); return
+    end
+    local ok, err = pcall(function()
+      local a = ins.get_wire_connector(defines.wire_connector_id.circuit_green, true)
+      local b = target.get_wire_connector(defines.wire_connector_id.circuit_green, true)
+      if not (a and b and a.connect_to(b, false, defines.wire_origin.player)) then
+        error("the wire did not connect")
+      end
+      local cb = ins.get_or_create_control_behavior()
+      cb.circuit_enable_disable = true
+      cb.circuit_condition = {first_signal = sid, comparator = comparator, constant = constant}
+    end)
+    if not ok then u.json_response({id = id, error = "wire failed: " .. tostring(err)}); return end
+    -- read back: the condition must have stuck
+    local cb = ins.get_control_behavior()
+    local cond = cb and cb.circuit_condition
+    local stuck = cb ~= nil and cb.circuit_enable_disable == true and cond ~= nil
+        and (cond.comparator == comparator or cond.comparator == COMPARATORS[comparator])
+        and cond.constant == constant
+    u.json_response({id = id, wired = stuck, entity = ins.name, target = target.name,
+                     condition = signal .. " " .. comparator .. " " .. constant})
+  end)
+end)
