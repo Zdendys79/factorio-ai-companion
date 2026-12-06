@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.291
+  Features:
+    - /fac_scout_spiral <cid> <on|off|status> [cx cy]: the scout's spiral is walked by the mod itself
+      (commands/scout_spiral.lua). Her next waypoint is given the moment her walk ends, with no wait for
+      the controller. A waypoint on water, a cliff or beside an enemy base is moved outward (away from the
+      centre); a walk given up or past its time is skipped and the next waypoints are pushed outward until
+      one is reached, so she goes round water and cliffs on their outer side. "off" holds the spiral for
+      an errand of hers (her chest, her trip home), "on" goes on where it was.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.290
   Features:
     - /fac_inserter_wire <cid> <ix> <iy> <tx> <ty> <signal> <comparator> <constant>: joins an inserter to

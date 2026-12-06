@@ -17,6 +17,7 @@ local clearing = require("commands.clearing")
 require("commands.scout")
 require("commands.companion_remote")
 local seen_map = require("commands.seen_map")
+local scout_spiral = require("commands.scout_spiral")
 
 -- Get version dynamically from mod info
 local MOD_VERSION = script.active_mods["ai-companion"] or "unknown"
@@ -1179,6 +1180,8 @@ script.on_nth_tick(5, function(ev)
   guard_tick("upkeep", upkeep.tick, ev.tick)
   -- the map the companions and the radars saw (commands/seen_map.lua)
   guard_tick("seen_map", seen_map.tick, ev.tick)
+  -- the scout's spiral, walked by the mod itself (commands/scout_spiral.lua)
+  guard_tick("scout_spiral", scout_spiral.tick, ev.tick)
   -- last: after every queue had its turn this tick (commands/activity.lua)
   guard_tick("activity", activity.tick, ev.tick)
 end)

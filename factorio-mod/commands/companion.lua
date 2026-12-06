@@ -116,6 +116,8 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     if storage.controller_walk_end then storage.controller_walk_end[id] = nil end
     if storage.controller_hold_since then storage.controller_hold_since[id] = nil end
     if storage.walk_last_arrived then storage.walk_last_arrived[id] = nil end
+    -- (her spiral too: a new companion under the id is no scout on her way)
+    if storage.scout_spiral then storage.scout_spiral[id] = nil end
     requests.cancel(id)            -- and her queued controller command
     game.print("[#" .. id .. " gone]", u.print_color(u.COLORS.system))
     u.json_response({id = id, disappeared = true, dropped = dropped})
