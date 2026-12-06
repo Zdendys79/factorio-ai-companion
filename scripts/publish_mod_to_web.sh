@@ -28,6 +28,15 @@ fi
 name=$(sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' "$INFO" | head -1)
 version=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$INFO" | head -1)
 
+# The show run owns the web copy while it stands: a player joins it only with the server's exact
+# mod version, so a development commit must not replace that zip (the show's supervisor publishes
+# its own frozen version at each run start). FORCE_PUBLISH=1 overrides.
+SHOW_STATE="/home/zdendys/workplace/factorio-ai/data/show/state.json"
+if [ -f "$SHOW_STATE" ] && [ "${FORCE_PUBLISH:-0}" != "1" ]; then
+  echo "[publish] skipped: the show run publishes its own mod version ($SHOW_STATE stands)"
+  exit 0
+fi
+
 if [ -z "$name" ] || [ -z "$version" ]; then
   echo "[publish] FAILED: could not read name/version from $INFO" >&2
   exit 1
