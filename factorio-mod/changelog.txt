@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.292
+  Features:
+    - /fac_inserter_wire: a transport belt as the target is set to read the contents of its whole belt
+      (hold), so an inserter's condition counts an item on the entire belt line (the sushi belt's limit,
+      factorio-ai docs/sushi_mall.md).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.291
   Features:
     - /fac_scout_spiral <cid> <on|off|status> [cx cy]: the scout's spiral is walked by the mod itself

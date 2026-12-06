@@ -8,7 +8,10 @@
 -- N of an item. Measured live (factorio-ai scripts/probe_inserter_circuit_gate_2026_12_05.py, 2.1.26): a
 -- burner inserter takes the wire and the condition; "everything < 1" enables it while the chest is empty and
 -- disables it with one item in; "anything < 1" stays DISABLED on an empty chest (no signal at all).
--- Reply {id, wired, entity, target, condition} or {error}. The nearest inserter and target are taken (not
+-- A transport belt as the target is set to read the contents of its whole belt (hold), so the condition
+-- counts an item on the entire belt line (the sushi belt's limit).
+-- Reply {id, wired, entity, target, target_position, condition} or {error}. Her inserter's earlier green
+-- wires are taken off first. The nearest inserter and target are taken (not
 -- the first of a radius query); both must stand within her reach.
 local u = require("commands.init")
 
@@ -18,7 +21,11 @@ local COMPARATORS = {["<"] = "<", [">"] = ">", ["="] = "=", ["<="] = "\226\137\1
                      [">="] = "\226\137\165", ["!="] = "\226\137\160"}
 
 -- Entity types that are never a wire's target (ore under a chest, her body, items on the ground).
-local NOT_TARGET = {resource = true, character = true, ["item-entity"] = true, ["entity-ghost"] = true}
+local NOT_TARGET = {resource = true, character = true, ["item-entity"] = true, ["entity-ghost"] = true,
+                    corpse = true, ["tile-ghost"] = true}
+
+-- Targets that take a wire but send no contents.
+local NO_CONTENTS = {splitter = true, loader = true, ["loader-1x1"] = true}
 
 local function nearest(surface, x, y, filter, skip)
   filter.position = {x = x, y = y}
@@ -63,10 +70,26 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
         or u.distance(c.entity.position, target.position) > reach then
       u.json_response({id = id, error = "Too far"}); return
     end
+    -- (a splitter or a loader takes a wire but sends no contents: an item count on it would always
+    -- read 0 and the limit would never hold)
+    if NO_CONTENTS[target.type] and sid.type == "item" then
+      u.json_response({id = id, error = "Target " .. target.name .. " reads no contents"}); return
+    end
+    local belt = target.type == "transport-belt"
     local ok, err = pcall(function()
+      -- (a belt as the target reads the contents of its WHOLE belt and holds them: the count of
+      -- an item on the sushi belt, factorio-ai docs/sushi_mall.md)
+      if belt then
+        local tb = target.get_or_create_control_behavior()
+        tb.read_contents = true
+        tb.read_contents_mode = defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
+      end
       local a = ins.get_wire_connector(defines.wire_connector_id.circuit_green, true)
       local b = target.get_wire_connector(defines.wire_connector_id.circuit_green, true)
-      if not (a and b and a.connect_to(b, false, defines.wire_origin.player)) then
+      if not (a and b) then error("the wire did not connect") end
+      -- (her earlier wire goes: two belts of one line on the same wire would count it twice)
+      a.disconnect_all()
+      if not a.connect_to(b, false, defines.wire_origin.player) then
         error("the wire did not connect")
       end
       local cb = ins.get_or_create_control_behavior()
@@ -74,13 +97,19 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
       cb.circuit_condition = {first_signal = sid, comparator = comparator, constant = constant}
     end)
     if not ok then u.json_response({id = id, error = "wire failed: " .. tostring(err)}); return end
-    -- read back: the condition must have stuck
+    -- read back: the condition must have stuck, and a belt must read its whole line
     local cb = ins.get_control_behavior()
     local cond = cb and cb.circuit_condition
     local stuck = cb ~= nil and cb.circuit_enable_disable == true and cond ~= nil
         and (cond.comparator == comparator or cond.comparator == COMPARATORS[comparator])
         and cond.constant == constant
+    if stuck and belt then
+      local tb = target.get_control_behavior()
+      stuck = tb ~= nil and tb.read_contents == true and tb.read_contents_mode
+          == defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
+    end
     u.json_response({id = id, wired = stuck, entity = ins.name, target = target.name,
+                     target_position = {x = target.position.x, y = target.position.y},
                      condition = signal .. " " .. comparator .. " " .. constant})
   end)
 end)
