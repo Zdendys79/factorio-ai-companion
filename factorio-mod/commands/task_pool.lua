@@ -307,7 +307,8 @@ local function task_eff(t, c)
   local dist = pos and u.distance(c.entity.position, pos) or 0  -- instant steps: distance 0
   -- (a task from an older save has no priority: a build's)
   local p = priority.aged(t.priority or priority.base(priority.DEFAULT_KIND), t.created_tick)
-  return priority.effective(p, dist)
+  -- (the distance shrinks with the waiting time: a far task is not starved by near ones for ever)
+  return priority.effective_aged(p, dist, t.created_tick and (game.tick - t.created_tick) or 0)
 end
 
 -- (task_id or M.CONTROLLER, its effective priority, its position) of the best step, or nil.
@@ -379,6 +380,41 @@ end
 -- task keeps its place (its cursor), the next pick starts the better one. A step being
 -- acted on is never preempted. (the margin: no flapping between two near equals)
 local PREEMPT_CHECK_TICKS = 60
+
+-- A pool walk whose path needs a spot destroyed that holds nothing she can mine (a cliff:
+-- control.lua flags q.unclearable_since) fails after this many ticks without her getting
+-- WALK_BLOCKED_PROGRESS tiles away from where it began; the walk's own deadline can
+-- be pushed out for ever by obstacle-clearing time, a blocked walk must not wait on it.
+local WALK_BLOCKED_TICKS = 1800
+local WALK_BLOCKED_PROGRESS = 8
+-- No pool walk lasts longer than this whatever the clearing grace and the route added.
+local WALK_HARD_MAX_TICKS = 36000
+
+-- Why the pool walk of `cid` must end now although its deadline has not run out, or nil.
+-- Progress (she moved far enough from the first blocked spot) restarts the blocked clock.
+local function walk_blocked(cid, c, active)
+  local q = storage.walking_queues[cid]
+  if game.tick - (active.step_start_tick or game.tick) >= WALK_HARD_MAX_TICKS then
+    return string.format("walk exceeded %d ticks (hard bound)", WALK_HARD_MAX_TICKS)
+  end
+  if not (q and q.unclearable_since) then return nil end
+  -- (she is clearing something now -- a tree stand on the way: not blocked, the clock starts again)
+  if q.clearing_target or (q.clearing_ticks or 0) > (q.unclearable_clear_seen or 0) then
+    q.unclearable_clear_seen = q.clearing_ticks or 0
+    q.unclearable_since = game.tick
+    return nil
+  end
+  local pos = c.entity.position
+  if u.distance(pos, q.unclearable_pos) >= WALK_BLOCKED_PROGRESS then
+    q.unclearable_since, q.unclearable_pos = game.tick, {x = pos.x, y = pos.y}
+    return nil
+  end
+  if game.tick - q.unclearable_since >= WALK_BLOCKED_TICKS then
+    return string.format("walk blocked %d ticks by an obstacle that cannot be cleared "
+                         .. "(likely a cliff)", game.tick - q.unclearable_since)
+  end
+  return nil
+end
 local PREEMPT_MARGIN = 1.05
 -- a waiting step that gave way is left out of the picks this long (t.wait_held_until)
 local WAIT_YIELD_TICKS = 600
@@ -685,8 +721,8 @@ function M.tick()
         -- never reached, the walk timed out 2.5 tiles from it
         clearing.release(cid, c)         -- (an obstacle she was mining on the way stops too)
         active.state = "acting"
-      elseif active.approach_deadline and game.tick >= active.approach_deadline
-             + u.clearing_grace(cid) then
+      elseif (active.approach_deadline and game.tick >= active.approach_deadline
+              + u.clearing_grace(cid)) or walk_blocked(cid, c, active) then
         -- Bounded give-up (2026-07-08/09, task-pool's OWN walking phase previously had
         -- NO deadline at all -- see the dispatch site's own comment for the live
         -- symptom this caused). Mirrors queues.lua's identical "cannot reach -> fail
@@ -721,6 +757,8 @@ function M.tick()
           (obstacle and obstacle.valid) and obstacle.name or "-",
           math.floor(q.clearing_ticks or 0),
           inv and tostring(inv.count_empty_stacks()) or "?")
+        local blocked = walk_blocked(cid, c, active)
+        if blocked then why = why .. "; " .. blocked end
         u.log_error(why, "task_pool")
         clearing.release(cid, c)         -- (the walk's obstacle mining stops with it)
         ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)

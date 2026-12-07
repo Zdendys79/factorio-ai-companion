@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.293
+  Features:
+    - A pool walk blocked by a spot she cannot clear (a cliff) fails after 1800 ticks without 8 tiles of
+      progress, or after 36000 ticks in all, so the task ends and its owner retries; clearing resets the clock.
+    - Task priority: the nearness root is softer (a distance counts per 25 tiles) and the distance shrinks
+      with the task's waiting time (1 + age / 600 ticks), so a far task that keeps waiting wins in the end.
+      The controller's pending command and the upkeep fetch's delivery check use the same scale.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.292
   Features:
     - /fac_inserter_wire: a transport belt as the target is set to read the contents of its whole belt

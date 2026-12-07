@@ -942,6 +942,12 @@ local function process_walking_queues()
               -- silently stalling with no diagnostic trail.
               q.unclearable = q.unclearable or {}
               q.unclearable[spot] = true
+              -- when and where she stood at the first such spot: the task pool's walk
+              -- fails after WALK_BLOCKED_TICKS with no progress (task_pool.lua walk_blocked)
+              if not q.unclearable_since then
+                q.unclearable_since = game.tick
+                q.unclearable_pos = {x = e.position.x, y = e.position.y}
+              end
               u.log_error(string.format(
                 "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) but "
                 .. "no mineable tree/rock found there -- likely a cliff (needs explosives, "

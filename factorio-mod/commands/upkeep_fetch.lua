@@ -154,7 +154,9 @@ local function delivers_first(cid, c, item, p)
     local s = t and t.steps and t.steps[1]
     if t and t.status == "active" and t.reserved and s and s.x and s.y
        and (t.reserved[item] or 0) - ((t.consumed or {})[item] or 0) > 0
-       and priority.effective(t.priority or 1, u.distance(pos, {x = s.x, y = s.y})) >= p then
+       and priority.effective_aged(priority.aged(t.priority or 1, t.created_tick),
+                                   u.distance(pos, {x = s.x, y = s.y}),
+                                   t.created_tick and (game.tick - t.created_tick) or 0) >= p then
       return true
     end
   end

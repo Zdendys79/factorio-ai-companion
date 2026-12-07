@@ -112,7 +112,8 @@ function M.effective(cid, c)
   local r = M.pending(cid)
   if not r then return nil end
   local p = priority.aged(priority.base(priority.DEFAULT_KIND), r.tick)
-  return priority.effective(p, r.pos and u.distance(c.entity.position, r.pos) or 0), r.pos
+  return priority.effective_aged(p, r.pos and u.distance(c.entity.position, r.pos) or 0,
+                                 r.tick and (game.tick - r.tick) or 0), r.pos
 end
 
 -- Start the pending request (the scheduler picked it; no step holds her). A failed
