@@ -26,17 +26,26 @@ local REPLACE_RADIUS = 1
 -- @return boolean ok, string|nil err
 function M.run_replace(c, t, step)
   local pos = targeting.step_target_pos(t, step)
-  if not pos then return false, "replace: no target position resolved" end
+  if not pos then
+    return false, "replace: no target position resolved"
+  end
   local why = replace_check.problem(step.entity, step.old)
-  if why then return false, "replace: " .. why end
+  if why then
+    return false, "replace: " .. why
+  end
   local surf, force = c.entity.surface, c.entity.force
   -- (the nearest one: never the first match -- two machines may stand within reach)
   local old, best = nil, math.huge
-  for _, e in pairs(surf.find_entities_filtered{name = step.old, position = pos,
-                                                radius = REPLACE_RADIUS, force = force}) do
+  for _, e in
+    pairs(
+      surf.find_entities_filtered { name = step.old, position = pos, radius = REPLACE_RADIUS, force = force }
+    )
+  do
     local d = u.distance(e.position, pos)
     -- (a player's build is never replaced for its tier: P6)
-    if e.valid and d < best and not entity_at.player_built(e) then old, best = e, d end
+    if e.valid and d < best and not entity_at.player_built(e) then
+      old, best = e, d
+    end
   end
   if not old then
     return false, "replace: no " .. step.old .. " at the target"
@@ -51,32 +60,49 @@ function M.run_replace(c, t, step)
   -- (what comes back to her: the OLD building -- one that does not fit her inventory
   -- is spilled by the engine, logged below)
   local back_before = inv.get_item_count(step.old)
-  if not surf.can_fast_replace{name = step.entity, position = at, direction = dir,
-                               force = force} then
-    return false, "replace: " .. step.entity .. " cannot replace the " .. step.old
-                  .. " there"
+  if
+    not surf.can_fast_replace {
+      name = step.entity,
+      position = at,
+      direction = dir,
+      force = force,
+    }
+  then
+    return false, "replace: " .. step.entity .. " cannot replace the " .. step.old .. " there"
   end
-  local ok, new = pcall(surf.create_entity, {name = step.entity, position = at,
-                                             direction = dir, force = force,
-                                             mirror = mirror, fast_replace = true,
-                                             character = c.entity})
+  local ok, new = pcall(
+    surf.create_entity,
+    {
+      name = step.entity,
+      position = at,
+      direction = dir,
+      force = force,
+      mirror = mirror,
+      fast_replace = true,
+      character = c.entity,
+    }
+  )
   if not ok or not (new and new.valid) then
-    u.log_error("replace: create_entity " .. step.entity .. " failed: " .. tostring(new),
-                "task_pool")
+    u.log_error("replace: create_entity " .. step.entity .. " failed: " .. tostring(new), "task_pool")
     return false, "replace: the " .. step.entity .. " was not built"
   end
   -- never a free build: the NEW item taken (counted above, the same tick)
-  if c.entity.remove_item{name = item, count = n} < n then
+  if c.entity.remove_item { name = item, count = n } < n then
     u.log_error("replace: the " .. item .. " item was gone after the build", "task_pool")
     return false, "replace: the " .. item .. " item vanished"
   end
   if inv.get_item_count(step.old) <= back_before then
-    u.log_error("replace: the old " .. step.old .. " did not come back into her inventory"
-                .. " (full? spilled at the spot)", "task_pool")
+    u.log_error(
+      "replace: the old "
+        .. step.old
+        .. " did not come back into her inventory"
+        .. " (full? spilled at the spot)",
+      "task_pool"
+    )
   end
   ledger.consume(t, item, n)
   t.placed = t.placed or {}
-  t.placed[#t.placed + 1] = {entity = step.entity, x = new.position.x, y = new.position.y}
+  t.placed[#t.placed + 1] = { entity = step.entity, x = new.position.x, y = new.position.y }
   return true, nil
 end
 

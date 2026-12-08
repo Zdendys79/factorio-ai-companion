@@ -25,8 +25,12 @@ end
 function M.tick(cid, c, active)
   local target = active.remove_target
   local over = game.tick >= active.remove_deadline
-  if target and target.valid and not over
-     and clearing.step_target(cid, c, active.remove_st, target) == "busy" then
+  if
+    target
+    and target.valid
+    and not over
+    and clearing.step_target(cid, c, active.remove_st, target) == "busy"
+  then
     return true
   end
   clearing.release(cid, c)
@@ -34,7 +38,9 @@ function M.tick(cid, c, active)
   local ok = not (target and target.valid)
   local st = active.remove_st
   active.remove_target, active.remove_st, active.remove_deadline = nil, nil, nil
-  if ok then return false, true, nil end
+  if ok then
+    return false, true, nil
+  end
   -- (still standing: her inventory could not take it, or she never got to it / it did not
   -- come down in time -- callers tell the two by the start of the reason)
   if over or not (st and st.room_failed) and st and next(st.skip or {}) then

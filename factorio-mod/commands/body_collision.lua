@@ -5,7 +5,9 @@ local M = {}
 
 local function share_layer(a, b)
   for layer in pairs(a.layers or {}) do
-    if b.layers and b.layers[layer] then return true end
+    if b.layers and b.layers[layer] then
+      return true
+    end
   end
   return false
 end
@@ -17,8 +19,10 @@ local function box_at(proto, position, direction)
   for _ = 1, math.floor((direction or 0) / 4 + 0.5) % 4 do
     x1, y1, x2, y2 = -y1, x1, -y2, x2
   end
-  return position.x + math.min(x1, x2), position.y + math.min(y1, y2),
-         position.x + math.max(x1, x2), position.y + math.max(y1, y2)
+  return position.x + math.min(x1, x2),
+    position.y + math.min(y1, y2),
+    position.x + math.max(x1, x2),
+    position.y + math.max(y1, y2)
 end
 
 M.box_at = box_at
@@ -27,7 +31,8 @@ M.box_at = box_at
 -- a layer: a building does, a belt or a pipe-to-ground's hidden span does not).
 function M.blocks_characters(character, entity_name)
   local proto = prototypes.entity[entity_name]
-  return proto ~= nil and proto.collision_box ~= nil
+  return proto ~= nil
+    and proto.collision_box ~= nil
     and share_layer(proto.collision_mask, character.prototype.collision_mask)
 end
 
@@ -35,14 +40,15 @@ end
 -- @return boolean true when an `entity_name` built at `position` would overlap it
 function M.blocks(character, entity_name, position, direction)
   local proto = prototypes.entity[entity_name]
-  if not proto or not proto.collision_box then return false end
+  if not proto or not proto.collision_box then
+    return false
+  end
   if not share_layer(proto.collision_mask, character.prototype.collision_mask) then
     return false
   end
   local ax1, ay1, ax2, ay2 = box_at(proto, position, direction)
   local bb = character.bounding_box
-  return ax1 < bb.right_bottom.x and bb.left_top.x < ax2
-     and ay1 < bb.right_bottom.y and bb.left_top.y < ay2
+  return ax1 < bb.right_bottom.x and bb.left_top.x < ax2 and ay1 < bb.right_bottom.y and bb.left_top.y < ay2
 end
 
 return M

@@ -16,21 +16,28 @@ local M = {}
 function M.status(cid)
   local up = storage.upkeep or {}
   local recent = upkeep.SHORT_LOG_TICKS
-  local out = {enabled = (up.enabled and up.enabled[cid]) or false, tasks = {}, short = {}}
+  local out = { enabled = (up.enabled and up.enabled[cid]) or false, tasks = {}, short = {} }
   for key, task_id in pairs((up.tasks and up.tasks[cid]) or {}) do
     local t = storage.tasks[task_id]
     if t and t.status == "active" then
       -- fills: what the task fills -- the burner's slot ("fuel") or a fuel chest
       -- ("insert"), at "x,y"
       local s = t.steps and t.steps[1]
-      out.tasks[#out.tasks + 1] = {key = key, task_id = task_id, status = t.status,
-                                   priority = t.priority, fills = s and s.type,
-                                   at = s and string.format("%.1f,%.1f", s.x, s.y)}
+      out.tasks[#out.tasks + 1] = {
+        key = key,
+        task_id = task_id,
+        status = t.status,
+        priority = t.priority,
+        fills = s and s.type,
+        at = s and string.format("%.1f,%.1f", s.x, s.y),
+      }
     end
   end
   local logs = up.logs or {}
   for key, tick in pairs((logs.short and logs.short[cid]) or {}) do
-    if game.tick - tick < recent then out.short[#out.short + 1] = key end
+    if game.tick - tick < recent then
+      out.short[#out.short + 1] = key
+    end
   end
   -- another task waited for coal lately (no new upkeep task then)
   local blocked = logs.blocked and logs.blocked[cid] and logs.blocked[cid].coal
@@ -58,8 +65,7 @@ function M.status(cid)
   -- exempt_all, short = {[item] = {pieces, tick}} -- made by hand as no store held it,
   -- its production short or missing --, far = the same for pieces whose store lay far}
   local comp = storage.companions and storage.companions[cid]
-  local force = comp and comp.entity and comp.entity.valid and comp.entity.force
-                or game.forces["player"]
+  local force = comp and comp.entity and comp.entity.valid and comp.entity.force or game.forces["player"]
   out.hand_policy = Policy.status(force)
   return out
 end

@@ -21,9 +21,9 @@ local Surplus = require("commands.upkeep_surplus")
 
 local M = {}
 
-M.RELIEF_SHARE = 0.8     -- an output at or above this share of a stack is full enough
-M.MIN_TAKE = 10          -- not worth a walk below this many plates (her room or the chest's)
-M.PRIORITY = 0.6         -- above the surplus band (0.5), below every need of the upkeep
+M.RELIEF_SHARE = 0.8 -- an output at or above this share of a stack is full enough
+M.MIN_TAKE = 10 -- not worth a walk below this many plates (her room or the chest's)
+M.PRIORITY = 0.6 -- above the surplus band (0.5), below every need of the upkeep
 local FAIL_BACKOFF_TICKS = 3600
 M.LOG_BOOKS = {}
 
@@ -32,7 +32,9 @@ function M.init()
   --   backoff = {[cid] = {["x,y|item"] = {until_tick, failures}}}}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.relief or {}
-  for _, k in ipairs({"tasks", "from", "backoff"}) do s[k] = s[k] or {} end
+  for _, k in ipairs({ "tasks", "from", "backoff" }) do
+    s[k] = s[k] or {}
+  end
   storage.upkeep.relief = s
   return s
 end
@@ -54,7 +56,9 @@ local function full_furnace(c, furnaces, off, item)
       local held = off[key_of(e, item)]
       if not (held and game.tick < held[1]) then
         local d = u.distance(pos, e.position)
-        if d < best_d then best, best_d, best_n = e, d, n end
+        if d < best_d then
+          best, best_d, best_n = e, d, n
+        end
       end
     end
   end
@@ -73,9 +77,15 @@ local function prune(cid, s)
       if key and t and t.status == "failed" then
         local n = ((off[key] and off[key][2]) or 0) + 1
         local wait = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-        off[key] = {game.tick + wait, n}
-        log(string.format("[ai-companion] upkeep relief: emptying %s failed (%s) -- held off "
-                          .. "%d ticks", key, tostring(t.error), wait))
+        off[key] = { game.tick + wait, n }
+        log(
+          string.format(
+            "[ai-companion] upkeep relief: emptying %s failed (%s) -- held off " .. "%d ticks",
+            key,
+            tostring(t.error),
+            wait
+          )
+        )
       elseif key and t and t.status == "done" then
         off[key] = nil
       end
@@ -84,7 +94,9 @@ local function prune(cid, s)
     end
   end
   for key, v in pairs(s.backoff[cid] or {}) do
-    if game.tick >= v[1] then s.backoff[cid][key] = nil end
+    if game.tick >= v[1] then
+      s.backoff[cid][key] = nil
+    end
   end
 end
 
@@ -103,35 +115,50 @@ function M.scan(cid, c, acting, _log_once)
     end
     return
   end
-  if open then return end
+  if open then
+    return
+  end
   local off = s.backoff[cid] or {}
   s.backoff[cid] = off
-  local furnaces = c.entity.surface.find_entities_filtered{type = "furnace",
-                                                           force = c.entity.force}
+  local furnaces = c.entity.surface.find_entities_filtered { type = "furnace", force = c.entity.force }
   for _, item in ipairs(Stock.STOCK_ITEMS) do
     local src, n = full_furnace(c, furnaces, off, item)
     if src then
       local box = Surplus.store_for(c, item, {}, src.position)
       if not box then
-        Surplus.relief_chest(cid, c, item, n)     -- (asks Python for a surplus chest)
+        Surplus.relief_chest(cid, c, item, n) -- (asks Python for a surplus chest)
       else
         -- (what the chest takes and what fits her inventory beyond her own stock: the take
         -- may bring less, the insert step is optional and puts in what she holds)
-        local count = math.min(n, box.get_inventory(defines.inventory.chest)
-                                   .get_insertable_count(item),
-                               c.entity.get_main_inventory().get_insertable_count(item))
+        local count = math.min(
+          n,
+          box.get_inventory(defines.inventory.chest).get_insertable_count(item),
+          c.entity.get_main_inventory().get_insertable_count(item)
+        )
         if count >= M.MIN_TAKE then
           local r = ledger.submit_task(cid, {
-            {type = "take_out", x = src.position.x, y = src.position.y, item = item,
-             count = count},
-            {type = "insert", x = box.position.x, y = box.position.y, entity = box.name,
-             item = item, count = count, optional = true}}, "upkeep", M.PRIORITY)
+            {
+              type = "take_out",
+              x = src.position.x,
+              y = src.position.y,
+              item = item,
+              count = count,
+            },
+            {
+              type = "insert",
+              x = box.position.x,
+              y = box.position.y,
+              entity = box.name,
+              item = item,
+              count = count,
+              optional = true,
+            },
+          }, "upkeep", M.PRIORITY)
           if r.task_id then
             s.tasks[cid], s.from[cid] = r.task_id, key_of(src, item)
             return
           end
-          u.log_error("upkeep relief: submit for " .. item .. " failed: " .. tostring(r.error),
-                      "upkeep")
+          u.log_error("upkeep relief: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
         end
       end
     end

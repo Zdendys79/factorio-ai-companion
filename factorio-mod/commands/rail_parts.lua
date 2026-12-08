@@ -8,18 +8,38 @@
 local M = {}
 
 -- the prototype types this module covers (data/base/prototypes/entity/trains.lua)
-M.TYPES = {["straight-rail"] = true, ["curved-rail-a"] = true, ["curved-rail-b"] = true,
-           ["half-diagonal-rail"] = true, ["rail-signal"] = true,
-           ["rail-chain-signal"] = true, ["train-stop"] = true}
+M.TYPES = {
+  ["straight-rail"] = true,
+  ["curved-rail-a"] = true,
+  ["curved-rail-b"] = true,
+  ["half-diagonal-rail"] = true,
+  ["rail-signal"] = true,
+  ["rail-chain-signal"] = true,
+  ["train-stop"] = true,
+}
 
 -- the rails among them: a straight or half-diagonal rail turned half round is the same rail
-local SYMMETRIC = {["straight-rail"] = true, ["half-diagonal-rail"] = true}
+local SYMMETRIC = { ["straight-rail"] = true, ["half-diagonal-rail"] = true }
 
 -- defines.direction by its sixteen-way index 0-15 (north first, clockwise)
-local DIR16_NAMES = {"north", "northnortheast", "northeast", "eastnortheast", "east",
-                     "eastsoutheast", "southeast", "southsoutheast", "south",
-                     "southsouthwest", "southwest", "westsouthwest", "west",
-                     "westnorthwest", "northwest", "northnorthwest"}
+local DIR16_NAMES = {
+  "north",
+  "northnortheast",
+  "northeast",
+  "eastnortheast",
+  "east",
+  "eastsoutheast",
+  "southeast",
+  "southsoutheast",
+  "south",
+  "southsouthwest",
+  "southwest",
+  "westsouthwest",
+  "west",
+  "westnorthwest",
+  "northwest",
+  "northnorthwest",
+}
 
 -- Whether entity `name` is a rail, a rail signal or a train stop.
 function M.is_rail(name)
@@ -39,9 +59,13 @@ end
 
 -- The sixteen-way index 0-15 of defines.direction `dir` (nil: 0).
 function M.index(dir)
-  if dir == nil then return 0 end
+  if dir == nil then
+    return 0
+  end
   for i, n in ipairs(DIR16_NAMES) do
-    if defines.direction[n] == dir then return i - 1 end
+    if defines.direction[n] == dir then
+      return i - 1
+    end
   end
   return 0
 end
@@ -49,7 +73,9 @@ end
 -- Whether a standing entity's direction `have` is the planned `want` (both defines.direction):
 -- a straight or half-diagonal rail turned half round is the same rail.
 function M.same_direction(name, have, want)
-  if have == want then return true end
+  if have == want then
+    return true
+  end
   return SYMMETRIC[name] == true and M.index(have) % 8 == M.index(want) % 8
 end
 
@@ -57,8 +83,10 @@ end
 -- {entity, x, y}, and a rail, signal or stop's sixteen-way index dir16 (a crossing holds
 -- two straight rails at one centre -- the pick-up names which).
 function M.record(name, pos, dir)
-  local r = {entity = name, x = pos.x, y = pos.y}
-  if dir ~= nil and M.is_rail(name) then r.dir16 = M.index(dir) end
+  local r = { entity = name, x = pos.x, y = pos.y }
+  if dir ~= nil and M.is_rail(name) then
+    r.dir16 = M.index(dir)
+  end
   return r
 end
 
@@ -68,7 +96,9 @@ end
 function M.item_of(name)
   local proto = name and prototypes.entity[name]
   local items = proto and proto.items_to_place_this
-  if items and items[1] then return items[1].name, items[1].count or 1 end
+  if items and items[1] then
+    return items[1].name, items[1].count or 1
+  end
   return name, 1
 end
 
@@ -83,8 +113,10 @@ function M.box(name, pos, d)
     for _ = 1, math.floor(d / 4) % 4 do
       x1, y1, x2, y2 = -y1, x1, -y2, x2
     end
-    return pos.x + math.min(x1, x2), pos.y + math.min(y1, y2),
-           pos.x + math.max(x1, x2), pos.y + math.max(y1, y2)
+    return pos.x + math.min(x1, x2),
+      pos.y + math.min(y1, y2),
+      pos.x + math.max(x1, x2),
+      pos.y + math.max(y1, y2)
   end
   local hx = math.max(math.abs(x1), math.abs(x2))
   local hy = math.max(math.abs(y1), math.abs(y2))
@@ -98,7 +130,7 @@ function M.tiles(name, pos, d)
   local out = {}
   for tx = math.floor(x1 + 1e-6), math.ceil(x2 - 1e-6) - 1 do
     for ty = math.floor(y1 + 1e-6), math.ceil(y2 - 1e-6) - 1 do
-      out[#out + 1] = {x = tx, y = ty}
+      out[#out + 1] = { x = tx, y = ty }
     end
   end
   return out

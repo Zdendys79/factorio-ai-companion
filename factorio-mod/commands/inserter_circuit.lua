@@ -15,26 +15,40 @@
 -- the first of a radius query); both must stand within her reach.
 local u = require("commands.init")
 
-local WILD = {everything = "signal-everything", anything = "signal-anything", each = "signal-each"}
+local WILD = { everything = "signal-everything", anything = "signal-anything", each = "signal-each" }
 -- the ASCII spelling asked for -> what the game reads back (it stores <=, >=, != as one character)
-local COMPARATORS = {["<"] = "<", [">"] = ">", ["="] = "=", ["<="] = "\226\137\164",
-                     [">="] = "\226\137\165", ["!="] = "\226\137\160"}
+local COMPARATORS = {
+  ["<"] = "<",
+  [">"] = ">",
+  ["="] = "=",
+  ["<="] = "\226\137\164",
+  [">="] = "\226\137\165",
+  ["!="] = "\226\137\160",
+}
 
 -- Entity types that are never a wire's target (ore under a chest, her body, items on the ground).
-local NOT_TARGET = {resource = true, character = true, ["item-entity"] = true, ["entity-ghost"] = true,
-                    corpse = true, ["tile-ghost"] = true}
+local NOT_TARGET = {
+  resource = true,
+  character = true,
+  ["item-entity"] = true,
+  ["entity-ghost"] = true,
+  corpse = true,
+  ["tile-ghost"] = true,
+}
 
 -- Targets that take a wire but send no contents.
-local NO_CONTENTS = {splitter = true, loader = true, ["loader-1x1"] = true}
+local NO_CONTENTS = { splitter = true, loader = true, ["loader-1x1"] = true }
 
 local function nearest(surface, x, y, filter, skip)
-  filter.position = {x = x, y = y}
+  filter.position = { x = x, y = y }
   filter.radius = 1
   local best, bd = nil, 1e18
   for _, e in ipairs(surface.find_entities_filtered(filter)) do
     if e.valid and e ~= skip and not NOT_TARGET[e.type] then
       local d = (e.position.x - x) ^ 2 + (e.position.y - y) ^ 2
-      if d < bd then bd, best = d, e end
+      if d < bd then
+        bd, best = d, e
+      end
     end
   end
   return best
@@ -42,8 +56,12 @@ end
 
 -- The signal id of `name`: a wildcard (virtual), else an item.
 local function signal_id(name)
-  if WILD[name] then return {type = "virtual", name = WILD[name]} end
-  if prototypes.item[name] then return {type = "item", name = name} end
+  if WILD[name] then
+    return { type = "virtual", name = WILD[name] }
+  end
+  if prototypes.item[name] then
+    return { type = "item", name = name }
+  end
   return nil
 end
 
@@ -51,29 +69,52 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args(
       "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)%s+(%S+)%s+([%d-]+)$",
-      cmd.parameter)
+      cmd.parameter
+    )
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local ix, iy, tx, ty = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
     local signal, comparator, constant = args[6], args[7], tonumber(args[8])
-    if not (ix and iy and tx and ty and constant) then u.error_response("Invalid arguments"); return end
-    if not COMPARATORS[comparator] then u.error_response("Unknown comparator " .. comparator); return end
+    if not (ix and iy and tx and ty and constant) then
+      u.error_response("Invalid arguments")
+      return
+    end
+    if not COMPARATORS[comparator] then
+      u.error_response("Unknown comparator " .. comparator)
+      return
+    end
     local sid = signal_id(signal)
-    if not sid then u.error_response("Unknown signal " .. signal); return end
+    if not sid then
+      u.error_response("Unknown signal " .. signal)
+      return
+    end
     local surface = c.entity.surface
-    local ins = nearest(surface, ix, iy, {type = "inserter"})
-    if not ins then u.json_response({id = id, error = "No inserter"}); return end
+    local ins = nearest(surface, ix, iy, { type = "inserter" })
+    if not ins then
+      u.json_response({ id = id, error = "No inserter" })
+      return
+    end
     local target = nearest(surface, tx, ty, {}, ins)
-    if not target then u.json_response({id = id, error = "No target"}); return end
+    if not target then
+      u.json_response({ id = id, error = "No target" })
+      return
+    end
     local reach = c.entity.reach_distance or 10
-    if u.distance(c.entity.position, ins.position) > reach
-        or u.distance(c.entity.position, target.position) > reach then
-      u.json_response({id = id, error = "Too far"}); return
+    if
+      u.distance(c.entity.position, ins.position) > reach
+      or u.distance(c.entity.position, target.position) > reach
+    then
+      u.json_response({ id = id, error = "Too far" })
+      return
     end
     -- (a splitter or a loader takes a wire but sends no contents: an item count on it would always
     -- read 0 and the limit would never hold)
     if NO_CONTENTS[target.type] and sid.type == "item" then
-      u.json_response({id = id, error = "Target " .. target.name .. " reads no contents"}); return
+      u.json_response({ id = id, error = "Target " .. target.name .. " reads no contents" })
+      return
     end
     local belt = target.type == "transport-belt"
     local ok, err = pcall(function()
@@ -86,7 +127,9 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
       end
       local a = ins.get_wire_connector(defines.wire_connector_id.circuit_green, true)
       local b = target.get_wire_connector(defines.wire_connector_id.circuit_green, true)
-      if not (a and b) then error("the wire did not connect") end
+      if not (a and b) then
+        error("the wire did not connect")
+      end
       -- (her earlier wire goes: two belts of one line on the same wire would count it twice)
       a.disconnect_all()
       if not a.connect_to(b, false, defines.wire_origin.player) then
@@ -94,22 +137,34 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
       end
       local cb = ins.get_or_create_control_behavior()
       cb.circuit_enable_disable = true
-      cb.circuit_condition = {first_signal = sid, comparator = comparator, constant = constant}
+      cb.circuit_condition = { first_signal = sid, comparator = comparator, constant = constant }
     end)
-    if not ok then u.json_response({id = id, error = "wire failed: " .. tostring(err)}); return end
+    if not ok then
+      u.json_response({ id = id, error = "wire failed: " .. tostring(err) })
+      return
+    end
     -- read back: the condition must have stuck, and a belt must read its whole line
     local cb = ins.get_control_behavior()
     local cond = cb and cb.circuit_condition
-    local stuck = cb ~= nil and cb.circuit_enable_disable == true and cond ~= nil
-        and (cond.comparator == comparator or cond.comparator == COMPARATORS[comparator])
-        and cond.constant == constant
+    local stuck = cb ~= nil
+      and cb.circuit_enable_disable == true
+      and cond ~= nil
+      and (cond.comparator == comparator or cond.comparator == COMPARATORS[comparator])
+      and cond.constant == constant
     if stuck and belt then
       local tb = target.get_control_behavior()
-      stuck = tb ~= nil and tb.read_contents == true and tb.read_contents_mode
+      stuck = tb ~= nil
+        and tb.read_contents == true
+        and tb.read_contents_mode
           == defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
     end
-    u.json_response({id = id, wired = stuck, entity = ins.name, target = target.name,
-                     target_position = {x = target.position.x, y = target.position.y},
-                     condition = signal .. " " .. comparator .. " " .. constant})
+    u.json_response({
+      id = id,
+      wired = stuck,
+      entity = ins.name,
+      target = target.name,
+      target_position = { x = target.position.x, y = target.position.y },
+      condition = signal .. " " .. comparator .. " " .. constant,
+    })
   end)
 end)

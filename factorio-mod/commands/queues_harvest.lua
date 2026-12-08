@@ -16,14 +16,20 @@ local MINING_RANGE = 5
 
 function M.start_harvest(cid, position, target_count, resource_name)
   local c = valid_companion(cid)
-  if not c then return {error = "Invalid companion"} end
+  if not c then
+    return { error = "Invalid companion" }
+  end
 
   -- Filter by resource name if specified, otherwise get all resources
-  local filter = {position = position, radius = 3, type = "resource"}
-  if resource_name then filter.name = resource_name end
+  local filter = { position = position, radius = 3, type = "resource" }
+  if resource_name then
+    filter.name = resource_name
+  end
 
   local entities = c.entity.surface.find_entities_filtered(filter)
-  if #entities == 0 then return {error = "No resource"} end
+  if #entities == 0 then
+    return { error = "No resource" }
+  end
 
   table.sort(entities, function(a, b)
     return u.distance(a.position, c.entity.position) < u.distance(b.position, c.entity.position)
@@ -44,8 +50,13 @@ function M.start_harvest(cid, position, target_count, resource_name)
     local mp = entities[1].prototype.mineable_properties
     product = mp and mp.products and mp.products[1] and mp.products[1].name or nil
     if not product then
-      u.log_error("harvest: resource '" .. resource_name .. "' has no minable item product " ..
-        "-- progress will fall back to whole-inventory tracking", "harvest_queue")
+      u.log_error(
+        "harvest: resource '"
+          .. resource_name
+          .. "' has no minable item product "
+          .. "-- progress will fall back to whole-inventory tracking",
+        "harvest_queue"
+      )
     end
   end
 
@@ -74,12 +85,14 @@ function M.start_harvest(cid, position, target_count, resource_name)
   -- (a write-only `inv_snapshot` = get_contents() used to be stored here -- never read
   -- anywhere, and it would have indexed nil whenever start_mining_next had already
   -- dropped the queue; removed 2026-10-23.)
-  return {started = true, entities = #entities, target = target_count, resource = resource_name}
+  return { started = true, entities = #entities, target = target_count, resource = resource_name }
 end
 
 function M.start_mining_next(cid)
   local q = storage.harvest_queues[cid]
-  if not q then return false end
+  if not q then
+    return false
+  end
 
   local c = valid_companion(cid)
   if not c then
@@ -105,11 +118,11 @@ function M.start_mining_next(cid)
   while #q.entities > 0 do
     local entity = q.entities[1]
     if not (entity and entity.valid and entity.type == "resource") then
-      table.remove(q.entities, 1)   -- invalid / non-resource -> skip to next tile
+      table.remove(q.entities, 1) -- invalid / non-resource -> skip to next tile
     else
       c.entity.selected = entity
-      c.entity.mining_state = {mining = true, position = entity.position}
-      q.current = {entity = entity, done = false}
+      c.entity.mining_state = { mining = true, position = entity.position }
+      q.current = { entity = entity, done = false }
       return true
     end
   end
@@ -120,14 +133,14 @@ function M.tick_harvest_queues()
   process_queue("harvest_queues", function(cid, q, c)
     -- Target reached
     if q.harvested >= q.target then
-      c.entity.mining_state = {mining = false}
+      c.entity.mining_state = { mining = false }
       q.run_end_tick = game.tick
       return true
     end
 
     -- Too far from mining area
     if u.distance(c.entity.position, q.position) > MINING_RANGE then
-      c.entity.mining_state = {mining = false}
+      c.entity.mining_state = { mining = false }
       q.run_end_tick = game.tick
       return true
     end
@@ -147,17 +160,30 @@ function M.tick_harvest_queues()
     -- out-of-adjacency current entity the same as a depleted one: skip it and try the next
     -- candidate in q.entities, instead of spinning on it forever.
     local cur_entity = q.current and q.current.entity
-    if cur_entity and cur_entity.valid and
-       u.distance(c.entity.position, cur_entity.position) > MINE_ADJACENT_RANGE then
-      if #q.entities > 0 and q.entities[1] == cur_entity then table.remove(q.entities, 1) end
+    if
+      cur_entity
+      and cur_entity.valid
+      and u.distance(c.entity.position, cur_entity.position) > MINE_ADJACENT_RANGE
+    then
+      if #q.entities > 0 and q.entities[1] == cur_entity then
+        table.remove(q.entities, 1)
+      end
       q.current = nil
       if not M.start_mining_next(cid) then
-        c.entity.mining_state = {mining = false}
-        u.log_error(string.format(
-          "harvest queue for companion %d ended short (%d/%d %s): no candidate entity was ever " ..
-          "within true mining adjacency (%d tiles) -- caller likely approached with too loose a " ..
-          "tolerance", cid, q.harvested, q.target, q.resource_name or "?", MINE_ADJACENT_RANGE),
-          "harvest_queue")
+        c.entity.mining_state = { mining = false }
+        u.log_error(
+          string.format(
+            "harvest queue for companion %d ended short (%d/%d %s): no candidate entity was ever "
+              .. "within true mining adjacency (%d tiles) -- caller likely approached with too loose a "
+              .. "tolerance",
+            cid,
+            q.harvested,
+            q.target,
+            q.resource_name or "?",
+            MINE_ADJACENT_RANGE
+          ),
+          "harvest_queue"
+        )
         -- RARE-MINE-01 (2026-07-19/20, save-for-later-review scheme -- see
         -- u.rare_symptom_save's own comment): this specific ending (adjacency
         -- exhausted, not the depleted/inventory-full endings elsewhere in this
@@ -167,7 +193,7 @@ function M.tick_harvest_queues()
         q.run_end_tick = game.tick
         return true
       end
-      return false   -- fresh candidate selected -- re-check adjacency/progress next tick
+      return false -- fresh candidate selected -- re-check adjacency/progress next tick
     end
 
     -- Stale-progress backstop (defense in depth, mirrors the bounded-deadline requirement
@@ -178,11 +204,19 @@ function M.tick_harvest_queues()
     q.stale_ticks = (q.last_harvested == q.harvested) and (q.stale_ticks or 0) + TICK_INTERVAL or 0
     q.last_harvested = q.harvested
     if q.stale_ticks > 600 then
-      c.entity.mining_state = {mining = false}
-      u.log_error(string.format(
-        "harvest queue for companion %d ended short (%d/%d %s): no progress for %d ticks despite " ..
-        "passing all reachability checks -- unknown stall", cid, q.harvested, q.target,
-        q.resource_name or "?", q.stale_ticks), "harvest_queue")
+      c.entity.mining_state = { mining = false }
+      u.log_error(
+        string.format(
+          "harvest queue for companion %d ended short (%d/%d %s): no progress for %d ticks despite "
+            .. "passing all reachability checks -- unknown stall",
+          cid,
+          q.harvested,
+          q.target,
+          q.resource_name or "?",
+          q.stale_ticks
+        ),
+        "harvest_queue"
+      )
       q.run_end_tick = game.tick
       return true
     end
@@ -207,7 +241,9 @@ function M.tick_harvest_queues()
     -- below is fixed in both cases.
     local inv = c.entity.get_main_inventory()
     local now_count = q.product and inv.get_item_count(q.product) or inv.get_item_count()
-    if q.last_inv_count == nil then q.last_inv_count = now_count end
+    if q.last_inv_count == nil then
+      q.last_inv_count = now_count
+    end
     local gained = now_count - q.last_inv_count
     if gained > 0 then
       q.harvested = q.harvested + gained
@@ -222,19 +258,28 @@ function M.tick_harvest_queues()
     -- Current target depleted (engine removed it) or never set -> advance to the next tile.
     local cur = q.current and q.current.entity
     if not (cur and cur.valid) then
-      if #q.entities > 0 and q.entities[1] == cur then table.remove(q.entities, 1) end
+      if #q.entities > 0 and q.entities[1] == cur then
+        table.remove(q.entities, 1)
+      end
       if not M.start_mining_next(cid) then
-        c.entity.mining_state = {mining = false}
+        c.entity.mining_state = { mining = false }
         -- A depleted tile normally means its full amount was MINED (game inserts or, if the
         -- inventory is full, spills the item on the ground -- either way the tile empties).
         -- If harvested is still short of target here, every listed entity ran out while
         -- items were spilling instead of landing in inventory -- silently reporting this as
         -- plain "queue done" would hide a real inventory-full condition from the caller.
         if q.harvested < q.target then
-          u.log_error(string.format(
-            "harvest queue for companion %d ended short (%d/%d %s): entities exhausted, " ..
-            "possible full inventory (mined items spilled to ground)",
-            cid, q.harvested, q.target, q.resource_name or "?"), "harvest_queue")
+          u.log_error(
+            string.format(
+              "harvest queue for companion %d ended short (%d/%d %s): entities exhausted, "
+                .. "possible full inventory (mined items spilled to ground)",
+              cid,
+              q.harvested,
+              q.target,
+              q.resource_name or "?"
+            ),
+            "harvest_queue"
+          )
         end
         q.run_end_tick = game.tick
         return true
@@ -242,14 +287,18 @@ function M.tick_harvest_queues()
     end
 
     local done = q.harvested >= q.target
-    if done then q.run_end_tick = game.tick end
+    if done then
+      q.run_end_tick = game.tick
+    end
     return done
   end)
 end
 
 function M.get_harvest_status(cid)
   local q = storage.harvest_queues[cid]
-  if not q then return {active = false} end
+  if not q then
+    return { active = false }
+  end
   return {
     active = true,
     harvested = q.harvested,
@@ -263,14 +312,18 @@ end
 
 function M.stop_harvest(cid)
   local q = storage.harvest_queues[cid]
-  if not q then return {stopped = false} end
+  if not q then
+    return { stopped = false }
+  end
 
   local c = valid_companion(cid)
-  if c then c.entity.mining_state = {mining = false} end
+  if c then
+    c.entity.mining_state = { mining = false }
+  end
 
   local harvested = q.harvested
   storage.harvest_queues[cid] = nil
-  return {stopped = true, harvested = harvested}
+  return { stopped = true, harvested = harvested }
 end
 
 -- ============ ORPHANED MINING SAFETY NET ============
@@ -291,18 +344,24 @@ end
 -- pattern tick_harvest_queues already uses internally, one level up (whole-mod scan,
 -- not per-queue). `not e.player` excludes real human-controlled characters (e.g. Zdendys
 -- connected and mining by hand) -- this must NEVER touch a player's own actions.
-local ORPHAN_CHECK_INTERVAL = 300  -- ~5s at 60 UPS -- a backstop, not time-critical
+local ORPHAN_CHECK_INTERVAL = 300 -- ~5s at 60 UPS -- a backstop, not time-critical
 
 function M.tick_orphan_mining_cleanup()
-  if (game.tick % ORPHAN_CHECK_INTERVAL) ~= 0 then return end
+  if (game.tick % ORPHAN_CHECK_INTERVAL) ~= 0 then
+    return
+  end
   local tracked = {}
   for cid in pairs(storage.harvest_queues or {}) do
     local c = valid_companion(cid)
-    if c then tracked[c.entity.unit_number] = true end
+    if c then
+      tracked[c.entity.unit_number] = true
+    end
   end
   for cid in pairs(storage.gather_queues or {}) do
     local c = valid_companion(cid)
-    if c then tracked[c.entity.unit_number] = true end
+    if c then
+      tracked[c.entity.unit_number] = true
+    end
   end
   -- walking_queues[cid].clearing_target (2026-07-17, live-caught: repeated
   -- "orphan mining stopped" for the SAME character at successive positions,
@@ -327,7 +386,9 @@ function M.tick_orphan_mining_cleanup()
     local q = storage.walking_queues[cid]
     if q and q.clearing_target then
       local c = valid_companion(cid)
-      if c then tracked[c.entity.unit_number] = true end
+      if c then
+        tracked[c.entity.unit_number] = true
+      end
     end
   end
   -- (clearing.lua: a tree, rock or loose item in the way of a build, a lay or a wood
@@ -335,17 +396,25 @@ function M.tick_orphan_mining_cleanup()
   for cid, tick in pairs(storage.clearing_mining or {}) do
     if game.tick - tick <= ORPHAN_CHECK_INTERVAL then
       local c = valid_companion(cid)
-      if c then tracked[c.entity.unit_number] = true end
+      if c then
+        tracked[c.entity.unit_number] = true
+      end
     end
   end
   for _, surface in pairs(game.surfaces) do
-    for _, e in ipairs(surface.find_entities_filtered{type = "character"}) do
+    for _, e in ipairs(surface.find_entities_filtered { type = "character" }) do
       if e.valid and not e.player and e.mining_state.mining and not tracked[e.unit_number] then
-        e.mining_state = {mining = false}
-        u.log_error(string.format(
-          "orphan mining stopped: character #%d at (%.0f,%.0f) was mining with no " ..
-          "tracking harvest/gather queue (likely a stale companion registry)",
-          e.unit_number, e.position.x, e.position.y), "orphan_mining")
+        e.mining_state = { mining = false }
+        u.log_error(
+          string.format(
+            "orphan mining stopped: character #%d at (%.0f,%.0f) was mining with no "
+              .. "tracking harvest/gather queue (likely a stale companion registry)",
+            e.unit_number,
+            e.position.x,
+            e.position.y
+          ),
+          "orphan_mining"
+        )
       end
     end
   end

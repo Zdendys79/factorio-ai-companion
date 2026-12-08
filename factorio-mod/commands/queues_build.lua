@@ -26,12 +26,32 @@ local BUILD_TICKS = 60
 -- the pcall in control.lua) would crash the whole tick scheduler. Notably:
 -- steam-engine's type is "generator"; chests are "container"/"logistic-container".
 local SOLID_TYPES = {
-  "offshore-pump", "boiler", "generator", "pipe", "pipe-to-ground",
-  "mining-drill", "furnace", "assembling-machine", "inserter",
-  "transport-belt", "splitter", "underground-belt",
-  "lab", "wall", "gate", "electric-pole", "container", "logistic-container",
-  "storage-tank", "beacon", "radar", "solar-panel", "accumulator",
-  "roboport", "pump", "cliff"
+  "offshore-pump",
+  "boiler",
+  "generator",
+  "pipe",
+  "pipe-to-ground",
+  "mining-drill",
+  "furnace",
+  "assembling-machine",
+  "inserter",
+  "transport-belt",
+  "splitter",
+  "underground-belt",
+  "lab",
+  "wall",
+  "gate",
+  "electric-pole",
+  "container",
+  "logistic-container",
+  "storage-tank",
+  "beacon",
+  "radar",
+  "solar-panel",
+  "accumulator",
+  "roboport",
+  "pump",
+  "cliff",
 }
 
 -- Find a walkable tile near build_pos from which the character can reach it
@@ -58,37 +78,42 @@ local SOLID_TYPES = {
 -- candidates lie 4 to ~7.7 tiles from build_pos.
 local function find_approach_pos(surf, char_pos, build_pos, reach)
   local candidates = {}
-  for _, dist in ipairs({5, 4, 6, 7}) do
-    for _, angle in ipairs({0, 45, 90, 135, 180, 225, 270, 315}) do
+  for _, dist in ipairs({ 5, 4, 6, 7 }) do
+    for _, angle in ipairs({ 0, 45, 90, 135, 180, 225, 270, 315 }) do
       local rad = math.rad(angle)
       -- the TILE CENTRE and its tile's area (live 2026-11-09: a tile corner with a
       -- radius-0.5 search never found a 1x1 belt -- its centre is 0.71 from any corner
       -- -- so she was sent to stand on a belt field, which carried her out of reach)
       local p = {
         x = math.floor(build_pos.x + dist * math.sin(rad)) + 0.5,
-        y = math.floor(build_pos.y - dist * math.cos(rad)) + 0.5
+        y = math.floor(build_pos.y - dist * math.cos(rad)) + 0.5,
       }
-      local blocked = surf.find_entities_filtered{
-        area = {{p.x - 0.45, p.y - 0.45}, {p.x + 0.45, p.y + 0.45}}, type = SOLID_TYPES}
+      local blocked = surf.find_entities_filtered {
+        area = { { p.x - 0.45, p.y - 0.45 }, { p.x + 0.45, p.y + 0.45 } },
+        type = SOLID_TYPES,
+      }
       -- (the snap to a tile centre can bring a spot up to ~0.7 nearer: one under the
       -- 4-tile minimum is skipped -- review)
-      if #blocked == 0 and u.distance(p, build_pos) >= 4
-         and not u.char_spot_blocked(surf, p) then
-        candidates[#candidates + 1] = {pos = p, dist = u.distance(char_pos, p)}
+      if #blocked == 0 and u.distance(p, build_pos) >= 4 and not u.char_spot_blocked(surf, p) then
+        candidates[#candidates + 1] = { pos = p, dist = u.distance(char_pos, p) }
       end
     end
   end
   if #candidates > 0 then
-    table.sort(candidates, function(a, b) return a.dist < b.dist end)
+    table.sort(candidates, function(a, b)
+      return a.dist < b.dist
+    end)
     return candidates[1].pos
   end
   -- every candidate blocked: the dry free spot round the old fallback, kept between 4
   -- tiles from the build (her body off any footprint) and reach-2 (independent review:
   -- an unbounded search could leave her out of reach, or inside a big footprint)
-  local fallback = {x = build_pos.x, y = build_pos.y - 5}
+  local fallback = { x = build_pos.x, y = build_pos.y - 5 }
   local free = u.dry_char_spot(surf, fallback, 5)
   local dist = free and u.distance(free, build_pos)
-  if free and dist >= 4 and dist <= (reach or 10) - 2 then return free end
+  if free and dist >= 4 and dist <= (reach or 10) - 2 then
+    return free
+  end
   return fallback
 end
 
@@ -100,18 +125,24 @@ end
 -- the rest (independent review: a belt-dense base rejected every diagonal and failed the
 -- build). nil only when none of these exists.
 local function step_away_spot(surf, build_pos, d, her_pos)
-  for _, dd in ipairs({d, d + 1}) do
+  for _, dd in ipairs({ d, d + 1 }) do
     -- the diagonals nearest to her first (not a fixed order: checklist first-vs-nearest)
     local diag = {}
-    for _, s in ipairs({{1, 1}, {-1, 1}, {1, -1}, {-1, -1}}) do
-      local p = {x = build_pos.x + s[1] * dd, y = build_pos.y + s[2] * dd}
-      diag[#diag + 1] = {p = p, dist = u.distance(her_pos, p)}
+    for _, s in ipairs({ { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }) do
+      local p = { x = build_pos.x + s[1] * dd, y = build_pos.y + s[2] * dd }
+      diag[#diag + 1] = { p = p, dist = u.distance(her_pos, p) }
     end
-    table.sort(diag, function(a, b) return a.dist < b.dist end)
+    table.sort(diag, function(a, b)
+      return a.dist < b.dist
+    end)
     for _, c in ipairs(diag) do
-      if not u.char_spot_blocked(surf, c.p) then return c.p end
+      if not u.char_spot_blocked(surf, c.p) then
+        return c.p
+      end
       local free = u.dry_char_spot(surf, c.p, 2)
-      if free and u.distance(free, build_pos) >= d - 0.5 then return free end
+      if free and u.distance(free, build_pos) >= d - 0.5 then
+        return free
+      end
     end
   end
   return nil
@@ -141,7 +172,9 @@ end
 -- margin beyond the padded corner.
 local function step_away_distance(entity_name)
   local proto = prototypes.entity[entity_name]
-  if not proto or not proto.collision_box then return 3 end
+  if not proto or not proto.collision_box then
+    return 3
+  end
   local bb = proto.collision_box
   local hx = math.max(math.abs(bb.left_top.x), math.abs(bb.right_bottom.x)) + 0.5
   local hy = math.max(math.abs(bb.left_top.y), math.abs(bb.right_bottom.y)) + 0.5
@@ -152,7 +185,9 @@ end
 -- half diagonal plus her body's half side): a failure's dump of what stands there.
 local function footprint_radius(entity_name)
   local proto = prototypes.entity[entity_name]
-  if not proto or not proto.collision_box then return 1.5 end
+  if not proto or not proto.collision_box then
+    return 1.5
+  end
   local bb = proto.collision_box
   local hx = math.max(math.abs(bb.left_top.x), math.abs(bb.right_bottom.x))
   local hy = math.max(math.abs(bb.left_top.y), math.abs(bb.right_bottom.y))
@@ -180,21 +215,30 @@ local MAX_REAPPROACH = 3
 -- (`counted`: it counts against MAX_SELF_COLLISION_STEP_AWAY); false when no spot exists.
 local function step_off_footprint(cid, c, q, surf, counted)
   local spot = step_away_spot(surf, q.position, step_away_distance(q.entity), c.entity.position)
-  if not spot then return false end
+  if not spot then
+    return false
+  end
   if counted then
     q.self_collision_step_away_count = (q.self_collision_step_away_count or 0) + 1
   end
-  clearing.release(cid, c)                 -- (a clearing's walk or mining ends here)
+  clearing.release(cid, c) -- (a clearing's walk or mining ends here)
   q.clear = nil
-  storage.walking_queues[cid] = {target = spot}
+  storage.walking_queues[cid] = { target = spot }
   q.step_away_target = spot
   q.state = "stepping_away"
   q.step_away_deadline = u.approach_deadline(c.entity.position, spot)
   return true
 end
 -- the entity types that carry a character standing on them
-local BELT_TYPES = {"transport-belt", "underground-belt", "splitter", "linked-belt",
-                    "loader", "loader-1x1", "lane-splitter"}
+local BELT_TYPES = {
+  "transport-belt",
+  "underground-belt",
+  "splitter",
+  "linked-belt",
+  "loader",
+  "loader-1x1",
+  "lane-splitter",
+}
 -- where a walk toward the target on a belt stops, from the build's centre (Zdendys: at
 -- least 4 tiles from what is built; the 5-tick checks can overshoot it by under a
 -- tile); a belt faster than the room this leaves can still carry her out of reach --
@@ -206,13 +250,17 @@ local MIN_BELT_BUILD_DIST = 4.5
 -- its tile's centre); a yellow belt (belt_speed 0.03125 tiles/tick) gives ~2.4.
 local function belt_drift(surf, pos)
   local tx, ty = math.floor(pos.x), math.floor(pos.y)
-  local belts = surf.find_entities_filtered{
-    area = {{tx + 0.05, ty + 0.05}, {tx + 0.95, ty + 0.95}}, type = BELT_TYPES}
+  local belts = surf.find_entities_filtered {
+    area = { { tx + 0.05, ty + 0.05 }, { tx + 0.95, ty + 0.95 } },
+    type = BELT_TYPES,
+  }
   local speed = 0
   for _, b in ipairs(belts) do
     speed = math.max(speed, b.prototype.belt_speed or 0)
   end
-  if speed == 0 then return 0 end
+  if speed == 0 then
+    return 0
+  end
   return speed * BUILD_TICKS + 0.5
 end
 
@@ -227,7 +275,7 @@ end
 -- keep_off.PLANT_GROWTH_KEEP_OFF: the steam plant's next columns -- smokes 1124u-y, a belt, two
 -- poles and a coal tap's inserter took a column's spot, one placer after another); the
 -- entities each owner's own builds place there.
-M.STRICT_KEEP_OFF = {["plant-growth"] = {boiler = true, ["steam-engine"] = true, pipe = true}}
+M.STRICT_KEEP_OFF = { ["plant-growth"] = { boiler = true, ["steam-engine"] = true, pipe = true } }
 
 -- The strict keep-off owner whose ground (x, y) lies on and that `entity_name` is not one of
 -- its own pieces of, or nil.
@@ -244,50 +292,53 @@ local function kept_off(entity_name, x, y)
   return nil
 end
 
-function M.start_build(cid, entity_name, position, direction, mirror, filter, ug, chest, bounds,
-                       splitter)
+function M.start_build(cid, entity_name, position, direction, mirror, filter, ug, chest, bounds, splitter)
   local c = valid_companion(cid)
-  if not c then return {error = "Invalid companion"} end
+  if not c then
+    return { error = "Invalid companion" }
+  end
   if position then
     local owner = kept_off(entity_name, position.x or position[1], position.y or position[2])
     if owner then
-      return {error = "kept off: the ground of " .. owner .. " takes no " .. entity_name}
+      return { error = "kept off: the ground of " .. owner .. " takes no " .. entity_name }
     end
   end
   if ug ~= nil then
     local proto = prototypes.entity[entity_name]
     if ug ~= "input" and ug ~= "output" then
-      return {error = "ug must be input or output, not " .. tostring(ug)}
+      return { error = "ug must be input or output, not " .. tostring(ug) }
     end
     if not proto or proto.type ~= "underground-belt" then
-      return {error = entity_name .. " is no underground belt (ug)"}
+      return { error = entity_name .. " is no underground belt (ug)" }
     end
   end
 
   local dir = direction or defines.direction.north
   if position then
-    local at = {x = position.x or position[1], y = position.y or position[2]}
+    local at = { x = position.x or position[1], y = position.y or position[2] }
     -- (a rail, signal or stop has no bound: factorio-ai game rules 105, 106)
-    local outside = not rail_parts.is_rail(entity_name)
-                    and build_area.refusal(entity_name, at, dir)
+    local outside = not rail_parts.is_rail(entity_name) and build_area.refusal(entity_name, at, dir)
     if outside then
       u.log_error("build queue: " .. outside, "build_queue")
-      return {error = outside}
+      return { error = outside }
     end
   end
   -- (the item that places it: its own, or a rail's "rail", several for a curved one)
   local item, item_count = rail_parts.item_of(entity_name)
   local inv = c.entity.get_main_inventory()
   if inv.get_item_count(item) < item_count then
-    if item == entity_name then return {error = "No " .. entity_name .. " in inventory"} end
-    return {error = string.format("No %s in inventory (%d for %s)", item, item_count,
-                                  entity_name)}
+    if item == entity_name then
+      return { error = "No " .. entity_name .. " in inventory" }
+    end
+    return {
+      error = string.format("No %s in inventory (%d for %s)", item, item_count, entity_name),
+    }
   end
 
   -- Find safe approach position and start walking there
-  local approach = find_approach_pos(c.entity.surface, c.entity.position, position,
-                                     c.entity.build_distance or 10)
-  storage.walking_queues[cid] = {target = approach}
+  local approach =
+    find_approach_pos(c.entity.surface, c.entity.position, position, c.entity.build_distance or 10)
+  storage.walking_queues[cid] = { target = approach }
 
   storage.build_queues[cid] = {
     entity = entity_name,
@@ -339,7 +390,7 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
     approach_deadline = u.approach_deadline(c.entity.position, approach),
   }
 
-  return {started = true, entity = entity_name, position = position, state = "approaching"}
+  return { started = true, entity = entity_name, position = position, state = "approaching" }
 end
 
 function M.tick_build_queues()
@@ -353,7 +404,9 @@ function M.tick_build_queues()
     -- (place_smart then reported {"placed": true} for a build that never happened; the entity was
     -- never created, e.g. collision or item consumed mid-walk). Now the failure reason survives
     -- until it is actually read.
-    if q.state == "done" or q.state == "failed" then return false end
+    if q.state == "done" or q.state == "failed" then
+      return false
+    end
 
     -- STEPPING_AWAY (2026-07-13, self-collision fix): walk a short distance away from
     -- the build target so the companion's own body clears the footprint, then hand off
@@ -370,12 +423,12 @@ function M.tick_build_queues()
       -- (on the spot's tile: get_direction answers nil within half a tile)
       local arrived = dir == nil or u.distance(c.entity.position, q.step_away_target) <= 0.5
       if not arrived and game.tick < q.step_away_deadline then
-        c.entity.walking_state = {walking = true, direction = dir}
+        c.entity.walking_state = { walking = true, direction = dir }
         return false
       end
       if arrived or game.tick >= q.step_away_deadline then
         storage.walking_queues[cid] = nil
-        c.entity.walking_state = {walking = false}
+        c.entity.walking_state = { walking = false }
         q.approach = c.entity.position
         q.state = "approaching"
         q.escape_checked = nil
@@ -392,9 +445,9 @@ function M.tick_build_queues()
         or u.distance(c.entity.position, q.step_away_target) <= 2
       if arrived or game.tick >= q.step_away_deadline then
         storage.walking_queues[cid] = nil
-        c.entity.walking_state = {walking = false}
+        c.entity.walking_state = { walking = false }
         local approach = find_approach_pos(surf, c.entity.position, q.position, reach)
-        storage.walking_queues[cid] = {target = approach}
+        storage.walking_queues[cid] = { target = approach }
         q.approach = approach
         q.state = "approaching"
         q.escape_checked = nil
@@ -424,22 +477,22 @@ function M.tick_build_queues()
       local pos = c.entity.position
       local dist = u.distance(pos, q.position)
       local still = q.last_pos ~= nil and u.distance(q.last_pos, pos) < 0.01
-      q.last_pos = {x = pos.x, y = pos.y}
+      q.last_pos = { x = pos.x, y = pos.y }
       local ready = false
       if dist <= reach then
         local drift = belt_drift(surf, pos)
         ready = drift == 0 or still or dist <= math.max(reach - drift, MIN_BELT_BUILD_DIST)
         if not ready and storage.walking_queues[cid] == nil then
-          storage.walking_queues[cid] = {target = {x = q.position.x, y = q.position.y}}
+          storage.walking_queues[cid] = { target = { x = q.position.x, y = q.position.y } }
         end
       end
       if ready then
         storage.walking_queues[cid] = nil
-        c.entity.walking_state = {walking = false}
+        c.entity.walking_state = { walking = false }
         q.state = "clearing"
       elseif game.tick >= q.approach_deadline + u.clearing_grace(cid) then
         storage.walking_queues[cid] = nil
-        c.entity.walking_state = {walking = false}
+        c.entity.walking_state = { walking = false }
         q.failed = "cannot reach build target (" .. q.position.x .. "," .. q.position.y .. ")"
         q.run_end_tick = game.tick
         q.state = "failed"
@@ -452,20 +505,23 @@ function M.tick_build_queues()
       -- she clears the footprint herself (commands/clearing.lua: walks to each tree, rock
       -- or loose item, stands within reach and mines it in real time -- Zdendys: the
       -- trees were removed from afar without her moving: cheating)
-      q.clear_skip = q.clear_skip or {}          -- (what she gave up on stays given up)
+      q.clear_skip = q.clear_skip or {} -- (what she gave up on stays given up)
       if not q.clear then
-        q.clear = {skip = q.clear_skip}
+        q.clear = { skip = q.clear_skip }
         -- (the step-offs a clearing that walked her onto the footprint may cost without
         -- counting: one for each tree, rock or loose item on it at the build's first
         -- clearing -- each is cleared or given up once)
-        q.free_step_offs = q.free_step_offs
-          or clearing.count_on(surf, q.entity, q.position, q.direction)
+        q.free_step_offs = q.free_step_offs or clearing.count_on(surf, q.entity, q.position, q.direction)
       end
-      if q.clear.target then q.clear_worked = true end
+      if q.clear.target then
+        q.clear_worked = true
+      end
       if clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy" then
         -- (she is making room in her inventory for what she mines: a wait the clearing
         -- itself bounds -- clearing.ROOM_TICKS -- not a stall for the stale backstop)
-        if q.clear and q.clear.relief then q._stale_ticks = 0 end
+        if q.clear and q.clear.relief then
+          q._stale_ticks = 0
+        end
         return false
       end
       q.clear = nil
@@ -475,10 +531,14 @@ function M.tick_build_queues()
       -- counted, the building state below failing the build once they are spent)
       local worked = q.clear_worked and (q.free_step_offs or 0) > 0
       q.clear_worked = nil
-      if body_collision.blocks(c.entity, q.entity, q.position, q.direction)
-         and (worked or (q.self_collision_step_away_count or 0) < MAX_SELF_COLLISION_STEP_AWAY)
-         and step_off_footprint(cid, c, q, surf, not worked) then
-        if worked then q.free_step_offs = q.free_step_offs - 1 end
+      if
+        body_collision.blocks(c.entity, q.entity, q.position, q.direction)
+        and (worked or (q.self_collision_step_away_count or 0) < MAX_SELF_COLLISION_STEP_AWAY)
+        and step_off_footprint(cid, c, q, surf, not worked)
+      then
+        if worked then
+          q.free_step_offs = q.free_step_offs - 1
+        end
         return false
       end
       q.state = "building"
@@ -498,7 +558,9 @@ function M.tick_build_queues()
 
     -- BUILDING: wait BUILD_TICKS then place
     if q.state == "building" then
-      if game.tick - q.tick_start < BUILD_TICKS then return false end
+      if game.tick - q.tick_start < BUILD_TICKS then
+        return false
+      end
 
       -- Re-check reach (companion may have drifted)
       if u.distance(c.entity.position, q.position) > reach then
@@ -507,8 +569,11 @@ function M.tick_build_queues()
         q.reapproach_count = (q.reapproach_count or 0) + 1
         if q.reapproach_count > MAX_REAPPROACH then
           storage.walking_queues[cid] = nil
-          q.failed = "cannot stay within reach of the build target (" .. q.position.x .. ","
-            .. q.position.y .. ")"
+          q.failed = "cannot stay within reach of the build target ("
+            .. q.position.x
+            .. ","
+            .. q.position.y
+            .. ")"
           q.run_end_tick = game.tick
           q.state = "failed"
           return false
@@ -519,7 +584,7 @@ function M.tick_build_queues()
           q.clear = nil
         end
         local approach = find_approach_pos(surf, c.entity.position, q.position, reach)
-        storage.walking_queues[cid] = {target = approach}
+        storage.walking_queues[cid] = { target = approach }
         q.approach = approach
         q.state = "approaching"
         q.escape_checked = nil
@@ -561,13 +626,27 @@ function M.tick_build_queues()
           return false
         end
         local why = count >= MAX_SELF_COLLISION_STEP_AWAY
-          and string.format("%d step-away(s) made, she is on it again", count)
+            and string.format("%d step-away(s) made, she is on it again", count)
           or "no dry step-away spot"
-        u.log_error(string.format("build queue: %s at (%.1f,%.1f): her own body is on the "
-          .. "footprint, %s (she at (%.1f,%.1f))", q.entity, q.position.x, q.position.y, why,
-          c.entity.position.x, c.entity.position.y), "build_queue")
-        q.failed = string.format("Cannot place (collision): her own body, %s, %s at (%.1f,%.1f)",
-                                 why, q.entity, q.position.x, q.position.y)
+        u.log_error(
+          string.format(
+            "build queue: %s at (%.1f,%.1f): her own body is on the " .. "footprint, %s (she at (%.1f,%.1f))",
+            q.entity,
+            q.position.x,
+            q.position.y,
+            why,
+            c.entity.position.x,
+            c.entity.position.y
+          ),
+          "build_queue"
+        )
+        q.failed = string.format(
+          "Cannot place (collision): her own body, %s, %s at (%.1f,%.1f)",
+          why,
+          q.entity,
+          q.position.x,
+          q.position.y
+        )
         q.run_end_tick = game.tick
         q.state = "failed"
         return false
@@ -575,13 +654,15 @@ function M.tick_build_queues()
       -- KEEP THE WAY OUT (factorio-ai game rule 93, escape.lua): a piece that would close
       -- her in the build is placed from a spot that keeps her way out -- she walks there
       -- first (at most MAX_ESCAPE_MOVES times, then the build fails, logged)
-      local b = q.escape_bounds or escape.bounds(nil, {body_collision.box_at(
-        prototypes.entity[q.entity], q.position, q.direction)})
+      local b = q.escape_bounds
+        or escape.bounds(nil, {
+          body_collision.box_at(prototypes.entity[q.entity], q.position, q.direction),
+        })
       -- (once per placement attempt -- not again on every collision-retry tick)
       if not q.escape_checked and escape.traps(c.entity, q.entity, q.position, q.direction, b) then
         q.escape_moves = (q.escape_moves or 0) + 1
-        local spot = q.escape_moves <= MAX_ESCAPE_MOVES and escape.safe_spot(
-          c.entity, q.entity, q.position, q.direction, b, reach)
+        local spot = q.escape_moves <= MAX_ESCAPE_MOVES
+          and escape.safe_spot(c.entity, q.entity, q.position, q.direction, b, reach)
         if spot then
           -- (she walks there step by step herself: the walker stops up to 2 tiles short, and
           -- the spot may be one tile across the closing gap)
@@ -592,20 +673,34 @@ function M.tick_build_queues()
           return false
         end
         local why = q.escape_moves > MAX_ESCAPE_MOVES
-          and (MAX_ESCAPE_MOVES .. " move(s) made, still closed in")
+            and (MAX_ESCAPE_MOVES .. " move(s) made, still closed in")
           or (escape.last_miss or "no spot found")
-        u.log_error(string.format("build queue: %s at (%.1f,%.1f) would close her in the build "
-          .. "and no spot within reach keeps her way out (%s)", q.entity, q.position.x,
-          q.position.y, why), "build_queue")
+        u.log_error(
+          string.format(
+            "build queue: %s at (%.1f,%.1f) would close her in the build "
+              .. "and no spot within reach keeps her way out (%s)",
+            q.entity,
+            q.position.x,
+            q.position.y,
+            why
+          ),
+          "build_queue"
+        )
         q.failed = "would close her in: no spot within reach keeps her way out (" .. why .. ")"
         q.run_end_tick = game.tick
         q.state = "failed"
         return false
       end
       q.escape_checked = true
-      if not surf.can_place_entity{name = q.entity, position = q.position,
-                                   direction = q.direction, force = c.entity.force,
-                                   mirror = q.mirror} then
+      if
+        not surf.can_place_entity {
+          name = q.entity,
+          position = q.position,
+          direction = q.direction,
+          force = c.entity.force,
+          mirror = q.mirror,
+        }
+      then
         q.collision_retry_deadline = q.collision_retry_deadline or (game.tick + 60)
         if game.tick < q.collision_retry_deadline then
           -- Re-sweep the footprint on every retry tick (2026-07-27), not just once
@@ -614,7 +709,7 @@ function M.tick_build_queues()
           -- excess right back where it was picked up), and a passive wait alone
           -- would never clear it before the 60-tick budget runs out.
           q.clear_skip = q.clear_skip or {}
-          q.clear = q.clear or {skip = q.clear_skip}
+          q.clear = q.clear or { skip = q.clear_skip }
           -- (she is still clearing: the window grows by the clearing's own bound of one
           -- target -- clearing.TARGET_TICKS -- for each tree, rock or loose item that lay on
           -- the footprint when the retry began, so a clearing that stays busy ends here)
@@ -627,16 +722,20 @@ function M.tick_build_queues()
             q.collision_clear_until = game.tick + clearing.TARGET_TICKS
           end
           q.clear_target = q.clear.target
-          if game.tick < q.collision_clear_until
-             and clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy" then
+          if
+            game.tick < q.collision_clear_until
+            and clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy"
+          then
             q.collision_retry_deadline = game.tick + 60
             -- (a wait for room in her inventory: bounded by the clearing, not a stall for
             -- the stale backstop -- as in the clearing state)
-            if q.clear and q.clear.relief then q._stale_ticks = 0 end
+            if q.clear and q.clear.relief then
+              q._stale_ticks = 0
+            end
             return false
           end
-          clearing.release(cid, c)               -- (its walk and mining end with it)
-          q.escape_checked = nil                 -- (she may stand elsewhere: the way out again)
+          clearing.release(cid, c) -- (its walk and mining end with it)
+          q.escape_checked = nil -- (she may stand elsewhere: the way out again)
           q.clear = nil
           inv_watch.gained(c.entity)
           return false
@@ -656,19 +755,36 @@ function M.tick_build_queues()
         -- Logging the tile name closes that blind spot.
         -- (the nearby-name dump and the tile check come from the shared u.dump_context())
         -- (the search covers the whole footprint, its corners too)
-        local diag = u.dump_context(surf, q.position, {radius = footprint_radius(q.entity),
-                                                       companion = c.entity})
-        u.log_error(string.format(
-          "build queue: Cannot place %s at (%.1f,%.1f) tile=%s after %d ticks of retries " ..
-          "(her body on it=%s, step-aways made=%d) -- nearby: %s",
-          q.entity, q.position.x, q.position.y, diag.tile, game.tick - q.tick_start - BUILD_TICKS,
-          tostring(on_her),
-          q.self_collision_step_away_count or 0, table.concat(diag.nearby, ",")),
-          "build_queue")
+        local diag = u.dump_context(
+          surf,
+          q.position,
+          { radius = footprint_radius(q.entity), companion = c.entity }
+        )
+        u.log_error(
+          string.format(
+            "build queue: Cannot place %s at (%.1f,%.1f) tile=%s after %d ticks of retries "
+              .. "(her body on it=%s, step-aways made=%d) -- nearby: %s",
+            q.entity,
+            q.position.x,
+            q.position.y,
+            diag.tile,
+            game.tick - q.tick_start - BUILD_TICKS,
+            tostring(on_her),
+            q.self_collision_step_away_count or 0,
+            table.concat(diag.nearby, ",")
+          ),
+          "build_queue"
+        )
         -- (what stands there travels with the failure: Python logs it at the task's end)
         q.failed = "Cannot place (collision)"
-          .. string.format(" %s at (%.1f,%.1f) tile=%s nearby: %s", q.entity, q.position.x,
-                           q.position.y, diag.tile, table.concat(diag.nearby, ","):sub(1, 200))
+          .. string.format(
+            " %s at (%.1f,%.1f) tile=%s nearby: %s",
+            q.entity,
+            q.position.x,
+            q.position.y,
+            diag.tile,
+            table.concat(diag.nearby, ","):sub(1, 200)
+          )
         q.run_end_tick = game.tick
         q.state = "failed"
         return false
@@ -688,13 +804,13 @@ function M.tick_build_queues()
         q.state = "failed"
         return false
       end
-      local placed = surf.create_entity{
+      local placed = surf.create_entity {
         name = q.entity,
         position = q.position,
         direction = q.direction,
         force = c.entity.force,
         mirror = q.mirror,
-        type = q.ug
+        type = q.ug,
       }
       -- an underground belt must stand on the asked side (the item not yet taken)
       if placed and q.ug and placed.belt_to_ground_type ~= q.ug then
@@ -709,11 +825,13 @@ function M.tick_build_queues()
       -- build) and give back what was taken.
       local destroyed = false
       if placed then
-        local got = c.entity.remove_item{name = item, count = item_count}
+        local got = c.entity.remove_item { name = item, count = item_count }
         if got < item_count then
-          if got > 0 and c.entity.insert{name = item, count = got} < got then
-            u.log_error(string.format("build queue: %d %s taken for %s not all given back",
-              got, item, q.entity), "build_queue")
+          if got > 0 and c.entity.insert { name = item, count = got } < got then
+            u.log_error(
+              string.format("build queue: %d %s taken for %s not all given back", got, item, q.entity),
+              "build_queue"
+            )
           end
           placed.destroy()
           destroyed = true
@@ -739,7 +857,7 @@ function M.tick_build_queues()
       -- entity's position as an offset from the ORIGINAL requested q.position (not the
       -- real one) can end up overlapping the first entity's real footprint. (placed is
       -- guaranteed valid here -- the destroyed case returned above already.)
-      q.placed_position = {x = placed.position.x, y = placed.position.y}
+      q.placed_position = { x = placed.position.x, y = placed.position.y }
       q.placed_direction = placed.direction
       -- an inserter's filter (0.16.186; commands/inserter_filter.lua)
       if q.filter then
@@ -765,8 +883,7 @@ function M.tick_build_queues()
       if q.chest then
         local _, err = chest_roles.set(placed, q.chest.role, q.chest.item, q.chest.at)
         if err then
-          u.log_error("build queue: chest role not set on " .. placed.name .. ": " .. err,
-                      "build_queue")
+          u.log_error("build queue: chest role not set on " .. placed.name .. ": " .. err, "build_queue")
         end
       end
       q.run_end_tick = game.tick
@@ -781,7 +898,9 @@ end
 
 function M.get_build_status(cid)
   local q = storage.build_queues[cid]
-  if not q then return {active = false} end
+  if not q then
+    return { active = false }
+  end
   -- Terminal states are consumed HERE (not by tick_build_queues) so the result -- success OR the
   -- failure reason -- survives long enough for a Python poll to actually read it. Previously the
   -- queue was deleted the same tick a failure was detected, so the NEXT poll just saw plain
@@ -789,20 +908,34 @@ function M.get_build_status(cid)
   -- happened as {"placed": true}.
   if q.state == "done" then
     storage.build_queues[cid] = nil
-    return {active = false, placed = true, position = q.placed_position,
+    return {
+      active = false,
+      placed = true,
+      position = q.placed_position,
       direction = q.placed_direction,
-      run_start_tick = q.run_start_tick, run_end_tick = q.run_end_tick}
+      run_start_tick = q.run_start_tick,
+      run_end_tick = q.run_end_tick,
+    }
   end
   if q.state == "failed" then
     storage.build_queues[cid] = nil
-    return {active = false, placed = false, error = q.failed,
-      run_start_tick = q.run_start_tick, run_end_tick = q.run_end_tick}
+    return {
+      active = false,
+      placed = false,
+      error = q.failed,
+      run_start_tick = q.run_start_tick,
+      run_end_tick = q.run_end_tick,
+    }
   end
   local progress = 0
-  if q.state == "approaching" then progress = 10
-  elseif q.state == "stepping_away" then progress = 55  -- self-collision fix, 2026-07-13
-  elseif q.state == "escaping" then progress = 55       -- the way out kept (escape.lua)
-  elseif q.state == "clearing" then progress = 50
+  if q.state == "approaching" then
+    progress = 10
+  elseif q.state == "stepping_away" then
+    progress = 55 -- self-collision fix, 2026-07-13
+  elseif q.state == "escaping" then
+    progress = 55 -- the way out kept (escape.lua)
+  elseif q.state == "clearing" then
+    progress = 50
   elseif q.state == "building" then
     progress = 60 + math.floor((game.tick - q.tick_start) / BUILD_TICKS * 40)
   end
@@ -811,7 +944,7 @@ function M.get_build_status(cid)
     entity = q.entity,
     position = q.position,
     state = q.state,
-    progress = progress
+    progress = progress,
   }
 end
 

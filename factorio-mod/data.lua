@@ -4,6 +4,6 @@ data:extend({
     type = "sound",
     name = "ai-companion-wololo",
     filename = "__ai-companion__/sounds/wololo.ogg",
-    volume = 1.0
-  }
+    volume = 1.0,
+  },
 })

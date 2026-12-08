@@ -13,17 +13,24 @@ commands.add_command("fac_context_clear", nil, function(cmd)
         storage.context_clear_requests[cid] = game.tick
         cleared[#cleared + 1] = cid
       end
-      u.json_response({cleared = "all", messages = count, companions = cleared})
+      u.json_response({ cleared = "all", messages = count, companions = cleared })
     else
       local id, c = u.find_companion(param)
-      if not id then u.not_found(); return end
+      if not id then
+        u.not_found()
+        return
+      end
       local new, count = {}, 0
       for _, m in ipairs(storage.companion_messages) do
-        if m.target_companion ~= id then new[#new + 1] = m else count = count + 1 end
+        if m.target_companion ~= id then
+          new[#new + 1] = m
+        else
+          count = count + 1
+        end
       end
       storage.companion_messages = new
       storage.context_clear_requests[id] = game.tick
-      u.json_response({cleared = id, messages = count})
+      u.json_response({ cleared = id, messages = count })
     end
   end)
 end)
@@ -32,8 +39,10 @@ commands.add_command("fac_context_check", nil, function(cmd)
   u.safe_command(function()
     storage.context_clear_requests = storage.context_clear_requests or {}
     local pending = {}
-    for id, tick in pairs(storage.context_clear_requests) do pending[#pending + 1] = {id = id, tick = tick} end
+    for id, tick in pairs(storage.context_clear_requests) do
+      pending[#pending + 1] = { id = id, tick = tick }
+    end
     storage.context_clear_requests = {}
-    u.json_response({pending = pending, count = #pending})
+    u.json_response({ pending = pending, count = #pending })
   end)
 end)

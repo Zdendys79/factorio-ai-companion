@@ -23,14 +23,15 @@ end
 -- @return table|nil pos, string|nil item, number|nil count, string|nil err
 local function resolve(t, step)
   local pos = targeting.step_target_pos(t, step)
-  if not pos then return nil, nil, nil, step.type .. ": no target position resolved" end
+  if not pos then
+    return nil, nil, nil, step.type .. ": no target position resolved"
+  end
   if type(step.item) ~= "string" or not prototypes.item[step.item] then
     return nil, nil, nil, step.type .. ": unknown item " .. tostring(step.item)
   end
   local count = tonumber(step.count) or 1
   if count < 1 or count ~= math.floor(count) then
-    return nil, nil, nil, step.type .. ": count must be a whole number >= 1, got "
-                          .. tostring(step.count)
+    return nil, nil, nil, step.type .. ": count must be a whole number >= 1, got " .. tostring(step.count)
   end
   return pos, step.item, count, nil
 end
@@ -44,15 +45,24 @@ end
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_fill(c, t, step)
   local pos, item, count, err = resolve(t, step)
-  if err then return false, err end
+  if err then
+    return false, err
+  end
   local raw = c.entity.get_main_inventory().get_item_count(item)
   local have, others = ledger.free_count(t, item, raw)
   if raw > 0 and have <= 0 then
-    return false, string.format("fill: no %s free in inventory (%d held, %d reserved by "
-                                .. "other tasks)", item, raw, others)
+    return false,
+      string.format(
+        "fill: no %s free in inventory (%d held, %d reserved by " .. "other tasks)",
+        item,
+        raw,
+        others
+      )
   end
   local r = machine_fill.fill(c, pos, item, math.min(count, math.max(have, 0)))
-  if r.error then return false, r.error end
+  if r.error then
+    return false, r.error
+  end
   return true, nil, r
 end
 
@@ -63,7 +73,9 @@ end
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_take_out(c, t, step)
   local pos, item, count, err = resolve(t, step)
-  if err then return false, err end
+  if err then
+    return false, err
+  end
   return true, nil, machine_empty.empty(c, pos, item, count)
 end
 
@@ -82,40 +94,58 @@ end
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_take_belt(c, t, step)
   local pos, item, count, err = resolve(t, step)
-  if err then return false, err end
+  if err then
+    return false, err
+  end
   local inv = c.entity.get_main_inventory()
   local left = math.min(count, inv.get_insertable_count(item))
   local got = 0
   local belts = {}
   if step.purge then
-    belts = c.entity.surface.find_entities_filtered{
-      type = {"transport-belt", "underground-belt", "splitter"}, force = c.entity.force,
-      area = {{pos.x - 0.3, pos.y - 0.3}, {pos.x + 0.3, pos.y + 0.3}}}
+    belts = c.entity.surface.find_entities_filtered {
+      type = { "transport-belt", "underground-belt", "splitter" },
+      force = c.entity.force,
+      area = { { pos.x - 0.3, pos.y - 0.3 }, { pos.x + 0.3, pos.y + 0.3 } },
+    }
   else
-    for _, b in pairs(c.entity.surface.find_entities_filtered{
-        type = "transport-belt", position = pos, radius = 1.5, force = c.entity.force}) do
-      if M.belt_end(b) then belts[#belts + 1] = b end
+    for _, b in
+      pairs(c.entity.surface.find_entities_filtered {
+        type = "transport-belt",
+        position = pos,
+        radius = 1.5,
+        force = c.entity.force,
+      })
+    do
+      if M.belt_end(b) then
+        belts[#belts + 1] = b
+      end
     end
   end
   table.sort(belts, function(a, b)
     return (a.position.x - pos.x) ^ 2 + (a.position.y - pos.y) ^ 2
-         < (b.position.x - pos.x) ^ 2 + (b.position.y - pos.y) ^ 2 end)
+      < (b.position.x - pos.x) ^ 2 + (b.position.y - pos.y) ^ 2
+  end)
   for _, b in ipairs(belts) do
     for i = 1, b.get_max_transport_line_index() do
-      if left < 1 then break end
+      if left < 1 then
+        break
+      end
       local line = b.get_transport_line(i)
       local n = 0
       if step.purge or line.get_item_count(item) >= M.BELT_FULL_LANE then
-        n = line.remove_item{name = item, count = left}
+        n = line.remove_item { name = item, count = left }
       end
       if n > 0 then
-        local put = inv.insert{name = item, count = n}
+        local put = inv.insert { name = item, count = n }
         if put < n then
           -- (never onto a belt: a spill there is the contamination this takes off)
-          c.entity.surface.spill_item_stack{position = c.entity.position,
-                                            stack = {name = item, count = n - put},
-                                            enable_looted = true, allow_belts = false,
-                                            use_start_position_on_failure = true}
+          c.entity.surface.spill_item_stack {
+            position = c.entity.position,
+            stack = { name = item, count = n - put },
+            enable_looted = true,
+            allow_belts = false,
+            use_start_position_on_failure = true,
+          }
         end
         got, left = got + n, left - n
       end
@@ -124,7 +154,7 @@ function M.run_take_belt(c, t, step)
   if got < 1 and not step.purge then
     return false, "take_belt: no belt end with a full lane of " .. item .. " there (nothing taken)"
   end
-  return true, nil, {extracted = got, item = item}
+  return true, nil, { extracted = got, item = item }
 end
 
 return M

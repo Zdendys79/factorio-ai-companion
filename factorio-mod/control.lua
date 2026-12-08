@@ -34,7 +34,7 @@ local MOD_VERSION = script.active_mods["ai-companion"] or "unknown"
 -- Zdendys listed (tree-01/02/07/08/09 and color variants, dry-tree, dead-grey-trunk,
 -- dead-tree-desert, dead-dry-hairy-tree, dry-hairy-tree), so no equivalent name list is
 -- needed for trees.
-local CLEARABLE_ROCK_NAMES = {"big-rock", "big-sand-rock", "huge-rock"}
+local CLEARABLE_ROCK_NAMES = { "big-rock", "big-sand-rock", "huge-rock" }
 
 -- WALK_TARGET_WALKABLE_RADIUS (2026-07-24, Zdendys: confirmed real gap -- fac_move_to/
 -- go_to() never validated or offset an unwalkable target (water, under a building) --
@@ -134,11 +134,15 @@ end
 local function cleanup_messages()
   local new_msgs, now = {}, game.tick
   for _, m in ipairs(storage.companion_messages) do
-    if not m.read or (now - m.tick) < 18000 then new_msgs[#new_msgs + 1] = m end
+    if not m.read or (now - m.tick) < 18000 then
+      new_msgs[#new_msgs + 1] = m
+    end
   end
   if #new_msgs > 100 then
     local trimmed = {}
-    for i = #new_msgs - 99, #new_msgs do trimmed[#trimmed + 1] = new_msgs[i] end
+    for i = #new_msgs - 99, #new_msgs do
+      trimmed[#trimmed + 1] = new_msgs[i]
+    end
     new_msgs = trimmed
   end
   storage.companion_messages = new_msgs
@@ -159,7 +163,16 @@ local subcommands = {}
 
 subcommands.spawn = function(player, args)
   local count = math.min(tonumber(args) or 1, 10)
-  table.insert(storage.companion_messages, {player = player.name, message = "spawn " .. count, tick = game.tick, read = false, spawn_request = count})
+  table.insert(
+    storage.companion_messages,
+    {
+      player = player.name,
+      message = "spawn " .. count,
+      tick = game.tick,
+      read = false,
+      spawn_request = count,
+    }
+  )
   game.print("[" .. player.name .. "] Spawn " .. count .. " companion(s)...", u.print_color(u.COLORS.player))
 end
 
@@ -168,11 +181,18 @@ subcommands.list = function(player)
   for id, c in pairs(storage.companions) do
     if c.entity and c.entity.valid then
       local p = c.entity.position
-      game.print(string.format("[#%d] (%.1f, %.1f)", id, p.x, p.y), u.print_color(c.color or u.get_companion_color(id)))
+      game.print(
+        string.format("[#%d] (%.1f, %.1f)", id, p.x, p.y),
+        u.print_color(c.color or u.get_companion_color(id))
+      )
       count = count + 1
-    else storage.companions[id] = nil end
+    else
+      storage.companions[id] = nil
+    end
   end
-  if count == 0 then game.print("[AI Companion] No companions. /fac spawn", u.print_color(u.COLORS.system)) end
+  if count == 0 then
+    game.print("[AI Companion] No companions. /fac spawn", u.print_color(u.COLORS.system))
+  end
 end
 
 subcommands.kill = function(player, args)
@@ -180,20 +200,31 @@ subcommands.kill = function(player, args)
   local function kill_one(cid)
     local c = storage.companions[cid]
     if c then
-      if c.label and c.label.valid then c.label.destroy() end
+      if c.label and c.label.valid then
+        c.label.destroy()
+      end
       -- Remove map marker
       if storage.companion_markers and storage.companion_markers[cid] then
-        if storage.companion_markers[cid].valid then storage.companion_markers[cid].destroy() end
+        if storage.companion_markers[cid].valid then
+          storage.companion_markers[cid].destroy()
+        end
         storage.companion_markers[cid] = nil
       end
       if c.entity and c.entity.valid then
-        carry.spill_all(c.entity, cid)         -- (her belongings stay on the ground)
-        c.entity.destroy(); killed = killed + 1
+        carry.spill_all(c.entity, cid) -- (her belongings stay on the ground)
+        c.entity.destroy()
+        killed = killed + 1
       end
       storage.companions[cid] = nil
     end
   end
-  if id then kill_one(id) else for cid in pairs(storage.companions) do kill_one(cid) end end
+  if id then
+    kill_one(id)
+  else
+    for cid in pairs(storage.companions) do
+      kill_one(cid)
+    end
+  end
   game.print("[AI Companion] Killed " .. killed, u.print_color(u.COLORS.system))
 end
 
@@ -206,11 +237,19 @@ end
 subcommands.name = function(player, args)
   local id_str, name = args:match("^(%d+)%s+(.+)$")
   local id = tonumber(id_str)
-  if not id or not name then player.print("/fac name <id> <name>", u.print_color(u.COLORS.system)); return end
+  if not id or not name then
+    player.print("/fac name <id> <name>", u.print_color(u.COLORS.system))
+    return
+  end
   local c = u.get_companion(id)
-  if not c then player.print("#" .. id .. " not found", u.print_color(u.COLORS.error)); return end
+  if not c then
+    player.print("#" .. id .. " not found", u.print_color(u.COLORS.error))
+    return
+  end
   c.name = name
-  if c.label and c.label.valid then c.label.destroy() end
+  if c.label and c.label.valid then
+    c.label.destroy()
+  end
   local color = c.color or u.get_companion_color(id)
   c.label = u.render_label(c.entity, name .. "(#" .. id .. ")", color)
   game.print("#" .. id .. " -> " .. name, u.print_color(color))
@@ -219,29 +258,49 @@ end
 local function handle_fac(cmd)
   local ok, err = pcall(function()
     local player = cmd.player_index and game.players[cmd.player_index]
-    if cmd.player_index and (not player or not player.valid) then return end
+    if cmd.player_index and (not player or not player.valid) then
+      return
+    end
     local param = cmd.parameter
     if not param or param == "" then
-      if player then player.print("/fac <msg> | <id> <msg> | spawn | list | kill | clear | name", u.print_color(u.COLORS.system)) end
+      if player then
+        player.print(
+          "/fac <msg> | <id> <msg> | spawn | list | kill | clear | name",
+          u.print_color(u.COLORS.system)
+        )
+      end
       return
     end
     local first, rest = param:match("^(%S+)%s+(.+)$")
     if first and rest and not subcommands[first] then
       local id, comp = u.find_companion(first)
       if id then
-        table.insert(storage.companion_messages, {player = player.name, message = rest, tick = game.tick, read = false, target_companion = id})
-        game.print("[" .. player.name .. " -> " .. u.get_companion_display(id) .. "] " .. rest, u.print_color(comp.color or u.get_companion_color(id)))
+        table.insert(
+          storage.companion_messages,
+          { player = player.name, message = rest, tick = game.tick, read = false, target_companion = id }
+        )
+        game.print(
+          "[" .. player.name .. " -> " .. u.get_companion_display(id) .. "] " .. rest,
+          u.print_color(comp.color or u.get_companion_color(id))
+        )
         return
       end
     end
     local sub, args = param:match("^(%S+)%s*(.*)")
-    if subcommands[sub] then subcommands[sub](player, args)
+    if subcommands[sub] then
+      subcommands[sub](player, args)
     else
-      table.insert(storage.companion_messages, {player = player and player.name or "server", message = param, tick = game.tick, read = false})
+      table.insert(
+        storage.companion_messages,
+        { player = player and player.name or "server", message = param, tick = game.tick, read = false }
+      )
       game.print("[" .. (player and player.name or "server") .. "] " .. param, u.print_color(u.COLORS.player))
     end
   end)
-  if not ok then u.error_response(err, "fac"); game.print("Error: " .. tostring(err), u.print_color(u.COLORS.error)) end
+  if not ok then
+    u.error_response(err, "fac")
+    game.print("Error: " .. tostring(err), u.print_color(u.COLORS.error))
+  end
 end
 
 commands.add_command("fac", "AI Companion", handle_fac)
@@ -267,7 +326,9 @@ require("commands.help")
 
 -- Update companion map markers
 local function update_companion_markers()
-  if not storage.companion_markers then storage.companion_markers = {} end
+  if not storage.companion_markers then
+    storage.companion_markers = {}
+  end
   for cid, c in pairs(storage.companions) do
     if c.entity and c.entity.valid then
       local marker = storage.companion_markers[cid]
@@ -278,7 +339,7 @@ local function update_companion_markers()
         local surf = c.entity.surface
         marker = force.add_chart_tag(surf, {
           position = c.entity.position,
-          text = display
+          text = display,
         })
         storage.companion_markers[cid] = marker
       else
@@ -288,7 +349,9 @@ local function update_companion_markers()
     else
       -- Companion died/invalid, remove marker
       local marker = storage.companion_markers[cid]
-      if marker and marker.valid then marker.destroy() end
+      if marker and marker.valid then
+        marker.destroy()
+      end
       storage.companion_markers[cid] = nil
     end
   end
@@ -312,8 +375,7 @@ local function guard_tick(name, fn, tick)
     -- (with its own 50-entry cap) as every other error site in the mod.
     u.log_error(tostring(err), name)
     if tick % 300 == 0 then
-      game.print("[AI Companion] " .. name .. " tick error: " .. tostring(err),
-        u.print_color(u.COLORS.error))
+      game.print("[AI Companion] " .. name .. " tick error: " .. tostring(err), u.print_color(u.COLORS.error))
     end
   end
 end
@@ -332,11 +394,15 @@ local IN_WAY_R = 1.5
 local CLEAR_TARGET_MAX_TICKS = 900
 
 local function find_clearable_obstacles(surf, pos, radius)
-  local trees = surf.find_entities_filtered{position = pos, radius = radius, type = "tree"}
-  local rocks = surf.find_entities_filtered{position = pos, radius = radius, name = CLEARABLE_ROCK_NAMES}
+  local trees = surf.find_entities_filtered { position = pos, radius = radius, type = "tree" }
+  local rocks = surf.find_entities_filtered { position = pos, radius = radius, name = CLEARABLE_ROCK_NAMES }
   local out = {}
-  for _, e in ipairs(trees) do out[#out + 1] = e end
-  for _, e in ipairs(rocks) do out[#out + 1] = e end
+  for _, e in ipairs(trees) do
+    out[#out + 1] = e
+  end
+  for _, e in ipairs(rocks) do
+    out[#out + 1] = e
+  end
   return out
 end
 
@@ -352,14 +418,16 @@ local function obstacle_ahead(list, from, toward, within, skip)
   if toward then
     local d = u.distance(from, toward)
     if d > 0 then
-      p = {x = from.x + (toward.x - from.x) / d, y = from.y + (toward.y - from.y) / d}
+      p = { x = from.x + (toward.x - from.x) / d, y = from.y + (toward.y - from.y) / d }
     end
   end
   local best, bd = nil, within or math.huge
   for _, e in ipairs(list) do
     if e.valid and not (skip and skip[queues_core.tile_key(e.position)]) then
       local dd = u.distance(e.position, p)
-      if dd < bd then best, bd = e, dd end
+      if dd < bd then
+        best, bd = e, dd
+      end
     end
   end
   return best
@@ -373,12 +441,20 @@ local function minable_ahead(e, q, list, from, toward, within)
   local inv = e.get_main_inventory()
   for _ = 1, #list do
     local o = obstacle_ahead(list, from, toward, within, q.clear_skip)
-    if not o or clearing.room_for(inv, o) then return o end
+    if not o or clearing.room_for(inv, o) then
+      return o
+    end
     q.clear_skip = q.clear_skip or {}
     q.clear_skip[queues_core.tile_key(o.position)] = true
-    u.log_error(string.format("walk: %s at (%.1f,%.1f) not mined -- her inventory takes "
-                              .. "nothing of it; passed", o.name, o.position.x, o.position.y),
-                "walk_inventory_full")
+    u.log_error(
+      string.format(
+        "walk: %s at (%.1f,%.1f) not mined -- her inventory takes " .. "nothing of it; passed",
+        o.name,
+        o.position.x,
+        o.position.y
+      ),
+      "walk_inventory_full"
+    )
   end
   return nil
 end
@@ -409,15 +485,32 @@ end
 local function walk_start(e)
   local p = e.position
   -- her own box exactly (half 0.2): a margin would shift starts that are merely near water
-  if not u.char_spot_blocked(e.surface, p, 0.2) then return p, false end
-  local free = u.dry_char_spot(e.surface, p, 2, e)
-  if not free then
-    u.log_error(string.format("walk start (%.2f,%.2f) overlaps a blocking tile and no dry "
-      .. "tile centre within 2 -- path from her position", p.x, p.y), "walk_start_wet")
+  if not u.char_spot_blocked(e.surface, p, 0.2) then
     return p, false
   end
-  u.log_error(string.format("walk start (%.2f,%.2f) overlaps a blocking tile -- path from "
-    .. "the dry tile centre (%.1f,%.1f)", p.x, p.y, free.x, free.y), "walk_start_shifted")
+  local free = u.dry_char_spot(e.surface, p, 2, e)
+  if not free then
+    u.log_error(
+      string.format(
+        "walk start (%.2f,%.2f) overlaps a blocking tile and no dry "
+          .. "tile centre within 2 -- path from her position",
+        p.x,
+        p.y
+      ),
+      "walk_start_wet"
+    )
+    return p, false
+  end
+  u.log_error(
+    string.format(
+      "walk start (%.2f,%.2f) overlaps a blocking tile -- path from " .. "the dry tile centre (%.1f,%.1f)",
+      p.x,
+      p.y,
+      free.x,
+      free.y
+    ),
+    "walk_start_shifted"
+  )
   return free, true
 end
 
@@ -427,7 +520,7 @@ local function request_walk_path(cid, q, e)
     local start, shifted = walk_start(e)
     q.start_shifted = shifted or nil
     q.start_prev_dist = nil
-    return e.surface.request_path{
+    return e.surface.request_path {
       bounding_box = proto.collision_box,
       collision_mask = proto.collision_mask,
       start = start,
@@ -438,7 +531,7 @@ local function request_walk_path(cid, q, e)
       -- CRITICAL: ignore the companion itself, otherwise its own collision box makes
       -- the START position collide -> pathfinder returns nil (no path) every time.
       entity_to_ignore = e,
-      pathfind_flags = {cache = false, low_priority = false},
+      pathfind_flags = { cache = false, low_priority = false },
     }
   end)
   if ok and id then
@@ -450,8 +543,10 @@ local function request_walk_path(cid, q, e)
     -- API/call failed -> fall back to straight-line; retry later. Logged: a broken
     -- argument would otherwise silently turn pathfinding off everywhere (review)
     if not ok then
-      u.log_error("walk path request for companion " .. cid .. " raised: " .. tostring(id),
-                  "walk_path_request_error")
+      u.log_error(
+        "walk path request for companion " .. cid .. " raised: " .. tostring(id),
+        "walk_path_request_error"
+      )
     end
     q.path_failed_tick = game.tick
   end
@@ -464,20 +559,26 @@ end)
 
 script.on_event(defines.events.on_script_path_request_finished, function(ev)
   local cid = storage.path_requests and storage.path_requests[ev.id]
-  if not cid then return end
+  if not cid then
+    return
+  end
   storage.path_requests[ev.id] = nil
   local q = storage.walking_queues and storage.walking_queues[cid]
-  if not q then return end
+  if not q then
+    return
+  end
   -- only the queue's own latest request (independent review): a result of a request
   -- made for a replaced queue, or one re-issued after the 600-tick timeout, would
   -- otherwise become this queue's path (an old target, a wrong shifted start) or end
   -- its wait for the first route. A queue without the id accepts a result only while it
   -- waits for one (a queue from an older mod version); a fresh queue that has not
   -- asked yet takes none (second review).
-  if q.path_req_id ~= ev.id and (q.path_req_id or not q.path_pending) then return end
+  if q.path_req_id ~= ev.id and (q.path_req_id or not q.path_pending) then
+    return
+  end
   q.path_pending = false
   if ev.path and #ev.path > 0 then
-    q.path = ev.path           -- array of {position=, needs_destroy_to_reach=}
+    q.path = ev.path -- array of {position=, needs_destroy_to_reach=}
     q.path_idx = 1
     -- the task pool's walk to a step: its deadline was set from the straight distance;
     -- a route round a lake is longer -- the deadline grows to the route's length (25
@@ -487,8 +588,7 @@ script.on_event(defines.events.on_script_path_request_finished, function(ev)
     -- ~150 ticks, and each later route would push the deadline out again -- a walk
     -- that never ends (review)
     local active = storage.active_step and storage.active_step[cid]
-    if active and active.state == "walking" and active.approach_deadline
-       and active.route_extend then
+    if active and active.state == "walking" and active.approach_deadline and active.route_extend then
       active.route_extend = nil
       local len, prev = 0, ev.path[1].position
       for i = 2, #ev.path do
@@ -497,7 +597,9 @@ script.on_event(defines.events.on_script_path_request_finished, function(ev)
         prev = p
       end
       local by_route = game.tick + math.max(1800, math.floor(len * 25))
-      if by_route > active.approach_deadline then active.approach_deadline = by_route end
+      if by_route > active.approach_deadline then
+        active.approach_deadline = by_route
+      end
     end
     -- DIAGNOSTIC (task #49, 2026-07-09): needs_destroy_to_reach is stored above but was
     -- NEVER consulted anywhere in process_walking_queues -- if the pathfinder's route
@@ -508,15 +610,21 @@ script.on_event(defines.events.on_script_path_request_finished, function(ev)
     -- writing a fix, per this project's own mandatory live-verify-before-fixing rule.
     for _, wp in ipairs(ev.path) do
       if wp.needs_destroy_to_reach then
-        u.log_error(string.format(
-          "walking path for companion %d needs_destroy_to_reach near (%.1f,%.1f) -- "
-          .. "NOT currently acted on, character will likely get stuck here", cid,
-          wp.position.x, wp.position.y), "walk_path_needs_destroy")
+        u.log_error(
+          string.format(
+            "walking path for companion %d needs_destroy_to_reach near (%.1f,%.1f) -- "
+              .. "NOT currently acted on, character will likely get stuck here",
+            cid,
+            wp.position.x,
+            wp.position.y
+          ),
+          "walk_path_needs_destroy"
+        )
         break
       end
     end
   else
-    q.path = nil               -- no route found / try later -> straight-line fallback
+    q.path = nil -- no route found / try later -> straight-line fallback
     q.path_failed_tick = game.tick
     if not q.path_radius then
       -- boxed-in target: one request with a wide goal tolerance, at once (no cooldown),
@@ -528,15 +636,22 @@ script.on_event(defines.events.on_script_path_request_finished, function(ev)
     -- the pathfinder's verdict, even with the wide goal tolerance: no route to the
     -- target (not a "try again later" of a busy pathfinder) -- a gather judges its tile
     -- unreachable by it (queues_gather)
-    if not ev.try_again_later then q.no_path_tick = game.tick end
+    if not ev.try_again_later then
+      q.no_path_tick = game.tick
+    end
     -- DIAGNOSTIC (task #49, 2026-07-09): distinguishes "pathfinder genuinely found no
     -- route" (this branch) from "needs to destroy something" (above) and from "still
     -- pending" -- the three collapse into identical straight-line+bypass behavior today,
     -- but have very different real causes/fixes.
-    u.log_error(string.format(
-      "walking path request for companion %d returned NO PATH (target=(%.1f,%.1f))",
-      cid, q.target and q.target.x or -1, q.target and q.target.y or -1),
-      "walk_path_no_path")
+    u.log_error(
+      string.format(
+        "walking path request for companion %d returned NO PATH (target=(%.1f,%.1f))",
+        cid,
+        q.target and q.target.x or -1,
+        q.target and q.target.y or -1
+      ),
+      "walk_path_no_path"
+    )
   end
 end)
 
@@ -545,15 +660,22 @@ end)
 -- ground and characters do not block her: not counted).
 local function waypoint_tight(e, wp)
   local s = e.surface
-  if s.count_entities_filtered{type = "cliff", position = wp, radius = WAYPOINT_CLIFF_R} > 0 then
+  if s.count_entities_filtered { type = "cliff", position = wp, radius = WAYPOINT_CLIFF_R } > 0 then
     return true
   end
   local mine = e.prototype.collision_mask.layers
   local r = WAYPOINT_TIGHT_R
-  for _, other in pairs(s.find_entities_filtered{
-      area = {{wp.x - r, wp.y - r}, {wp.x + r, wp.y + r}}, type = "character", invert = true}) do
+  for _, other in
+    pairs(s.find_entities_filtered {
+      area = { { wp.x - r, wp.y - r }, { wp.x + r, wp.y + r } },
+      type = "character",
+      invert = true,
+    })
+  do
     for layer in pairs(other.prototype.collision_mask.layers) do
-      if mine[layer] then return true end
+      if mine[layer] then
+        return true
+      end
     end
   end
   return false
@@ -562,28 +684,41 @@ end
 -- Walking queues: follow a pathfinder route around obstacles when available, with
 -- straight-line + perpendicular bypass as the fallback for small obstacles.
 local function process_walking_queues()
-  if not storage.walking_queues then return end
+  if not storage.walking_queues then
+    return
+  end
   for cid, q in pairs(storage.walking_queues) do
     local c = u.get_companion(cid)
-    if not c then storage.walking_queues[cid] = nil; goto skip end
+    if not c then
+      storage.walking_queues[cid] = nil
+      goto skip
+    end
     -- the controller's walk replaced by one of the mod's own (a task-pool step, upkeep,
     -- a build's approach): its end as a job-end event, status "taken" -- its waiter
     -- otherwise saw it only by its next position poll (factorio-ai docs/mod_events.md)
-    if storage.controller_walk_open and storage.controller_walk_open[cid]
-        and not q.giveup_enabled then
+    if storage.controller_walk_open and storage.controller_walk_open[cid] and not q.giveup_enabled then
       storage.controller_walk_open[cid] = nil
-      events.emit({kind = "walk", id = cid, cid = cid, status = "taken"})
+      events.emit({ kind = "walk", id = cid, cid = cid, status = "taken" })
     end
     if q.follow_player then
       local p = game.players[q.follow_player]
-      if p and p.valid then q.target = {x = p.position.x, y = p.position.y}
-      else storage.walking_queues[cid] = nil; goto skip end
+      if p and p.valid then
+        q.target = { x = p.position.x, y = p.position.y }
+      else
+        storage.walking_queues[cid] = nil
+        goto skip
+      end
     end
-    if not q.target then storage.walking_queues[cid] = nil; goto skip end
+    if not q.target then
+      storage.walking_queues[cid] = nil
+      goto skip
+    end
     local e = c.entity
     -- (items on the ground she passes are picked up, like the trees in her way --
     -- commands/ground_pick.lua)
-    if ground_pick.pick_near(e) > 0 then inv_watch.gained(e) end
+    if ground_pick.pick_near(e) > 0 then
+      inv_watch.gained(e)
+    end
     -- TARGET-WALKABILITY FIX (2026-07-24, Zdendys, live discussion: confirmed real gap --
     -- fac_move_to()/go_to() pass a requested (x,y) through completely unvalidated; a
     -- target genuinely on water or under a building footprint gets a flat, permanent
@@ -609,15 +744,22 @@ local function process_walking_queues()
     if not q.follow_player and not q.target_checked then
       q.target_checked = true
       local ok, corrected = pcall(function()
-        return e.surface.find_non_colliding_position(
-          "character", q.target, WALK_TARGET_WALKABLE_RADIUS, 0.5)
+        return e.surface.find_non_colliding_position("character", q.target, WALK_TARGET_WALKABLE_RADIUS, 0.5)
       end)
       if ok and corrected and u.distance(corrected, q.target) > 0.1 then
-        u.log_error(string.format(
-          "walk target (%.1f,%.1f) for companion %d was not walkable -- retargeting to "
-          .. "nearest walkable position (%.1f,%.1f)",
-          q.target.x, q.target.y, cid, corrected.x, corrected.y), "walk_target_retargeted")
-        q.target = {x = corrected.x, y = corrected.y}
+        u.log_error(
+          string.format(
+            "walk target (%.1f,%.1f) for companion %d was not walkable -- retargeting to "
+              .. "nearest walkable position (%.1f,%.1f)",
+            q.target.x,
+            q.target.y,
+            cid,
+            corrected.x,
+            corrected.y
+          ),
+          "walk_target_retargeted"
+        )
+        q.target = { x = corrected.x, y = corrected.y }
       end
       -- else: q.target left unchanged -- either it was already walkable, or nothing
       -- walkable exists within WALK_TARGET_WALKABLE_RADIUS; request_walk_path below
@@ -654,11 +796,11 @@ local function process_walking_queues()
     -- "re-setting mining_state every tick" bug already caught and fixed in
     -- tick_gather_queues, 2026-07-03).
     if q.clearing_target and not q.clearing_target.valid then
-      q.clearing_target = nil  -- previous target is gone (fully mined, or otherwise removed)
+      q.clearing_target = nil -- previous target is gone (fully mined, or otherwise removed)
       -- (the time spent on an obstacle that came down: the pool step's walk grace)
       q.clearing_ticks = (q.clearing_ticks or 0) + (q.clearing_pending or 0)
       q.clearing_pending = nil
-      inv_watch.gained(e)      -- (its wood or stone came into her inventory)
+      inv_watch.gained(e) -- (its wood or stone came into her inventory)
     end
     -- Stale-but-still-valid target guard (cubic-dev-ai bot, 2026-07-05): a target only
     -- ever got cleared above when the ENTITY itself became invalid -- not when the
@@ -674,7 +816,7 @@ local function process_walking_queues()
     -- companion has clearly moved on, not from ordinary approach jitter at the boundary.
     if q.clearing_target and u.distance(e.position, q.clearing_target.position) > 6 then
       q.clearing_target = nil
-      q.clearing_pending = nil     -- (left standing: no progress, no grace)
+      q.clearing_pending = nil -- (left standing: no progress, no grace)
     end
     if not q.clearing_target then
       -- radius=2, not a literal 1 (2026-07-05, live-tested): collision keeps the
@@ -688,8 +830,14 @@ local function process_walking_queues()
       -- ~0.4-tile collision box and stop even closer).
       -- (only one in her way: a tree beside the path is passed -- Zdendys: she clears
       -- what is in her way; stuck, the radius-4 scan below takes any near one)
-      local ahead = minable_ahead(e, q, find_clearable_obstacles(e.surface, e.position, 2),
-                                  e.position, walk_heading(q), IN_WAY_R)
+      local ahead = minable_ahead(
+        e,
+        q,
+        find_clearable_obstacles(e.surface, e.position, 2),
+        e.position,
+        walk_heading(q),
+        IN_WAY_R
+      )
       if ahead then
         q.clearing_target = ahead
       end
@@ -705,13 +853,18 @@ local function process_walking_queues()
         -- it does not come down: left for this walk, no grace for it (logged)
         q.clear_skip = q.clear_skip or {}
         q.clear_skip[queues_core.tile_key(q.clearing_target.position)] = true
-        u.log_error(string.format("walk: %s at (%.1f,%.1f) not down after %d ticks of "
-                                  .. "mining -- left, the walk goes on",
-                                  q.clearing_target.name, q.clearing_target.position.x,
-                                  q.clearing_target.position.y, q.clearing_pending),
-                    "walk_clearing")
+        u.log_error(
+          string.format(
+            "walk: %s at (%.1f,%.1f) not down after %d ticks of " .. "mining -- left, the walk goes on",
+            q.clearing_target.name,
+            q.clearing_target.position.x,
+            q.clearing_target.position.y,
+            q.clearing_pending
+          ),
+          "walk_clearing"
+        )
         q.clearing_target, q.clearing_pending = nil, nil
-        e.mining_state = {mining = false}
+        e.mining_state = { mining = false }
       end
     end
     if q.clearing_target then
@@ -719,12 +872,12 @@ local function process_walking_queues()
         e.selected = q.clearing_target
       end
       if not e.mining_state.mining then
-        e.mining_state = {mining = true, position = q.clearing_target.position}
+        e.mining_state = { mining = true, position = q.clearing_target.position }
       end
     end
 
     if dist < 2 then
-      e.walking_state = {walking = false}
+      e.walking_state = { walking = false }
       if not q.follow_player then
         -- Stash BEFORE nilling (2026-07-26, see init_storage's own comment on
         -- storage.walk_last_arrived for the full race this closes) -- q.target
@@ -735,10 +888,12 @@ local function process_walking_queues()
           -- (the controller's own walk only: a pool step's arrival read as the
           -- controller's let its wait accept "arrived" 50 tiles off -- factorio-ai
           -- probe_service_walk_6)
-          storage.walk_last_arrived[cid] = {x = q.target.x, y = q.target.y, tick = game.tick}
+          storage.walk_last_arrived[cid] = { x = q.target.x, y = q.target.y, tick = game.tick }
           -- (the controller walk's end as a job-end event: kind "walk", her id)
-          events.emit({kind = "walk", id = cid, cid = cid, status = "arrived"})
-          if storage.controller_walk_open then storage.controller_walk_open[cid] = nil end
+          events.emit({ kind = "walk", id = cid, cid = cid, status = "arrived" })
+          if storage.controller_walk_open then
+            storage.controller_walk_open[cid] = nil
+          end
           -- (made here too: a save loaded without a version change never ran init)
           storage.controller_walk_end = storage.controller_walk_end or {}
           storage.controller_walk_end[cid] = game.tick
@@ -786,15 +941,21 @@ local function process_walking_queues()
       -- -- no new RCON round-trip needed on either side.
       if q.giveup_enabled then
         -- (no stall while she stands mining the obstacle in her way)
-        if not q.path_pending and not (q.clearing_target and q.clearing_target.valid
-                                       and e.mining_state.mining
-                                       and e.selected == q.clearing_target
-                                       and e.can_reach_entity(q.clearing_target)) then
+        if
+          not q.path_pending
+          and not (
+            q.clearing_target
+            and q.clearing_target.valid
+            and e.mining_state.mining
+            and e.selected == q.clearing_target
+            and e.can_reach_entity(q.clearing_target)
+          )
+        then
           q.active_ticks = (q.active_ticks or 0) + 5
         end
         if not q.checkpoint_active_ticks then
           q.checkpoint_active_ticks = q.active_ticks or 0
-          q.checkpoint_pos = {x = e.position.x, y = e.position.y}
+          q.checkpoint_pos = { x = e.position.x, y = e.position.y }
         elseif (q.active_ticks or 0) - q.checkpoint_active_ticks >= 60 then
           -- NET WORLD-SPACE displacement since the last checkpoint (2026-07-16,
           -- Zdendys's own correction: comparing DISTANCE-TO-TARGET here instead, as
@@ -814,19 +975,25 @@ local function process_walking_queues()
             q.stall_windows = 0
           end
           q.checkpoint_active_ticks = q.active_ticks
-          q.checkpoint_pos = {x = e.position.x, y = e.position.y}
+          q.checkpoint_pos = { x = e.position.x, y = e.position.y }
           if q.stall_windows >= 10 then
             storage.walk_last_outcome[cid] = {
               result = (dist < 4) and "approx_arrived" or "unreachable",
               tick = game.tick,
             }
-            events.emit({kind = "walk", id = cid, cid = cid,
-                         status = storage.walk_last_outcome[cid].result})
-            if storage.controller_walk_open then storage.controller_walk_open[cid] = nil end
+            events.emit({
+              kind = "walk",
+              id = cid,
+              cid = cid,
+              status = storage.walk_last_outcome[cid].result,
+            })
+            if storage.controller_walk_open then
+              storage.controller_walk_open[cid] = nil
+            end
             storage.controller_walk_end = storage.controller_walk_end or {}
             storage.controller_walk_end[cid] = game.tick
             storage.walking_queues[cid] = nil
-            e.walking_state = {walking = false}
+            e.walking_state = { walking = false }
             goto skip
           end
         end
@@ -843,7 +1010,9 @@ local function process_walking_queues()
       end
       if not q.follow_player and not q.path and not q.path_pending then
         local cooling = q.path_failed_tick and (game.tick - q.path_failed_tick) < 180
-        if not cooling then request_walk_path(cid, q, e) end
+        if not cooling then
+          request_walk_path(cid, q, e)
+        end
       end
       -- Wait for the FIRST pathfind result before moving at all (2026-07-16, Zdendys:
       -- "mel by pockat na dorazeni trasy od pathfinderu" -- a small-peninsula/dead-end
@@ -868,7 +1037,7 @@ local function process_walking_queues()
       -- until the current call returns, so there is no "next target" to precompute
       -- against yet. A real architectural change, not part of this fix.)
       if q.path_pending and not q.path then
-        e.walking_state = {walking = false}
+        e.walking_state = { walking = false }
         goto skip
       end
       local goal = q.target
@@ -888,14 +1057,17 @@ local function process_walking_queues()
             local sd = u.distance(e.position, wp)
             local stalled = q.start_prev_dist and sd >= q.start_prev_dist and sd < 1
             q.start_prev_dist = sd
-            if sd >= 0.3 and not stalled
-               and u.char_spot_blocked(e.surface, e.position, 0.2) then break end
+            if sd >= 0.3 and not stalled and u.char_spot_blocked(e.surface, e.position, 0.2) then
+              break
+            end
           else
             -- a tight waypoint (beside a cliff or a machine) is reached only close by:
             -- from 2 tiles off she cut its corner into the obstacle (a cliff's end; a
             -- drill's corner over a belt, which then carried her back). Computed once each.
             local wpe = q.path[q.path_idx]
-            if wpe.tight == nil then wpe.tight = waypoint_tight(e, wp) end
+            if wpe.tight == nil then
+              wpe.tight = waypoint_tight(e, wp)
+            end
             if u.distance(e.position, wp) >= (wpe.tight and WAYPOINT_TIGHT_REACH or 2) then
               break
             end
@@ -917,24 +1089,29 @@ local function process_walking_queues()
           -- a walk: this runs every update while she heads for the waypoint, and a re-path
           -- flags the same spot again (nil-safe: q.unclearable is made on first use)
           local spot = q.path[q.path_idx].needs_destroy_to_reach
-                       and string.format("%d,%d", math.floor(goal.x), math.floor(goal.y))
-          if spot and not q.clearing_target
-             and not (q.unclearable and q.unclearable[spot]) then
-            local blocker = minable_ahead(e, q, find_clearable_obstacles(e.surface, goal, 2),
-                                          goal, nil, nil)
+            and string.format("%d,%d", math.floor(goal.x), math.floor(goal.y))
+          if spot and not q.clearing_target and not (q.unclearable and q.unclearable[spot]) then
+            local blocker = minable_ahead(e, q, find_clearable_obstacles(e.surface, goal, 2), goal, nil, nil)
             if blocker then
               q.clearing_target = blocker
               e.selected = blocker
-              e.mining_state = {mining = true, position = blocker.position}
+              e.mining_state = { mining = true, position = blocker.position }
               -- Positive-path diagnostic (task #49, 2026-07-09): without this, a run
               -- where the flag fires AND gets successfully cleared looks IDENTICAL to a
               -- run where it never fired at all (both show 0 walk_path_* log entries) --
               -- logged so live verification can actually distinguish "never triggered"
               -- from "triggered and this fix handled it".
-              u.log_error(string.format(
-                "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) -- "
-                .. "found %s, clearing it now", cid, goal.x, goal.y, blocker.name),
-                "walk_path_clearing")
+              u.log_error(
+                string.format(
+                  "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) -- "
+                    .. "found %s, clearing it now",
+                  cid,
+                  goal.x,
+                  goal.y,
+                  blocker.name
+                ),
+                "walk_path_clearing"
+              )
             else
               -- Flagged but no mineable tree/rock found there -- most likely a cliff,
               -- which needs cliff-explosives (a separate mechanic, not handled here).
@@ -946,16 +1123,23 @@ local function process_walking_queues()
               -- fails after WALK_BLOCKED_TICKS with no progress (task_pool.lua walk_blocked)
               if not q.unclearable_since then
                 q.unclearable_since = game.tick
-                q.unclearable_pos = {x = e.position.x, y = e.position.y}
+                q.unclearable_pos = { x = e.position.x, y = e.position.y }
               end
-              u.log_error(string.format(
-                "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) but "
-                .. "no mineable tree/rock found there -- likely a cliff (needs explosives, "
-                .. "not yet handled)", cid, goal.x, goal.y), "walk_path_unclearable")
+              u.log_error(
+                string.format(
+                  "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) but "
+                    .. "no mineable tree/rock found there -- likely a cliff (needs explosives, "
+                    .. "not yet handled)",
+                  cid,
+                  goal.x,
+                  goal.y
+                ),
+                "walk_path_unclearable"
+              )
             end
           end
         else
-          q.path = nil  -- consumed all waypoints; head straight to final target
+          q.path = nil -- consumed all waypoints; head straight to final target
         end
       end
 
@@ -980,7 +1164,7 @@ local function process_walking_queues()
       -- Stuck detection: compare position to previous call
       local prev = q.prev_pos
       local moved = prev and u.distance(prev, e.position) or 1
-      q.prev_pos = {x = e.position.x, y = e.position.y}
+      q.prev_pos = { x = e.position.x, y = e.position.y }
 
       -- Stuck AND nothing within reach=1 to sustained-mine (the block above already
       -- covers the common case): the actual blocker may be slightly farther away than
@@ -994,7 +1178,7 @@ local function process_walking_queues()
         if near then
           q.clearing_target = near
           e.selected = near
-          e.mining_state = {mining = true, position = near.position}
+          e.mining_state = { mining = true, position = near.position }
         end
       end
 
@@ -1035,18 +1219,23 @@ local function process_walking_queues()
       local onto_start = q.start_shifted and q.path and q.path_idx == 1
       -- onto a tight waypoint: squared up across her way (no 22.5-degree snap past it)
       local tight = q.path and q.path_idx and q.path[q.path_idx] and q.path[q.path_idx].tight
-      local dir_to_target = u.get_direction(e.position, goal, onto_start and 0.05 or nil,
-                                            tight and WAYPOINT_TIGHT_LATERAL or nil)
+      local dir_to_target =
+        u.get_direction(e.position, goal, onto_start and 0.05 or nil, tight and WAYPOINT_TIGHT_LATERAL or nil)
 
-      if q.clearing_target and q.clearing_target.valid and e.mining_state.mining
-         and e.selected == q.clearing_target and e.can_reach_entity(q.clearing_target) then
+      if
+        q.clearing_target
+        and q.clearing_target.valid
+        and e.mining_state.mining
+        and e.selected == q.clearing_target
+        and e.can_reach_entity(q.clearing_target)
+      then
         -- she mines the obstacle in her way, within her reach: she stands until it is
         -- down (one out of reach: she walks on toward it -- a first try stood 3400
         -- ticks by a tree she could not mine from there) (walking
         -- cancels the mining; the bypass walked her off sideways and the re-path led her
         -- along the forest's edge -- factorio-ai live_verify_forest_walk_2026_11_19:
         -- 37 trees cut, one tile gained in 3600 ticks); a mined obstacle is no stall
-        e.walking_state = {walking = false}
+        e.walking_state = { walking = false }
         q.stuck_ticks = 0
         q.waypoint_stall_ticks = 0
         -- (the cycle after it falls is no stuck one: the stuck scan would take a tree
@@ -1095,11 +1284,16 @@ local function process_walking_queues()
         -- still correctly ends in "unreachable"/"approx_arrived" after 600
         -- active ticks, same as before this fix -- just via more attempts at
         -- ACTUALLY escaping first, not fewer).
-        u.log_error(string.format(
-          "walking path for companion %d stalled on the same waypoint for %d "
-          .. "ticks -- requesting a fresh path around the current obstacle "
-          .. "instead of repeating the same blocked step", cid,
-          q.waypoint_stall_ticks), "walk_path_repath_after_stuck")
+        u.log_error(
+          string.format(
+            "walking path for companion %d stalled on the same waypoint for %d "
+              .. "ticks -- requesting a fresh path around the current obstacle "
+              .. "instead of repeating the same blocked step",
+            cid,
+            q.waypoint_stall_ticks
+          ),
+          "walk_path_repath_after_stuck"
+        )
         q.path = nil
         q.path_idx = nil
         q.last_path_idx = nil
@@ -1108,11 +1302,11 @@ local function process_walking_queues()
         q.bypass_attempts = nil
         q.bypass_side = nil
         q.bypass_ticks = 0
-        e.walking_state = {walking = false}
+        e.walking_state = { walking = false }
       elseif (q.bypass_ticks or 0) > 0 then
         -- Continue bypass: walk perpendicular to unblock
         if q.bypass_dir then
-          e.walking_state = {walking = true, direction = q.bypass_dir}
+          e.walking_state = { walking = true, direction = q.bypass_dir }
         end
         q.bypass_ticks = q.bypass_ticks - 1
         if q.bypass_ticks == 0 then
@@ -1136,24 +1330,26 @@ local function process_walking_queues()
         q.bypass_attempts = (q.bypass_attempts or 0) + 1
         q.bypass_side = ((q.bypass_side or 0) + 1) % 2
         local perp_dirs = {
-          [defines.direction.north] = {defines.direction.west, defines.direction.east},
-          [defines.direction.south] = {defines.direction.east, defines.direction.west},
-          [defines.direction.east]  = {defines.direction.north, defines.direction.south},
-          [defines.direction.west]  = {defines.direction.south, defines.direction.north},
-          [defines.direction.northeast] = {defines.direction.northwest, defines.direction.southeast},
-          [defines.direction.southeast] = {defines.direction.northeast, defines.direction.southwest},
-          [defines.direction.southwest] = {defines.direction.southeast, defines.direction.northwest},
-          [defines.direction.northwest] = {defines.direction.southwest, defines.direction.northeast},
+          [defines.direction.north] = { defines.direction.west, defines.direction.east },
+          [defines.direction.south] = { defines.direction.east, defines.direction.west },
+          [defines.direction.east] = { defines.direction.north, defines.direction.south },
+          [defines.direction.west] = { defines.direction.south, defines.direction.north },
+          [defines.direction.northeast] = { defines.direction.northwest, defines.direction.southeast },
+          [defines.direction.southeast] = { defines.direction.northeast, defines.direction.southwest },
+          [defines.direction.southwest] = { defines.direction.southeast, defines.direction.northwest },
+          [defines.direction.northwest] = { defines.direction.southwest, defines.direction.northeast },
         }
         local choices = dir_to_target and perp_dirs[dir_to_target]
         if choices then
           q.bypass_dir = choices[(q.bypass_side % 2) + 1]
-          q.bypass_ticks = 10  -- bypass for 10 calls (~0.5s)
-          e.walking_state = {walking = true, direction = q.bypass_dir}
+          q.bypass_ticks = 10 -- bypass for 10 calls (~0.5s)
+          e.walking_state = { walking = true, direction = q.bypass_dir }
         end
       else
         -- Normal movement toward target
-        if dir_to_target then e.walking_state = {walking = true, direction = dir_to_target} end
+        if dir_to_target then
+          e.walking_state = { walking = true, direction = dir_to_target }
+        end
       end
     end
     ::skip::
@@ -1161,22 +1357,26 @@ local function process_walking_queues()
 end
 
 script.on_nth_tick(5, function(ev)
-  if ev.tick % 1800 == 0 then cleanup_messages() end
+  if ev.tick % 1800 == 0 then
+    cleanup_messages()
+  end
   -- Update map markers every 30 ticks (0.5 sec)
-  if ev.tick % 30 == 0 then update_companion_markers() end
+  if ev.tick % 30 == 0 then
+    update_companion_markers()
+  end
   -- the freeplay crash site at the map's start, not at the first join (one decision
   -- per save -- commands/crash_site_start.lua)
   guard_tick("crash_site", crash_site_start.tick, ev.tick)
   -- Process all tick-based queues (each guarded so one failure can't kill the rest)
   guard_tick("harvest", queues.tick_harvest_queues, ev.tick)
-  guard_tick("gather",  queues.tick_gather_queues,  ev.tick)
-  guard_tick("fuel",    queues.tick_fuel_queues,    ev.tick)
-  guard_tick("craft",   queues.tick_craft_queues,   ev.tick)
-  guard_tick("build",   queues.tick_build_queues,   ev.tick)
-  guard_tick("belt",    queues.tick_belt_queues,    ev.tick)
-  guard_tick("combat",  queues.tick_combat_queues,  ev.tick)
-  guard_tick("walking", process_walking_queues,     ev.tick)
-  guard_tick("spectate", spectate.tick_spectators,  ev.tick)
+  guard_tick("gather", queues.tick_gather_queues, ev.tick)
+  guard_tick("fuel", queues.tick_fuel_queues, ev.tick)
+  guard_tick("craft", queues.tick_craft_queues, ev.tick)
+  guard_tick("build", queues.tick_build_queues, ev.tick)
+  guard_tick("belt", queues.tick_belt_queues, ev.tick)
+  guard_tick("combat", queues.tick_combat_queues, ev.tick)
+  guard_tick("walking", process_walking_queues, ev.tick)
+  guard_tick("spectate", spectate.tick_spectators, ev.tick)
   guard_tick("orphan_mining", queues.tick_orphan_mining_cleanup, ev.tick)
   guard_tick("task_pool", task_pool.tick, ev.tick)
   -- the pole route searches (commands/pole_route.lua): not tied to a companion

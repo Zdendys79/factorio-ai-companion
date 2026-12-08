@@ -23,9 +23,10 @@ end
 
 -- The failure text for a placement outside the build area, or nil inside it.
 function M.refusal(name, pos, dir)
-  if not M.outside(name, pos, dir) then return nil end
-  return string.format("outside the build area (+-%d): %s at (%s,%s)", M.BOUND, name,
-                       pos.x, pos.y)
+  if not M.outside(name, pos, dir) then
+    return nil
+  end
+  return string.format("outside the build area (+-%d): %s at (%s,%s)", M.BOUND, name, pos.x, pos.y)
 end
 
 -- Whether the tile with top-left corner (x, y) lies outside the build area.

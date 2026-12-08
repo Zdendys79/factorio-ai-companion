@@ -138,9 +138,14 @@ local MINE_DIAG_CAP = 4000
 local function _record_mine_diag(cid, sample)
   storage.mine_diag = storage.mine_diag or {}
   local buf = storage.mine_diag[cid]
-  if not buf then buf = {}; storage.mine_diag[cid] = buf end
+  if not buf then
+    buf = {}
+    storage.mine_diag[cid] = buf
+  end
   buf[#buf + 1] = sample
-  if #buf > MINE_DIAG_CAP then table.remove(buf, 1) end
+  if #buf > MINE_DIAG_CAP then
+    table.remove(buf, 1)
+  end
 end
 
 -- Diagnostic accessor (Mode A/B gather-select-fail investigation) -- returns the
@@ -182,18 +187,29 @@ end
 -- (trees, rocks, cliffs, characters, dropped items, biters) that are NOT
 -- "built buildings" and must never block hand-mining just for existing nearby.
 local NON_BUILDING_TYPES = {
-  resource = true, character = true, tree = true, ["simple-entity"] = true,
-  cliff = true, ["item-entity"] = true, ["item-request-proxy"] = true,
-  unit = true, ["unit-spawner"] = true,
+  resource = true,
+  character = true,
+  tree = true,
+  ["simple-entity"] = true,
+  cliff = true,
+  ["item-entity"] = true,
+  ["item-request-proxy"] = true,
+  unit = true,
+  ["unit-spawner"] = true,
 }
 -- (the tile's own square: an area search meets every building whose box covers part of
 -- it -- a position+radius search meets an entity only by its centre, so a 3x3 drill whose
 -- centre lies 1.4 tiles off still covers the tile it misses)
 local function building_covers_tile(surf, position)
   local x, y = position.x, position.y
-  for _, e in ipairs(surf.find_entities_filtered{
-      area = {{x - 0.45, y - 0.45}, {x + 0.45, y + 0.45}}}) do
-    if e.valid and not NON_BUILDING_TYPES[e.type] then return true end
+  for _, e in
+    ipairs(surf.find_entities_filtered {
+      area = { { x - 0.45, y - 0.45 }, { x + 0.45, y + 0.45 } },
+    })
+  do
+    if e.valid and not NON_BUILDING_TYPES[e.type] then
+      return true
+    end
   end
   return false
 end
@@ -204,16 +220,21 @@ local FIND_RETRY_GAP = 60
 
 -- The nearest usable `resource` entity within 400 tiles, or nil and why none is usable.
 local function find_reachable_resource(surf, from, resource, blacklist)
-  local ores = surf.find_entities_filtered{name = resource, position = from, radius = 400}
-  table.sort(ores, function(a, b) return u.distance(a.position, from) < u.distance(b.position, from) end)
+  local ores = surf.find_entities_filtered { name = resource, position = from, radius = 400 }
+  table.sort(ores, function(a, b)
+    return u.distance(a.position, from) < u.distance(b.position, from)
+  end)
   for _, e in ipairs(ores) do
     -- (only what was seen: game rule 82, commands/seen_map.lua)
-    if e.valid and (e.amount or 0) > 0
-       and seen_map.is_seen(surf.index, e.position.x, e.position.y)
-       and not (blacklist and blacklist[_tile_key(e.position)])
-       and not building_covers_tile(surf, e.position)
-       and surf.count_entities_filtered{type = "unit-spawner", position = e.position, radius = 20} == 0
-       and surf.find_non_colliding_position("character", e.position, 2.5, 0.5) then
+    if
+      e.valid
+      and (e.amount or 0) > 0
+      and seen_map.is_seen(surf.index, e.position.x, e.position.y)
+      and not (blacklist and blacklist[_tile_key(e.position)])
+      and not building_covers_tile(surf, e.position)
+      and surf.count_entities_filtered { type = "unit-spawner", position = e.position, radius = 20 } == 0
+      and surf.find_non_colliding_position("character", e.position, 2.5, 0.5)
+    then
       return e
     end
   end
@@ -229,20 +250,35 @@ local function find_reachable_resource(surf, from, resource, blacklist)
   local depleted, blacklisted, built_on, near_spawner, no_stand_pos = 0, 0, 0, 0, 0
   for _, e in ipairs(ores) do
     if e.valid then
-      if (e.amount or 0) <= 0 then depleted = depleted + 1
-      elseif blacklist and blacklist[_tile_key(e.position)] then blacklisted = blacklisted + 1
-      elseif building_covers_tile(surf, e.position) then built_on = built_on + 1
-      elseif surf.count_entities_filtered{type = "unit-spawner", position = e.position, radius = 20} > 0 then
+      if (e.amount or 0) <= 0 then
+        depleted = depleted + 1
+      elseif blacklist and blacklist[_tile_key(e.position)] then
+        blacklisted = blacklisted + 1
+      elseif building_covers_tile(surf, e.position) then
+        built_on = built_on + 1
+      elseif
+        surf.count_entities_filtered { type = "unit-spawner", position = e.position, radius = 20 } > 0
+      then
         near_spawner = near_spawner + 1
       elseif not surf.find_non_colliding_position("character", e.position, 2.5, 0.5) then
         no_stand_pos = no_stand_pos + 1
       end
     end
   end
-  return nil, string.format(
-    "find_reachable_resource: no usable %s within 400 tiles of (%.1f,%.1f) -- total=%d "
-    .. "depleted=%d blacklisted=%d built_on=%d near_spawner=%d no_stand_pos=%d",
-    resource, from.x, from.y, total, depleted, blacklisted, built_on, near_spawner, no_stand_pos)
+  return nil,
+    string.format(
+      "find_reachable_resource: no usable %s within 400 tiles of (%.1f,%.1f) -- total=%d "
+        .. "depleted=%d blacklisted=%d built_on=%d near_spawner=%d no_stand_pos=%d",
+      resource,
+      from.x,
+      from.y,
+      total,
+      depleted,
+      blacklisted,
+      built_on,
+      near_spawner,
+      no_stand_pos
+    )
 end
 
 -- SELECT-FAIL ENTITY RESPAWN (2026-07-11, Phase 3 of the mode-a-select-fail
@@ -290,30 +326,50 @@ local function respawn_companion_entity(cid, c)
   local pos, surf, force = old.position, old.surface, old.force
   -- (everything she carries is held aside: the old body's inventories end with it)
   local held = carry.hold(old, cid)
-  if c.label and c.label.valid then c.label.destroy() end
+  if c.label and c.label.valid then
+    c.label.destroy()
+  end
   old.destroy()
   local new_pos = surf.find_non_colliding_position("character", pos, 5, 0.5) or pos
-  local e = surf.create_entity{name = "character", position = new_pos, force = force}
+  local e = surf.create_entity { name = "character", position = new_pos, force = force }
   if not e then
     local spilled = carry.spill_hold(held, surf, pos)
-    u.log_error(string.format(
-      "respawn_companion_entity: failed to create a replacement character for companion " ..
-      "%d at (%.1f,%.1f) -- companion is now WITHOUT AN ENTITY, will read as dead; her %d " ..
-      "carried stack(s) were spilled at (%.1f,%.1f)",
-      cid, new_pos.x, new_pos.y, spilled, pos.x, pos.y), "gather_queue")
+    u.log_error(
+      string.format(
+        "respawn_companion_entity: failed to create a replacement character for companion "
+          .. "%d at (%.1f,%.1f) -- companion is now WITHOUT AN ENTITY, will read as dead; her %d "
+          .. "carried stack(s) were spilled at (%.1f,%.1f)",
+        cid,
+        new_pos.x,
+        new_pos.y,
+        spilled,
+        pos.x,
+        pos.y
+      ),
+      "gather_queue"
+    )
     return false
   end
   e.color = c.color
   carry.release(held, e, cid)
   c.entity = e
   c.label = u.render_label(e, c.name, c.color)
-  u.log_error(string.format(
-    "respawn_companion_entity: companion %d's character entity replaced at (%.1f,%.1f) " ..
-    "after %d consecutive select-fail blacklist events with no successful mine in between " ..
-    "(Phase 2 mode-a-select-fail mitigation)", cid, new_pos.x, new_pos.y,
-    SELECT_FAIL_RESPAWN_STREAK), "gather_queue")
-  game.print("[" .. (c.name or ("#" .. cid)) .. " respawned -- entity was stuck (selection " ..
-    "bug), continuing]", u.print_color(u.COLORS.system))
+  u.log_error(
+    string.format(
+      "respawn_companion_entity: companion %d's character entity replaced at (%.1f,%.1f) "
+        .. "after %d consecutive select-fail blacklist events with no successful mine in between "
+        .. "(Phase 2 mode-a-select-fail mitigation)",
+      cid,
+      new_pos.x,
+      new_pos.y,
+      SELECT_FAIL_RESPAWN_STREAK
+    ),
+    "gather_queue"
+  )
+  game.print(
+    "[" .. (c.name or ("#" .. cid)) .. " respawned -- entity was stuck (selection " .. "bug), continuing]",
+    u.print_color(u.COLORS.system)
+  )
   return true
 end
 -- Registers the real function above with queues_core.lua's own indirection (2026-07-19
@@ -323,7 +379,9 @@ core.register_respawn_fn(respawn_companion_entity)
 
 function M.start_gather(cid, resource, count, exclude, from_task_pool)
   local c = valid_companion(cid)
-  if not c then return {error = "Invalid companion"} end
+  if not c then
+    return { error = "Invalid companion" }
+  end
   -- Don't steal this companion from an ACTIVE task-pool step (2026-07-08, task #42,
   -- generalizing move.lua's fac_move_to guard from earlier tonight to the other
   -- storage.walking_queues[cid] writers): task_pool.lua's tick() drives a companion
@@ -342,9 +400,10 @@ function M.start_gather(cid, resource, count, exclude, from_task_pool)
   -- (Python's /fac_gather, the opening's own gather() helpers) omits it and goes
   -- through the gate.
   if not from_task_pool then
-    local queued = requests.gate(cid, "gather", {resource = resource, count = count,
-                                                 exclude = exclude})
-    if queued then return queued end
+    local queued = requests.gate(cid, "gather", { resource = resource, count = count, exclude = exclude })
+    if queued then
+      return queued
+    end
   end
   -- exclude (2026-07-07, Zdendys/Claude: replacing the Python-side manual
   -- goto_resource()+mine_and_wait() flow, which needed its OWN distance-vs-
@@ -365,15 +424,20 @@ function M.start_gather(cid, resource, count, exclude, from_task_pool)
       blacklist[_tile_key(p)] = true
     end
   end
-  storage.gather_queues[cid] = {resource = resource, target = count, state = "find",
-    last_mine_tick = 0, blacklist = blacklist,
+  storage.gather_queues[cid] = {
+    resource = resource,
+    target = count,
+    state = "find",
+    last_mine_tick = 0,
+    blacklist = blacklist,
     -- run_start_tick/run_end_tick (2026-07-28, action-timing instrumentation,
     -- batch 2): unlike harvest_queues, this domain already has a "done"-freeze
     -- grace period (see get_gather_status's own TERMINAL comment below) -- so
     -- run_end_tick, set at each q.state="done" transition, IS reliably readable
     -- by the next status poll before the entry is actually deleted.
-    run_start_tick = game.tick}
-  return {started = true, resource = resource, target = count}
+    run_start_tick = game.tick,
+  }
+  return { started = true, resource = resource, target = count }
 end
 
 function M.tick_gather_queues()
@@ -394,13 +458,17 @@ function M.tick_gather_queues()
     -- reproducibly exact target-1 result (never target) across 5 independent live attempts,
     -- scripts/live_investigate_mode_a_preposition.py, /tmp/preposition.log -- see
     -- game_progress.md's "gather()-returns-(target-1)" entry for the full trace.
-    if q.state == "done" then return false end
+    if q.state == "done" then
+      return false
+    end
 
     if q.state == "find" then
       -- (an empty search is looked at again every FIND_RETRY_GAP ticks, not on every
       -- turn of the queue: each look scans 400 tiles; the reason is logged once, when the
       -- retry gives up)
-      if q.find_next_tick and game.tick < q.find_next_tick then return false end
+      if q.find_next_tick and game.tick < q.find_next_tick then
+        return false
+      end
       local e, why = find_reachable_resource(surf, c.entity.position, q.resource, q.blacklist)
       if not e then
         -- Bounded retry (2026-07-08, live-caught: gather("coal") returned {gathered=0,
@@ -420,9 +488,10 @@ function M.tick_gather_queues()
         u.log_error(why, "gather_queue")
         q.run_end_tick = game.tick
         if q.walk and storage.walking_queues[cid] == q.walk then
-          storage.walking_queues[cid] = nil      -- (its own walk ends with it)
+          storage.walking_queues[cid] = nil -- (its own walk ends with it)
         end
-        q.state = "done"; return false   -- no reachable patch left after retrying -> done, return what we have
+        q.state = "done"
+        return false -- no reachable patch left after retrying -> done, return what we have
       end
       local mp = e.prototype.mineable_properties
       if not (mp and mp.products and mp.products[1]) then
@@ -430,16 +499,25 @@ function M.tick_gather_queues()
         -- tile and retry next tick instead of crashing on a nil index.
         q.blacklist = q.blacklist or {}
         q.blacklist[_tile_key(e.position)] = true
-        u.log_error("gather queue: resource '" .. q.resource .. "' at (" ..
-          math.floor(e.position.x) .. "," .. math.floor(e.position.y) ..
-          ") has no minable item product, skipping", "gather_queue")
+        u.log_error(
+          "gather queue: resource '"
+            .. q.resource
+            .. "' at ("
+            .. math.floor(e.position.x)
+            .. ","
+            .. math.floor(e.position.y)
+            .. ") has no minable item product, skipping",
+          "gather_queue"
+        )
         return false
       end
       -- (a patch found: a later search, once it is mined out, gets its own retry)
       q.find_retry_deadline, q.find_next_tick = nil, nil
-      q.entity_pos = {x = e.position.x, y = e.position.y}
+      q.entity_pos = { x = e.position.x, y = e.position.y }
       q.product = mp.products[1].name
-      if not q.start_count then q.start_count = inv.get_item_count(q.product) end
+      if not q.start_count then
+        q.start_count = inv.get_item_count(q.product)
+      end
       -- distance-scaled deadline: 25 ticks/tile (~3.7x the expected walk) so a legit long walk is
       -- never aborted, but a companion STUCK on an obstacle (standable != path-reachable) bails fast
       -- instead of hanging the whole 180s (the "3 min and 0 coal" bug).
@@ -447,8 +525,9 @@ function M.tick_gather_queues()
       -- radius=1 (not 3): walk essentially ONTO the resource tile, not just "in the
       -- neighborhood" -- see MINE_ADJACENT_RANGE comment above (native mining needs real
       -- adjacency, confirmed live 2026-07-03).
-      storage.walking_queues[cid] = {target = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position}
-      q.walk = storage.walking_queues[cid]     -- (its walk: the pathfinder's verdict on it)
+      storage.walking_queues[cid] =
+        { target = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position }
+      q.walk = storage.walking_queues[cid] -- (its walk: the pathfinder's verdict on it)
       q.state = "approach"
       -- DIAGNOSTIC (2026-07-11 extension -- see MINE_DIAG_CAP/STATUS comment above):
       -- the fresh per-attempt mine_diag buffer now starts HERE, at the very beginning
@@ -464,7 +543,9 @@ function M.tick_gather_queues()
 
     if q.state == "approach" then
       local d_to_target = u.distance(c.entity.position, q.entity_pos)
-      if q.walk and q.walk.path then q.no_route_run = 0 end   -- (a route: the run ends)
+      if q.walk and q.walk.path then
+        q.no_route_run = 0
+      end -- (a route: the run ends)
       -- DIAGNOSTIC (2026-07-11 extension, see comment at the "find"->"approach"
       -- transition above): per-cycle sample of the WALKING phase, same cadence
       -- (every TICK_INTERVAL=5 ticks) and buffer as the "mine" phase's own samples
@@ -473,13 +554,17 @@ function M.tick_gather_queues()
       -- format the "mine" phase's `res_key` uses) so the whole trace for one candidate
       -- -- approach AND mine -- shares one consistent target identifier.
       _record_mine_diag(cid, {
-        t = game.tick, st = "approach", r = _tile_key(q.entity_pos), d = d_to_target,
-        pos = {x = c.entity.position.x, y = c.entity.position.y},
+        t = game.tick,
+        st = "approach",
+        r = _tile_key(q.entity_pos),
+        d = d_to_target,
+        pos = { x = c.entity.position.x, y = c.entity.position.y },
         w = c.entity.walking_state and c.entity.walking_state.walking or false,
         dir = c.entity.walking_state and c.entity.walking_state.direction or false,
         sel = c.entity.selected and c.entity.selected.name or false,
         ti = inv.get_item_count(),
-        g = q.product and (inv.get_item_count(q.product) - (q.start_count or 0)) or 0})
+        g = q.product and (inv.get_item_count(q.product) - (q.start_count or 0)) or 0,
+      })
       if q.obs_clear then
         -- (a tree or rock keeps her from the ore tile: she clears it herself first; the
         -- clearing's own mining is progress for the stale backstop and its own deadline
@@ -489,7 +574,7 @@ function M.tick_gather_queues()
           return false
         end
         -- (cleared or nothing came down: the walk to the tile goes on from where she stands)
-        storage.walking_queues[cid] = {target = q.entity_pos}
+        storage.walking_queues[cid] = { target = q.entity_pos }
         q.walk = storage.walking_queues[cid]
         q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
         return false
@@ -498,20 +583,31 @@ function M.tick_gather_queues()
         -- near the tile but not moving: something may stand on or beside it
         local p = c.entity.position
         if not q._appr_pos or u.distance(q._appr_pos, p) >= 0.3 then
-          q._appr_pos, q._appr_tick = {x = p.x, y = p.y}, game.tick
+          q._appr_pos, q._appr_tick = { x = p.x, y = p.y }, game.tick
         elseif game.tick - q._appr_tick >= APPROACH_STILL_TICKS then
           local tile = _tile_key(q.entity_pos)
           local res, res_d = nil, math.huge
-          for _, r in ipairs(c.entity.surface.find_entities_filtered{
-              name = q.resource, position = q.entity_pos, radius = 0.5}) do
+          for _, r in
+            ipairs(c.entity.surface.find_entities_filtered {
+              name = q.resource,
+              position = q.entity_pos,
+              radius = 0.5,
+            })
+          do
             local d = u.distance(r.position, q.entity_pos)
-            if r.valid and d < res_d then res, res_d = r, d end
+            if r.valid and d < res_d then
+              res, res_d = r, d
+            end
           end
           q._appr_pos = nil
-          if res and res.valid and not (q.obs_tried and q.obs_tried[tile])
-             and obstruction.start(c, q, res, tile) then
+          if
+            res
+            and res.valid
+            and not (q.obs_tried and q.obs_tried[tile])
+            and obstruction.start(c, q, res, tile)
+          then
             storage.walking_queues[cid] = nil
-            c.entity.walking_state = {walking = false}
+            c.entity.walking_state = { walking = false }
             return false
           end
           q.obs_tried = q.obs_tried or {}
@@ -520,8 +616,8 @@ function M.tick_gather_queues()
       end
       if d_to_target <= MINE_ADJACENT_RANGE then
         storage.walking_queues[cid] = nil
-        c.entity.walking_state = {walking = false}
-        q.no_route_run = 0                      -- (a tile reached: the run of verdicts ends)
+        c.entity.walking_state = { walking = false }
+        q.no_route_run = 0 -- (a tile reached: the run of verdicts ends)
         q.state = "mine"
         -- (mine_diag buffer already started at the "find"->"approach" transition
         -- above -- 2026-07-11 extension -- so it is deliberately NOT reset again here;
@@ -541,14 +637,21 @@ function M.tick_gather_queues()
         if q.no_route_run >= 2 and q._no_route_respawned then
           -- (two in a row again after the respawn: her spot still the likelier cause --
           -- the gather ends with what it has and condemns no more tiles)
-          if q.last_no_route then q.blacklist[q.last_no_route] = nil end
-          u.log_error(string.format(
-            "gather_queues: no route to '%s' twice in a row again after her respawn for "
-            .. "companion %d -- the gather ends, no more tiles blacklisted", q.resource, cid),
-            "gather_no_route")
+          if q.last_no_route then
+            q.blacklist[q.last_no_route] = nil
+          end
+          u.log_error(
+            string.format(
+              "gather_queues: no route to '%s' twice in a row again after her respawn for "
+                .. "companion %d -- the gather ends, no more tiles blacklisted",
+              q.resource,
+              cid
+            ),
+            "gather_no_route"
+          )
           q.walk = nil
           storage.walking_queues[cid] = nil
-          c.entity.walking_state = {walking = false}
+          c.entity.walking_state = { walking = false }
           q.run_end_tick = game.tick
           q.state = "done"
           return false
@@ -556,32 +659,46 @@ function M.tick_gather_queues()
         if q.no_route_run >= 2 and not q._no_route_respawned then
           q._no_route_respawned = true
           q.no_route_run = 0
-          if q.last_no_route then q.blacklist[q.last_no_route] = nil end
+          if q.last_no_route then
+            q.blacklist[q.last_no_route] = nil
+          end
           q.last_no_route = nil
           if respawn_companion_entity(cid, c) then
-            storage.walking_queues[cid] = {target = q.walk.target}
+            storage.walking_queues[cid] = { target = q.walk.target }
             q.walk = storage.walking_queues[cid]
             q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
-            u.log_error(string.format(
-              "gather_queues: no route to '%s' twice in a row for companion %d -- her "
-              .. "entity respawned on a free spot, the tiles judged again", q.resource, cid),
-              "gather_no_route")
+            u.log_error(
+              string.format(
+                "gather_queues: no route to '%s' twice in a row for companion %d -- her "
+                  .. "entity respawned on a free spot, the tiles judged again",
+                q.resource,
+                cid
+              ),
+              "gather_no_route"
+            )
           else
-            q.walk = nil                -- (no respawn: this tile by the deadline below)
+            q.walk = nil -- (no respawn: this tile by the deadline below)
           end
           return false
         end
-        u.log_error(string.format(
-          "gather_queues: no route to '%s' at (%.1f,%.1f) for companion %d -- that tile "
-          .. "blacklisted, the next one tried", q.resource, q.entity_pos.x, q.entity_pos.y,
-          cid), "gather_no_route")
+        u.log_error(
+          string.format(
+            "gather_queues: no route to '%s' at (%.1f,%.1f) for companion %d -- that tile "
+              .. "blacklisted, the next one tried",
+            q.resource,
+            q.entity_pos.x,
+            q.entity_pos.y,
+            cid
+          ),
+          "gather_no_route"
+        )
         q.last_no_route = _tile_key(q.entity_pos)
         q.blacklist[q.last_no_route] = true
         q.walk = nil
         storage.walking_queues[cid] = nil
-        c.entity.walking_state = {walking = false}
+        c.entity.walking_state = { walking = false }
         q.state = "find"
-      elseif game.tick >= (q.approach_deadline or 0) + u.clearing_grace(cid) then   -- cannot reach this patch -> blacklist + try next
+      elseif game.tick >= (q.approach_deadline or 0) + u.clearing_grace(cid) then -- cannot reach this patch -> blacklist + try next
         -- APPROACH-STALL-RESPAWN (2026-07-13): mirrors the identical guard added to
         -- process_queue's generic UNIVERSAL_STALE_TICKS backstop above (see its own much
         -- longer comment for the full root-cause analysis -- the "667 coal tiles
@@ -594,14 +711,21 @@ function M.tick_gather_queues()
         if not q._approach_stall_respawned and respawn_companion_entity(cid, c) then
           q._approach_stall_respawned = true
           q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
-          u.log_error(string.format(
-            "gather_queues approach_deadline: approach toward '%s' at (%.1f,%.1f) stalled " ..
-            "for companion %d -- respawned its entity and retrying the SAME target once " ..
-            "before blacklisting that tile", q.resource,
-            q.entity_pos.x, q.entity_pos.y, cid), "gather_queue")
+          u.log_error(
+            string.format(
+              "gather_queues approach_deadline: approach toward '%s' at (%.1f,%.1f) stalled "
+                .. "for companion %d -- respawned its entity and retrying the SAME target once "
+                .. "before blacklisting that tile",
+              q.resource,
+              q.entity_pos.x,
+              q.entity_pos.y,
+              cid
+            ),
+            "gather_queue"
+          )
           return false
         end
-        q.no_route_run = 0                      -- (no verdict: the run of verdicts ends)
+        q.no_route_run = 0 -- (no verdict: the run of verdicts ends)
         q.blacklist = q.blacklist or {}
         -- NARROWED to the single candidate tile only (2026-07-21, Zdendys's own
         -- explicit decision after discussing the tradeoff live): the original
@@ -621,7 +745,7 @@ function M.tick_gather_queues()
         -- alongside genuinely-unreachable coal.
         q.blacklist[_tile_key(q.entity_pos)] = true
         storage.walking_queues[cid] = nil
-        c.entity.walking_state = {walking = false}
+        c.entity.walking_state = { walking = false }
         q.state = "find"
       end
       return false
@@ -634,10 +758,14 @@ function M.tick_gather_queues()
         inv_watch.gained(c.entity)
       end
       if gathered >= q.target then
-        c.entity.mining_state = {mining = false}
+        c.entity.mining_state = { mining = false }
         q.run_end_tick = game.tick
-        if q.obs_clear then clearing_release(cid, c); q.obs_clear = nil end
-        q.state = "done"; return false   -- target met
+        if q.obs_clear then
+          clearing_release(cid, c)
+          q.obs_clear = nil
+        end
+        q.state = "done"
+        return false -- target met
       end
       if q.obs_clear then
         -- (she is clearing an obstacle off the ore tile: nothing else of this state runs;
@@ -648,7 +776,9 @@ function M.tick_gather_queues()
           q._stale_ticks = 0
           return false
         end
-        if cleared == "cleared" then q.select_fail_ticks = 0 end
+        if cleared == "cleared" then
+          q.select_fail_ticks = 0
+        end
         return false
       end
       -- MINE_STUCK_TICKS bookkeeping (2026-07-27, see that constant's own docstring):
@@ -662,7 +792,7 @@ function M.tick_gather_queues()
       if q.mine_gathered_at_entry == nil or gathered ~= q.mine_gathered_at_entry then
         q.mine_gathered_at_entry = gathered
         q.mine_stuck_ticks = 0
-        q.mine_stuck_streak = 0   -- real progress -- any prior stuck-escalation streak no longer matters
+        q.mine_stuck_streak = 0 -- real progress -- any prior stuck-escalation streak no longer matters
       else
         q.mine_stuck_ticks = (q.mine_stuck_ticks or 0) + TICK_INTERVAL
       end
@@ -677,15 +807,15 @@ function M.tick_gather_queues()
       -- Mode-B-shaped stall could run past 600 ticks without the generic backstop
       -- catching it).
       local mine_diag_mining_before = c.entity.mining_state and c.entity.mining_state.mining or false
-      local mine_diag_total_inv = inv.get_item_count()   -- same call process_queue's own staleness backstop uses
+      local mine_diag_total_inv = inv.get_item_count() -- same call process_queue's own staleness backstop uses
       -- 2026-07-11 Mode A/B research pass: `ti` above sums ALL item types, so it can't answer
       -- "is there room for THIS product" -- can_insert() is the direct engine answer, needed to
       -- confirm/rule out the 2.0.67 "full inventory silently discards mined output" engine change
       -- as a Mode B cause. `mining_progress` is the authoritative countdown value itself -- strictly
       -- better than inferring real accrual from mining_state.mining==true, which only proves the
       -- engine is ATTEMPTING to mine, not that progress is actually advancing.
-      local mine_diag_can_insert = inv.can_insert({name = q.product, count = 1})
-      local mine_diag_pos = {x = c.entity.position.x, y = c.entity.position.y}
+      local mine_diag_can_insert = inv.can_insert({ name = q.product, count = 1 })
+      local mine_diag_pos = { x = c.entity.position.x, y = c.entity.position.y }
       -- HYSTERESIS (2026-07-24, Zdendys's own insight: in normal play, mining follows
       -- wherever the player's CURSOR points -- a target only changes when the PLAYER
       -- moves the cursor, never spontaneously while it stays still). This code used to
@@ -711,10 +841,11 @@ function M.tick_gather_queues()
       -- places a drill on it) is dropped immediately, forcing a fresh search.
       local res, best_d
       local kept = q.last_res
-      if kept and kept.valid and (kept.amount or 0) > 0
-         and not building_covers_tile(surf, kept.position) then
+      if kept and kept.valid and (kept.amount or 0) > 0 and not building_covers_tile(surf, kept.position) then
         local d = u.distance(c.entity.position, kept.position)
-        if d <= MINE_ADJACENT_RANGE then res, best_d = kept, d end
+        if d <= MINE_ADJACENT_RANGE then
+          res, best_d = kept, d
+        end
       end
       if not res then
         -- Pick the NEAREST resource entity to the companion's ACTUAL position, not just any
@@ -726,26 +857,33 @@ function M.tick_gather_queues()
         -- standing. Live-caught 2026-07-03: state flipped mine->find within one tick, mining_state
         -- never even attempted (selected stayed nil), even though the companion visibly reached
         -- and stopped right next to the coal.
-        local candidates = surf.find_entities_filtered{name = q.resource, position = q.entity_pos, radius = 2}
+        local candidates =
+          surf.find_entities_filtered { name = q.resource, position = q.entity_pos, radius = 2 }
         best_d = 1e18
         for _, e in ipairs(candidates) do
           if e.valid and (e.amount or 0) > 0 and not building_covers_tile(surf, e.position) then
             local d = u.distance(c.entity.position, e.position)
-            if d < best_d then best_d, res = d, e end
+            if d < best_d then
+              best_d, res = d, e
+            end
           end
         end
       end
       if not res then
-        c.entity.mining_state = {mining = false}
-        q.select_fail_ticks = nil   -- leaving "mine" -- don't let a stale count leak into the next tile
-        q.last_res = nil; q.last_res_key = nil
-        q.state = "find"; return false   -- depleted -> next patch
+        c.entity.mining_state = { mining = false }
+        q.select_fail_ticks = nil -- leaving "mine" -- don't let a stale count leak into the next tile
+        q.last_res = nil
+        q.last_res_key = nil
+        q.state = "find"
+        return false -- depleted -> next patch
       end
       if best_d > MINE_ADJACENT_RANGE then
-        c.entity.mining_state = {mining = false}
+        c.entity.mining_state = { mining = false }
         q.select_fail_ticks = nil
-        q.last_res = nil; q.last_res_key = nil
-        q.state = "find"; return false
+        q.last_res = nil
+        q.last_res_key = nil
+        q.state = "find"
+        return false
       end
       -- DIAGNOSTIC TRACE (2026-07-09, task #41 investigation -- purely additive, NOT a
       -- behavior change): tests the hypothesis that `res` (re-derived from scratch every
@@ -759,12 +897,19 @@ function M.tick_gather_queues()
       -- is correct, safe to leave in for live investigation of the #41 stall.
       local res_key = _tile_key(res.position)
       if q.last_res_key and q.last_res_key ~= res_key then
-        u.log_error(string.format(
-          "gather mine-state: selected entity changed mid-mine %s -> %s (best_d=%.2f, tick=%d)",
-          q.last_res_key, res_key, best_d, game.tick), "gather_trace")
+        u.log_error(
+          string.format(
+            "gather mine-state: selected entity changed mid-mine %s -> %s (best_d=%.2f, tick=%d)",
+            q.last_res_key,
+            res_key,
+            best_d,
+            game.tick
+          ),
+          "gather_trace"
+        )
       end
       q.last_res_key = res_key
-      q.last_res = res   -- hysteresis anchor for next tick, see the HYSTERESIS comment above
+      q.last_res = res -- hysteresis anchor for next tick, see the HYSTERESIS comment above
       -- NATIVE mining (Zdendys 2026-07-03: "pouzit proste nativni schopnosti postavy"):
       -- setting mining_state lets the GAME ENGINE run the whole cycle -- same speed,
       -- animation, and extraction as a real player holding the mine button. No more manual
@@ -813,14 +958,20 @@ function M.tick_gather_queues()
           -- in real time (gather_obstruction.lua, driven from the top of this state) and
           -- selects the tile again. Tried once per tile: a tile that still fails after that
           -- falls through to the blacklist.
-          if not (q.obs_tried and q.obs_tried[res_key])
-             and obstruction.start(c, q, res, res_key) then
+          if not (q.obs_tried and q.obs_tried[res_key]) and obstruction.start(c, q, res, res_key) then
             return false
           end
-          u.log_error(string.format(
-            "gather mine-state: %s at %s never became selectable after %d ticks " ..
-            "(best_d=%.2f) -- blacklisting, trying next patch",
-            q.resource, res_key, q.select_fail_ticks, best_d), "gather_queue")
+          u.log_error(
+            string.format(
+              "gather mine-state: %s at %s never became selectable after %d ticks "
+                .. "(best_d=%.2f) -- blacklisting, trying next patch",
+              q.resource,
+              res_key,
+              q.select_fail_ticks,
+              best_d
+            ),
+            "gather_queue"
+          )
           q.blacklist = q.blacklist or {}
           -- NARROWED to the single tile that actually failed to select (2026-07-21,
           -- Zdendys's own explicit decision, same live discussion as the
@@ -839,10 +990,11 @@ function M.tick_gather_queues()
           -- sweep around it. just_blacklisted kept as a single-element list so
           -- the respawn-undo logic below (which iterates it) needs no other
           -- change.
-          local just_blacklisted = {_tile_key(res.position)}
+          local just_blacklisted = { _tile_key(res.position) }
           q.blacklist[just_blacklisted[1]] = true
           q.select_fail_ticks = nil
-          q.last_res = nil; q.last_res_key = nil
+          q.last_res = nil
+          q.last_res_key = nil
           q.state = "find"
           -- ENTITY RESPAWN TRIGGER (2026-07-11, see respawn_companion_entity's own
           -- comment above for the full evidence chain, including the same-day
@@ -879,20 +1031,28 @@ function M.tick_gather_queues()
           end
         end
         _record_mine_diag(cid, {
-          t = game.tick, st = "mine", r = res_key, d = best_d,
+          t = game.tick,
+          st = "mine",
+          r = res_key,
+          d = best_d,
           mb = mine_diag_mining_before,
           ma = c.entity.mining_state and c.entity.mining_state.mining or false,
           sel = c.entity.selected and c.entity.selected.name or false,
-          selm = (c.entity.selected == res), w = c.entity.walking_state and c.entity.walking_state.walking or false,
-          g = inv.get_item_count(q.product) - (q.start_count or 0), sft = q.select_fail_ticks or 0,
-          ti = mine_diag_total_inv, ci = mine_diag_can_insert, mp = c.entity.mining_progress,
-          pos = mine_diag_pos})
+          selm = (c.entity.selected == res),
+          w = c.entity.walking_state and c.entity.walking_state.walking or false,
+          g = inv.get_item_count(q.product) - (q.start_count or 0),
+          sft = q.select_fail_ticks or 0,
+          ti = mine_diag_total_inv,
+          ci = mine_diag_can_insert,
+          mp = c.entity.mining_progress,
+          pos = mine_diag_pos,
+        })
         return false
       end
       q.select_fail_ticks = nil
       q.select_fail_streak = 0
       if not c.entity.mining_state.mining then
-        c.entity.mining_state = {mining = true, position = res.position}
+        c.entity.mining_state = { mining = true, position = res.position }
       end
       -- MINE_STUCK_TICKS escalation (2026-07-27, see that constant's own docstring):
       -- reached ONLY once selection is confirmed fine (selected==res, this whole
@@ -903,17 +1063,27 @@ function M.tick_gather_queues()
       -- the next candidate) rather than let process_queue's generic
       -- UNIVERSAL_STALE_TICKS=600 backstop kill the whole queue/episode over it.
       if q.mine_stuck_ticks > MINE_STUCK_TICKS then
-        u.log_error(string.format(
-          "gather mine-state: %s at %s selected+mining but gathered=%d for %d ticks " ..
-          "(target=%d, best_d=%.2f) -- blacklisting, trying next patch (MINE_STUCK_TICKS)",
-          q.resource, res_key, gathered, q.mine_stuck_ticks, q.target, best_d), "gather_queue")
-        c.entity.mining_state = {mining = false}
+        u.log_error(
+          string.format(
+            "gather mine-state: %s at %s selected+mining but gathered=%d for %d ticks "
+              .. "(target=%d, best_d=%.2f) -- blacklisting, trying next patch (MINE_STUCK_TICKS)",
+            q.resource,
+            res_key,
+            gathered,
+            q.mine_stuck_ticks,
+            q.target,
+            best_d
+          ),
+          "gather_queue"
+        )
+        c.entity.mining_state = { mining = false }
         q.blacklist = q.blacklist or {}
-        local just_blacklisted = {_tile_key(res.position)}
+        local just_blacklisted = { _tile_key(res.position) }
         q.blacklist[just_blacklisted[1]] = true
         q.mine_stuck_ticks = 0
         q.mine_gathered_at_entry = nil
-        q.last_res = nil; q.last_res_key = nil
+        q.last_res = nil
+        q.last_res_key = nil
         q.state = "find"
         -- Separate streak counter from select_fail_streak (2026-07-27): that field is
         -- unconditionally reset to 0 a few lines above, every tick selection succeeds
@@ -934,14 +1104,22 @@ function M.tick_gather_queues()
         return false
       end
       _record_mine_diag(cid, {
-        t = game.tick, st = "mine", r = res_key, d = best_d,
+        t = game.tick,
+        st = "mine",
+        r = res_key,
+        d = best_d,
         mb = mine_diag_mining_before,
         ma = c.entity.mining_state and c.entity.mining_state.mining or false,
         sel = c.entity.selected and c.entity.selected.name or false,
-        selm = (c.entity.selected == res), w = c.entity.walking_state and c.entity.walking_state.walking or false,
-        g = inv.get_item_count(q.product) - (q.start_count or 0), sft = 0,
-        ti = mine_diag_total_inv, ci = mine_diag_can_insert, mp = c.entity.mining_progress,
-        pos = mine_diag_pos})
+        selm = (c.entity.selected == res),
+        w = c.entity.walking_state and c.entity.walking_state.walking or false,
+        g = inv.get_item_count(q.product) - (q.start_count or 0),
+        sft = 0,
+        ti = mine_diag_total_inv,
+        ci = mine_diag_can_insert,
+        mp = c.entity.mining_progress,
+        pos = mine_diag_pos,
+      })
       return false
     end
     return true
@@ -958,23 +1136,31 @@ end
 -- in a live test without waiting for the rare, real select-fail trigger to occur naturally.
 function M.debug_respawn_entity(cid)
   local c = valid_companion(cid)
-  if not c then return {error = "Invalid companion"} end
+  if not c then
+    return { error = "Invalid companion" }
+  end
   local ok = respawn_companion_entity(cid, c)
-  return {respawned = ok}
+  return { respawned = ok }
 end
 
 function M.get_gather_status(cid, peek)
   local q = storage.gather_queues[cid]
-  if not q then return {active = false} end
+  if not q then
+    return { active = false }
+  end
   local c = valid_companion(cid)
-  local have = (c and q.product) and c.entity.get_main_inventory().get_item_count(q.product) - (q.start_count or 0) or 0
+  local have = (c and q.product)
+      and c.entity.get_main_inventory().get_item_count(q.product) - (q.start_count or 0)
+    or 0
   -- blacklist tile-keys (2026-07-07): lets the Python caller fold any patch THIS
   -- run discovered unreachable into its OWN persistent exclude list, so a LATER
   -- gather() call (this queue is per-call, not per-episode) doesn't waste an
   -- approach_deadline cycle re-discovering the same dead patch.
   local bl = {}
   if q.blacklist then
-    for k in pairs(q.blacklist) do bl[#bl + 1] = k end
+    for k in pairs(q.blacklist) do
+      bl[#bl + 1] = k
+    end
   end
   -- ENGINE-level mining diagnostics (2026-07-09, iron-ore gather-stall investigation):
   -- q.state="mine" alone doesn't reveal whether the ENGINE actually has a valid
@@ -1004,16 +1190,35 @@ function M.get_gather_status(cid, peek)
   -- peek is truthy, report the terminal state without consuming it, leaving the real
   -- /fac_gather_status poll (companion.py's gather()) as the only consumer.
   if q.state == "done" then
-    if not peek then storage.gather_queues[cid] = nil end
-    return {active = false, resource = q.resource, target = q.target, gathered = have,
-      blacklist = bl, entity_pos = q.entity_pos,
-      selected = selected_name, mining_state_mining = mining,
-      run_start_tick = q.run_start_tick, run_end_tick = q.run_end_tick}
+    if not peek then
+      storage.gather_queues[cid] = nil
+    end
+    return {
+      active = false,
+      resource = q.resource,
+      target = q.target,
+      gathered = have,
+      blacklist = bl,
+      entity_pos = q.entity_pos,
+      selected = selected_name,
+      mining_state_mining = mining,
+      run_start_tick = q.run_start_tick,
+      run_end_tick = q.run_end_tick,
+    }
   end
-  return {active = true, resource = q.resource, target = q.target, gathered = have,
-    state = q.state, blacklist = bl, entity_pos = q.entity_pos,
-    selected = selected_name, mining_state_mining = mining,
-    run_start_tick = q.run_start_tick, run_end_tick = q.run_end_tick}
+  return {
+    active = true,
+    resource = q.resource,
+    target = q.target,
+    gathered = have,
+    state = q.state,
+    blacklist = bl,
+    entity_pos = q.entity_pos,
+    selected = selected_name,
+    mining_state_mining = mining,
+    run_start_tick = q.run_start_tick,
+    run_end_tick = q.run_end_tick,
+  }
 end
 
 -- the controller's queued gather, started by the scheduler (controller_requests.lua)

@@ -47,14 +47,26 @@ function M.defer(cid, kind, args, pos)
   local pending = book()
   local old = pending[cid]
   if old then
-    log("[ai-companion] controller request " .. old.id .. " (" .. old.kind
-        .. ") replaced by a new " .. kind .. " request")
+    log(
+      "[ai-companion] controller request "
+        .. old.id
+        .. " ("
+        .. old.kind
+        .. ") replaced by a new "
+        .. kind
+        .. " request"
+    )
   end
   storage.next_controller_request = (storage.next_controller_request or 0) + 1
-  pending[cid] = {kind = kind, args = args, pos = pos, tick = game.tick,
-                  id = storage.next_controller_request}
+  pending[cid] = {
+    kind = kind,
+    args = args,
+    pos = pos,
+    tick = game.tick,
+    id = storage.next_controller_request,
+  }
   storage.controller_request_results[cid] = nil
-  return {queued = true, request = pending[cid].id, kind = kind}
+  return { queued = true, request = pending[cid].id, kind = kind }
 end
 
 -- The entry of every direct command: while a task-pool step holds her the command is
@@ -69,8 +81,15 @@ function M.gate(cid, kind, args, pos)
   local old = M.pending(cid)
   if old then
     M.cancel(cid)
-    log("[ai-companion] controller request " .. old.id .. " (" .. old.kind
-        .. ") dropped: a new " .. kind .. " command runs at once")
+    log(
+      "[ai-companion] controller request "
+        .. old.id
+        .. " ("
+        .. old.kind
+        .. ") dropped: a new "
+        .. kind
+        .. " command runs at once"
+    )
   end
   -- an older request's failed start, never read, must not answer this command's status
   -- poll (independent review: the next place_smart read the old failure)
@@ -82,7 +101,9 @@ end
 -- The pending request of the companion (of `kind` when given), or nil.
 function M.pending(cid, kind)
   local r = storage.controller_requests and storage.controller_requests[cid]
-  if r and (kind == nil or r.kind == kind) then return r end
+  if r and (kind == nil or r.kind == kind) then
+    return r
+  end
   return nil
 end
 
@@ -91,13 +112,17 @@ end
 -- with active = false (read once); nil when neither -- the queue's own status applies.
 function M.status(cid, kind)
   local r = M.pending(cid, kind)
-  if r then return {active = true, state = "queued", request = r.id, queued_ticks = game.tick - r.tick} end
+  if r then
+    return { active = true, state = "queued", request = r.id, queued_ticks = game.tick - r.tick }
+  end
   local results = storage.controller_request_results
   local done = results and results[cid]
   if done and done.kind == kind then
     results[cid] = nil
     local out = {}
-    for k, v in pairs(done.result) do out[k] = v end
+    for k, v in pairs(done.result) do
+      out[k] = v
+    end
     out.active = false
     return out
   end
@@ -110,10 +135,16 @@ end
 -- @return number|nil
 function M.effective(cid, c)
   local r = M.pending(cid)
-  if not r then return nil end
+  if not r then
+    return nil
+  end
   local p = priority.aged(priority.base(priority.DEFAULT_KIND), r.tick)
-  return priority.effective_aged(p, r.pos and u.distance(c.entity.position, r.pos) or 0,
-                                 r.tick and (game.tick - r.tick) or 0), r.pos
+  return priority.effective_aged(
+    p,
+    r.pos and u.distance(c.entity.position, r.pos) or 0,
+    r.tick and (game.tick - r.tick) or 0
+  ),
+    r.pos
 end
 
 -- Start the pending request (the scheduler picked it; no step holds her). A failed
@@ -122,21 +153,31 @@ end
 function M.run(cid)
   local pending, results = book()
   local r = pending[cid]
-  if not r then return end
+  if not r then
+    return
+  end
   pending[cid] = nil
   local fn = starters[r.kind]
   local result
   if not fn then
-    result = {error = "no starter registered for a " .. r.kind .. " request"}
+    result = { error = "no starter registered for a " .. r.kind .. " request" }
   else
     local ok, res = pcall(fn, cid, r.args)
-    result = ok and res or {error = "starting the " .. r.kind .. " request failed: " .. tostring(res)}
+    result = ok and res or { error = "starting the " .. r.kind .. " request failed: " .. tostring(res) }
   end
-  if type(result) ~= "table" then result = {} end
+  if type(result) ~= "table" then
+    result = {}
+  end
   if result.error then
-    results[cid] = {kind = r.kind, result = result}
-    log("[ai-companion] controller request " .. r.id .. " (" .. r.kind .. ") failed to start: "
-        .. tostring(result.error))
+    results[cid] = { kind = r.kind, result = result }
+    log(
+      "[ai-companion] controller request "
+        .. r.id
+        .. " ("
+        .. r.kind
+        .. ") failed to start: "
+        .. tostring(result.error)
+    )
   end
 end
 
@@ -151,8 +192,11 @@ end
 commands.add_command("fac_controller_cancel", nil, function(cmd)
   u.safe_command(function()
     local id = u.find_companion(cmd.parameter)
-    if not id then u.not_found(); return end
-    u.json_response({id = id, cancelled = M.cancel(id)})
+    if not id then
+      u.not_found()
+      return
+    end
+    u.json_response({ id = id, cancelled = M.cancel(id) })
   end)
 end)
 

@@ -72,7 +72,7 @@ function M.init()
   storage.build_queues = storage.build_queues or {}
   storage.combat_queues = storage.combat_queues or {}
   storage.belt_queues = storage.belt_queues or {}
-  storage.mine_diag = storage.mine_diag or {}   -- diagnostic, see queues_gather.lua's own MINE_DIAG_CAP comment
+  storage.mine_diag = storage.mine_diag or {} -- diagnostic, see queues_gather.lua's own MINE_DIAG_CAP comment
 end
 
 return M

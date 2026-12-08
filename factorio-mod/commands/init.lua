@@ -3,26 +3,38 @@ local activity = require("commands.activity")
 local M = {}
 
 M.COLORS = {
-  player = {r=0.4, g=0.8, b=1},
-  orchestrator = {r=0.3, g=1, b=0.3},
-  system = {r=1, g=0.5, b=0},
-  error = {r=1, g=0, b=0}
+  player = { r = 0.4, g = 0.8, b = 1 },
+  orchestrator = { r = 0.3, g = 1, b = 0.3 },
+  system = { r = 1, g = 0.5, b = 0 },
+  error = { r = 1, g = 0, b = 0 },
 }
 
 M.COMPANION_COLORS = {
-  {r=1, g=0.6, b=0.2}, {r=0.8, g=0.4, b=1}, {r=1, g=1, b=0.3}, {r=0.4, g=1, b=0.8},
-  {r=1, g=0.4, b=0.6}, {r=0.6, g=0.8, b=1}, {r=1, g=0.8, b=0.4}, {r=0.7, g=1, b=0.5}
+  { r = 1, g = 0.6, b = 0.2 },
+  { r = 0.8, g = 0.4, b = 1 },
+  { r = 1, g = 1, b = 0.3 },
+  { r = 0.4, g = 1, b = 0.8 },
+  { r = 1, g = 0.4, b = 0.6 },
+  { r = 0.6, g = 0.8, b = 1 },
+  { r = 1, g = 0.8, b = 0.4 },
+  { r = 0.7, g = 1, b = 0.5 },
 }
 
 M.dir_map = {
   -- Simple 0-3 convention (MCP tools API)
-  [0] = defines.direction.north, [1] = defines.direction.east,
-  [2] = defines.direction.south, [3] = defines.direction.west,
+  [0] = defines.direction.north,
+  [1] = defines.direction.east,
+  [2] = defines.direction.south,
+  [3] = defines.direction.west,
   -- Factorio native 16-direction values (aliases)
-  [4] = defines.direction.east,  [8] = defines.direction.south, [12] = defines.direction.west,
+  [4] = defines.direction.east,
+  [8] = defines.direction.south,
+  [12] = defines.direction.west,
 }
 
-function M.print_color(c) return {color = c} end
+function M.print_color(c)
+  return { color = c }
+end
 
 function M.get_companion_color(id)
   return M.COMPANION_COLORS[((id - 1) % #M.COMPANION_COLORS) + 1]
@@ -37,7 +49,9 @@ end
 -- Python `.get("queues", {}).get(...)` would then crash on (list has no .get). Only ever
 -- attaching a genuinely non-empty table sidesteps that ambiguity entirely.
 function M.companion_queue_status(cid)
-  if not cid then return nil end
+  if not cid then
+    return nil
+  end
   local out = nil
   local function mark(name, qs)
     if qs and qs[cid] then
@@ -108,16 +122,20 @@ local function clean_json_numbers(raw)
       local j = i + 1
       while j <= len do
         local cj = raw:sub(j, j)
-        if cj == '\\' then j = j + 2
-        elseif cj == '"' then break
-        else j = j + 1 end
+        if cj == "\\" then
+          j = j + 2
+        elseif cj == '"' then
+          break
+        else
+          j = j + 1
+        end
       end
       out[#out + 1] = raw:sub(i, j)
       i = j + 1
     else
-      local numstr = raw:match('^%-?%d+%.%d+', i)
+      local numstr = raw:match("^%-?%d+%.%d+", i)
       if numstr then
-        out[#out + 1] = string.format('%.4g', tonumber(numstr))
+        out[#out + 1] = string.format("%.4g", tonumber(numstr))
         i = i + #numstr
       else
         out[#out + 1] = c
@@ -129,14 +147,20 @@ local function clean_json_numbers(raw)
 end
 
 function M.json_response(data, cid)
-  if data.tick == nil then data.tick = game.tick end
+  if data.tick == nil then
+    data.tick = game.tick
+  end
   if cid and data.queues == nil then
     local qs = M.companion_queue_status(cid)
-    if qs then data.queues = qs end
+    if qs then
+      data.queues = qs
+    end
   end
   -- her busy / idle tick counters (commands/activity.lua), free on every reply that names
   -- her -- Python splits a cycle's game ticks by them
-  if cid and data.activity == nil then data.activity = activity.counters(cid) end
+  if cid and data.activity == nil then
+    data.activity = activity.counters(cid)
+  end
   local ok, result = pcall(helpers.table_to_json, data)
   if not ok then
     rcon.print('{"error":"JSON failed"}')
@@ -156,8 +180,10 @@ end
 -- walk starts, walk targets and build approach / step-away spots.
 function M.char_spot_blocked(surf, p, half)
   local h = half or 0.3
-  return surf.count_tiles_filtered{area = {{p.x - h, p.y - h}, {p.x + h, p.y + h}},
-                                   collision_mask = "player"} > 0
+  return surf.count_tiles_filtered {
+    area = { { p.x - h, p.y - h }, { p.x + h, p.y + h } },
+    collision_mask = "player",
+  } > 0
 end
 
 -- The nearest free spot for a character within `radius` of p that is a dry tile centre
@@ -172,12 +198,16 @@ function M.dry_char_spot(surf, p, radius, ignore)
   local cands = {}
   for dx = -r, r do
     for dy = -r, r do
-      local c = {x = cx + dx + 0.5, y = cy + dy + 0.5}
+      local c = { x = cx + dx + 0.5, y = cy + dy + 0.5 }
       local d2 = (c.x - p.x) ^ 2 + (c.y - p.y) ^ 2
-      if d2 <= radius * radius then cands[#cands + 1] = {c = c, d2 = d2} end
+      if d2 <= radius * radius then
+        cands[#cands + 1] = { c = c, d2 = d2 }
+      end
     end
   end
-  table.sort(cands, function(a, b) return a.d2 < b.d2 end)
+  table.sort(cands, function(a, b)
+    return a.d2 < b.d2
+  end)
   for _, cand in ipairs(cands) do
     local c = cand.c
     if not M.char_spot_blocked(surf, c) and not M.char_spot_taken(surf, c, ignore) then
@@ -193,12 +223,17 @@ end
 -- train neither), the game's own rule for two colliding masks.
 function M.char_spot_taken(surf, c, ignore)
   local mine = prototypes.entity["character"].collision_mask.layers
-  for _, e in pairs(surf.find_entities_filtered{
-      area = {{c.x - 0.3, c.y - 0.3}, {c.x + 0.3, c.y + 0.3}}}) do
+  for _, e in
+    pairs(surf.find_entities_filtered {
+      area = { { c.x - 0.3, c.y - 0.3 }, { c.x + 0.3, c.y + 0.3 } },
+    })
+  do
     if e ~= ignore then
       local mask = e.prototype.collision_mask
       for layer in pairs(mask and mask.layers or {}) do
-        if mine[layer] then return true end
+        if mine[layer] then
+          return true
+        end
       end
     end
   end
@@ -207,8 +242,7 @@ end
 
 -- Contexts that report what the mod does as usual, not a fault: they are only counted
 -- (storage.info_counts), never put in the error ring or the error counts.
-local INFO_CONTEXTS = {walk_target_retargeted = true, walk_start_shifted = true,
-                       walk_inventory_full = true}
+local INFO_CONTEXTS = { walk_target_retargeted = true, walk_start_shifted = true, walk_inventory_full = true }
 
 function M.log_error(msg, ctx)
   local key = ctx or "internal"
@@ -219,15 +253,19 @@ function M.log_error(msg, ctx)
   end
   storage.errors = storage.errors or {}
   storage.error_counts = storage.error_counts or {}
-  storage.error_counts[key] = (storage.error_counts[key] or 0) + 1   -- (all of them: the ring keeps 50)
+  storage.error_counts[key] = (storage.error_counts[key] or 0) + 1 -- (all of them: the ring keeps 50)
   -- (the last 3 messages of each context: the ring is crowded out by a frequent one)
   storage.error_samples = storage.error_samples or {}
   local samples = storage.error_samples[key] or {}
-  samples[#samples + 1] = {tick = game.tick, error = tostring(msg)}
-  if #samples > 3 then table.remove(samples, 1) end
+  samples[#samples + 1] = { tick = game.tick, error = tostring(msg) }
+  if #samples > 3 then
+    table.remove(samples, 1)
+  end
   storage.error_samples[key] = samples
-  table.insert(storage.errors, {context = key, error = tostring(msg), tick = game.tick})
-  if #storage.errors > 50 then table.remove(storage.errors, 1) end
+  table.insert(storage.errors, { context = key, error = tostring(msg), tick = game.tick })
+  if #storage.errors > 50 then
+    table.remove(storage.errors, 1)
+  end
 end
 
 -- RARE-SYMPTOM SAVE-FOR-LATER-REVIEW (2026-07-19/20, Zdendys's own decision --
@@ -248,7 +286,7 @@ end
 -- review; repeats within the cooldown window are silently skipped (returns
 -- false so a caller COULD log that distinctly if it ever mattered, though no
 -- current caller does).
-local RARE_SYMPTOM_SAVE_COOLDOWN_TICKS = 3600  -- ~60s at 60 UPS, regardless of game.speed
+local RARE_SYMPTOM_SAVE_COOLDOWN_TICKS = 3600 -- ~60s at 60 UPS, regardless of game.speed
 -- At most this many saves per code per game: each save pauses the server, and the file of a
 -- code is one (the next save replaces it), so more would only cost pauses.
 local RARE_SYMPTOM_MAX_SAVES = 3
@@ -265,7 +303,7 @@ function M.rare_symptom_save(code)
   end
   storage.rare_symptom_last_save[code] = game.tick
   storage.rare_symptom_save_count[code] = count + 1
-  game.server_save("rare_symptoms/" .. code)      -- (one file per code: the next save replaces it)
+  game.server_save("rare_symptoms/" .. code) -- (one file per code: the next save replaces it)
   return true
 end
 
@@ -279,7 +317,7 @@ end
 function M.dump_context(surf, position, opts)
   opts = opts or {}
   local radius = opts.radius or 1.5
-  local near = surf.find_entities_filtered{position = position, radius = radius}
+  local near = surf.find_entities_filtered { position = position, radius = radius }
   local nearby = {}
   for _, e in ipairs(near) do
     local mark = (opts.companion and e.unit_number == opts.companion.unit_number) and "(COMPANION)" or ""
@@ -298,7 +336,7 @@ function M.error_response(msg, ctx)
   -- Routed through json_response (not a hand-built string) so error replies ALSO
   -- get tick=game.tick for free, AND so a quote/backslash inside msg gets properly
   -- JSON-escaped instead of producing invalid JSON that json.loads() would choke on.
-  M.json_response({error = tostring(msg)})
+  M.json_response({ error = tostring(msg) })
 end
 
 function M.safe_command(callback)
@@ -310,7 +348,9 @@ end
 
 function M.get_companion(id)
   local c = storage.companions[id]
-  if c and c.entity and c.entity.valid then return c end
+  if c and c.entity and c.entity.valid then
+    return c
+  end
   -- Record exists but the character entity is gone => the companion DIED (e.g. biters).
   -- Remember that so EVERY subsequent request can report it as dead instead of a vague
   -- "not found", letting the orchestrator/recorder react (discard/respawn) immediately.
@@ -330,7 +370,9 @@ function M.not_found(identifier)
     M.error_response("companion #" .. id .. " is dead", "dead")
   elseif next(dc) then
     local ids = {}
-    for k in pairs(dc) do ids[#ids + 1] = "#" .. k end
+    for k in pairs(dc) do
+      ids[#ids + 1] = "#" .. k
+    end
     M.error_response("companion " .. table.concat(ids, ",") .. " is dead", "dead")
   else
     M.error_response("Companion not found")
@@ -341,7 +383,9 @@ function M.find_companion(identifier)
   local id = tonumber(identifier)
   if id then
     local c = M.get_companion(id)
-    if c then return id, c end
+    if c then
+      return id, c
+    end
   end
   for cid, c in pairs(storage.companions) do
     if c.name and c.name:lower() == identifier:lower() and c.entity and c.entity.valid then
@@ -357,11 +401,11 @@ function M.get_companion_display(id)
 end
 
 function M.parse_args(pattern, args)
-  return args and {args:match(pattern)} or {}
+  return args and { args:match(pattern) } or {}
 end
 
 function M.distance(a, b)
-  return math.sqrt((a.x - b.x)^2 + (a.y - b.y)^2)
+  return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
 end
 
 -- Distance-scaled approach/walk deadline: 25 ticks/tile (~3.7x the expected walk speed)
@@ -388,10 +432,15 @@ end
 
 -- the 8-way direction by the signs of a step on x and y (get_direction's `lateral`)
 local DIR_BY_SIGNS = {
-  ["1,0"] = defines.direction.east, ["1,1"] = defines.direction.southeast,
-  ["0,1"] = defines.direction.south, ["-1,1"] = defines.direction.southwest,
-  ["-1,0"] = defines.direction.west, ["-1,-1"] = defines.direction.northwest,
-  ["0,-1"] = defines.direction.north, ["1,-1"] = defines.direction.northeast}
+  ["1,0"] = defines.direction.east,
+  ["1,1"] = defines.direction.southeast,
+  ["0,1"] = defines.direction.south,
+  ["-1,1"] = defines.direction.southwest,
+  ["-1,0"] = defines.direction.west,
+  ["-1,-1"] = defines.direction.northwest,
+  ["0,-1"] = defines.direction.north,
+  ["1,-1"] = defines.direction.northeast,
+}
 
 -- The 8-way walking direction from `from` toward `to`, or nil when `to` lies within
 -- `dead` (default 0.5) on both axes. A walker steering onto a precise spot passes a
@@ -402,34 +451,56 @@ local DIR_BY_SIGNS = {
 function M.get_direction(from, to, dead, lateral)
   local dx, dy = to.x - from.x, to.y - from.y
   local dz = dead or 0.5
-  if math.abs(dx) < dz and math.abs(dy) < dz then return nil end
+  if math.abs(dx) < dz and math.abs(dy) < dz then
+    return nil
+  end
   if lateral then
     local sx = math.abs(dx) > lateral and (dx > 0 and 1 or -1) or 0
     local sy = math.abs(dy) > lateral and (dy > 0 and 1 or -1) or 0
     local d = DIR_BY_SIGNS[sx .. "," .. sy]
-    if d then return d end
+    if d then
+      return d
+    end
   end
   local deg = math.atan2(dy, dx) * 180 / math.pi
-  if deg < 0 then deg = deg + 360 end
+  if deg < 0 then
+    deg = deg + 360
+  end
   local dirs = {
-    {337.5, 22.5, defines.direction.east}, {22.5, 67.5, defines.direction.southeast},
-    {67.5, 112.5, defines.direction.south}, {112.5, 157.5, defines.direction.southwest},
-    {157.5, 202.5, defines.direction.west}, {202.5, 247.5, defines.direction.northwest},
-    {247.5, 292.5, defines.direction.north}, {292.5, 337.5, defines.direction.northeast}
+    { 337.5, 22.5, defines.direction.east },
+    { 22.5, 67.5, defines.direction.southeast },
+    { 67.5, 112.5, defines.direction.south },
+    { 112.5, 157.5, defines.direction.southwest },
+    { 157.5, 202.5, defines.direction.west },
+    { 202.5, 247.5, defines.direction.northwest },
+    { 247.5, 292.5, defines.direction.north },
+    { 292.5, 337.5, defines.direction.northeast },
   }
   for _, d in ipairs(dirs) do
     if d[1] > d[2] then
-      if deg >= d[1] or deg < d[2] then return d[3] end
-    elseif deg >= d[1] and deg < d[2] then return d[3] end
+      if deg >= d[1] or deg < d[2] then
+        return d[3]
+      end
+    elseif deg >= d[1] and deg < d[2] then
+      return d[3]
+    end
   end
   return defines.direction.east
 end
 
 function M.render_label(entity, text, color)
-  if not rendering then return nil end
-  return rendering.draw_text{
-    text = text, surface = entity.surface, target = entity,
-    target_offset = {0, -2.5}, color = color, scale = 1.5, alignment = "center", use_rich_text = false
+  if not rendering then
+    return nil
+  end
+  return rendering.draw_text {
+    text = text,
+    surface = entity.surface,
+    target = entity,
+    target_offset = { 0, -2.5 },
+    color = color,
+    scale = 1.5,
+    alignment = "center",
+    use_rich_text = false,
   }
 end
 
@@ -437,7 +508,9 @@ end
 -- hand crafting is to be minimised -- the count per episode is its metric; /fac_item_
 -- hand_crafts reads it): storage.hand_crafts = {[cid] = {[recipe] = crafts begun}}.
 function M.note_hand_craft(cid, recipe, crafted)
-  if not cid or not recipe or (crafted or 0) < 1 then return end
+  if not cid or not recipe or (crafted or 0) < 1 then
+    return
+  end
   storage.hand_crafts = storage.hand_crafts or {}
   storage.hand_crafts[cid] = storage.hand_crafts[cid] or {}
   local book = storage.hand_crafts[cid]
@@ -454,7 +527,9 @@ end
 -- only replicates the craft event a connected player would have generated. Items
 -- producible by machines (plates from furnaces) already fire their triggers normally.
 function M.fire_craft_triggers(force, item_name, crafted)
-  if not item_name or (crafted or 0) < 1 then return end
+  if not item_name or (crafted or 0) < 1 then
+    return
+  end
   for _, tech in pairs(force.technologies) do
     if tech.enabled and not tech.researched then
       local rt = tech.prototype.research_trigger
@@ -468,8 +543,10 @@ function M.fire_craft_triggers(force, item_name, crafted)
           -- trigger the engine skips for a SCRIPTED companion craft.
           if (crafted or 0) >= (rt.count or 1) then
             tech.researched = true
-            game.print("[companion] crafted " .. item_name ..
-              " -> trigger tech researched: " .. tech.name, M.print_color(M.COLORS.system))
+            game.print(
+              "[companion] crafted " .. item_name .. " -> trigger tech researched: " .. tech.name,
+              M.print_color(M.COLORS.system)
+            )
           end
         end
       end

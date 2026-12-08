@@ -8,7 +8,7 @@ local ledger = require("commands.task_pool_ledger")
 
 local M = {}
 
-M.WALK_REACH = 2      -- mirrors MINE_ADJACENT_RANGE-class "close enough" used elsewhere
+M.WALK_REACH = 2 -- mirrors MINE_ADJACENT_RANGE-class "close enough" used elsewhere
 
 -- The steps that act on an entity from where she stands: within the character's own
 -- reach (prototype: build_distance 10, reach_distance 10 -- Zdendys: building, taking,
@@ -19,10 +19,21 @@ M.WALK_REACH = 2      -- mirrors MINE_ADJACENT_RANGE-class "close enough" used e
 -- set_position (it only sets ctx.px/py) and read_drop_position (it only reads a
 -- drill's drop_position) need no walk at all (independent review: with x/y they still
 -- walked her to within 2 tiles of a boxed-in drill -- the same timeout).
-local REACH_KIND = {place = "build", lay = "build", fuel = "reach", remove = "reach",
-                    insert = "reach", set_recipe = "reach", take = "reach", fill = "reach",
-                    take_out = "reach", take_belt = "reach", replace = "build", set_position = "none",
-                    read_drop_position = "none"}
+local REACH_KIND = {
+  place = "build",
+  lay = "build",
+  fuel = "reach",
+  remove = "reach",
+  insert = "reach",
+  set_recipe = "reach",
+  take = "reach",
+  fill = "reach",
+  take_out = "reach",
+  take_belt = "reach",
+  replace = "build",
+  set_position = "none",
+  read_drop_position = "none",
+}
 
 -- The distance within which `step` acts without walking closer: the character's
 -- build / reach distance for the steps above, no limit for the two data steps,
@@ -32,9 +43,15 @@ local REACH_KIND = {place = "build", lay = "build", fuel = "reach", remove = "re
 -- @return number tiles
 function M.step_reach(entity, step)
   local kind = REACH_KIND[step.type]
-  if kind == "build" then return entity.build_distance or 10 end
-  if kind == "reach" then return entity.reach_distance or 10 end
-  if kind == "none" then return math.huge end
+  if kind == "build" then
+    return entity.build_distance or 10
+  end
+  if kind == "reach" then
+    return entity.reach_distance or 10
+  end
+  if kind == "none" then
+    return math.huge
+  end
   return M.WALK_REACH
 end
 
@@ -52,11 +69,13 @@ end
 -- are present (they never should be, but explicit coordinates are the more
 -- specific/intentional choice if a step somehow carries both).
 function M.step_target_pos(t, step)
-  if step.x and step.y then return {x = step.x, y = step.y} end
+  if step.x and step.y then
+    return { x = step.x, y = step.y }
+  end
   -- a lay (task_pool_lay.lua): its next piece to lay
   if step.type == "lay" then
     local p = step.pieces and step.pieces[(step.laid or 0) + 1]
-    return p and {x = p.x, y = p.y} or nil
+    return p and { x = p.x, y = p.y } or nil
   end
   -- candidates (2026-07-07): use the FIRST candidate as the nominal walking/
   -- scheduling target -- they cluster close together (fallback alternatives
@@ -64,22 +83,32 @@ function M.step_target_pos(t, step)
   -- for "is the companion roughly there yet" even though which candidate actually
   -- gets placed is only resolved once the "acting" state is reached.
   if step.candidates and step.candidates[1] then
-    return {x = step.candidates[1].x, y = step.candidates[1].y}
+    return { x = step.candidates[1].x, y = step.candidates[1].y }
   end
   -- ref (2026-07-07, coal_pair upgrade task): a step MAY target a position saved
   -- earlier in ctx.saved by a "read_drop_position" step (e.g. a drill's engine-
   -- computed, already-rotated drop_position -- see that step's own comment for
   -- why this is queried live instead of reimplementing vector_to_place_result
   -- rotation math on the Python side).
-  if step.ref and t.ctx.saved and t.ctx.saved[step.ref] then return t.ctx.saved[step.ref] end
+  if step.ref and t.ctx.saved and t.ctx.saved[step.ref] then
+    return t.ctx.saved[step.ref]
+  end
   -- 2026-07-07, live-caught: "read_drop_position" was missing from this type
   -- list, so its which="primary"/"secondary" never resolved (fell straight
   -- through to `return nil`) -- failed with "no source position resolved" on
   -- its very first live run despite drills placing correctly just before it.
-  if step.type == "place" or step.type == "fuel" or step.type == "remove"
-     or step.type == "read_drop_position" then
-    if step.which == "primary" and t.ctx.px then return {x = t.ctx.px, y = t.ctx.py} end
-    if step.which == "secondary" and t.ctx.sx then return {x = t.ctx.sx, y = t.ctx.sy} end
+  if
+    step.type == "place"
+    or step.type == "fuel"
+    or step.type == "remove"
+    or step.type == "read_drop_position"
+  then
+    if step.which == "primary" and t.ctx.px then
+      return { x = t.ctx.px, y = t.ctx.py }
+    end
+    if step.which == "secondary" and t.ctx.sx then
+      return { x = t.ctx.sx, y = t.ctx.sy }
+    end
   end
   return nil
 end
@@ -92,10 +121,14 @@ end
 function M.rank_pos(t)
   local step = t.steps[t.cursor]
   local pos = M.step_target_pos(t, step)
-  if pos or not step or step.type ~= "ensure_item" then return pos end
+  if pos or not step or step.type ~= "ensure_item" then
+    return pos
+  end
   for i = t.cursor + 1, #t.steps do
     local p = M.step_target_pos(t, t.steps[i])
-    if p then return p end
+    if p then
+      return p
+    end
   end
   return nil
 end
@@ -142,7 +175,9 @@ function M.task_ready(t)
   local step = t.steps[t.cursor]
   if step and (step.type == "fuel" or step.type == "insert") and not step.optional then
     local own = (t.reserved[step.item] or 0) - ((t.consumed or {})[step.item] or 0)
-    if own < (step.count or 1) then return false end
+    if own < (step.count or 1) then
+      return false
+    end
   end
   return true
 end

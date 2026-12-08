@@ -17,7 +17,9 @@ local function book()
         by[t.cid] = by[t.cid] or {}
         for item, n in pairs(t.reserved) do
           local left = n - ((t.consumed or {})[item] or 0)
-          if left > 0 then by[t.cid][item] = (by[t.cid][item] or 0) + left end
+          if left > 0 then
+            by[t.cid][item] = (by[t.cid][item] or 0) + left
+          end
         end
       end
     end
@@ -43,7 +45,9 @@ end
 -- The companion id owning a character entity (an inventory's entity_owner), or nil.
 function M.cid_of(entity)
   for cid, c in pairs(storage.companions or {}) do
-    if c.entity == entity then return cid end
+    if c.entity == entity then
+      return cid
+    end
   end
   return nil
 end

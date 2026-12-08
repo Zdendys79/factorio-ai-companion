@@ -24,7 +24,9 @@ function M.prune(cid, books)
   for name, every in pairs(books) do
     local book = logs[name] and logs[name][cid]
     for key, tick in pairs(book or {}) do
-      if game.tick - tick >= every then book[key] = nil end
+      if game.tick - tick >= every then
+        book[key] = nil
+      end
     end
   end
 end

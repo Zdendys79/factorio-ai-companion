@@ -7,7 +7,7 @@ remote.add_interface("fac_companions", {
     -- (the record itself: init.get_companion books a death, a read must change nothing)
     local c = storage.companions and storage.companions[cid]
     if c and c.entity and c.entity.valid then
-      return {x = c.entity.position.x, y = c.entity.position.y}
+      return { x = c.entity.position.x, y = c.entity.position.y }
     end
     return nil
   end,

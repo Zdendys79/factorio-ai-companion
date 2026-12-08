@@ -12,14 +12,16 @@ commands.add_command("fac_companion_list", nil, function(cmd)
         local pos = c.entity.position
         list[#list + 1] = {
           id = id,
-          position = {x = math.floor(pos.x * 10) / 10, y = math.floor(pos.y * 10) / 10},
+          position = { x = math.floor(pos.x * 10) / 10, y = math.floor(pos.y * 10) / 10 },
           health = math.floor(c.entity.health / c.entity.max_health * 100),
-          name = c.name
+          name = c.name,
         }
       end
     end
-    table.sort(list, function(a, b) return a.id < b.id end)
-    u.json_response({companions = list, count = #list})
+    table.sort(list, function(a, b)
+      return a.id < b.id
+    end)
+    u.json_response({ companions = list, count = #list })
   end)
 end)
 
@@ -47,11 +49,17 @@ commands.add_command("fac_companion_spawn", nil, function(cmd)
     local req_name = param:match("name=(%S+)")
     if req_id and storage.companions[req_id] then
       local c = storage.companions[req_id]
-      if c.entity and c.entity.valid then u.json_response({status = "exists", id = req_id}); return end
+      if c.entity and c.entity.valid then
+        u.json_response({ status = "exists", id = req_id })
+        return
+      end
     end
     local id = req_id or storage.companion_next_id
-    if not req_id then storage.companion_next_id = storage.companion_next_id + 1
-    elseif req_id >= storage.companion_next_id then storage.companion_next_id = req_id + 1 end
+    if not req_id then
+      storage.companion_next_id = storage.companion_next_id + 1
+    elseif req_id >= storage.companion_next_id then
+      storage.companion_next_id = req_id + 1
+    end
     -- Spawn near a player if one exists, else at the map spawn / origin so the
     -- companion works on a HEADLESS server with no connected player.
     local p = game.players[1]
@@ -59,9 +67,9 @@ commands.add_command("fac_companion_spawn", nil, function(cmd)
     local force = (p and p.valid) and p.force or game.forces.player
     -- headless (no player): use the force's actual spawn position, not a hardcoded origin
     local base = (p and p.valid) and p.position or force.get_spawn_position(surface)
-    local want = {x = base.x + id * 2, y = base.y}
+    local want = { x = base.x + id * 2, y = base.y }
     local pos = surface.find_non_colliding_position("character", want, 64, 0.5) or want
-    local e = surface.create_entity{name = "character", position = pos, force = force}
+    local e = surface.create_entity { name = "character", position = pos, force = force }
     if e then
       local color = u.get_companion_color(id)
       e.color = color
@@ -72,24 +80,37 @@ commands.add_command("fac_companion_spawn", nil, function(cmd)
       local inv = e.get_inventory(defines.inventory.character_main)
       if inv then
         for item, count in pairs(STARTING_ITEMS) do
-          inv.insert{name = item, count = count}
+          inv.insert { name = item, count = count }
         end
       end
-      storage.companions[id] = {entity = e, color = color, name = name,
-                                label = u.render_label(e, name, color), spawned_tick = game.tick}
-      if storage.dead_companions then storage.dead_companions[id] = nil end  -- (re)spawned -> no longer dead
-      requests.cancel(id)            -- a (re)spawned companion has no queued command
+      storage.companions[id] = {
+        entity = e,
+        color = color,
+        name = name,
+        label = u.render_label(e, name, color),
+        spawned_tick = game.tick,
+      }
+      if storage.dead_companions then
+        storage.dead_companions[id] = nil
+      end -- (re)spawned -> no longer dead
+      requests.cancel(id) -- a (re)spawned companion has no queued command
       game.print("[" .. name .. " spawned]", u.print_color(color))
-      u.json_response({spawned = true, id = id, name = name})
+      u.json_response({ spawned = true, id = id, name = name })
     else
       -- Diagnostic (2026-07-12, task #46): "Failed to spawn" carried zero forensic info --
       -- surface.create_entity can fail on an unbuildable tile/collision at `pos` even after
       -- find_non_colliding_position, so log what's actually there via the shared dump_context
       -- helper (same pattern as queues.lua's build-collision diagnostic).
       local diag = u.dump_context(surface, pos)
-      u.error_response(string.format(
-        "Failed to spawn at (%.1f,%.1f) tile=%s -- nearby: %s",
-        pos.x, pos.y, diag.tile, table.concat(diag.nearby, ",")))
+      u.error_response(
+        string.format(
+          "Failed to spawn at (%.1f,%.1f) tile=%s -- nearby: %s",
+          pos.x,
+          pos.y,
+          diag.tile,
+          table.concat(diag.nearby, ",")
+        )
+      )
     end
   end)
 end)
@@ -97,30 +118,49 @@ end)
 commands.add_command("fac_companion_disappear", nil, function(cmd)
   u.safe_command(function()
     local id, c = u.find_companion(cmd.parameter)
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     -- everything she carries (every inventory, the cursor) lies on the ground at her feet
     local dropped = carry.spill_all(c.entity, id)
-    if c.label and c.label.valid then c.label.destroy() end
+    if c.label and c.label.valid then
+      c.label.destroy()
+    end
     if storage.companion_markers and storage.companion_markers[id] then
-      if storage.companion_markers[id].valid then storage.companion_markers[id].destroy() end
+      if storage.companion_markers[id].valid then
+        storage.companion_markers[id].destroy()
+      end
       storage.companion_markers[id] = nil
     end
     c.entity.destroy()
     storage.context_clear_requests[id] = game.tick
     storage.companions[id] = nil
     storage.walking_queues[id] = nil
-    if storage.controller_walk_open then storage.controller_walk_open[id] = nil end
+    if storage.controller_walk_open then
+      storage.controller_walk_open[id] = nil
+    end
     -- (her hand-craft count goes with her: a new companion under the id starts at 0)
-    if storage.hand_crafts then storage.hand_crafts[id] = nil end
+    if storage.hand_crafts then
+      storage.hand_crafts[id] = nil
+    end
     -- (her walk's books too: a new companion under the id inherits no hold, no arrival)
-    if storage.controller_walk_end then storage.controller_walk_end[id] = nil end
-    if storage.controller_hold_since then storage.controller_hold_since[id] = nil end
-    if storage.walk_last_arrived then storage.walk_last_arrived[id] = nil end
+    if storage.controller_walk_end then
+      storage.controller_walk_end[id] = nil
+    end
+    if storage.controller_hold_since then
+      storage.controller_hold_since[id] = nil
+    end
+    if storage.walk_last_arrived then
+      storage.walk_last_arrived[id] = nil
+    end
     -- (her spiral too: a new companion under the id is no scout on her way)
-    if storage.scout_spiral then storage.scout_spiral[id] = nil end
-    requests.cancel(id)            -- and her queued controller command
+    if storage.scout_spiral then
+      storage.scout_spiral[id] = nil
+    end
+    requests.cancel(id) -- and her queued controller command
     game.print("[#" .. id .. " gone]", u.print_color(u.COLORS.system))
-    u.json_response({id = id, disappeared = true, dropped = dropped})
+    u.json_response({ id = id, disappeared = true, dropped = dropped })
   end)
 end)
 
@@ -135,10 +175,16 @@ end)
 commands.add_command("fac_respawn_entity", nil, function(cmd)
   u.safe_command(function()
     local id = u.find_companion(cmd.parameter)
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local result = queues.debug_respawn_entity(id)
-    if result.error then u.json_response({id = id, error = result.error})
-    else u.json_response({id = id, respawned = result.respawned}) end
+    if result.error then
+      u.json_response({ id = id, error = result.error })
+    else
+      u.json_response({ id = id, respawned = result.respawned })
+    end
   end)
 end)
 
@@ -154,9 +200,12 @@ commands.add_command("fac_debug_rare_symptom_save", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)$", cmd.parameter)
     local code = args[1]
-    if not code then u.error_response("Usage: fac_debug_rare_symptom_save <CODE>"); return end
+    if not code then
+      u.error_response("Usage: fac_debug_rare_symptom_save <CODE>")
+      return
+    end
     local saved = u.rare_symptom_save(code)
-    u.json_response({code = code, saved = saved})
+    u.json_response({ code = code, saved = saved })
   end)
 end)
 
@@ -171,24 +220,32 @@ end)
 commands.add_command("fac_debug_walk_state", nil, function(cmd)
   u.safe_command(function()
     local id = tonumber(cmd.parameter)
-    if not id then u.error_response("Usage: fac_debug_walk_state <id>"); return end
+    if not id then
+      u.error_response("Usage: fac_debug_walk_state <id>")
+      return
+    end
     local q = storage.walking_queues and storage.walking_queues[id]
     if not q then
       -- no queue: how her last walk ended (arrived / approx / unreachable) and when, and the
       -- tick of the last controller-walk end -- a queue another mod job cleared shows as
       -- an old outcome here, a walk that never ended as none
-      u.json_response({id = id, active = false,
-                       last_outcome = storage.walk_last_outcome and storage.walk_last_outcome[id],
-                       last_arrived = storage.walk_last_arrived and storage.walk_last_arrived[id],
-                       controller_walk_end = storage.controller_walk_end
-                         and storage.controller_walk_end[id],
-                       tick = game.tick})
+      u.json_response({
+        id = id,
+        active = false,
+        last_outcome = storage.walk_last_outcome and storage.walk_last_outcome[id],
+        last_arrived = storage.walk_last_arrived and storage.walk_last_arrived[id],
+        controller_walk_end = storage.controller_walk_end and storage.controller_walk_end[id],
+        tick = game.tick,
+      })
       return
     end
     u.json_response({
-      id = id, active = true,
-      target = q.target, has_path = q.path ~= nil,
-      path_idx = q.path_idx, path_len = q.path and #q.path or nil,
+      id = id,
+      active = true,
+      target = q.target,
+      has_path = q.path ~= nil,
+      path_idx = q.path_idx,
+      path_len = q.path and #q.path or nil,
       path_pending = q.path_pending or false,
       stuck_ticks = q.stuck_ticks or 0,
       bypass_ticks = q.bypass_ticks or 0,
@@ -198,8 +255,7 @@ commands.add_command("fac_debug_walk_state", nil, function(cmd)
       active_ticks = q.active_ticks,
       -- the current and the next waypoint (a stall's diagnosis)
       waypoint = q.path and q.path_idx and q.path[q.path_idx] and q.path[q.path_idx].position,
-      next_waypoint = q.path and q.path_idx and q.path[q.path_idx + 1]
-        and q.path[q.path_idx + 1].position,
+      next_waypoint = q.path and q.path_idx and q.path[q.path_idx + 1] and q.path[q.path_idx + 1].position,
     })
   end)
 end)
@@ -209,24 +265,36 @@ end)
 commands.add_command("fac_companion_activity", nil, function(cmd)
   u.safe_command(function()
     local id = u.find_companion(cmd.parameter)
-    if not id then u.not_found(); return end
-    u.json_response({id = id}, id)
+    if not id then
+      u.not_found()
+      return
+    end
+    u.json_response({ id = id }, id)
   end)
 end)
 
 commands.add_command("fac_companion_position", nil, function(cmd)
   u.safe_command(function()
     local id, c = u.find_companion(cmd.parameter)
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local pos, surf = c.entity.position, c.entity.surface
-    local nearby = surf.find_entities_filtered{position = pos, radius = 20, limit = 30}
+    local nearby = surf.find_entities_filtered { position = pos, radius = 20, limit = 30 }
     local summary = {}
-    for _, e in ipairs(nearby) do if e.valid and e ~= c.entity then summary[e.name] = (summary[e.name] or 0) + 1 end end
+    for _, e in ipairs(nearby) do
+      if e.valid and e ~= c.entity then
+        summary[e.name] = (summary[e.name] or 0) + 1
+      end
+    end
     local players = {}
     for _, p in pairs(game.players) do
       if p.valid and p.surface == surf then
         local d = u.distance(p.position, pos)
-        if d < 100 then players[#players + 1] = {name = p.name, distance = math.floor(d)} end
+        if d < 100 then
+          players[#players + 1] = { name = p.name, distance = math.floor(d) }
+        end
       end
     end
     -- `id` passed as 2nd arg (2026-07-05): the companion's OWN position poll -- which
@@ -257,8 +325,8 @@ commands.add_command("fac_companion_position", nil, function(cmd)
     -- off the controller's target -- factorio-ai probe_service_walk_6; while such a walk
     -- runs, the controller's last arrival is no target of it either)
     local wq = storage.walking_queues[id]
-    local walk_target = (wq and wq.target and wq.giveup_enabled)
-      and {x = wq.target.x, y = wq.target.y} or nil
+    local walk_target = (wq and wq.target and wq.giveup_enabled) and { x = wq.target.x, y = wq.target.y }
+      or nil
     -- walk_last_arrived fallback (2026-07-26, see control.lua's init_storage
     -- comment on storage.walk_last_arrived for the full race this closes): the
     -- live queue can be gone (walk_target nil above) NOT because no walk ever
@@ -270,14 +338,26 @@ commands.add_command("fac_companion_position", nil, function(cmd)
     -- affected wait).
     if not (wq and wq.giveup_enabled) and storage.walk_last_arrived[id] then
       local la = storage.walk_last_arrived[id]
-      walk_target = {x = la.x, y = la.y}
+      walk_target = { x = la.x, y = la.y }
     end
     -- the controller's walk queued while a task-pool step holds her
     -- (controller_requests.lua): not started yet -- no walk target (an old one would
     -- read as arrived), walk_queued for wait_arrive
     local walk_queued = requests.pending(id, "move") ~= nil
-    if walk_queued then walk_target = nil end
-    u.json_response({id = id, position = {x = math.floor(pos.x * 10) / 10, y = math.floor(pos.y * 10) / 10}, nearby = summary, players = players, walk_target = walk_target, walk_queued = walk_queued}, id)
+    if walk_queued then
+      walk_target = nil
+    end
+    u.json_response(
+      {
+        id = id,
+        position = { x = math.floor(pos.x * 10) / 10, y = math.floor(pos.y * 10) / 10 },
+        nearby = summary,
+        players = players,
+        walk_target = walk_target,
+        walk_queued = walk_queued,
+      },
+      id
+    )
   end)
 end)
 
@@ -285,21 +365,41 @@ commands.add_command("fac_companion_health", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s*(%S*)$", cmd.parameter)
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local e = c.entity
-    local r = {id = id, self = {health = e.health, max = e.max_health, pct = math.floor(e.health / e.max_health * 100)}}
+    local r = {
+      id = id,
+      self = { health = e.health, max = e.max_health, pct = math.floor(e.health / e.max_health * 100) },
+    }
     local tgt = args[2] ~= "" and args[2] or nil
     if tgt then
       local p = game.get_player(tgt)
       if p and p.valid and p.character then
         local ch = p.character
-        r.target = {type = "player", name = p.name, health = ch.health, max = ch.max_health, pct = math.floor(ch.health / ch.max_health * 100)}
+        r.target = {
+          type = "player",
+          name = p.name,
+          health = ch.health,
+          max = ch.max_health,
+          pct = math.floor(ch.health / ch.max_health * 100),
+        }
       else
         local tid, tc = u.find_companion(tgt)
         if tid then
           local te = tc.entity
-          r.target = {type = "companion", id = tid, health = te.health, max = te.max_health, pct = math.floor(te.health / te.max_health * 100)}
-        else r.target = {error = "Not found"} end
+          r.target = {
+            type = "companion",
+            id = tid,
+            health = te.health,
+            max = te.max_health,
+            pct = math.floor(te.health / te.max_health * 100),
+          }
+        else
+          r.target = { error = "Not found" }
+        end
       end
     end
     u.json_response(r)
@@ -310,13 +410,24 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s*([%d.-]*)%s*([%d.-]*)$", cmd.parameter)
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local x, y = tonumber(args[2]), tonumber(args[3])
     if x and y then
-      local es = c.entity.surface.find_entities_filtered{position = {x=x, y=y}, radius = 2}
+      local es = c.entity.surface.find_entities_filtered { position = { x = x, y = y }, radius = 2 }
       local t
-      for _, e in ipairs(es) do if e.valid and e ~= c.entity then t = e; break end end
-      if not t then u.json_response({id = id, error = "No entity"}); return end
+      for _, e in ipairs(es) do
+        if e.valid and e ~= c.entity then
+          t = e
+          break
+        end
+      end
+      if not t then
+        u.json_response({ id = id, error = "No entity" })
+        return
+      end
       local items = {}
       -- furnace_source/furnace_result are stale 1.x defines removed in Factorio 2.0's
       -- inventory unification (nil here; get_inventory(nil) throws) -- crafter_input/
@@ -325,25 +436,40 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
       -- same numeric index (e.g. chest and fuel), which listed one inventory twice under
       -- two labels -- report each real LuaInventory (by its own .index) only once.
       local seen = {}
-      for _, it in ipairs({{defines.inventory.chest, "chest"}, {defines.inventory.crafter_input, "in"}, {defines.inventory.crafter_output, "out"}, {defines.inventory.fuel, "fuel"}}) do
+      for _, it in ipairs({
+        { defines.inventory.chest, "chest" },
+        { defines.inventory.crafter_input, "in" },
+        { defines.inventory.crafter_output, "out" },
+        { defines.inventory.fuel, "fuel" },
+      }) do
         local inv = t.get_inventory(it[1])
-        if inv and seen[inv.index] then inv = nil end
-        if inv then seen[inv.index] = true end
+        if inv and seen[inv.index] then
+          inv = nil
+        end
+        if inv then
+          seen[inv.index] = true
+        end
         -- Factorio 2.0 get_contents() returns an ARRAY of {name, quality, count} (2026-10-23
         -- fix: this branch still iterated it as the 1.x {name=count} map, so every entry
         -- came out as name=<index>, count=<table>) -- same shape the companion branch below
         -- already reads correctly.
-        if inv then for _, item in pairs(inv.get_contents()) do items[#items + 1] = {name = item.name, count = item.count, quality = item.quality, slot = it[2]} end end
+        if inv then
+          for _, item in pairs(inv.get_contents()) do
+            items[#items + 1] = { name = item.name, count = item.count, quality = item.quality, slot = it[2] }
+          end
+        end
       end
-      u.json_response({id = id, entity = t.name, items = items})
+      u.json_response({ id = id, entity = t.name, items = items })
     else
       local inv = c.entity.get_inventory(defines.inventory.character_main)
       local items = {}
       -- Factorio 2.0: get_contents() returns {name, quality, count} items
       for _, item in pairs(inv.get_contents()) do
-        items[#items + 1] = {name = item.name, count = item.count, quality = item.quality}
+        items[#items + 1] = { name = item.name, count = item.count, quality = item.quality }
       end
-      table.sort(items, function(a, b) return a.count > b.count end)
+      table.sort(items, function(a, b)
+        return a.count > b.count
+      end)
       -- empty_stacks (2026-07-28, live-caught: a simultaneous iron+copper collect
       -- stall, both giving up hundreds of cycles in a row, was root-caused to the
       -- companion's OWN inventory having no room left for another plate -- but
@@ -357,9 +483,14 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
       -- `storage` doesn't exist, so it failed on EVERY call ("attempt to index field
       -- 'companions' (a nil value)" -- the long-unexplained task #48 error) and its
       -- "queue empty -> stop waiting" early exit never worked.
-      u.json_response({id = id, items = items, slots = #inv, used = #items,
-                        empty_stacks = inv.count_empty_stacks(),
-                        crafting_queue_size = c.entity.crafting_queue_size})
+      u.json_response({
+        id = id,
+        items = items,
+        slots = #inv,
+        used = #items,
+        empty_stacks = inv.count_empty_stacks(),
+        crafting_queue_size = c.entity.crafting_queue_size,
+      })
     end
   end)
 end)
@@ -367,7 +498,10 @@ end)
 commands.add_command("fac_companion_stop_all", nil, function(cmd)
   u.safe_command(function()
     local id, c = u.find_companion(cmd.parameter)
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local stopped = {}
     if storage.harvest_queues and storage.harvest_queues[id] then
       storage.harvest_queues[id] = nil
@@ -389,8 +523,10 @@ commands.add_command("fac_companion_stop_all", nil, function(cmd)
       storage.walking_queues[id] = nil
       stopped[#stopped + 1] = "walk"
     end
-    if storage.controller_walk_open then storage.controller_walk_open[id] = nil end
-    c.entity.walking_state = {walking = false}
-    u.json_response({id = id, stopped = stopped})
+    if storage.controller_walk_open then
+      storage.controller_walk_open[id] = nil
+    end
+    c.entity.walking_state = { walking = false }
+    u.json_response({ id = id, stopped = stopped })
   end)
 end)

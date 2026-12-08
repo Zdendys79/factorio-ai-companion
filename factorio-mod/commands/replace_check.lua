@@ -8,9 +8,15 @@ local M = {}
 -- -- a belt run is laid, not placed). nil, or the reason.
 function M.problem(new, old)
   local pn, po = prototypes.entity[new or ""], prototypes.entity[old or ""]
-  if not pn then return "unknown entity " .. tostring(new) end
-  if not po then return "unknown entity to replace " .. tostring(old) end
-  if new == old then return new .. " replaces itself" end
+  if not pn then
+    return "unknown entity " .. tostring(new)
+  end
+  if not po then
+    return "unknown entity to replace " .. tostring(old)
+  end
+  if new == old then
+    return new .. " replaces itself"
+  end
   if pn.type == "transport-belt" or pn.type == "underground-belt" then
     return "a belt is laid, not replaced"
   end

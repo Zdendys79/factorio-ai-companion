@@ -34,7 +34,7 @@ local M = {}
 -- companion's own tie-break fix, added the same day, already lets the search converge
 -- toward the goal instead of fanning out across the whole box, so a wider margin shouldn't
 -- by itself blow the existing MAX_NODES budget for the common case).
-local MAX_SEARCH_MARGIN = 60     -- tiles of slack around the from/to bounding box (2026-07-08,
+local MAX_SEARCH_MARGIN = 60 -- tiles of slack around the from/to bounding box (2026-07-08,
 -- raised 40->60, Zdendys: "vetsina vody nelze podejit" -- a genuinely wide lake needs real
 -- room to route around, not just an underground hop's short span; 40 already got raised
 -- once for the same reason (see history above) and
@@ -50,7 +50,9 @@ local MAX_SEARCH_MARGIN = 60     -- tiles of slack around the from/to bounding b
 local SHORE_BUFFER = 8
 local SHORE_PENALTY = 3
 
-local function tile_key(x, y) return x .. ":" .. y end
+local function tile_key(x, y)
+  return x .. ":" .. y
+end
 -- State key for the SEARCH bookkeeping (visited/gscore/came_from) MUST include the arrival
 -- direction, not just (x,y): edge cost depends on it via turn_penalty below, so two paths
 -- reaching the same tile with equal g but different incoming direction are genuinely
@@ -73,7 +75,7 @@ end
 -- exit only continues straight. No hop where a pipe-to-ground of the same axis stands
 -- within that distance of the hop on that line: the game would pair the new entrance
 -- or exit with it.
-local OWN_PATH_LOOKBACK = 16   -- path tiles a crossing route checks it does not step on
+local OWN_PATH_LOOKBACK = 16 -- path tiles a crossing route checks it does not step on
 -- pipe mode (blue science B1'): pipe-to-ground links at a centre distance of up to 10
 -- (prototype max_underground_distance 10; measured live 2026-11-05: 10 links, 11 not);
 -- a surface pipe costs 1.5 per tile, a pair k + 1 -- the run stays underground
@@ -84,10 +86,28 @@ local PIPE_HOP_PENALTY = 1
 -- is a "boiler"; checked against the 2.1.24 prototype data); an assembler or
 -- an electric mining drill counts even when its box is unused -- a pipe beside it could
 -- still join it, so the route keeps off (conservative)
-local PIPE_FLUID_TYPES = {"pipe", "pipe-to-ground", "storage-tank", "pump", "offshore-pump",
-  "boiler", "generator", "fluid-turret", "mining-drill", "assembling-machine", "furnace",
-  "reactor", "infinity-pipe", "valve", "fusion-generator",
-  "fusion-reactor", "thruster", "agricultural-tower", "rocket-silo", "fluid-wagon"}
+local PIPE_FLUID_TYPES = {
+  "pipe",
+  "pipe-to-ground",
+  "storage-tank",
+  "pump",
+  "offshore-pump",
+  "boiler",
+  "generator",
+  "fluid-turret",
+  "mining-drill",
+  "assembling-machine",
+  "furnace",
+  "reactor",
+  "infinity-pipe",
+  "valve",
+  "fusion-generator",
+  "fusion-reactor",
+  "thruster",
+  "agricultural-tower",
+  "rocket-silo",
+  "fluid-wagon",
+}
 -- pipe mode tries up to 9 hops from every expanded node (independent review: a search
 -- with no route would otherwise have run the old belt search's budget, ~3x the heap
 -- work, in one tick); weighted (PIPE_H_WEIGHT), a live 456-tile crude route took 21456 expansions
@@ -103,11 +123,15 @@ local function make_is_blocked(surf, force)
   return function(x, y)
     local key = tile_key(x, y)
     local cached = cache[key]
-    if cached ~= nil then return cached end
+    if cached ~= nil then
+      return cached
+    end
     local blocked = build_area.tile_outside(math.floor(x), math.floor(y))
-      or not surf.can_place_entity{
-        name = "transport-belt", position = {x, y},
-        direction = defines.direction.north, force = force
+      or not surf.can_place_entity {
+        name = "transport-belt",
+        position = { x, y },
+        direction = defines.direction.north,
+        force = force,
       }
     cache[key] = blocked
     return blocked
@@ -115,8 +139,10 @@ local function make_is_blocked(surf, force)
 end
 
 local DIRS = {
-  {dx = 1, dy = 0, dir = defines.direction.east}, {dx = -1, dy = 0, dir = defines.direction.west},
-  {dx = 0, dy = 1, dir = defines.direction.south}, {dx = 0, dy = -1, dir = defines.direction.north},
+  { dx = 1, dy = 0, dir = defines.direction.east },
+  { dx = -1, dy = 0, dir = defines.direction.west },
+  { dx = 0, dy = 1, dir = defines.direction.south },
+  { dx = 0, dy = -1, dir = defines.direction.north },
 }
 
 -- Memoized "is there water within SHORE_BUFFER tiles" check, same caching pattern as
@@ -127,13 +153,15 @@ local function make_near_water(surf)
   return function(x, y)
     local key = tile_key(x, y)
     local cached = cache[key]
-    if cached ~= nil then return cached end
+    if cached ~= nil then
+      return cached
+    end
     -- Same water-tile name set used elsewhere in this mod (e.g. demonstrator.py's own
     -- terrain surveys) -- shallow-water/mud variants are still unwalkable-for-belts water,
     -- not just "water"/"deepwater".
-    local near = surf.count_tiles_filtered{
-      area = {{x - SHORE_BUFFER, y - SHORE_BUFFER}, {x + SHORE_BUFFER, y + SHORE_BUFFER}},
-      name = {"water", "deepwater", "water-shallow", "water-mud"}
+    local near = surf.count_tiles_filtered {
+      area = { { x - SHORE_BUFFER, y - SHORE_BUFFER }, { x + SHORE_BUFFER, y + SHORE_BUFFER } },
+      name = { "water", "deepwater", "water-shallow", "water-mud" },
     } > 0
     cache[key] = near
     return near
@@ -176,8 +204,12 @@ end
 -- order at every single step, not just "equally optimal" -- same algorithm
 -- trace, same expansions count, same final path, for any given input.
 local function heap_less(a, b)
-  if a.f ~= b.f then return a.f < b.f end
-  if a.g ~= b.g then return a.g > b.g end
+  if a.f ~= b.f then
+    return a.f < b.f
+  end
+  if a.g ~= b.g then
+    return a.g > b.g
+  end
   return a.seq < b.seq
 end
 
@@ -208,9 +240,15 @@ local function heap_pop(heap)
   while true do
     local left, right = i * 2, i * 2 + 1
     local smallest = i
-    if left <= n and heap_less(heap[left], heap[smallest]) then smallest = left end
-    if right <= n and heap_less(heap[right], heap[smallest]) then smallest = right end
-    if smallest == i then break end
+    if left <= n and heap_less(heap[left], heap[smallest]) then
+      smallest = left
+    end
+    if right <= n and heap_less(heap[right], heap[smallest]) then
+      smallest = right
+    end
+    if smallest == i then
+      break
+    end
     heap[i], heap[smallest] = heap[smallest], heap[i]
     i = smallest
   end
@@ -235,8 +273,10 @@ end
 -- register's rectangles are no ground for it (its own start and end excepted). Entries
 -- carry the same underground = "entrance" / "exit" marks.
 function M.find_path(surf, from, to, force, opts)
-  M.last_expansions = 0          -- diagnostic: the last search's expansions (plan replies)
-  if not (opts and opts.pipe) then return nil, "pipe-only" end
+  M.last_expansions = 0 -- diagnostic: the last search's expansions (plan replies)
+  if not (opts and opts.pipe) then
+    return nil, "pipe-only"
+  end
   local fx, fy = math.floor(from.x), math.floor(from.y)
   local tx, ty = math.floor(to.x), math.floor(to.y)
   local minx = math.min(fx, tx) - MAX_SEARCH_MARGIN
@@ -278,7 +318,9 @@ function M.find_path(surf, from, to, force, opts)
       if not (x == fx and y == fy) and not (x == tx and y == ty) then
         local cx, cy = x + 0.5, y + 0.5
         for _, r in ipairs(ko) do
-          if cx >= r[1] and cx <= r[3] and cy >= r[2] and cy <= r[4] then return true end
+          if cx >= r[1] and cx <= r[3] and cy >= r[2] and cy <= r[4] then
+            return true
+          end
         end
       end
       return inner(x, y)
@@ -287,7 +329,9 @@ function M.find_path(surf, from, to, force, opts)
   local near_water = make_near_water(surf)
   -- The start tile is seeded directly into `open` (never evaluated as a "neighbor"),
   -- so it needs its own explicit check for the same reason the destination tile does.
-  if is_blocked(fx, fy) then return nil, "start-blocked" end
+  if is_blocked(fx, fy) then
+    return nil, "start-blocked"
+  end
   -- Destination-blocked check (2026-07-10, task #43 diagnostic follow-up): without this,
   -- a destination sitting on water/a building/anything is_blocked rejects can NEVER be
   -- added to `open` (it's only ever validated as a side effect of neighbor-expansion
@@ -297,7 +341,9 @@ function M.find_path(surf, from, to, force, opts)
   -- memoized per-call closure (see make_is_blocked above), so this extra call just
   -- seeds the (tx,ty) cache entry early -- no different from it being queried later
   -- during normal expansion, no stale-cache risk.
-  if is_blocked(tx, ty) then return nil, "dest-blocked" end
+  if is_blocked(tx, ty) then
+    return nil, "dest-blocked"
+  end
 
   -- PIPE mode (opts.pipe, 2026-11-06, blue science B1'): the same search lays a fluid
   -- pipeline -- plain steps are pipes, hops are pipe-to-ground pairs (up to
@@ -313,29 +359,41 @@ function M.find_path(surf, from, to, force, opts)
   -- 456-tile crude route over a real map ran out of the node budget with the plain
   -- bound): the route found costs at most PIPE_H_WEIGHT x the cheapest one, which for a
   -- pipeline only means a few more pieces -- finding one at all is what matters.
-  local h_scale = PIPE_H_WEIGHT * (PIPE_UG_MAX_DISTANCE + PIPE_HOP_PENALTY)
-                  / PIPE_UG_MAX_DISTANCE
-  local function h(x, y) return h_scale * (math.abs(tx - x) + math.abs(ty - y)) end
+  local h_scale = PIPE_H_WEIGHT * (PIPE_UG_MAX_DISTANCE + PIPE_HOP_PENALTY) / PIPE_UG_MAX_DISTANCE
+  local function h(x, y)
+    return h_scale * (math.abs(tx - x) + math.abs(ty - y))
+  end
 
   local ug_max = PIPE_UG_MAX_DISTANCE
   local ug_type = "pipe-to-ground"
   local step_cost = PIPE_STEP_COST
   local hop_penalty = PIPE_HOP_PENALTY
   local DIR_OF = {}
-  for _, d in ipairs(DIRS) do DIR_OF[d.dir] = d end
+  for _, d in ipairs(DIRS) do
+    DIR_OF[d.dir] = d
+  end
   -- whether an underground of the axis of `d` stands on the line through (x, y) within
   -- ug_max either way (memoized per tile and axis): the game would pair with it
   local ug_axis_cache = {}
   local function axis_underground_near(x, y, d)
     local key = tile_key(x, y) .. ":" .. (d.dir % 8)
     local v = ug_axis_cache[key]
-    if v ~= nil then return v end
+    if v ~= nil then
+      return v
+    end
     local ax, bx = x - math.abs(d.dx) * ug_max, x + math.abs(d.dx) * ug_max
     local ay, by = y - math.abs(d.dy) * ug_max, y + math.abs(d.dy) * ug_max
     v = false
-    for _, e in pairs(surf.find_entities_filtered{
-        area = {{ax + 0.1, ay + 0.1}, {bx + 0.9, by + 0.9}}, type = ug_type}) do
-      if (e.direction - d.dir) % 8 == 0 then v = true break end
+    for _, e in
+      pairs(surf.find_entities_filtered {
+        area = { { ax + 0.1, ay + 0.1 }, { bx + 0.9, by + 0.9 } },
+        type = ug_type,
+      })
+    do
+      if (e.direction - d.dir) % 8 == 0 then
+        v = true
+        break
+      end
     end
     ug_axis_cache[key] = v
     return v
@@ -348,13 +406,21 @@ function M.find_path(surf, from, to, force, opts)
   -- pipe-to-ground connects only on its facing side (the route itself), so hop ends are
   -- exempt too. fluid_adj[tile] = the set of fluid entities touching it.
   local fluid_adj = {}
-  local anon = 0                -- ids for fluid entities without a unit_number
+  local anon = 0 -- ids for fluid entities without a unit_number
   do
     -- the entity types that can carry a fluid box (a long pipeline's box holds many trees
     -- and rocks -- those are not queried); each is still checked for real fluid boxes
-    for _, e in pairs(surf.find_entities_filtered{area = {{minx - 6, miny - 6}, {maxx + 7, maxy + 7}},
-        type = PIPE_FLUID_TYPES}) do
-      local ok, boxes = pcall(function() return e.prototype.fluidbox_prototypes end)
+    for _, e in
+      pairs(
+        surf.find_entities_filtered {
+          area = { { minx - 6, miny - 6 }, { maxx + 7, maxy + 7 } },
+          type = PIPE_FLUID_TYPES,
+        }
+      )
+    do
+      local ok, boxes = pcall(function()
+        return e.prototype.fluidbox_prototypes
+      end)
       if ok and boxes and #boxes > 0 then
         local b = e.bounding_box
         local x0, y0 = math.floor(b.left_top.x + 0.01), math.floor(b.left_top.y + 0.01)
@@ -366,22 +432,31 @@ function M.find_path(surf, from, to, force, opts)
           fluid_adj[k] = fluid_adj[k] or {}
           fluid_adj[k][id] = true
         end
-        for x = x0, x1 do mark(x, y0 - 1) mark(x, y1 + 1) end
-        for y = y0, y1 do mark(x0 - 1, y) mark(x1 + 1, y) end
+        for x = x0, x1 do
+          mark(x, y0 - 1)
+          mark(x, y1 + 1)
+        end
+        for y = y0, y1 do
+          mark(x0 - 1, y)
+          mark(x1 + 1, y)
+        end
       end
     end
   end
   local function fluid_touch(x, y)
-    return fluid_adj[tile_key(x, y)] ~= nil and not (x == fx and y == fy)
-           and not (x == tx and y == ty)
+    return fluid_adj[tile_key(x, y)] ~= nil and not (x == fx and y == fy) and not (x == tx and y == ty)
   end
   do
     -- an end pipe joins every fluid entity beside it: more than one = a foreign fluid
     -- would mix in at the very first (or last) tile
-    for _, e in ipairs({{fx, fy, "start-fluid-mixed"}, {tx, ty, "dest-fluid-mixed"}}) do
+    for _, e in ipairs({ { fx, fy, "start-fluid-mixed" }, { tx, ty, "dest-fluid-mixed" } }) do
       local n = 0
-      for _ in pairs(fluid_adj[tile_key(e[1], e[2])] or {}) do n = n + 1 end
-      if n > 1 then return nil, e[3] end
+      for _ in pairs(fluid_adj[tile_key(e[1], e[2])] or {}) do
+        n = n + 1
+      end
+      if n > 1 then
+        return nil, e[3]
+      end
     end
     -- fail fast on an enclosed end (the search would otherwise expand the whole box):
     -- the start needs a free, clean neighbour (it cannot hop -- no direction yet); the
@@ -389,13 +464,19 @@ function M.find_path(surf, from, to, force, opts)
     local start_ok, goal_ok = false, false
     for _, d in ipairs(DIRS) do
       local sx, sy = fx + d.dx, fy + d.dy
-      if not is_blocked(sx, sy) and not fluid_touch(sx, sy) then start_ok = true end
-      if not is_blocked(tx + d.dx, ty + d.dy) then goal_ok = true end
+      if not is_blocked(sx, sy) and not fluid_touch(sx, sy) then
+        start_ok = true
+      end
+      if not is_blocked(tx + d.dx, ty + d.dy) then
+        goal_ok = true
+      end
     end
     if not start_ok and not (math.abs(tx - fx) + math.abs(ty - fy) <= 1) then
       return nil, "start-enclosed"
     end
-    if not goal_ok then return nil, "dest-enclosed" end
+    if not goal_ok then
+      return nil, "dest-enclosed"
+    end
   end
   local max_nodes = PIPE_MAX_NODES
 
@@ -404,10 +485,14 @@ function M.find_path(surf, from, to, force, opts)
   -- an underground entrance planned on the start tile's own belt). Each node carries its
   -- parent, so no state-key strings are built on this hot path (independent review).
   local function on_own_path(node, x, y)
-    if x == fx and y == fy then return true end
+    if x == fx and y == fy then
+      return true
+    end
     local n, steps = node, 0
     while n and steps < OWN_PATH_LOOKBACK do
-      if n.x == x and n.y == y then return true end
+      if n.x == x and n.y == y then
+        return true
+      end
       n = n.parent
       steps = steps + 1
     end
@@ -415,11 +500,11 @@ function M.find_path(surf, from, to, force, opts)
   end
 
   local open = {}
-  local seq = 0                           -- monotonic push counter, see heap_less above
+  local seq = 0 -- monotonic push counter, see heap_less above
   seq = seq + 1
-  heap_push(open, {x = fx, y = fy, dir = nil, g = 0, f = h(fx, fy), seq = seq})
-  local came_from = {}                    -- state_key -> predecessor node
-  local gscore = {[state_key(fx, fy, nil)] = 0}
+  heap_push(open, { x = fx, y = fy, dir = nil, g = 0, f = h(fx, fy), seq = seq })
+  local came_from = {} -- state_key -> predecessor node
+  local gscore = { [state_key(fx, fy, nil)] = 0 }
   local visited = {}
   local expansions = 0
 
@@ -456,14 +541,20 @@ function M.find_path(surf, from, to, force, opts)
         -- an exit's predecessor is its entrance (hops start only from non-exit nodes)
         local path, node, after_exit, seen = {}, cur, false, {}
         while node do
-          local entry = {x = node.x, y = node.y, dir = node.dir}
-          if node.ug then entry.underground = "exit"
-          elseif after_exit then entry.underground = "entrance" end
+          local entry = { x = node.x, y = node.y, dir = node.dir }
+          if node.ug then
+            entry.underground = "exit"
+          elseif after_exit then
+            entry.underground = "entrance"
+          end
           after_exit = node.ug == true
           -- a tile used twice cannot be built (live 2026-11-06: a crossing route looped
           -- back over its own start) -- the expansion below avoids it; this is the net
           local tk = tile_key(node.x, node.y)
-          if seen[tk] then M.last_expansions = expansions return nil, "self-overlap" end
+          if seen[tk] then
+            M.last_expansions = expansions
+            return nil, "self-overlap"
+          end
           seen[tk] = true
           table.insert(path, 1, entry)
           node = came_from[state_key(node.x, node.y, node.dir, node.ug)]
@@ -481,11 +572,16 @@ function M.find_path(surf, from, to, force, opts)
         if d then
           for k = 2, ug_max do
             local nx, ny = cur.x + d.dx * k, cur.y + d.dy * k
-            if nx < minx or nx > maxx or ny < miny or ny > maxy then break end
-            if not (nx == tx and ny == ty) and not is_blocked(nx, ny)
-                and not on_own_path(cur, nx, ny) then
-              if axis_ok == nil then axis_ok = not axis_underground_near(cur.x, cur.y, d) end
-              if not axis_ok then break end
+            if nx < minx or nx > maxx or ny < miny or ny > maxy then
+              break
+            end
+            if not (nx == tx and ny == ty) and not is_blocked(nx, ny) and not on_own_path(cur, nx, ny) then
+              if axis_ok == nil then
+                axis_ok = not axis_underground_near(cur.x, cur.y, d)
+              end
+              if not axis_ok then
+                break
+              end
               local ng = cur.g + k + hop_penalty + (near_water(nx, ny) and SHORE_PENALTY or 0)
               local nk = state_key(nx, ny, cur.dir, true)
               -- (no relaxing an expanded state: the weighted pipe heuristic is not
@@ -494,8 +590,19 @@ function M.find_path(surf, from, to, force, opts)
                 gscore[nk] = ng
                 came_from[nk] = cur
                 seq = seq + 1
-                heap_push(open, {x = nx, y = ny, dir = cur.dir, g = ng, f = ng + h(nx, ny),
-                                 seq = seq, ug = true, parent = cur})
+                heap_push(
+                  open,
+                  {
+                    x = nx,
+                    y = ny,
+                    dir = cur.dir,
+                    g = ng,
+                    f = ng + h(nx, ny),
+                    seq = seq,
+                    ug = true,
+                    parent = cur,
+                  }
+                )
               end
             end
           end
@@ -504,12 +611,10 @@ function M.find_path(surf, from, to, force, opts)
       for _, d in ipairs(DIRS) do
         local nx, ny = cur.x + d.dx, cur.y + d.dy
         -- an underground exit only continues straight
-        if (not cur.ug or d.dir == cur.dir)
-            and nx >= minx and nx <= maxx and ny >= miny and ny <= maxy then
+        if (not cur.ug or d.dir == cur.dir) and nx >= minx and nx <= maxx and ny >= miny and ny <= maxy then
           -- No endpoint exemption: the destination tile must be a genuinely valid belt
           -- spot too (not water/occupied), same as every other tile on the route.
-          if not is_blocked(nx, ny) and not on_own_path(cur, nx, ny)
-              and not fluid_touch(nx, ny) then
+          if not is_blocked(nx, ny) and not on_own_path(cur, nx, ny) and not fluid_touch(nx, ny) then
             local turn_penalty = (cur.dir and cur.dir ~= d.dir) and 0.5 or 0
             local shore_penalty = near_water(nx, ny) and SHORE_PENALTY or 0
             local ng = cur.g + step_cost + turn_penalty + shore_penalty
@@ -518,8 +623,10 @@ function M.find_path(surf, from, to, force, opts)
               gscore[nk] = ng
               came_from[nk] = cur
               seq = seq + 1
-              heap_push(open, {x = nx, y = ny, dir = d.dir, g = ng, f = ng + h(nx, ny), seq = seq,
-                               parent = cur})
+              heap_push(
+                open,
+                { x = nx, y = ny, dir = d.dir, g = ng, f = ng + h(nx, ny), seq = seq, parent = cur }
+              )
             end
           end
         end
@@ -532,8 +639,10 @@ function M.find_path(surf, from, to, force, opts)
   -- "budget-exhausted" too, which made enclosed starts (live: a coal-belt end boxed in by
   -- boiler fuel chests, failing in 2 ticks) indistinguishable from genuinely long searches.
   M.last_expansions = expansions
-  if #open == 0 then return nil, "unreachable" end
-  return nil, "budget-exhausted"   -- node budget ran out before the goal was reached
+  if #open == 0 then
+    return nil, "unreachable"
+  end
+  return nil, "budget-exhausted" -- node budget ran out before the goal was reached
 end
 
 return M

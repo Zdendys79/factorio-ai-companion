@@ -80,11 +80,11 @@ local M = {}
 
 M.SCAN_TICKS = 120
 M.SCAN_RADIUS = N.SCAN_RADIUS
-M.TARGET_S = 300            -- the target stock, in seconds of a burner's consumption
+M.TARGET_S = 300 -- the target stock, in seconds of a burner's consumption
 M.MAX_TASKS = 3
 M.FUEL = "coal"
-M.MIN_BATCH = 5             -- coal per upkeep task at least (unless the room is less)
-M.COAL_FLOOR = 10           -- free coal she keeps for the other tasks
+M.MIN_BATCH = 5 -- coal per upkeep task at least (unless the room is less)
+M.COAL_FLOOR = 10 -- free coal she keeps for the other tasks
 M.WOOD = "wood"
 -- wood she keeps for the builds (small poles); above it her wood is burned first -- the
 -- controller's own wood stock cap (factorio-ai opening_targets RAW_MATERIAL_STOCK_CAPS)
@@ -96,7 +96,7 @@ M.FED_DRY_S = 30
 -- a burner on a supply line delivering nothing is hers only under this many seconds of
 -- fuel (upkeep_need.lua; a near build's steps still outrank a far upkeep task)
 M.LINE_DRY_S = N.LINE_DRY_S
-M.REPLACE_MARGIN = 0.5      -- a kept task is replaced only by a need this much higher
+M.REPLACE_MARGIN = 0.5 -- a kept task is replaced only by a need this much higher
 local UNDERFED_LOG_TICKS = N.UNDERFED_LOG_TICKS
 -- (also how long upkeep_status.lua lists a burner as short)
 M.SHORT_LOG_TICKS = 18000
@@ -104,7 +104,7 @@ local SHORT_LOG_TICKS = M.SHORT_LOG_TICKS
 -- a burner whose upkeep task failed is left out this long, doubled while it repeats
 local FAIL_BACKOFF_TICKS = 3600
 -- (an inserter only with a burner: a burner inserter -- electric ones have none)
-local BURNER_TYPES = {"furnace", "mining-drill", "boiler", "inserter"}
+local BURNER_TYPES = { "furnace", "mining-drill", "boiler", "inserter" }
 -- what feeds a burner whose fuel is not urgent (TARGET_S / 2 or more left) is read
 -- again after this many ticks (review of 0.16.177: since the half-slot rule every
 -- line-fed burner -- 5 items -- passes the scan's gate; feeds() is area searches)
@@ -157,10 +157,16 @@ end
 -- ran dry restarts only by hand). Once it is researched such a line is replaced by an
 -- electric one (factorio-ai game rule 104), not restarted.
 local function restarts_supply(e)
-  if e.type == "boiler" then return true end
-  if e.type ~= "mining-drill" then return false end
+  if e.type == "boiler" then
+    return true
+  end
+  if e.type ~= "mining-drill" then
+    return false
+  end
   local target = e.mining_target
-  if not (target ~= nil and target.valid and target.name == "coal") then return false end
+  if not (target ~= nil and target.valid and target.name == "coal") then
+    return false
+  end
   local recipe = e.force.recipes["electric-mining-drill"]
   return not (recipe and recipe.enabled)
 end
@@ -187,8 +193,7 @@ end
 -- 0.16.173 reviews).
 local function coal_wanted_elsewhere(cid)
   for _, t in pairs(storage.tasks) do
-    if t.cid == cid and t.status == "active" and t.kind ~= "upkeep"
-       and ledger.required_short(t, M.FUEL) then
+    if t.cid == cid and t.status == "active" and t.kind ~= "upkeep" and ledger.required_short(t, M.FUEL) then
       return true
     end
   end
@@ -208,7 +213,9 @@ local function coal_awaited_by_step(cid)
   for _, t in pairs(storage.tasks) do
     if t.cid == cid and t.status == "active" and t.kind ~= "upkeep" then
       local step = t.steps and t.steps[t.cursor]
-      if step and step.type == "ensure_item" and step.item == M.FUEL then return true end
+      if step and step.type == "ensure_item" and step.item == M.FUEL then
+        return true
+      end
     end
   end
   return false
@@ -217,10 +224,16 @@ end
 -- (the log books: commands/upkeep_logs.lua -- the feed's, the stock's and the fetch's
 -- books pruned too: their LOG_BOOKS -- review: they were never pruned)
 local log_once = Logs.log_once
-local LOG_BOOKS = {underfed = UNDERFED_LOG_TICKS, short = SHORT_LOG_TICKS,
-                   blocked = SHORT_LOG_TICKS, noroom = SHORT_LOG_TICKS}
-for _, part in pairs({Feed, Stock, Surplus, Relief, Fetch}) do
-  for name, every in pairs(part.LOG_BOOKS) do LOG_BOOKS[name] = every end
+local LOG_BOOKS = {
+  underfed = UNDERFED_LOG_TICKS,
+  short = SHORT_LOG_TICKS,
+  blocked = SHORT_LOG_TICKS,
+  noroom = SHORT_LOG_TICKS,
+}
+for _, part in pairs({ Feed, Stock, Surplus, Relief, Fetch }) do
+  for name, every in pairs(part.LOG_BOOKS) do
+    LOG_BOOKS[name] = every
+  end
 end
 
 -- the error of a task that failed because she could not get to its burner
@@ -242,18 +255,26 @@ local function prune(cid, mine)
         local prev = off[key]
         local n = (prev and prev.n or 0) + 1
         local ticks = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-        off[key] = {until_tick = game.tick + ticks, n = n}
+        off[key] = { until_tick = game.tick + ticks, n = n }
         -- (where she stands now: a walk that timed out is diagnosed from it -- the
         -- slow-line smoke's 28 timeouts at two furnaces could not be replayed)
         local c = u.get_companion(cid)
         local at = (c and c.entity and c.entity.valid)
-                   and string.format("; she is at %.1f,%.1f", c.entity.position.x,
-                                     c.entity.position.y) or ""
-        log("[ai-companion] upkeep: the task at " .. key .. " failed (" ..
-            tostring(t.error) .. ") -- held off " .. ticks .. " ticks" .. at)
+            and string.format("; she is at %.1f,%.1f", c.entity.position.x, c.entity.position.y)
+          or ""
+        log(
+          "[ai-companion] upkeep: the task at "
+            .. key
+            .. " failed ("
+            .. tostring(t.error)
+            .. ") -- held off "
+            .. ticks
+            .. " ticks"
+            .. at
+        )
       elseif t and t.status == "done" then
-        off[key] = nil                       -- served again: the back-off ends
-        Hand.note(cid, key, t)          -- (the list for the controller)
+        off[key] = nil -- served again: the back-off ends
+        Hand.note(cid, key, t) -- (the list for the controller)
       end
       mine[key] = nil
       storage.tasks[task_id] = nil
@@ -286,7 +307,9 @@ local function scan(cid, c)
   storage.upkeep.down[cid] = storage.upkeep.down[cid] or {}
   local down = storage.upkeep.down[cid]
   for k, d in pairs(down) do
-    if game.tick - d.last > M.SCAN_TICKS * 3 then down[k] = nil end   -- left the scan
+    if game.tick - d.last > M.SCAN_TICKS * 3 then
+      down[k] = nil
+    end -- left the scan
   end
   -- Whether the burner's supply (path: its "line" or its fuel "chest") was down at this
   -- scan and the one before (a record older than the scan before, or of the other
@@ -294,7 +317,7 @@ local function scan(cid, c)
   local function down_twice(key, path)
     local d = down[key]
     if not d or d.path ~= path or game.tick - d.last > M.SCAN_TICKS * 3 / 2 then
-      down[key] = {first = game.tick, last = game.tick, path = path}
+      down[key] = { first = game.tick, last = game.tick, path = path }
       return false
     end
     d.last = game.tick
@@ -305,17 +328,23 @@ local function scan(cid, c)
   storage.upkeep.filling[cid] = storage.upkeep.filling[cid] or {}
   local fill = storage.upkeep.filling[cid]
   for k, tick in pairs(fill) do
-    if game.tick - tick > FILLING_KEEP_TICKS then fill[k] = nil end
+    if game.tick - tick > FILLING_KEEP_TICKS then
+      fill[k] = nil
+    end
   end
   storage.upkeep.feeds_seen = storage.upkeep.feeds_seen or {}
   storage.upkeep.feeds_seen[cid] = storage.upkeep.feeds_seen[cid] or {}
   local seen_feeds = storage.upkeep.feeds_seen[cid]
   for k, v in pairs(seen_feeds) do
-    if game.tick - (v.tick or 0) >= M.FEEDS_RECHECK_TICKS then seen_feeds[k] = nil end
+    if game.tick - (v.tick or 0) >= M.FEEDS_RECHECK_TICKS then
+      seen_feeds[k] = nil
+    end
   end
   -- the fuel chests she supplies (commands/upkeep_chests.lua)
   local chests = Chests.book(cid)
-  local function remember_chest(chest) Chests.remember(chests, chest) end
+  local function remember_chest(chest)
+    Chests.remember(chests, chest)
+  end
   local function need_of(e)
     return M.burner_need(e, fill[key_of(e)] ~= nil)
   end
@@ -328,22 +357,39 @@ local function scan(cid, c)
   local function inserter_need(e)
     local key = key_of(e)
     if not F.inserter_self_fed(e) then
-      if not is_off(e) then add(need_of(e), e) end
+      if not is_off(e) then
+        add(need_of(e), e)
+      end
     elseif e.status ~= defines.entity_status.no_fuel then
       down[key] = nil
     elseif not is_off(e) and down_twice(key, "self") then
       local need = need_of(e)
       if need then
-        log_once("underfed", cid, key, UNDERFED_LOG_TICKS,
-                 string.format("[UNDERFED] %s at %s: it carries fuel yet stands without "
-                               .. "fuel (drained -- it never restarts by itself) -- served "
-                               .. "by hand", e.name, key))
+        log_once(
+          "underfed",
+          cid,
+          key,
+          UNDERFED_LOG_TICKS,
+          string.format(
+            "[UNDERFED] %s at %s: it carries fuel yet stands without "
+              .. "fuel (drained -- it never restarts by itself) -- served "
+              .. "by hand",
+            e.name,
+            key
+          )
+        )
       end
       add(need, e)
     end
   end
-  for _, e in pairs(c.entity.surface.find_entities_filtered{
-      position = pos, radius = M.SCAN_RADIUS, force = c.entity.force, type = BURNER_TYPES}) do
+  for _, e in
+    pairs(c.entity.surface.find_entities_filtered {
+      position = pos,
+      radius = M.SCAN_RADIUS,
+      force = c.entity.force,
+      type = BURNER_TYPES,
+    })
+  do
     -- (cheap first: a burner whose fuel is not low -- more than half a stack in its slot
     -- and 5 minutes or more of it, Zdendys 2026-11-09, upkeep_need.fuel_low -- needs
     -- nothing either way unless a fill of it goes on (filling); own_t still judges a
@@ -351,10 +397,14 @@ local function scan(cid, c)
     local own_t = e.valid and e.burner and not N.no_need(e) and fuel_seconds(e)
     local k = own_t and key_of(e)
     local share, room
-    if own_t then share, room = N.fuel_slot_share(e, M.FUEL) end
+    if own_t then
+      share, room = N.fuel_slot_share(e, M.FUEL)
+    end
     -- (a fill goes on only while a batch still fits -- review: 2 coal walked to a slot
     -- of 48; upkeep_need.MIN_ROOM)
-    if share and (share >= 1 or room < N.MIN_ROOM) then fill[k] = nil end
+    if share and (share >= 1 or room < N.MIN_ROOM) then
+      fill[k] = nil
+    end
     local low = own_t and (N.fuel_low(share, own_t) or fill[k] ~= nil)
     -- what feeds a burner whose fuel is not urgent: kept FEEDS_RECHECK_TICKS (review of
     -- 0.16.177: every line-fed burner passes the gate) -- one fed by a line is not hers
@@ -371,15 +421,22 @@ local function scan(cid, c)
       seen_feeds[k], seen = nil, nil
     end
     if seen then
-      if seen.kind == "none" and not is_off(e) then add(need_of(e), e) end
-      if seen.kind == "chest" then remember_chest(seen.chest) end
+      if seen.kind == "none" and not is_off(e) then
+        add(need_of(e), e)
+      end
+      if seen.kind == "chest" then
+        remember_chest(seen.chest)
+      end
     elseif low and e.type == "inserter" then
       inserter_need(e)
     elseif low then
       local f = F.feeds(e)
       if calm or (f.other and f.other_ok and own_t >= M.LINE_DRY_S) then
-        seen_feeds[k] = {tick = game.tick, chest = f.chests[1],
-                         kind = f.other and "other" or (#f.chests > 0 and "chest") or "none"}
+        seen_feeds[k] = {
+          tick = game.tick,
+          chest = f.chests[1],
+          kind = f.other and "other" or (#f.chests > 0 and "chest") or "none",
+        }
       end
       if f.other then
         -- its supply line feeds it while one of its sources supplies (the insertion
@@ -394,18 +451,38 @@ local function scan(cid, c)
         elseif not is_off(e) and not restarts_supply(e) and down_twice(key_of(e), "line") then
           -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
           -- line's supply is what is repaired)
-          log_once("underfed", cid, key_of(e), UNDERFED_LOG_TICKS,
-                   string.format("[UNDERFED] %s at %s: its supply line delivers nothing "
-                                 .. "(%s), %.0f s of fuel left -- not fed by hand (a belt "
-                                 .. "leads to it): its line's supply is to be repaired",
-                                 e.name, key_of(e), tostring(f.why), own_t))
+          log_once(
+            "underfed",
+            cid,
+            key_of(e),
+            UNDERFED_LOG_TICKS,
+            string.format(
+              "[UNDERFED] %s at %s: its supply line delivers nothing "
+                .. "(%s), %.0f s of fuel left -- not fed by hand (a belt "
+                .. "leads to it): its line's supply is to be repaired",
+              e.name,
+              key_of(e),
+              tostring(f.why),
+              own_t
+            )
+          )
         elseif not is_off(e) and down_twice(key_of(e), "line") then
           local need = need_of(e)
           if need then
-            log_once("underfed", cid, key_of(e), UNDERFED_LOG_TICKS,
-                     string.format("[UNDERFED] %s at %s: its supply line delivers nothing "
-                                   .. "(%s), %.0f s of fuel left -- served by hand",
-                                   e.name, key_of(e), tostring(f.why), need.t))
+            log_once(
+              "underfed",
+              cid,
+              key_of(e),
+              UNDERFED_LOG_TICKS,
+              string.format(
+                "[UNDERFED] %s at %s: its supply line delivers nothing "
+                  .. "(%s), %.0f s of fuel left -- served by hand",
+                e.name,
+                key_of(e),
+                tostring(f.why),
+                need.t
+              )
+            )
           end
           add(need, e)
         end
@@ -423,11 +500,22 @@ local function scan(cid, c)
           down[key_of(e)] = nil
         elseif not is_off(e) and down_twice(key_of(e), "chest") then
           if F.inventory_fuel(chest.get_inventory(defines.inventory.chest)) > 0 then
-            log_once("underfed", cid, key_of(e), UNDERFED_LOG_TICKS,
-                     string.format("[UNDERFED] %s at %s: %.0f s of fuel left though its "
-                                   .. "fuel chest at %s holds fuel -- its chest's inserter "
-                                   .. "does not deliver (%s)", e.name, key_of(e), own_t, ck,
-                                   tostring(f.chest_why)))
+            log_once(
+              "underfed",
+              cid,
+              key_of(e),
+              UNDERFED_LOG_TICKS,
+              string.format(
+                "[UNDERFED] %s at %s: %.0f s of fuel left though its "
+                  .. "fuel chest at %s holds fuel -- its chest's inserter "
+                  .. "does not deliver (%s)",
+                e.name,
+                key_of(e),
+                own_t,
+                ck,
+                tostring(f.chest_why)
+              )
+            )
           end
           add(need_of(e), e)
         end
@@ -438,17 +526,34 @@ local function scan(cid, c)
   end
   -- each fuel chest she supplies: one need for all the burners it feeds
   -- (commands/upkeep_chests.lua)
-  Chests.judge(chests, {pos = pos, radius = M.SCAN_RADIUS, recheck = M.FEEDS_RECHECK_TICKS,
-                        fuel = M.FUEL, wood = M.WOOD, target_s = M.TARGET_S, fill = fill,
-                        is_off = is_off, add = add})
+  Chests.judge(
+    chests,
+    {
+      pos = pos,
+      radius = M.SCAN_RADIUS,
+      recheck = M.FEEDS_RECHECK_TICKS,
+      fuel = M.FUEL,
+      wood = M.WOOD,
+      target_s = M.TARGET_S,
+      fill = fill,
+      is_off = is_off,
+      add = add,
+    }
+  )
   table.sort(needs, function(a, b)
-    if a.p ~= b.p then return a.p > b.p end
+    if a.p ~= b.p then
+      return a.p > b.p
+    end
     return a.dist < b.dist
   end)
   local by_key = {}
-  for _, n in ipairs(needs) do by_key[n.key] = n end
+  for _, n in ipairs(needs) do
+    by_key[n.key] = n
+  end
   local active = storage.active_step and storage.active_step[cid]
-  local function acting(task_id) return active and active.task_id == task_id end
+  local function acting(task_id)
+    return active and active.task_id == task_id
+  end
   local inv = c.entity.get_main_inventory()
   local function free_coal()
     return inv.get_item_count(M.FUEL) - R.get(cid, M.FUEL) - M.COAL_FLOOR
@@ -457,20 +562,33 @@ local function scan(cid, c)
   -- once; review: wood takes it no coal)
   local blocked = coal_wanted_elsewhere(cid)
   if blocked and #needs > 0 then
-    log_once("blocked", cid, "coal", SHORT_LOG_TICKS,
-             "upkeep: another task waits for coal -- no new upkeep task with coal meanwhile")
+    log_once(
+      "blocked",
+      cid,
+      "coal",
+      SHORT_LOG_TICKS,
+      "upkeep: another task waits for coal -- no new upkeep task with coal meanwhile"
+    )
   end
   -- the fuel an upkeep task for need n takes (upkeep_batch.choose; `extra`: what a task
   -- about to be replaced would release, by item)
   local awaited = coal_awaited_by_step(cid)
   local function choose(n, extra)
-    return B.choose(M, n, extra or {}, inv,
-                    blocked or (awaited and (n.t or math.huge) > URGENT_FUEL_S),
-                    free_coal(), cid)
+    return B.choose(
+      M,
+      n,
+      extra or {},
+      inv,
+      blocked or (awaited and (n.t or math.huge) > URGENT_FUEL_S),
+      free_coal(),
+      cid
+    )
   end
   local function open_count()
     local k = 0
-    for _ in pairs(mine) do k = k + 1 end
+    for _ in pairs(mine) do
+      k = k + 1
+    end
     return k
   end
   -- The weakest open task that may be replaced (not being acted on): key, its p.
@@ -478,18 +596,33 @@ local function scan(cid, c)
     local wk, wp = nil, math.huge
     for key, task_id in pairs(mine) do
       local np = by_key[key] and by_key[key].p or 0
-      if not acting(task_id) and np < wp then wk, wp = key, np end
+      if not acting(task_id) and np < wp then
+        wk, wp = key, np
+      end
     end
     return wk, wp
   end
   local function submit(n, amount, item, swap)
     -- a fuel chest is filled by an "insert" step, a burner by a "fuel" step (swap: its
     -- other fuel into her inventory first)
-    local step = n.into and {type = "insert", x = n.into.position.x, y = n.into.position.y,
-                             entity = n.into.name, item = item, count = amount}
-                 or {type = "fuel", x = n.e.position.x, y = n.e.position.y, item = item,
-                     count = amount, swap = swap or nil}
-    local r = ledger.submit_task(cid, {step}, "upkeep", n.p)
+    local step = n.into
+        and {
+          type = "insert",
+          x = n.into.position.x,
+          y = n.into.position.y,
+          entity = n.into.name,
+          item = item,
+          count = amount,
+        }
+      or {
+        type = "fuel",
+        x = n.e.position.x,
+        y = n.e.position.y,
+        item = item,
+        count = amount,
+        swap = swap or nil,
+      }
+    local r = ledger.submit_task(cid, { step }, "upkeep", n.p)
     if r.task_id then
       mine[n.key] = r.task_id
       -- (a burner given less than its room, a fuel chest less than its 4 stacks -- her
@@ -503,8 +636,10 @@ local function scan(cid, c)
       end
       fill[n.key] = (amount < (n.into and want or room)) and game.tick or nil
     else
-      u.log_error("upkeep: submit for " .. n.e.name .. " at " .. n.key .. " failed: "
-                  .. tostring(r.error), "upkeep")
+      u.log_error(
+        "upkeep: submit for " .. n.e.name .. " at " .. n.key .. " failed: " .. tostring(r.error),
+        "upkeep"
+      )
     end
   end
   -- the needs in rank order: a free slot takes the next one; with all MAX_TASKS slots
@@ -522,11 +657,22 @@ local function scan(cid, c)
         elseif coal_short then
           -- (what the fetch is to get for it: upkeep_batch.short_entry)
           local entry = B.short_entry(M, n)
-          if entry then short[#short + 1] = entry end
-          log_once("short", cid, n.key, SHORT_LOG_TICKS,
-                   string.format("upkeep: no free coal for %s at %s (%.0f s of fuel "
-                                 .. "left; %d free above the floor)", n.e.name, n.key,
-                                 n.t, math.max(0, free_coal())))
+          if entry then
+            short[#short + 1] = entry
+          end
+          log_once(
+            "short",
+            cid,
+            n.key,
+            SHORT_LOG_TICKS,
+            string.format(
+              "upkeep: no free coal for %s at %s (%.0f s of fuel " .. "left; %d free above the floor)",
+              n.e.name,
+              n.key,
+              n.t,
+              math.max(0, free_coal())
+            )
+          )
         end
       else
         local wk, wp = weakest()
@@ -537,8 +683,10 @@ local function scan(cid, c)
             ledger.cancel_task(mine[wk], "upkeep: replaced by a bigger need")
             storage.tasks[mine[wk]] = nil
             mine[wk] = nil
-            local item, now, _, swap = choose(n)   -- (what it released now free)
-            if now >= 1 then submit(n, now, item, swap) end
+            local item, now, _, swap = choose(n) -- (what it released now free)
+            if now >= 1 then
+              submit(n, now, item, swap)
+            end
           end
         end
       end
@@ -559,12 +707,17 @@ local function scan(cid, c)
   -- ensure_item gets it, and a fetch under way is not withdrawn meanwhile)
   local urgent = false
   for _, n in ipairs(needs) do
-    if (n.t or math.huge) <= URGENT_FUEL_S then urgent = true; break end
+    if (n.t or math.huge) <= URGENT_FUEL_S then
+      urgent = true
+      break
+    end
   end
   if not blocked and not (awaited and not urgent) then
     local fills = {}
     for _, n in ipairs(needs) do
-      if n.into then fills[n.key] = true end
+      if n.into then
+        fills[n.key] = true
+      end
     end
     Fetch.update(cid, c, M.FUEL, short, free_coal(), fills, acting, log_once, M.TARGET_S)
   else
@@ -579,18 +732,22 @@ local function scan(cid, c)
 end
 
 -- the upkeep's parts with task records of their own, by their storage.upkeep book
-local PARTS = {feed = Feed, stock = Stock, surplus = Surplus, relief = Relief}
+local PARTS = { feed = Feed, stock = Stock, surplus = Surplus, relief = Relief }
 
 -- The tick handler (control.lua's on_nth_tick(5), after the task pool's own tick so
 -- its reservations come first): each enabled companion's scan every SCAN_TICKS.
 -- Reads game.tick itself (guard_tick calls it with no argument).
 function M.tick()
-  if not storage.upkeep then return end
+  if not storage.upkeep then
+    return
+  end
   local now = game.tick
   -- switched off while one of its tasks was being acted on: that task's record is
   -- cleared once it ended (review: it stayed until upkeep came on again)
   for cid, mine in pairs(storage.upkeep.tasks) do
-    if not storage.upkeep.enabled[cid] and next(mine) then prune(cid, mine) end
+    if not storage.upkeep.enabled[cid] and next(mine) then
+      prune(cid, mine)
+    end
   end
   -- (the feed's and the stock's records likewise -- review)
   for name, part in pairs(PARTS) do
@@ -598,14 +755,18 @@ function M.tick()
     for cid in pairs((book and book.tasks) or {}) do
       if not storage.upkeep.enabled[cid] and part.has_tasks(cid) then
         local active = storage.active_step and storage.active_step[cid]
-        part.stop(cid, function(task_id) return active and active.task_id == task_id end)
+        part.stop(cid, function(task_id)
+          return active and active.task_id == task_id
+        end)
       end
     end
   end
   for cid, b in pairs(storage.upkeep.fetch or {}) do
     if not storage.upkeep.enabled[cid] and b.task_id then
       local active = storage.active_step and storage.active_step[cid]
-      Fetch.cancel(cid, function(task_id) return active and active.task_id == task_id end)
+      Fetch.cancel(cid, function(task_id)
+        return active and active.task_id == task_id
+      end)
     end
   end
   for cid, on in pairs(storage.upkeep.enabled) do
@@ -632,14 +793,26 @@ function M.set_enabled(cid, on)
   Regs.drop_loading(cid)
   if not on then
     -- (its books are not left to grow while it is off -- review)
-    if storage.upkeep.down then storage.upkeep.down[cid] = nil end
+    if storage.upkeep.down then
+      storage.upkeep.down[cid] = nil
+    end
     Logs.prune(cid, LOG_BOOKS)
     local active = storage.active_step and storage.active_step[cid]
-    Fetch.cancel(cid, function(task_id) return active and active.task_id == task_id end)
-    Feed.stop(cid, function(task_id) return active and active.task_id == task_id end)
-    Stock.stop(cid, function(task_id) return active and active.task_id == task_id end)
-    Surplus.stop(cid, function(task_id) return active and active.task_id == task_id end)
-    Relief.stop(cid, function(task_id) return active and active.task_id == task_id end)
+    Fetch.cancel(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
+    Feed.stop(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
+    Stock.stop(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
+    Surplus.stop(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
+    Relief.stop(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
     for key, task_id in pairs(storage.upkeep.tasks[cid] or {}) do
       local t = storage.tasks[task_id]
       if t and t.status == "active" and not (active and active.task_id == task_id) then

@@ -31,28 +31,30 @@ local machine_steps = require("commands.task_pool_machine_steps")
 
 local M = {}
 
-M.STOCK_ITEMS = {"iron-plate", "copper-plate", "steel-plate", "stone-brick"}
+M.STOCK_ITEMS = { "iron-plate", "copper-plate", "steel-plate", "stone-brick" }
 local STOCK_SET = {}
-for _, item in ipairs(M.STOCK_ITEMS) do STOCK_SET[item] = true end
+for _, item in ipairs(M.STOCK_ITEMS) do
+  STOCK_SET[item] = true
+end
 
 -- Whether `item` is one of her stock items (upkeep_surplus leaves them to this band).
 function M.is_stock_item(item)
   return STOCK_SET[item] == true
 end
-M.LOW_SHARE = N.STOCK_LOW_SHARE   -- below this share of a stack: a need
-M.TARGET_SHARE = N.STOCK_TARGET_SHARE   -- what a stock task fills up to
-M.MIN_TAKE = 10          -- a source holding less (unless the whole need) is no source
+M.LOW_SHARE = N.STOCK_LOW_SHARE -- below this share of a stack: a need
+M.TARGET_SHARE = N.STOCK_TARGET_SHARE -- what a stock task fills up to
+M.MIN_TAKE = 10 -- a source holding less (unless the whole need) is no source
 M.MAX_TASKS = 2
 local NOSOURCE_LOG_TICKS = 18000
 local FAIL_BACKOFF_TICKS = 3600
-local BUILDING = {build = true, relocate = true, dismantle = true}
+local BUILDING = { build = true, relocate = true, dismantle = true }
 -- a belt carrying the item is searched within this many tiles of her (the area of one
 -- surface search per scan, not a rule of the game: a farther belt is left to the furnace
 -- or store sources) -- and only nearer than the furnace or store found (Zdendys: she takes
 -- plates where they are nearest)
 local BELT_SEARCH_R = 32
 -- its log books (pruned by the upkeep with its own: commands/upkeep.lua LOG_BOOKS)
-M.LOG_BOOKS = {nosource = NOSOURCE_LOG_TICKS}
+M.LOG_BOOKS = { nosource = NOSOURCE_LOG_TICKS }
 
 function M.init()
   -- storage.upkeep.stock = {tasks = {[cid] = {[item] = task_id}}, from = {[cid] =
@@ -60,7 +62,9 @@ function M.init()
   --   {until_tick, n}}}}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.stock or {}
-  for _, k in ipairs({"tasks", "from", "backoff"}) do s[k] = s[k] or {} end
+  for _, k in ipairs({ "tasks", "from", "backoff" }) do
+    s[k] = s[k] or {}
+  end
   storage.upkeep.stock = s
   return s
 end
@@ -82,8 +86,13 @@ end
 -- Whether a build / relocate / dismantle task of hers is ready to run (the gate).
 function M.building(cid)
   for _, t in pairs(storage.tasks) do
-    if t.cid == cid and t.status == "active" and BUILDING[t.kind or "build"]
-       and t.cursor <= #t.steps and targeting.task_ready(t) then
+    if
+      t.cid == cid
+      and t.status == "active"
+      and BUILDING[t.kind or "build"]
+      and t.cursor <= #t.steps
+      and targeting.task_ready(t)
+    then
       return true
     end
   end
@@ -111,11 +120,14 @@ local function source_for(c, furnaces, off, item, want)
     local n = inv and inv.get_item_count(item) or 0
     local held_off = n >= least and off[pos_key(e) .. "|" .. item]
     held_off = held_off and game.tick < held_off[1]
-    if n >= least and not held_off and not Regs.own(e)
-       and (e.type ~= "furnace" or not F.picked_from(e)) then
+    if n >= least and not held_off and not Regs.own(e) and (e.type ~= "furnace" or not F.picked_from(e)) then
       local d = u.distance(pos, e.position)
-      if n >= want and d < whole_d then whole, whole_d, whole_n = e, d, n end
-      if d < some_d then some, some_d, some_n = e, d, n end
+      if n >= want and d < whole_d then
+        whole, whole_d, whole_n = e, d, n
+      end
+      if d < some_d then
+        some, some_d, some_n = e, d, n
+      end
     end
   end
   if whole then
@@ -131,9 +143,14 @@ end
 local function belt_source(c, item, least, limit)
   local pos = c.entity.position
   local best, best_d, best_n = nil, math.min(limit, BELT_SEARCH_R), 0
-  for _, b in pairs(c.entity.surface.find_entities_filtered{
-      type = "transport-belt", position = pos, radius = best_d,
-      force = c.entity.force}) do
+  for _, b in
+    pairs(c.entity.surface.find_entities_filtered {
+      type = "transport-belt",
+      position = pos,
+      radius = best_d,
+      force = c.entity.force,
+    })
+  do
     local d = u.distance(pos, b.position)
     if d < best_d and machine_steps.belt_end(b) then
       -- (only a full lane, backed up -- task_pool_machine_steps.run_take_belt)
@@ -144,7 +161,9 @@ local function belt_source(c, item, least, limit)
           n = n + line.get_item_count(item)
         end
       end
-      if n >= least then best, best_d, best_n = b, d, n end
+      if n >= least then
+        best, best_d, best_n = b, d, n
+      end
     end
   end
   return best, best_n
@@ -164,9 +183,16 @@ local function prune(cid, s, mine)
       if key and t and t.status == "failed" then
         local n = ((off[key] and off[key][2]) or 0) + 1
         local wait = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-        off[key] = {game.tick + wait, n}
-        log(string.format("[ai-companion] upkeep stock: the take of %s at %s failed (%s) "
-                          .. "-- held off %d ticks", item, from[item], tostring(t.error), wait))
+        off[key] = { game.tick + wait, n }
+        log(
+          string.format(
+            "[ai-companion] upkeep stock: the take of %s at %s failed (%s) " .. "-- held off %d ticks",
+            item,
+            from[item],
+            tostring(t.error),
+            wait
+          )
+        )
       elseif key and t and t.status == "done" then
         off[key] = nil
       end
@@ -176,7 +202,9 @@ local function prune(cid, s, mine)
     end
   end
   for key, v in pairs(off) do
-    if game.tick >= v[1] then off[key] = nil end
+    if game.tick >= v[1] then
+      off[key] = nil
+    end
   end
 end
 
@@ -187,27 +215,29 @@ function M.scan(cid, c, acting, log_once)
   local building = M.building(cid)
   local inv = c.entity.get_main_inventory()
   local wanted = {}
-  local furnaces = nil         -- (one surface search per scan, only when a task is due)
+  local furnaces = nil -- (one surface search per scan, only when a task is due)
   if not building then
     local open = 0
-    for _ in pairs(mine) do open = open + 1 end
+    for _ in pairs(mine) do
+      open = open + 1
+    end
     for _, item in ipairs(M.STOCK_ITEMS) do
       local stack = prototypes.item[item].stack_size
       local have = inv.get_item_count(item)
       -- (what fits her inventory: a full one takes nothing -- no walk for it)
-      local want = math.min(math.ceil(M.TARGET_SHARE * stack) - have,
-                            inv.get_insertable_count(item))
+      local want = math.min(math.ceil(M.TARGET_SHARE * stack) - have, inv.get_insertable_count(item))
       if have < M.LOW_SHARE * stack and want >= 1 then
         wanted[item] = want
         if not mine[item] and open < M.MAX_TASKS then
           if not furnaces then
-            furnaces = c.entity.surface.find_entities_filtered{
-              type = "furnace", force = c.entity.force}
+            furnaces = c.entity.surface.find_entities_filtered {
+              type = "furnace",
+              force = c.entity.force,
+            }
             -- (the chests with a role, from the role book itself -- no area search)
             for _, r in pairs(storage.chest_roles or {}) do
               local ch = r.entity
-              if ch and ch.valid and ch.surface == c.entity.surface
-                 and ch.force == c.entity.force then
+              if ch and ch.valid and ch.surface == c.entity.surface and ch.force == c.entity.force then
                 furnaces[#furnaces + 1] = ch
               end
             end
@@ -216,26 +246,46 @@ function M.scan(cid, c, acting, log_once)
           local step_type = "take_out"
           local limit = src and u.distance(c.entity.position, src.position) or math.huge
           local belt, bn = belt_source(c, item, math.min(M.MIN_TAKE, want), limit)
-          if belt and not (off[pos_key(belt) .. "|" .. item]
-                           and game.tick < off[pos_key(belt) .. "|" .. item][1]) then
+          if
+            belt
+            and not (off[pos_key(belt) .. "|" .. item] and game.tick < off[pos_key(belt) .. "|" .. item][1])
+          then
             src, n, step_type = belt, bn, "take_belt"
           end
           if not src then
-            log_once("nosource", cid, item, NOSOURCE_LOG_TICKS, string.format(
-              "upkeep stock: %d %s on hand (under half a stack) and no furnace output, "
-              .. "store chest or belt to take it from", have, item))
+            log_once(
+              "nosource",
+              cid,
+              item,
+              NOSOURCE_LOG_TICKS,
+              string.format(
+                "upkeep stock: %d %s on hand (under half a stack) and no furnace output, "
+                  .. "store chest or belt to take it from",
+                have,
+                item
+              )
+            )
           else
-            local r = ledger.submit_task(cid, {{type = step_type, x = src.position.x,
-                                                y = src.position.y, item = item,
-                                                count = math.min(want, n)}},
-                                         "upkeep", priority_of(want))
+            local r = ledger.submit_task(
+              cid,
+              {
+                {
+                  type = step_type,
+                  x = src.position.x,
+                  y = src.position.y,
+                  item = item,
+                  count = math.min(want, n),
+                },
+              },
+              "upkeep",
+              priority_of(want)
+            )
             if r.task_id then
               mine[item] = r.task_id
               from[item] = pos_key(src)
               open = open + 1
             else
-              u.log_error("upkeep stock: submit for " .. item .. " failed: "
-                          .. tostring(r.error), "upkeep")
+              u.log_error("upkeep stock: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
             end
           end
         end
@@ -245,14 +295,18 @@ function M.scan(cid, c, acting, log_once)
   -- open tasks still wanted: their priority kept up to date (review)
   for item, task_id in pairs(mine) do
     local t = storage.tasks[task_id]
-    if wanted[item] and t then t.priority = priority_of(wanted[item]) end
+    if wanted[item] and t then
+      t.priority = priority_of(wanted[item])
+    end
   end
   -- open tasks no longer wanted (the stock filled, or a build became ready) cancelled
   -- unless being acted on
   for item, task_id in pairs(mine) do
     if not wanted[item] and not acting(task_id) then
-      ledger.cancel_task(task_id, building and "upkeep stock: a build is ready"
-                                  or "upkeep stock: no longer needed")
+      ledger.cancel_task(
+        task_id,
+        building and "upkeep stock: a build is ready" or "upkeep stock: no longer needed"
+      )
       storage.tasks[task_id] = nil
       mine[item] = nil
       from[item] = nil
@@ -268,8 +322,7 @@ function M.status(cid)
   for item, task_id in pairs((s.tasks and s.tasks[cid]) or {}) do
     local t = storage.tasks[task_id]
     if t and t.status == "active" then
-      out[#out + 1] = {item = item, task_id = task_id, priority = t.priority,
-                       at = from[item]}
+      out[#out + 1] = { item = item, task_id = task_id, priority = t.priority, at = from[item] }
     end
   end
   return out
@@ -283,7 +336,9 @@ function M.claimed(pos, item)
   for cid, from in pairs((s and s.from) or {}) do
     local task_id = s.tasks and s.tasks[cid] and s.tasks[cid][item]
     local t = task_id and storage.tasks[task_id]
-    if from[item] == pos and t and t.status == "active" then return true end
+    if from[item] == pos and t and t.status == "active" then
+      return true
+    end
   end
   return false
 end
@@ -306,7 +361,9 @@ function M.stop(cid, acting)
     if not (t and t.status == "active" and acting(task_id)) then
       storage.tasks[task_id] = nil
       s.tasks[cid][item] = nil
-      if s.from[cid] then s.from[cid][item] = nil end
+      if s.from[cid] then
+        s.from[cid][item] = nil
+      end
     end
   end
   s.backoff[cid] = nil

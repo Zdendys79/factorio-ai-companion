@@ -48,7 +48,7 @@ local Stores = require("commands.supply_stores")
 
 local M = {}
 
-M.STOCK = 100              -- coal she fetches up to (the fuel range's two stacks)
+M.STOCK = 100 -- coal she fetches up to (the fuel range's two stacks)
 -- coal she mines by hand in one fetch at most (unless more is short): ~50 s of hand
 -- mining -- the burners' tasks wait while she mines (a smoke: 80-100 coal, ~200 s, the
 -- tasks waiting); a next fetch follows while she is still short
@@ -63,12 +63,12 @@ M.CALM_TAKE = 25
 M.SOURCE_RADIUS = Stores.RADIUS
 -- the [SUPPLY_SHORT] log at most this often (its book pruned by commands/upkeep.lua)
 local SUPPLY_LOG_TICKS = 18000
-M.LOG_BOOKS = {supply = SUPPLY_LOG_TICKS}
+M.LOG_BOOKS = { supply = SUPPLY_LOG_TICKS }
 -- after a search found no store, the next search this many ticks later
 M.SHORT_HOLD_TICKS = 600
 local FAIL_BACKOFF_TICKS = 3600
 local BAD_STORE_TICKS = 18000
-local STORE_TYPES = {"container"}   -- plain chests (logistic chests are the robots')
+local STORE_TYPES = { "container" } -- plain chests (logistic chests are the robots')
 
 local function key_of(e)
   return string.format("%.1f,%.1f", e.position.x, e.position.y)
@@ -97,27 +97,41 @@ end
 local function nearest_store(c, item, least, full, fills, bad)
   local pos = c.entity.position
   local cands, left_out = {}, false
-  for _, chest in pairs(c.entity.surface.find_entities_filtered{
-      position = pos, radius = M.SOURCE_RADIUS, type = STORE_TYPES, force = c.entity.force}) do
+  for _, chest in
+    pairs(c.entity.surface.find_entities_filtered {
+      position = pos,
+      radius = M.SOURCE_RADIUS,
+      type = STORE_TYPES,
+      force = c.entity.force,
+    })
+  do
     local key = chest.valid and key_of(chest)
     if key and chest.get_item_count(item) >= least and not fills[key] then
       if bad[key] and game.tick < bad[key] then
         -- (by its store share -- review: a drill's chest at its keep is no store either)
         left_out = left_out or F.store_share(chest, item) >= least
       else
-        cands[#cands + 1] = {chest = chest, d = u.distance(pos, chest.position)}
+        cands[#cands + 1] = { chest = chest, d = u.distance(pos, chest.position) }
       end
     end
   end
   -- (nearest first; the store share -- area searches -- read only until one covers it)
-  table.sort(cands, function(a, b2) return a.d < b2.d end)
+  table.sort(cands, function(a, b2)
+    return a.d < b2.d
+  end)
   local best, best_share = nil, least - 1
   for _, cand in ipairs(cands) do
     local share = F.store_share(cand.chest, item)
-    if share >= full then return cand.chest, share end
-    if share > best_share then best, best_share = cand.chest, share end
+    if share >= full then
+      return cand.chest, share
+    end
+    if share > best_share then
+      best, best_share = cand.chest, share
+    end
   end
-  if best then return best, best_share end
+  if best then
+    return best, best_share
+  end
   return nil, nil, left_out
 end
 
@@ -128,18 +142,31 @@ end
 -- max(least_mined, MINE_CHUNK)); and how ("take at x,y" / "mine"), and the amount
 -- fetched; nil when there is no store and no mining ("left out" second when a store
 -- holding enough is only left out now).
-local function fetch_steps(c, item, amount, least_mined, least, need, have, fills, bad,
-                           mine_ok)
+local function fetch_steps(c, item, amount, least_mined, least, need, have, fills, bad, mine_ok)
   local store, share, left_out = nearest_store(c, item, least, need, fills, bad)
   if store then
     local n = math.min(amount, share)
-    return {{type = "take", x = store.position.x, y = store.position.y, store = true,
-             entity = store.name, item = item, count = n}}, "take at " .. key_of(store), n
+    return {
+      {
+        type = "take",
+        x = store.position.x,
+        y = store.position.y,
+        store = true,
+        entity = store.name,
+        item = item,
+        count = n,
+      },
+    },
+      "take at " .. key_of(store),
+      n
   end
-  if not mine_ok then return nil, left_out and "left out" or nil end
+  if not mine_ok then
+    return nil, left_out and "left out" or nil
+  end
   local mined = math.min(amount, math.max(least_mined, M.MINE_CHUNK))
-  return {{type = "ensure_item", item = item, count = have + mined, no_pull = true,
-           raw = true}}, "mine", mined
+  return { { type = "ensure_item", item = item, count = have + mined, no_pull = true, raw = true } },
+    "mine",
+    mined
 end
 
 -- Whether one of her open upkeep tasks still holds `item` reserved (she carries it for
@@ -152,11 +179,21 @@ local function delivers_first(cid, c, item, p)
   for _, task_id in pairs(storage.upkeep.tasks and storage.upkeep.tasks[cid] or {}) do
     local t = storage.tasks[task_id]
     local s = t and t.steps and t.steps[1]
-    if t and t.status == "active" and t.reserved and s and s.x and s.y
-       and (t.reserved[item] or 0) - ((t.consumed or {})[item] or 0) > 0
-       and priority.effective_aged(priority.aged(t.priority or 1, t.created_tick),
-                                   u.distance(pos, {x = s.x, y = s.y}),
-                                   t.created_tick and (game.tick - t.created_tick) or 0) >= p then
+    if
+      t
+      and t.status == "active"
+      and t.reserved
+      and s
+      and s.x
+      and s.y
+      and (t.reserved[item] or 0) - ((t.consumed or {})[item] or 0) > 0
+      and priority.effective_aged(
+          priority.aged(t.priority or 1, t.created_tick),
+          u.distance(pos, { x = s.x, y = s.y }),
+          t.created_tick and (game.tick - t.created_tick) or 0
+        )
+        >= p
+    then
       return true
     end
   end
@@ -168,10 +205,14 @@ end
 -- found no room in her inventory holds fetching off.
 local function forget_ended(b, item)
   for key, until_tick in pairs(b.bad) do
-    if game.tick >= until_tick then b.bad[key] = nil end
+    if game.tick >= until_tick then
+      b.bad[key] = nil
+    end
   end
   local t = b.task_id and storage.tasks[b.task_id]
-  if not b.task_id or (t and t.status == "active") then return end
+  if not b.task_id or (t and t.status == "active") then
+    return
+  end
   if t and t.status == "failed" then
     local s = t.steps and t.steps[1]
     -- (a take that failed for want of room in her inventory says nothing of the store:
@@ -180,16 +221,29 @@ local function forget_ended(b, item)
       -- (one holding only its keep now -- its partner's inserter or another task came
       -- first -- is left out SHORT_HOLD_TICKS only: its drill refills it -- review: a
       -- drill's chest, the only store, was left out 5 minutes)
-      local ticks = tostring(t.error):find("is no store", 1, true) and M.SHORT_HOLD_TICKS
-                    or BAD_STORE_TICKS
+      local ticks = tostring(t.error):find("is no store", 1, true) and M.SHORT_HOLD_TICKS or BAD_STORE_TICKS
       b.bad[string.format("%.1f,%.1f", s.x, s.y)] = game.tick + ticks
-      log(string.format("[ai-companion] upkeep: taking %s at %.1f,%.1f failed (%s) -- "
-                        .. "that store is left out %d ticks", item, s.x, s.y,
-                        tostring(t.error), ticks))
+      log(
+        string.format(
+          "[ai-companion] upkeep: taking %s at %.1f,%.1f failed (%s) -- that store is left out %d ticks",
+          item,
+          s.x,
+          s.y,
+          tostring(t.error),
+          ticks
+        )
+      )
     else
       b.off_until = game.tick + FAIL_BACKOFF_TICKS
-      log("[ai-companion] upkeep: fetching " .. item .. " failed (" .. tostring(t.error) ..
-          ") -- held off " .. FAIL_BACKOFF_TICKS .. " ticks")
+      log(
+        "[ai-companion] upkeep: fetching "
+          .. item
+          .. " failed ("
+          .. tostring(t.error)
+          .. ") -- held off "
+          .. FAIL_BACKOFF_TICKS
+          .. " ticks"
+      )
     end
   end
   storage.tasks[b.task_id] = nil
@@ -208,9 +262,11 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   local b = book(cid)
   forget_ended(b, item)
   local t = b.task_id and storage.tasks[b.task_id]
-  if #short == 0 or t then b.supply_short, b.short_until = nil, nil end
+  if #short == 0 or t then
+    b.supply_short, b.short_until = nil, nil
+  end
   if #short == 0 then
-    if t and not acting(b.task_id) then           -- not short any more
+    if t and not acting(b.task_id) then -- not short any more
       ledger.cancel_task(b.task_id, "upkeep: no longer short of " .. item)
       storage.tasks[b.task_id] = nil
       b.task_id = nil
@@ -223,7 +279,9 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     want = want + n.want
     local nt = n.target or target_s
     local rel = n.t / math.max(1, nt)
-    if rel < worst then worst, t_min, urgent, target = rel, n.t, n.want, nt end
+    if rel < worst then
+      worst, t_min, urgent, target = rel, n.t, n.want, nt
+    end
   end
   -- (her coal under the floor counts too -- review: a take of 7 left her short again at
   -- once, a trip every few seconds)
@@ -235,21 +293,32 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   end
   -- (after a search found no store: none again before SHORT_HOLD_TICKS -- a search of
   -- the containers within 300 tiles; the shortage stands meanwhile)
-  if b.short_until and game.tick < b.short_until then return end
+  if b.short_until and game.tick < b.short_until then
+    return
+  end
   -- (the shortage is set by this scan's search alone -- review: an early return kept a
   -- stale one)
   b.supply_short, b.short_until = nil, nil
-  if b.off_until and game.tick < b.off_until then return end
+  if b.off_until and game.tick < b.off_until then
+    return
+  end
   -- what she carries for an open upkeep task the scheduler would pick first is delivered
   -- first (review: a fetch has no position, its full priority beat every far fuel task
   -- -- chunk after chunk mined while the burners waited)
-  if delivers_first(cid, c, item, p) then return end
+  if delivers_first(cid, c, item, p) then
+    return
+  end
   local inv = c.entity.get_main_inventory()
   local have = inv.get_item_count(item)
   local amount = math.min(math.max(S, M.STOCK - have), inv.get_insertable_count(item))
   if amount < 1 then
-    log_once("noroom", cid, "fetch", 18000, "upkeep: short of " .. item ..
-             " but no room in her inventory to fetch it")
+    log_once(
+      "noroom",
+      cid,
+      "fetch",
+      18000,
+      "upkeep: short of " .. item .. " but no room in her inventory to fetch it"
+    )
     return
   end
   -- mining: the most urgent need's coal (a chunk of it at most -- an upkeep task takes a
@@ -257,34 +326,67 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   -- (free below 0), at least MINE_CHUNK (review: the whole shortage of several boilers
   -- was ~100 again)
   local least_mined = math.min(urgent, M.MINE_CHUNK) + math.max(0, -free)
-  local least = (t_min < target / 2) and math.min(S, M.MIN_TAKE)
-                or math.min(amount, M.CALM_TAKE)
-  local steps, how, got = fetch_steps(c, item, amount, least_mined, least,
-                                      math.max(S, least), have, fills, b.bad,
-                                      not Stores.can_be_had(cid, c, item))
+  local least = (t_min < target / 2) and math.min(S, M.MIN_TAKE) or math.min(amount, M.CALM_TAKE)
+  local steps, how, got = fetch_steps(
+    c,
+    item,
+    amount,
+    least_mined,
+    least,
+    math.max(S, least),
+    have,
+    fills,
+    b.bad,
+    not Stores.can_be_had(cid, c, item)
+  )
   if not steps then
     b.short_until = game.tick + M.SHORT_HOLD_TICKS
     -- (a store holding enough is only left out after a failed take: no shortage --
     -- review: Python built pairs while coal stood there)
-    if how == "left out" then return end
+    if how == "left out" then
+      return
+    end
     -- (a drill of it stands, no store holds enough: no hand mining -- Zdendys
     -- 2026-11-09; more drills with chests are Python's to plan)
-    b.supply_short = {item = item, short = S, tick = game.tick}
-    log_once("supply", cid, item, SUPPLY_LOG_TICKS,
-             string.format("[SUPPLY_SHORT] upkeep: short of %d %s (%.0f s left) and no "
-                           .. "store within %d holds %d -- a drill of it stands, so no "
-                           .. "hand mining: more drills with supply chests are needed",
-                           S, item, t_min, M.SOURCE_RADIUS, least))
+    b.supply_short = { item = item, short = S, tick = game.tick }
+    log_once(
+      "supply",
+      cid,
+      item,
+      SUPPLY_LOG_TICKS,
+      string.format(
+        "[SUPPLY_SHORT] upkeep: short of %d %s (%.0f s left) and no "
+          .. "store within %d holds %d -- a drill of it stands, so no "
+          .. "hand mining: more drills with supply chests are needed",
+        S,
+        item,
+        t_min,
+        M.SOURCE_RADIUS,
+        least
+      )
+    )
     return
   end
   local r = ledger.submit_task(cid, steps, "upkeep", p)
   if r.task_id then
     b.task_id, b.got = r.task_id, got
     -- (mining by hand -- no drill of it to be had: a shortage Python is told of too)
-    if how == "mine" then b.mined = {item = item, short = S, tick = game.tick} end
+    if how == "mine" then
+      b.mined = { item = item, short = S, tick = game.tick }
+    end
     -- (every one logged: one at a time, a failed one held off -- rare)
-    log(string.format("[ai-companion] upkeep: fetching %d %s (task %d, %s; short %d, "
-                      .. "%.0f s left, p %.2f)", got, item, r.task_id, how, S, t_min, p))
+    log(
+      string.format(
+        "[ai-companion] upkeep: fetching %d %s (task %d, %s; short %d, " .. "%.0f s left, p %.2f)",
+        got,
+        item,
+        r.task_id,
+        how,
+        S,
+        t_min,
+        p
+      )
+    )
   else
     u.log_error("upkeep: the fetch submit failed: " .. tostring(r.error), "upkeep")
   end
@@ -296,11 +398,15 @@ end
 -- within SUPPLY_LOG_TICKS (no drill of it to be had); or nil.
 function M.supply_short(cid)
   local b = storage.upkeep and storage.upkeep.fetch and storage.upkeep.fetch[cid]
-  if not b then return nil end
-  if b.supply_short then return b.supply_short end
+  if not b then
+    return nil
+  end
+  if b.supply_short then
+    return b.supply_short
+  end
   local m = b.mined
   if m and game.tick - m.tick < SUPPLY_LOG_TICKS then
-    return {item = m.item, short = m.short, tick = m.tick, mining = true}
+    return { item = m.item, short = m.short, tick = m.tick, mining = true }
   end
   return nil
 end
@@ -309,7 +415,9 @@ end
 -- waits for coal -- review: the last shortage stayed meanwhile).
 function M.clear_short(cid)
   local b = storage.upkeep and storage.upkeep.fetch and storage.upkeep.fetch[cid]
-  if b then b.supply_short, b.short_until = nil, nil end
+  if b then
+    b.supply_short, b.short_until = nil, nil
+  end
 end
 
 -- The fetch task of cid for the status: {task_id, priority, how, count = the amount
@@ -317,9 +425,11 @@ end
 function M.status(cid)
   local b = storage.upkeep and storage.upkeep.fetch and storage.upkeep.fetch[cid]
   local t = b and b.task_id and storage.tasks[b.task_id]
-  if not t or t.status ~= "active" then return nil end
+  if not t or t.status ~= "active" then
+    return nil
+  end
   local s = t.steps[1]
-  return {task_id = b.task_id, priority = t.priority, how = s and s.type, count = b.got}
+  return { task_id = b.task_id, priority = t.priority, how = s and s.type, count = b.got }
 end
 
 -- Withdraw cid's fetch task (upkeep switched off), unless it is being acted on; an
@@ -327,7 +437,9 @@ end
 -- ended task stayed until upkeep came on again).
 function M.cancel(cid, acting)
   local b = storage.upkeep and storage.upkeep.fetch and storage.upkeep.fetch[cid]
-  if not b or not b.task_id then return end
+  if not b or not b.task_id then
+    return
+  end
   local t = storage.tasks[b.task_id]
   if t and t.status == "active" and not acting(b.task_id) then
     ledger.cancel_task(b.task_id, "upkeep switched off")

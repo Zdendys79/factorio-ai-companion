@@ -17,13 +17,17 @@ commands.add_command("fac_upkeep", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s*(%S*)$", cmd.parameter)
     local id = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     if args[2] == "on" then
       upkeep.set_enabled(id, true)
     elseif args[2] == "off" then
       upkeep.set_enabled(id, false)
     elseif args[2] ~= "" then
-      u.error_response("Usage: fac_upkeep <id> [on|off]"); return
+      u.error_response("Usage: fac_upkeep <id> [on|off]")
+      return
     end
     local out = upkeep_status.status(id)
     out.id = id
@@ -42,11 +46,20 @@ commands.add_command("fac_upkeep_feed", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)$", cmd.parameter)
     -- (arguments that do not parse: the usage -- review: find_companion(nil) failed)
-    if not args[1] then u.error_response(FEED_USAGE); return end
+    if not args[1] then
+      u.error_response(FEED_USAGE)
+      return
+    end
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local x, y = tonumber(args[2]), tonumber(args[3])
-    if not x or not y then u.error_response(FEED_USAGE); return end
+    if not x or not y then
+      u.error_response(FEED_USAGE)
+      return
+    end
     local out = feed_regs.register(c, x, y, args[4], id)
     out.id = id
     u.json_response(out, id)
@@ -61,15 +74,23 @@ local HOLD_USAGE = "Usage: fac_upkeep_hold <id> <item> <count> <ticks>"
 commands.add_command("fac_upkeep_hold", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)$", cmd.parameter)
-    if not args[1] then u.error_response(HOLD_USAGE); return end
+    if not args[1] then
+      u.error_response(HOLD_USAGE)
+      return
+    end
     local id = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local count, ticks = tonumber(args[3]), tonumber(args[4])
     if not prototypes.item[args[2]] then
-      u.error_response("fac_upkeep_hold: no item " .. args[2]); return
+      u.error_response("fac_upkeep_hold: no item " .. args[2])
+      return
     end
     if count > 0 and ticks <= 0 then
-      u.error_response("fac_upkeep_hold: a hold needs a deadline (ticks > 0)"); return
+      u.error_response("fac_upkeep_hold: a hold needs a deadline (ticks > 0)")
+      return
     end
     local out = surplus.hold(id, args[2], count, ticks)
     out.id = id
@@ -95,14 +116,20 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     -- ("team": the mod picks the helper -- commands/team.lua; Python names none. The pick needs
     -- the task's anchor, so it is made again below once the steps are expanded.)
     local id, c = team.find(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local ok, steps = pcall(helpers.json_to_table, args[2])
     if not ok or not steps then
       -- 2026-07-12 (task #46): include the companion id this submit was FOR -- a bare
       -- "Invalid step list JSON" gave no way to tell which companion's task_submit call
       -- failed once several are in flight. Not a dump_context call (no position involved,
       -- this is a JSON-parse failure) -- just the id, via error_response's existing ctx param.
-      u.error_response("Invalid step list JSON for companion #" .. id .. ": " .. tostring(steps), "task_submit")
+      u.error_response(
+        "Invalid step list JSON for companion #" .. id .. ": " .. tostring(steps),
+        "task_submit"
+      )
       return
     end
     -- {"kind": "relocate", "steps": [...]} gives the task its kind (its base priority,
@@ -110,7 +137,9 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     -- {...}}: a whole build plan, split into the task's steps by the mod itself
     -- (commands/build_plan.lua); the plan's name names the task.
     local kind, name, anchor, requested = nil, nil, nil, nil
-    if type(steps) == "table" then requested = steps.priority end
+    if type(steps) == "table" then
+      requested = steps.priority
+    end
     local surface = type(steps) == "table" and type(steps.surface) == "string" and steps.surface or nil
     local primary = type(steps) == "table" and steps.primary == true
     if type(steps) == "table" and type(steps.plan) == "table" then
@@ -136,7 +165,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
       end
     end
     if kind == priority.UPKEEP_KIND then
-      u.error_response("kind \"upkeep\" is the mod's own (commands/upkeep.lua)", "task_submit")
+      u.error_response('kind "upkeep" is the mod\'s own (commands/upkeep.lua)', "task_submit")
       return
     end
     local build_p
@@ -166,7 +195,10 @@ commands.add_command("fac_task_status", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d+)$", cmd.parameter)
     local task_id = tonumber(args[1])
-    if not task_id then u.error_response("Usage: fac_task_status <task_id>"); return end
+    if not task_id then
+      u.error_response("Usage: fac_task_status <task_id>")
+      return
+    end
     u.json_response(task_pool.get_task_status(task_id))
   end)
 end)
@@ -176,7 +208,10 @@ commands.add_command("fac_task_cancel", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d+)$", cmd.parameter)
     local task_id = tonumber(args[1])
-    if not task_id then u.error_response("Usage: fac_task_cancel <task_id>"); return end
+    if not task_id then
+      u.error_response("Usage: fac_task_cancel <task_id>")
+      return
+    end
     u.json_response(task_pool.cancel_task(task_id))
   end)
 end)
@@ -187,7 +222,10 @@ end)
 commands.add_command("fac_task_pool_diag", nil, function(cmd)
   u.safe_command(function()
     local id = u.find_companion(cmd.parameter)
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     u.json_response(task_pool.get_diag(id))
   end)
 end)

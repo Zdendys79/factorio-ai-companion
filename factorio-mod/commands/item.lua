@@ -16,31 +16,46 @@ commands.add_command("fac_item_craft", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)%s*([%w%-_]*)$", cmd.parameter)
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local item, count = args[2], tonumber(args[3]) or 1
     local under = args[4] ~= "" and args[4] or nil
     if under and args[3] == "" then
-      u.json_response({id = id, error = "usage: /fac_item_craft <cid> <item> [count] [under]"})
+      u.json_response({ id = id, error = "usage: /fac_item_craft <cid> <item> [count] [under]" })
       return
     end
     local force = c.entity.force
     local recipe = force.recipes[item]
-    if not recipe then u.json_response({id = id, error = "Recipe not found"}); return end
-    if not recipe.enabled then u.json_response({id = id, error = "Not unlocked"}); return end
+    if not recipe then
+      u.json_response({ id = id, error = "Recipe not found" })
+      return
+    end
+    if not recipe.enabled then
+      u.json_response({ id = id, error = "Not unlocked" })
+      return
+    end
     -- (under "far" / "far-part": Python crafts a few pieces on the spot as their store lay
     -- far -- booked far, its ingredients nowhere)
     local why = Policy.reason(force, item, under)
-    if why == nil and (under == "far" or under == "far-part") then why = under end
+    if why == nil and (under == "far" or under == "far-part") then
+      why = under
+    end
     local yield = 1
     for _, p in ipairs(recipe.products) do
-      if p.name == item then yield = p.amount or 1; break end
+      if p.name == item then
+        yield = p.amount or 1
+        break
+      end
     end
     local taken = 0
     if why ~= "before" then
       taken = fetch.take_near(c, item, count * yield)
       count = math.ceil(math.max(0, count * yield - taken) / yield)
       if count == 0 then
-        u.json_response({id = id, crafted = 0, taken = taken, item = item}); return
+        u.json_response({ id = id, crafted = 0, taken = taken, item = item })
+        return
       end
       -- (no room left for the item in her inventory -- none at all, or filled by the take:
       -- the places at hand could not give the rest; booked "noroom", not as a production's
@@ -54,17 +69,20 @@ commands.add_command("fac_item_craft", nil, function(cmd)
       local inv = c.entity.get_inventory(defines.inventory.character_main)
       for _, ing in ipairs(recipe.ingredients) do
         local have, need = inv.get_item_count(ing.name), ing.amount * count
-        if have < need then missing[#missing + 1] = {name = ing.name, have = have, need = need} end
+        if have < need then
+          missing[#missing + 1] = { name = ing.name, have = have, need = need }
+        end
       end
-      u.json_response({id = id, error = "Missing", missing = missing, taken = taken}); return
+      u.json_response({ id = id, error = "Missing", missing = missing, taken = taken })
+      return
     end
-    local crafted = c.entity.begin_crafting{recipe = item, count = count}
+    local crafted = c.entity.begin_crafting { recipe = item, count = count }
     -- headless: the companion's craft does not fire craft-item research triggers ->
     -- compensate (e.g. crafting a lab unlocks the automation-science-pack recipe).
     u.fire_craft_triggers(force, item, crafted)
     u.note_hand_craft(id, item, crafted)
     Policy.note(item, crafted * yield, why)
-    u.json_response({id = id, crafted = crafted, taken = taken, item = item})
+    u.json_response({ id = id, crafted = crafted, taken = taken, item = item })
   end)
 end)
 
@@ -74,11 +92,16 @@ commands.add_command("fac_item_hand_crafts", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)$", cmd.parameter)
     local id = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local book = storage.hand_crafts and storage.hand_crafts[id] or {}
     local total = 0
-    for _, n in pairs(book) do total = total + n end
-    u.json_response({id = id, crafts = book, total = total})
+    for _, n in pairs(book) do
+      total = total + n
+    end
+    u.json_response({ id = id, crafts = book, total = total })
   end)
 end)
 
@@ -86,22 +109,33 @@ commands.add_command("fac_item_pick", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s*(%S*)%s*(%d*)$", cmd.parameter)
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local filter = args[2] ~= "" and args[2] or nil
     local radius = tonumber(args[3]) or 5
-    local items = c.entity.surface.find_entities_filtered{type = "item-entity", position = c.entity.position, radius = radius}
+    local items = c.entity.surface.find_entities_filtered {
+      type = "item-entity",
+      position = c.entity.position,
+      radius = radius,
+    }
     local picked = {}
     for _, item in ipairs(items) do
       if item.valid and (not filter or item.stack.name == filter) then
         local ins = c.entity.insert(item.stack)
         if ins > 0 then
-          picked[#picked + 1] = {name = item.stack.name, count = ins}
-          if ins >= item.stack.count then item.destroy() else item.stack.count = item.stack.count - ins end
+          picked[#picked + 1] = { name = item.stack.name, count = ins }
+          if ins >= item.stack.count then
+            item.destroy()
+          else
+            item.stack.count = item.stack.count - ins
+          end
         end
       end
       inv_watch.gained(c.entity)
     end
-    u.json_response({id = id, picked = picked})
+    u.json_response({ id = id, picked = picked })
   end)
 end)
 
@@ -109,23 +143,38 @@ commands.add_command("fac_item_recipes", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s*(%S*)$", cmd.parameter)
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local filter = args[2]
     local result = {}
     for name, recipe in pairs(c.entity.force.recipes) do
       if recipe.enabled then
         local inc = true
-        if filter == "active" then inc = c.entity.get_craftable_count(recipe) >= 1
-        elseif filter and filter ~= "" then inc = name:find(filter, 1, true) end
+        if filter == "active" then
+          inc = c.entity.get_craftable_count(recipe) >= 1
+        elseif filter and filter ~= "" then
+          inc = name:find(filter, 1, true)
+        end
         if inc then
           local ings = {}
-          for _, ing in ipairs(recipe.ingredients) do ings[#ings + 1] = {name = ing.name, amount = ing.amount} end
-          result[#result + 1] = {name = name, ingredients = ings, can_craft = c.entity.get_craftable_count(recipe) >= 1}
+          for _, ing in ipairs(recipe.ingredients) do
+            ings[#ings + 1] = { name = ing.name, amount = ing.amount }
+          end
+          result[#result + 1] =
+            { name = name, ingredients = ings, can_craft = c.entity.get_craftable_count(recipe) >= 1 }
         end
       end
     end
-    if #result > 50 then local t = {}; for i = 1, 50 do t[i] = result[i] end; result = t end
-    u.json_response({id = id, recipes = result, count = #result})
+    if #result > 50 then
+      local t = {}
+      for i = 1, 50 do
+        t[i] = result[i]
+      end
+      result = t
+    end
+    u.json_response({ id = id, recipes = result, count = #result })
   end)
 end)
 
@@ -134,7 +183,10 @@ commands.add_command("fac_item_craft_start", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)$", cmd.parameter)
     local id, c = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local recipe = args[2]
     local count = tonumber(args[3]) or 1
     local result = queues.start_craft(id, recipe, count)
@@ -147,10 +199,13 @@ commands.add_command("fac_item_craft_status", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)$", cmd.parameter)
     local id = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local status = queues.get_craft_status(id)
     -- id passed as 2nd arg (2026-07-05): free queue-status attachment, see init.lua.
-    u.json_response({id = id, status = status}, id)
+    u.json_response({ id = id, status = status }, id)
   end)
 end)
 
@@ -158,8 +213,11 @@ commands.add_command("fac_item_craft_stop", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)$", cmd.parameter)
     local id = u.find_companion(args[1])
-    if not id then u.not_found(); return end
+    if not id then
+      u.not_found()
+      return
+    end
     local result = queues.stop_craft(id)
-    u.json_response({id = id, stopped = result.stopped, crafted = result.crafted or 0})
+    u.json_response({ id = id, stopped = result.stopped, crafted = result.crafted or 0 })
   end)
 end)

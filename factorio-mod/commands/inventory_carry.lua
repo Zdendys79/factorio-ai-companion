@@ -11,19 +11,21 @@ local M = {}
 
 -- (name, defines.inventory) of every inventory a character body owns, in carry order
 local KINDS = {
-  {"main",  defines.inventory.character_main},
-  {"guns",  defines.inventory.character_guns},
-  {"ammo",  defines.inventory.character_ammo},
-  {"armor", defines.inventory.character_armor},
-  {"trash", defines.inventory.character_trash},
+  { "main", defines.inventory.character_main },
+  { "guns", defines.inventory.character_guns },
+  { "ammo", defines.inventory.character_ammo },
+  { "armor", defines.inventory.character_armor },
+  { "trash", defines.inventory.character_trash },
 }
-local MAX_CANCELS = 64      -- the queue is cancelled one entry per round, bounded
+local MAX_CANCELS = 64 -- the queue is cancelled one entry per round, bounded
 
 local function inventories(entity)
   local list = {}
   for _, k in ipairs(KINDS) do
     local inv = entity.get_inventory(k[2])
-    if inv and inv.valid then list[#list + 1] = {name = k[1], kind = k[2], inv = inv} end
+    if inv and inv.valid then
+      list[#list + 1] = { name = k[1], kind = k[2], inv = inv }
+    end
   end
   return list
 end
@@ -35,14 +37,22 @@ local function cancel_crafting(entity, cid)
   while entity.crafting_queue_size > 0 and cancelled < MAX_CANCELS do
     local queue = entity.crafting_queue
     local last = queue and queue[#queue]
-    if not last then break end
-    entity.cancel_crafting{index = last.index, count = last.count}
+    if not last then
+      break
+    end
+    entity.cancel_crafting { index = last.index, count = last.count }
     cancelled = cancelled + 1
   end
   if entity.crafting_queue_size > 0 then
-    u.log_error(string.format("inventory_carry: companion %s's craft queue still holds %d "
-      .. "entries after %d cancels", tostring(cid), entity.crafting_queue_size, cancelled),
-      "inventory_carry")
+    u.log_error(
+      string.format(
+        "inventory_carry: companion %s's craft queue still holds %d " .. "entries after %d cancels",
+        tostring(cid),
+        entity.crafting_queue_size,
+        cancelled
+      ),
+      "inventory_carry"
+    )
   end
   return cancelled
 end
@@ -56,20 +66,32 @@ function M.hold(entity, cid)
   local invs, layout, total = inventories(entity), {}, 0
   for _, k in ipairs(invs) do
     k.offset = total
-    layout[#layout + 1] = {kind = k.kind, offset = total, size = #k.inv}
+    layout[#layout + 1] = { kind = k.kind, offset = total, size = #k.inv }
     total = total + #k.inv
   end
   local scratch = game.create_inventory(total + 1)
-  local held = {scratch = scratch, layout = layout, cursor_slot = total + 1,
-                cancelled = cancelled, kept = 0}
+  local held = {
+    scratch = scratch,
+    layout = layout,
+    cursor_slot = total + 1,
+    cancelled = cancelled,
+    kept = 0,
+  }
   for _, k in ipairs(invs) do
     for i = 1, #k.inv do
       if k.inv[i].valid_for_read then
         if scratch[k.offset + i].set_stack(k.inv[i]) then
           held.kept = held.kept + 1
         else
-          u.log_error(string.format("inventory_carry: %s slot %d of companion %s did not "
-            .. "go into the hold", k.name, i, tostring(cid)), "inventory_carry")
+          u.log_error(
+            string.format(
+              "inventory_carry: %s slot %d of companion %s did not " .. "go into the hold",
+              k.name,
+              i,
+              tostring(cid)
+            ),
+            "inventory_carry"
+          )
         end
       end
     end
@@ -79,8 +101,10 @@ function M.hold(entity, cid)
     if scratch[held.cursor_slot].set_stack(cursor) then
       held.kept = held.kept + 1
     else
-      u.log_error("inventory_carry: the cursor stack of companion " .. tostring(cid)
-        .. " did not go into the hold", "inventory_carry")
+      u.log_error(
+        "inventory_carry: the cursor stack of companion " .. tostring(cid) .. " did not go into the hold",
+        "inventory_carry"
+      )
     end
   end
   return held
@@ -94,10 +118,18 @@ function M.release(held, entity, cid)
   local main = entity.get_inventory(defines.inventory.character_main)
   local function put_anywhere(stack)
     local put = main and main.valid and main.insert(stack) or 0
-    if put >= stack.count then return true end
-    if put > 0 then stack.count = stack.count - put end
-    entity.surface.spill_item_stack{position = entity.position, stack = stack,
-                                    enable_looted = true, allow_belts = false}
+    if put >= stack.count then
+      return true
+    end
+    if put > 0 then
+      stack.count = stack.count - put
+    end
+    entity.surface.spill_item_stack {
+      position = entity.position,
+      stack = stack,
+      enable_looted = true,
+      allow_belts = false,
+    }
     return false
   end
   for _, l in ipairs(held.layout) do
@@ -129,19 +161,29 @@ function M.release(held, entity, cid)
   end
   held.scratch.destroy()
   if spilled > 0 then
-    u.log_error(string.format("inventory_carry: companion %s's new body had no room for %d "
-      .. "stack(s): spilled at her feet", tostring(cid), spilled), "inventory_carry")
+    u.log_error(
+      string.format(
+        "inventory_carry: companion %s's new body had no room for %d " .. "stack(s): spilled at her feet",
+        tostring(cid),
+        spilled
+      ),
+      "inventory_carry"
+    )
   end
-  return {placed = placed, spilled = spilled}
+  return { placed = placed, spilled = spilled }
 end
 
 -- Puts the hold on the ground at `position` (no new body came). The hold ends.
 -- @return number stacks spilled
 function M.spill_hold(held, surface, position)
   local n = held.kept
-  surface.spill_inventory{position = position, inventory = held.scratch,
-                          enable_looted = true, allow_belts = false,
-                          use_start_position_on_failure = true}
+  surface.spill_inventory {
+    position = position,
+    inventory = held.scratch,
+    enable_looted = true,
+    allow_belts = false,
+    use_start_position_on_failure = true,
+  }
   held.scratch.destroy()
   return n
 end
@@ -155,28 +197,46 @@ function M.spill_all(entity, cid)
   local totals, order = {}, {}
   local function count(inv_or_stack)
     for _, item in pairs(inv_or_stack.get_contents()) do
-      if not totals[item.name] then order[#order + 1] = item.name; totals[item.name] = 0 end
+      if not totals[item.name] then
+        order[#order + 1] = item.name
+        totals[item.name] = 0
+      end
       totals[item.name] = totals[item.name] + item.count
     end
   end
   for _, k in ipairs(inventories(entity)) do
     if not k.inv.is_empty() then
       count(k.inv)
-      surface.spill_inventory{position = pos, inventory = k.inv, enable_looted = true,
-                              allow_belts = false, use_start_position_on_failure = true}
+      surface.spill_inventory {
+        position = pos,
+        inventory = k.inv,
+        enable_looted = true,
+        allow_belts = false,
+        use_start_position_on_failure = true,
+      }
       k.inv.clear()
     end
   end
   local cursor = entity.cursor_stack
   if cursor and cursor.valid and cursor.valid_for_read then
-    if not totals[cursor.name] then order[#order + 1] = cursor.name; totals[cursor.name] = 0 end
+    if not totals[cursor.name] then
+      order[#order + 1] = cursor.name
+      totals[cursor.name] = 0
+    end
     totals[cursor.name] = totals[cursor.name] + cursor.count
-    surface.spill_item_stack{position = pos, stack = cursor, enable_looted = true,
-                             allow_belts = false, use_start_position_on_failure = true}
+    surface.spill_item_stack {
+      position = pos,
+      stack = cursor,
+      enable_looted = true,
+      allow_belts = false,
+      use_start_position_on_failure = true,
+    }
     cursor.clear()
   end
   local spilled = {}
-  for _, name in ipairs(order) do spilled[#spilled + 1] = {name = name, count = totals[name]} end
+  for _, name in ipairs(order) do
+    spilled[#spilled + 1] = { name = name, count = totals[name] }
+  end
   return spilled
 end
 

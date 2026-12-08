@@ -31,7 +31,9 @@ function M.emit(ev)
   ev.tick = game.tick
   local ring = storage.events
   ring[#ring + 1] = ev
-  if #ring > RING then table.remove(ring, 1) end
+  if #ring > RING then
+    table.remove(ring, 1)
+  end
   local ok, err = pcall(function()
     helpers.write_file(M.FILE, helpers.table_to_json(ev) .. "\n", session_started, 0)
   end)
@@ -48,9 +50,11 @@ commands.add_command("fac_events", nil, function(cmd)
     local since = tonumber(cmd.parameter) or 0
     local out = {}
     for _, ev in ipairs(storage.events or {}) do
-      if ev.seq > since then out[#out + 1] = ev end
+      if ev.seq > since then
+        out[#out + 1] = ev
+      end
     end
-    u.json_response({seq = storage.event_seq or 0, events = out})
+    u.json_response({ seq = storage.event_seq or 0, events = out })
   end)
 end)
 

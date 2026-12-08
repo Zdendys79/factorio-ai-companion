@@ -20,7 +20,9 @@ local DEADLINE_MARGIN_TICKS = 1200
 local function queued_of(c, recipe)
   local n = 0
   for _, item in pairs(c.entity.crafting_queue or {}) do
-    if item.recipe == recipe and not item.prerequisite then n = n + item.count end
+    if item.recipe == recipe and not item.prerequisite then
+      n = n + item.count
+    end
   end
   return n
 end
@@ -40,17 +42,23 @@ end
 
 function M.start_craft(cid, recipe, count)
   local c = core.valid_companion(cid)
-  if not c then return {error = "Invalid companion"} end
+  if not c then
+    return { error = "Invalid companion" }
+  end
 
   local proto = prototypes.recipe[recipe]
-  if not proto then return {error = "Unknown recipe: " .. recipe} end
+  if not proto then
+    return { error = "Unknown recipe: " .. recipe }
+  end
 
   local unlocked = c.entity.force.recipes[recipe]
   if not (unlocked and unlocked.enabled) then
-    return {error = "Recipe not unlocked yet: " .. recipe}
+    return { error = "Recipe not unlocked yet: " .. recipe }
   end
   local craftable = c.entity.get_craftable_count(recipe)
-  if craftable < 1 then return {error = "Missing ingredients"} end
+  if craftable < 1 then
+    return { error = "Missing ingredients" }
+  end
 
   -- (a run still recorded is booked now: one record a companion; of the same recipe, what
   -- it still has queued is carried into this run, the rest booked)
@@ -60,11 +68,15 @@ function M.start_craft(cid, recipe, count)
     carried = math.min(old.target, queued_of(c, recipe))
     old.target = old.target - carried
   end
-  if old then finish(cid, old, c) end
+  if old then
+    finish(cid, old, c)
+  end
   local actual = math.min(count, craftable)
   local ticks = math.max(MIN_ACTION_TICKS, (proto.energy or 0.5) * 60)
-  local queued = c.entity.begin_crafting{recipe = recipe, count = actual}
-  if queued < 1 then return {error = "Crafting could not start: " .. recipe} end
+  local queued = c.entity.begin_crafting { recipe = recipe, count = actual }
+  if queued < 1 then
+    return { error = "Crafting could not start: " .. recipe }
+  end
 
   storage.craft_queues[cid] = {
     recipe = recipe,
@@ -78,7 +90,7 @@ function M.start_craft(cid, recipe, count)
     deadline = game.tick + 2 * (queued + carried) * ticks + DEADLINE_MARGIN_TICKS,
   }
 
-  return {started = true, recipe = recipe, target = queued, ticks_per = ticks}
+  return { started = true, recipe = recipe, target = queued, ticks_per = ticks }
 end
 
 function M.tick_craft_queues()
@@ -97,13 +109,18 @@ end
 
 function M.get_craft_status(cid)
   local q = storage.craft_queues[cid]
-  if not q then return {active = false} end
+  if not q then
+    return { active = false }
+  end
   return {
     active = true,
     recipe = q.recipe,
     crafted = q.crafted,
     target = q.target,
-    progress = math.min(100, math.floor((game.tick - q.tick_start) / (q.ticks_per * math.max(1, q.target)) * 100)),
+    progress = math.min(
+      100,
+      math.floor((game.tick - q.tick_start) / (q.ticks_per * math.max(1, q.target)) * 100)
+    ),
     run_start_tick = q.run_start_tick,
     run_end_tick = q.run_end_tick,
   }
@@ -111,7 +128,9 @@ end
 
 function M.stop_craft(cid)
   local q = storage.craft_queues[cid]
-  if not q then return {stopped = false} end
+  if not q then
+    return { stopped = false }
+  end
   local c = core.valid_companion(cid)
   if c then
     -- the run's own crafts still queued end with it, from the back (the ingredients return);
@@ -120,13 +139,13 @@ function M.stop_craft(cid)
       local cq = c.entity.crafting_queue
       local item = cq and cq[i]
       if item and item.recipe == q.recipe and not item.prerequisite then
-        c.entity.cancel_crafting{index = item.index, count = item.count}
+        c.entity.cancel_crafting { index = item.index, count = item.count }
       end
     end
     finish(cid, q, c)
   end
   storage.craft_queues[cid] = nil
-  return {stopped = true, crafted = q.crafted}
+  return { stopped = true, crafted = q.crafted }
 end
 
 return M

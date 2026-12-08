@@ -16,19 +16,28 @@ end
 -- the water layer, with none of the placement condition's layers (with `invert`: with
 -- one of them), and it is one of the tiles the condition lists when it lists any.
 function M.fillable(tile, result)
-  if not result or not tile.collides_with("water_tile") then return false end
+  if not result or not tile.collides_with("water_tile") then
+    return false
+  end
   local cond = result.condition
   if cond and cond.layers then
     local hit = false
     for layer in pairs(cond.layers) do
-      if tile.collides_with(layer) then hit = true; break end
+      if tile.collides_with(layer) then
+        hit = true
+        break
+      end
     end
-    if hit ~= (result.invert == true) then return false end
+    if hit ~= (result.invert == true) then
+      return false
+    end
   end
   local allowed = result.tile_condition
   if allowed and #allowed > 0 then
     for _, t in pairs(allowed) do
-      if t.name == tile.name then return true end
+      if t.name == tile.name then
+        return true
+      end
     end
     return false
   end

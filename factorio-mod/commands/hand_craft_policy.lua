@@ -25,13 +25,13 @@ local u = require("commands.init")
 
 local M = {}
 
-M.FAR_MAX = 5        -- pieces: a shortfall this small ...
-M.FAR_DIST = 50      -- tiles: ... whose nearest store lies farther is crafted on the spot
-M.LOG_TICKS = 3600   -- a shortfall of an item logged at most this often
+M.FAR_MAX = 5 -- pieces: a shortfall this small ...
+M.FAR_DIST = 50 -- tiles: ... whose nearest store lies farther is crafted on the spot
+M.LOG_TICKS = 3600 -- a shortfall of an item logged at most this often
 -- the technology from which on no stone furnace is made by hand any more
 local FASTER_FURNACES = "advanced-material-processing"
 -- always hand-made after automation (game rule 69: an assembler for them does not pay)
-local ALWAYS_EXEMPT = {lab = true}
+local ALWAYS_EXEMPT = { lab = true }
 
 -- storage.hand_policy = {exempt_all = bool, short = {[item] = {pieces, tick,
 --   logged_tick, logged_pieces}}, far = {[item] = {pieces, tick}}, noroom = (as far)};
@@ -57,16 +57,26 @@ function M.limited(force)
 end
 
 local function exempt(force, item)
-  if not item then return false end
-  if ALWAYS_EXEMPT[item] then return true end
+  if not item then
+    return false
+  end
+  if ALWAYS_EXEMPT[item] then
+    return true
+  end
   return item == "stone-furnace" and not researched(force, FASTER_FURNACES)
 end
 
 -- Why a hand craft of `item` made for `under` is no shortfall, or nil (module header).
 function M.reason(force, item, under)
-  if not M.limited(force) then return "before" end
-  if exempt(force, item) or exempt(force, under) then return "exempt" end
-  if storage.hand_policy and storage.hand_policy.exempt_all then return "exempt_all" end
+  if not M.limited(force) then
+    return "before"
+  end
+  if exempt(force, item) or exempt(force, under) then
+    return "exempt"
+  end
+  if storage.hand_policy and storage.hand_policy.exempt_all then
+    return "exempt_all"
+  end
   return nil
 end
 
@@ -85,7 +95,7 @@ function M.note(item, pieces, why)
   end
   local b = book()
   local shelf = (why == "far" and b.far) or (why == "noroom" and b.noroom) or b.short
-  local e = shelf[item] or {pieces = 0}
+  local e = shelf[item] or { pieces = 0 }
   e.pieces = e.pieces + pieces
   e.tick = game.tick
   shelf[item] = e
@@ -94,9 +104,16 @@ function M.note(item, pieces, why)
     -- own line flooded the log)
     local last = e.logged_tick
     if last == nil or game.tick - last >= M.LOG_TICKS then
-      log("[ai-companion] [HAND_SHORT] " .. (e.pieces - (e.logged_pieces or 0)) .. " "
-          .. item .. " made by hand: no store held it -- its production is short or "
-          .. "missing (" .. e.pieces .. " so far)")
+      log(
+        "[ai-companion] [HAND_SHORT] "
+          .. (e.pieces - (e.logged_pieces or 0))
+          .. " "
+          .. item
+          .. " made by hand: no store held it -- its production is short or "
+          .. "missing ("
+          .. e.pieces
+          .. " so far)"
+      )
       e.logged_tick, e.logged_pieces = game.tick, e.pieces
     end
   end
@@ -106,8 +123,13 @@ end
 -- books as in book(): the pieces so far per item and the tick of the last).
 function M.status(force)
   local b = book()
-  return {limited = M.limited(force), exempt_all = b.exempt_all or false,
-          short = b.short, far = b.far, noroom = b.noroom}
+  return {
+    limited = M.limited(force),
+    exempt_all = b.exempt_all or false,
+    short = b.short,
+    far = b.far,
+    noroom = b.noroom,
+  }
 end
 
 -- /fac_craft_exempt <all|none>: whether every hand craft counts as exempt (Python: the
@@ -116,11 +138,12 @@ commands.add_command("fac_craft_exempt", nil, function(cmd)
   u.safe_command(function()
     local word = cmd.parameter
     if word ~= "all" and word ~= "none" then
-      u.json_response({error = "usage: /fac_craft_exempt all|none"}); return
+      u.json_response({ error = "usage: /fac_craft_exempt all|none" })
+      return
     end
     local b = book()
     b.exempt_all = word == "all"
-    u.json_response({exempt_all = b.exempt_all})
+    u.json_response({ exempt_all = b.exempt_all })
   end)
 end)
 

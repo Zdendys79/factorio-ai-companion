@@ -22,22 +22,40 @@ end
 function M.write(cid, chosen, candidates)
   local parts = {}
   for _, k in ipairs(candidates) do
-    parts[#parts + 1] = string.format("%s:%s p=%.3f age=%d d=%.1f eff=%.4f%s", tostring(k.id),
-      tostring(k.kind), k.p, k.age, k.d, k.eff, k.held and " held" or "")
+    parts[#parts + 1] = string.format(
+      "%s:%s p=%.3f age=%d d=%.1f eff=%.4f%s",
+      tostring(k.id),
+      tostring(k.kind),
+      k.p,
+      k.age,
+      k.d,
+      k.eff,
+      k.held and " held" or ""
+    )
   end
-  log(string.format("[pick] tick=%d cid=%d chosen=%s | %s", game.tick, cid, tostring(chosen),
-                    table.concat(parts, "; ")))
+  log(
+    string.format(
+      "[pick] tick=%d cid=%d chosen=%s | %s",
+      game.tick,
+      cid,
+      tostring(chosen),
+      table.concat(parts, "; ")
+    )
+  )
 end
 
 commands.add_command("fac_task_pool_pick_log", nil, function(cmd)
   u.safe_command(function()
     local word = cmd.parameter
-    if word == "on" then storage.task_pool_pick_log = true
-    elseif word == "off" then storage.task_pool_pick_log = nil
+    if word == "on" then
+      storage.task_pool_pick_log = true
+    elseif word == "off" then
+      storage.task_pool_pick_log = nil
     elseif word ~= nil and word ~= "" then
-      u.json_response({error = "usage: on|off"}); return
+      u.json_response({ error = "usage: on|off" })
+      return
     end
-    u.json_response({pick_log = M.enabled()})
+    u.json_response({ pick_log = M.enabled() })
   end)
 end)
 

@@ -12,23 +12,29 @@ local ATTACK_RANGE = 6
 
 function M.start_combat(cid, target_pos)
   local c = core.valid_companion(cid)
-  if not c then return {error = "Invalid companion"} end
+  if not c then
+    return { error = "Invalid companion" }
+  end
   -- Ownership guard (2026-07-11, completing task #42 -- the other 4 async subsystems
   -- got this same guard 2026-07-08 in commit a885b21, "Extend walking_queues[cid]
   -- ownership guard to gather/fuel/build/belt_queues"; combat was missed then, found
   -- 2026-07-11 during an end-of-day stale-task audit. Currently dormant in production
   -- (no Python-side caller exists yet, auto_defend is set but never read). Queued while
   -- a step holds her (controller_requests.lua: never refused, started by the scheduler).
-  local queued = requests.gate(cid, "combat", {target = target_pos}, target_pos)
-  if queued then return queued end
+  local queued = requests.gate(cid, "combat", { target = target_pos }, target_pos)
+  if queued then
+    return queued
+  end
 
-  local enemies = c.entity.surface.find_entities_filtered{
+  local enemies = c.entity.surface.find_entities_filtered {
     position = target_pos,
     radius = 10,
     force = "enemy",
-    type = {"unit", "unit-spawner"}
+    type = { "unit", "unit-spawner" },
   }
-  if #enemies == 0 then return {error = "No enemies"} end
+  if #enemies == 0 then
+    return { error = "No enemies" }
+  end
 
   table.sort(enemies, function(a, b)
     return u.distance(a.position, c.entity.position) < u.distance(b.position, c.entity.position)
@@ -48,7 +54,7 @@ function M.start_combat(cid, target_pos)
     run_start_tick = game.tick,
   }
 
-  return {started = true, targets = #enemies}
+  return { started = true, targets = #enemies }
 end
 
 function M.tick_combat_queues()
@@ -62,12 +68,14 @@ function M.tick_combat_queues()
       -- Find next valid target (build new list to avoid mutation during iteration)
       local valid_targets = {}
       for _, t in ipairs(q.targets) do
-        if t.valid then valid_targets[#valid_targets + 1] = t end
+        if t.valid then
+          valid_targets[#valid_targets + 1] = t
+        end
       end
       q.targets = valid_targets
 
       if #q.targets == 0 then
-        c.entity.shooting_state = {state = defines.shooting.not_shooting}
+        c.entity.shooting_state = { state = defines.shooting.not_shooting }
         q.run_end_tick = game.tick
         return true
       end
@@ -79,13 +87,15 @@ function M.tick_combat_queues()
     if dist <= ATTACK_RANGE then
       c.entity.shooting_state = {
         state = defines.shooting.shooting_enemies,
-        position = q.current.position
+        position = q.current.position,
       }
       q.cooldown = ATTACK_COOLDOWN
     else
-      c.entity.shooting_state = {state = defines.shooting.not_shooting}
+      c.entity.shooting_state = { state = defines.shooting.not_shooting }
       local dir = u.get_direction(c.entity.position, q.current.position)
-      if dir then c.entity.walking_state = {walking = true, direction = dir} end
+      if dir then
+        c.entity.walking_state = { walking = true, direction = dir }
+      end
     end
     return false
   end)
@@ -93,10 +103,14 @@ end
 
 function M.get_combat_status(cid)
   local q = storage.combat_queues[cid]
-  if not q then return {active = false} end
+  if not q then
+    return { active = false }
+  end
 
   local remaining = #q.targets
-  if q.current and q.current.valid then remaining = remaining + 1 end
+  if q.current and q.current.valid then
+    remaining = remaining + 1
+  end
 
   return {
     active = true,
@@ -109,16 +123,18 @@ end
 
 function M.stop_combat(cid)
   local q = storage.combat_queues[cid]
-  if not q then return {stopped = false} end
+  if not q then
+    return { stopped = false }
+  end
 
   local c = core.valid_companion(cid)
   if c then
-    c.entity.shooting_state = {state = defines.shooting.not_shooting}
-    c.entity.walking_state = {walking = false}
+    c.entity.shooting_state = { state = defines.shooting.not_shooting }
+    c.entity.walking_state = { walking = false }
   end
 
   storage.combat_queues[cid] = nil
-  return {stopped = true}
+  return { stopped = true }
 end
 
 -- the controller's queued attack, started by the scheduler (controller_requests.lua)

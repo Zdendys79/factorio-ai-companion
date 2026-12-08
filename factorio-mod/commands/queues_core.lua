@@ -29,7 +29,9 @@ M.MINE_ADJACENT_RANGE = 2
 -- (`local _tile_key = core.tile_key`) so GATHER's own not-yet-split call sites keep
 -- working unchanged; process_queue's gather backstop below calls it too (2026-10-23 --
 -- it used to inline the same expression).
-function M.tile_key(pos) return math.floor(pos.x) .. "," .. math.floor(pos.y) end
+function M.tile_key(pos)
+  return math.floor(pos.x) .. "," .. math.floor(pos.y)
+end
 
 -- Universal stale-progress backstop threshold (2026-07-06, Zdendys: "we could do
 -- that as a generic fallback for all actions" -- then: "if there's already 600
@@ -54,7 +56,9 @@ function M.register_respawn_fn(fn)
   _respawn_fn = fn
 end
 local function try_respawn(cid, c)
-  if not _respawn_fn then return false end
+  if not _respawn_fn then
+    return false
+  end
   return _respawn_fn(cid, c)
 end
 
@@ -67,21 +71,30 @@ end
 -- Generic queue processor - eliminates repetition across all tick functions
 -- the queues whose job ends are job-end events (commands/events.lua; the pipe routes
 -- emit their own, queues_belt.lua), by their event kind -- id: the companion's
-local EVENT_KINDS = {gather_queues = "gather", fuel_queues = "fuel", build_queues = "build"}
+local EVENT_KINDS = { gather_queues = "gather", fuel_queues = "fuel", build_queues = "build" }
 
 -- A queue job's end as its job-end event, once (q.event_sent); `why` when the
 -- backstop ended it.
 function M.emit_end(queue_name, cid, q, why)
   local kind = EVENT_KINDS[queue_name]
-  if not kind or q.event_sent then return end
+  if not kind or q.event_sent then
+    return
+  end
   q.event_sent = true
-  events.emit({kind = kind, id = cid, cid = cid, status = q.state,
-               error = why or (q.failed and tostring(q.failed)) or nil})
+  events.emit({
+    kind = kind,
+    id = cid,
+    cid = cid,
+    status = q.state,
+    error = why or (q.failed and tostring(q.failed)) or nil,
+  })
 end
 
 function M.process_queue(queue_name, processor)
   local queues = storage[queue_name]
-  if not queues then return end
+  if not queues then
+    return
+  end
 
   local to_remove = {}
   for cid, q in pairs(queues) do
@@ -143,25 +156,34 @@ function M.process_queue(queue_name, processor)
       -- stepping_away->approaching transition, and this state's OWN bounded deadline
       -- (mirrored above, capped at MAX_SELF_COLLISION_STEP_AWAY cycles) is what actually
       -- bounds total time spent here, exactly as intended.
-      if queue_name == "build_queues"
-          and (q.state == "stepping_away" or q.state == "escaping") then
-        q._stale_total, q._stale_pos, q._stale_ticks = total, {x = pos.x, y = pos.y}, 0
+      if queue_name == "build_queues" and (q.state == "stepping_away" or q.state == "escaping") then
+        q._stale_total, q._stale_pos, q._stale_ticks = total, { x = pos.x, y = pos.y }, 0
       elseif q._stale_total == total and q._stale_pos and not moved then
         q._stale_ticks = (q._stale_ticks or 0) + M.TICK_INTERVAL
       else
         q._stale_total = total
-        q._stale_pos = {x = pos.x, y = pos.y}
+        q._stale_pos = { x = pos.x, y = pos.y }
         q._stale_ticks = 0
       end
-      if q._stale_ticks > UNIVERSAL_STALE_TICKS
-          and (q.state == "done" or (q.state == "failed" and (queue_name == "belt_queues"
-                                                              or queue_name == "build_queues"))) then
+      if
+        q._stale_ticks > UNIVERSAL_STALE_TICKS
+        and (
+          q.state == "done"
+          or (q.state == "failed" and (queue_name == "belt_queues" or queue_name == "build_queues"))
+        )
+      then
         -- (a route its processor ended while she stood still: its end event here, the
         -- processor no longer runs for it -- review)
         if queue_name == "belt_queues" and not q.event_sent then
           q.event_sent = true
-          events.emit({kind = "pipe", id = cid, cid = cid, status = q.state,
-                       error = q.failed, tiles = q.tiles_placed})
+          events.emit({
+            kind = "pipe",
+            id = cid,
+            cid = cid,
+            status = q.state,
+            error = q.failed,
+            tiles = q.tiles_placed,
+          })
         end
         -- TERMINAL re-entry guard (2026-07-12, closing the follow-up flagged in
         -- 6d00d54): gather_queues/fuel_queues can now sit HERE, frozen in q.state=
@@ -198,13 +220,22 @@ function M.process_queue(queue_name, processor)
           end
           return tostring(v)
         end
-        u.log_error(string.format(
-          "%s queue for companion %d force-stopped: neither inventory count nor " ..
-          "position changed in %d ticks -- no real progress regardless of queue-" ..
-          "specific state -- stuck_at=(%.1f,%.1f) queue_state=%s entity_pos=%s target=%s",
-          queue_name, cid, q._stale_ticks, pos.x, pos.y, tostring(q.state),
-          fmt_maybe_pos(q.entity_pos), fmt_maybe_pos(q.target)),
-          queue_name)
+        u.log_error(
+          string.format(
+            "%s queue for companion %d force-stopped: neither inventory count nor "
+              .. "position changed in %d ticks -- no real progress regardless of queue-"
+              .. "specific state -- stuck_at=(%.1f,%.1f) queue_state=%s entity_pos=%s target=%s",
+            queue_name,
+            cid,
+            q._stale_ticks,
+            pos.x,
+            pos.y,
+            tostring(q.state),
+            fmt_maybe_pos(q.entity_pos),
+            fmt_maybe_pos(q.target)
+          ),
+          queue_name
+        )
         -- APPROACH-DEADLINE-VS-UNIVERSAL-STALE GAP (2026-07-12, live-caught: a gather
         -- queue got force-stopped by THIS generic backstop while stuck ~2.1 tiles from
         -- an ore tile only 0.71 tiles from an iron_furnace_solo the companion had JUST
@@ -256,11 +287,18 @@ function M.process_queue(queue_name, processor)
             recovered_via_respawn = true
             q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
             q._stale_total, q._stale_pos, q._stale_ticks = nil, nil, 0
-            u.log_error(string.format(
-              "gather_queues generic-backstop: approach toward '%s' at (%.1f,%.1f) stalled " ..
-              "for companion %d -- respawned its entity and retrying the SAME target once " ..
-              "before blacklisting that tile", q.resource,
-              q.entity_pos.x, q.entity_pos.y, cid), "gather_queue")
+            u.log_error(
+              string.format(
+                "gather_queues generic-backstop: approach toward '%s' at (%.1f,%.1f) stalled "
+                  .. "for companion %d -- respawned its entity and retrying the SAME target once "
+                  .. "before blacklisting that tile",
+                q.resource,
+                q.entity_pos.x,
+                q.entity_pos.y,
+                cid
+              ),
+              "gather_queue"
+            )
           else
             -- Same single-tile rule as the "approach" state's own approach_deadline
             -- handler, which was NARROWED to the one candidate tile on 2026-07-21
@@ -277,14 +315,22 @@ function M.process_queue(queue_name, processor)
             q.blacklist[key] = true
             -- Logged (2026-07-12, per this project's "log every silent failure" standing
             -- principle): this recovery would otherwise be entirely invisible.
-            u.log_error(string.format(
-              "gather_queues generic-backstop recovery: blacklisted %d tile(s) of '%s' " ..
-              "at entity_pos (%.1f,%.1f) before force-stop -- its own approach_deadline " ..
-              "(tick %s) never got a chance to run (this generic backstop fires at " ..
-              "%d ticks, always sooner)%s", added, q.resource,
-              q.entity_pos.x, q.entity_pos.y, tostring(q.approach_deadline), UNIVERSAL_STALE_TICKS,
-              q._approach_stall_respawned and " (after an earlier respawn-retry also stalled)" or ""),
-              "gather_queue")
+            u.log_error(
+              string.format(
+                "gather_queues generic-backstop recovery: blacklisted %d tile(s) of '%s' "
+                  .. "at entity_pos (%.1f,%.1f) before force-stop -- its own approach_deadline "
+                  .. "(tick %s) never got a chance to run (this generic backstop fires at "
+                  .. "%d ticks, always sooner)%s",
+                added,
+                q.resource,
+                q.entity_pos.x,
+                q.entity_pos.y,
+                tostring(q.approach_deadline),
+                UNIVERSAL_STALE_TICKS,
+                q._approach_stall_respawned and " (after an earlier respawn-retry also stalled)" or ""
+              ),
+              "gather_queue"
+            )
           end
         elseif queue_name == "gather_queues" and q.state == "mine" and q.entity_pos and q.resource then
           -- MINE-STATE UNIVERSAL-STALE GAP (2026-07-29, ep129 discard investigation,
@@ -323,15 +369,22 @@ function M.process_queue(queue_name, processor)
           local key = q.last_res_key or M.tile_key(q.entity_pos)
           local added = q.blacklist[key] and 0 or 1
           q.blacklist[key] = true
-          u.log_error(string.format(
-            "gather_queues generic-backstop recovery (mine state): blacklisted %d " ..
-            "tile(s) of '%s' (key %s, approach target (%.1f,%.1f)) before force-stop -- " ..
-            "queues_gather.lua's own MINE_STUCK_TICKS never got a chance to recover " ..
-            "this stall (MINE_STUCK_TICKS is a queues_gather.lua-local, not visible " ..
-            "here -- this module loads before it, see this file's own Registration " ..
-            "indirection comment above)",
-            added, q.resource, key, q.entity_pos.x, q.entity_pos.y),
-            "gather_queue")
+          u.log_error(
+            string.format(
+              "gather_queues generic-backstop recovery (mine state): blacklisted %d "
+                .. "tile(s) of '%s' (key %s, approach target (%.1f,%.1f)) before force-stop -- "
+                .. "queues_gather.lua's own MINE_STUCK_TICKS never got a chance to recover "
+                .. "this stall (MINE_STUCK_TICKS is a queues_gather.lua-local, not visible "
+                .. "here -- this module loads before it, see this file's own Registration "
+                .. "indirection comment above)",
+              added,
+              q.resource,
+              key,
+              q.entity_pos.x,
+              q.entity_pos.y
+            ),
+            "gather_queue"
+          )
         elseif queue_name == "fuel_queues" and q.state == "approach" and q.target_key then
           -- fuel_queues' own "approach" handler blacklists only the single target_key
           -- (not a radius sweep): unlike a resource patch, a burner machine is one
@@ -341,10 +394,15 @@ function M.process_queue(queue_name, processor)
           q.blacklist = q.blacklist or {}
           local was_new = not q.blacklist[q.target_key]
           q.blacklist[q.target_key] = true
-          u.log_error(string.format(
-            "fuel_queues generic-backstop recovery: blacklisted target_key=%s before " ..
-            "force-stop%s -- approach_deadline never got a chance to run",
-            q.target_key, was_new and "" or " (already blacklisted)"), "fuel_queue")
+          u.log_error(
+            string.format(
+              "fuel_queues generic-backstop recovery: blacklisted target_key=%s before "
+                .. "force-stop%s -- approach_deadline never got a chance to run",
+              q.target_key,
+              was_new and "" or " (already blacklisted)"
+            ),
+            "fuel_queue"
+          )
         end
         -- APPROACH-STALL-RESPAWN (continued, see comment above): if the gather_queues
         -- branch above chose to respawn+retry instead of condemning the neighborhood,
@@ -352,8 +410,8 @@ function M.process_queue(queue_name, processor)
         -- let it keep running normally with its freshly reset approach_deadline and
         -- staleness counters, exactly as an ordinary in-progress "approach" would.
         if not recovered_via_respawn then
-          c.entity.mining_state = {mining = false}
-          c.entity.walking_state = {walking = false}
+          c.entity.mining_state = { mining = false }
+          c.entity.walking_state = { walking = false }
           -- run_end_tick (2026-07-28, action-timing instrumentation, batch 2): this
           -- generic backstop force-stops a queue WITHOUT ever calling its domain's own
           -- tick_*_queues processor (so none of THOSE functions' own run_end_tick=
@@ -385,17 +443,30 @@ function M.process_queue(queue_name, processor)
             -- (factorio-ai live: a leg past a cliff was deleted here and its caller
             -- only learned "dropped without a result"); its walk stops with it
             -- (only its own walk: a piece's approach or its step-off -- review)
-            if q.walking or q.step_off_deadline then storage.walking_queues[cid] = nil end
-            q.failed = string.format("no progress for %d ticks: she stands at (%.1f,%.1f), "
-              .. "%d of %d pieces laid", q._stale_ticks, pos.x, pos.y,
-              q.tiles_placed or 0, q.path and #q.path or 0)
+            if q.walking or q.step_off_deadline then
+              storage.walking_queues[cid] = nil
+            end
+            q.failed = string.format(
+              "no progress for %d ticks: she stands at (%.1f,%.1f), " .. "%d of %d pieces laid",
+              q._stale_ticks,
+              pos.x,
+              pos.y,
+              q.tiles_placed or 0,
+              q.path and #q.path or 0
+            )
             u.log_error(q.failed .. " (the queues' backstop)", "belt_queue")
             q.state = "failed"
             -- (its processor no longer runs for it: the end event here --
             -- commands/events.lua)
             q.event_sent = true
-            events.emit({kind = "pipe", id = cid, cid = cid,
-              status = "failed", error = q.failed, tiles = q.tiles_placed})
+            events.emit({
+              kind = "pipe",
+              id = cid,
+              cid = cid,
+              status = "failed",
+              error = q.failed,
+              tiles = q.tiles_placed,
+            })
           elseif queue_name == "build_queues" then
             -- a build ends FAILED with the reason, its status poll reads it (factorio-ai
             -- live_verify_place_walks_2026_11_08 B: a chest inside a ring of walls --
@@ -416,32 +487,50 @@ function M.process_queue(queue_name, processor)
             local what = ""
             local ct = q.clear and q.clear.target
             if q.state == "clearing" and ct and ct.valid then
-              what = string.format(", clearing %s at (%.1f,%.1f) %.1f tiles off, mining=%s, path=%s, "
-                .. "making room=%s",
-                ct.name, ct.position.x, ct.position.y, u.distance(pos, ct.position),
-                tostring(q.clear.mining), tostring(q.clear.path_mode),
-                tostring(q.clear.relief ~= nil))
+              what = string.format(
+                ", clearing %s at (%.1f,%.1f) %.1f tiles off, mining=%s, path=%s, " .. "making room=%s",
+                ct.name,
+                ct.position.x,
+                ct.position.y,
+                u.distance(pos, ct.position),
+                tostring(q.clear.mining),
+                tostring(q.clear.path_mode),
+                tostring(q.clear.relief ~= nil)
+              )
             end
-            q.failed = string.format(head .. " (no progress for %d ticks: she stands at "
-              .. "(%.1f,%.1f), state %s%s)", tostring(tp.x), tostring(tp.y), q._stale_ticks,
-              pos.x, pos.y, tostring(q.state), what)
+            q.failed = string.format(
+              head .. " (no progress for %d ticks: she stands at " .. "(%.1f,%.1f), state %s%s)",
+              tostring(tp.x),
+              tostring(tp.y),
+              q._stale_ticks,
+              pos.x,
+              pos.y,
+              tostring(q.state),
+              what
+            )
             u.log_error(q.failed .. " (the queues' backstop)", "build_queue")
             q.state = "failed"
             M.emit_end(queue_name, cid, q)
           else
-            M.emit_end(queue_name, cid, {state = "failed"}, "the queues' no-progress backstop")
+            M.emit_end(queue_name, cid, { state = "failed" }, "the queues' no-progress backstop")
             to_remove[#to_remove + 1] = cid
           end
         end
       else
         local should_remove = processor(cid, q, c)
-        if q.state == "done" or q.state == "failed" then M.emit_end(queue_name, cid, q) end
-        if should_remove then to_remove[#to_remove + 1] = cid end
+        if q.state == "done" or q.state == "failed" then
+          M.emit_end(queue_name, cid, q)
+        end
+        if should_remove then
+          to_remove[#to_remove + 1] = cid
+        end
       end
     end
   end
 
-  for _, cid in ipairs(to_remove) do queues[cid] = nil end
+  for _, cid in ipairs(to_remove) do
+    queues[cid] = nil
+  end
 end
 
 return M

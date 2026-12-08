@@ -9,25 +9,39 @@ local M = {}
 -- a source whose drop position lies within this many tiles of a box drops into it
 local FEED_MARGIN = 0.3
 -- the chests she fills: plain containers (logistic chests are the robots' to supply)
-local CHEST_TYPES = {container = true}
+local CHEST_TYPES = { container = true }
 -- the other chests an inserter may pick from: judged by what they hold, never hers
 -- (review: a logistic plate buffer counted as a fuel line)
-local OTHER_STORES = {["logistic-container"] = true, ["infinity-container"] = true,
-                      ["linked-container"] = true}
+local OTHER_STORES = {
+  ["logistic-container"] = true,
+  ["infinity-container"] = true,
+  ["linked-container"] = true,
+}
 -- the vehicles an inserter may unload, with their inventory
-local VEHICLE_STORES = {["cargo-wagon"] = defines.inventory.cargo_wagon,
-                        car = defines.inventory.car_trunk}
+local VEHICLE_STORES = { ["cargo-wagon"] = defines.inventory.cargo_wagon, car = defines.inventory.car_trunk }
 -- a source's pickup entity is searched within this radius of its pickup position
 local PICKUP_RADIUS = 0.6
 -- what is never a pickup source (review: a ghost or a corpse at the spot made the
 -- inserter count as a supply line)
-local NOT_SOURCES = {resource = true, ["entity-ghost"] = true, ["tile-ghost"] = true,
-                     character = true, corpse = true, ["character-corpse"] = true,
-                     ["item-request-proxy"] = true}
+local NOT_SOURCES = {
+  resource = true,
+  ["entity-ghost"] = true,
+  ["tile-ghost"] = true,
+  character = true,
+  corpse = true,
+  ["character-corpse"] = true,
+  ["item-request-proxy"] = true,
+}
 -- the belts whose lanes tell what an inserter picking from them carries
-local BELT_TYPES = {["transport-belt"] = true, ["underground-belt"] = true,
-                    splitter = true, ["lane-splitter"] = true, ["linked-belt"] = true,
-                    loader = true, ["loader-1x1"] = true}
+local BELT_TYPES = {
+  ["transport-belt"] = true,
+  ["underground-belt"] = true,
+  splitter = true,
+  ["lane-splitter"] = true,
+  ["linked-belt"] = true,
+  loader = true,
+  ["loader-1x1"] = true,
+}
 -- a supply line keeps a burner at 5 fuel items (live); under this many it falls behind
 M.LINE_MIN_ITEMS = 4
 
@@ -44,7 +58,9 @@ function M.mines_fuel(drill)
   local res = drill.mining_target
   local mineable = res and res.valid and res.prototype.mineable_properties
   for _, product in pairs((mineable and mineable.products) or {}) do
-    if product.type == "item" and is_fuel(product.name) then return true end
+    if product.type == "item" and is_fuel(product.name) then
+      return true
+    end
   end
   return false
 end
@@ -58,14 +74,23 @@ local function makes_fuel(machine)
   if not ok then
     if not recipe_read_failed[machine.name] then
       recipe_read_failed[machine.name] = true
-      log("[ai-companion] upkeep: reading the recipe of a " .. machine.name
-          .. " failed (" .. tostring(recipe) .. ") -- counted as making no fuel")
+      log(
+        "[ai-companion] upkeep: reading the recipe of a "
+          .. machine.name
+          .. " failed ("
+          .. tostring(recipe)
+          .. ") -- counted as making no fuel"
+      )
     end
     return false
   end
-  if not recipe then return false end
+  if not recipe then
+    return false
+  end
   for _, product in pairs(recipe.products or {}) do
-    if product.type == "item" and is_fuel(product.name) then return true end
+    if product.type == "item" and is_fuel(product.name) then
+      return true
+    end
   end
   return false
 end
@@ -73,18 +98,21 @@ end
 -- Whether `src` drops into `box` (its drop position within FEED_MARGIN of the box).
 local function drops_into(src, box)
   local d = src.drop_position
-  return d ~= nil and d.x >= box.left_top.x - FEED_MARGIN
-     and d.x <= box.right_bottom.x + FEED_MARGIN
-     and d.y >= box.left_top.y - FEED_MARGIN and d.y <= box.right_bottom.y + FEED_MARGIN
+  return d ~= nil
+    and d.x >= box.left_top.x - FEED_MARGIN
+    and d.x <= box.right_bottom.x + FEED_MARGIN
+    and d.y >= box.left_top.y - FEED_MARGIN
+    and d.y <= box.right_bottom.y + FEED_MARGIN
 end
 
 -- The inserters and drills around a box (3 tiles out).
 local function sources_around(entity)
   local box = entity.bounding_box
-  local area = {{box.left_top.x - 3, box.left_top.y - 3},
-                {box.right_bottom.x + 3, box.right_bottom.y + 3}}
-  return entity.surface.find_entities_filtered{area = area,
-                                               type = {"inserter", "mining-drill"}}, box
+  local area = {
+    { box.left_top.x - 3, box.left_top.y - 3 },
+    { box.right_bottom.x + 3, box.right_bottom.y + 3 },
+  }
+  return entity.surface.find_entities_filtered { area = area, type = { "inserter", "mining-drill" } }, box
 end
 
 -- The entity an inserter picks up from: one whose box holds its pickup position (a 2x2
@@ -93,18 +121,22 @@ end
 local function pickup_source(ins)
   local p = ins.pickup_position
   local best, bd = nil, math.huge
-  local found = ins.surface.find_entities_filtered{position = p}
+  local found = ins.surface.find_entities_filtered { position = p }
   local any = false
   for _, s in pairs(found) do
-    if s.valid and s ~= ins and not NOT_SOURCES[s.type] then any = true end
+    if s.valid and s ~= ins and not NOT_SOURCES[s.type] then
+      any = true
+    end
   end
   if not any then
-    found = ins.surface.find_entities_filtered{position = p, radius = PICKUP_RADIUS}
+    found = ins.surface.find_entities_filtered { position = p, radius = PICKUP_RADIUS }
   end
   for _, s in pairs(found) do
     if s.valid and s ~= ins and not NOT_SOURCES[s.type] then
       local d = u.distance(s.position, p)
-      if d < bd then best, bd = s, d end
+      if d < bd then
+        best, bd = s, d
+      end
     end
   end
   return best
@@ -119,7 +151,9 @@ local function chest_filled_by(chest)
   local ore = false
   for _, src in pairs(sources) do
     if drops_into(src, box) then
-      if src.type == "inserter" or M.mines_fuel(src) then return "fuel" end
+      if src.type == "inserter" or M.mines_fuel(src) then
+        return "fuel"
+      end
       ore = true
     end
   end
@@ -131,7 +165,9 @@ end
 local function contents_kind(contents)
   local kind = "empty"
   for _, item in pairs(contents) do
-    if is_fuel(item.name) then return "fuel" end
+    if is_fuel(item.name) then
+      return "fuel"
+    end
     kind = "other"
   end
   return kind
@@ -142,8 +178,12 @@ local function belt_kind(belt)
   local kind = "empty"
   for i = 1, belt.get_max_transport_line_index() do
     local k = contents_kind(belt.get_transport_line(i).get_contents())
-    if k == "fuel" then return "fuel" end
-    if k == "other" then kind = "other" end
+    if k == "fuel" then
+      return "fuel"
+    end
+    if k == "other" then
+      kind = "other"
+    end
   end
   return kind
 end
@@ -160,9 +200,13 @@ end
 -- gets coal, which its inserter then hands the burner as fuel -- harmless).
 local function fuel_chest(chest)
   local inv = chest.get_inventory(defines.inventory.chest)
-  if not inv then return false end
+  if not inv then
+    return false
+  end
   for _, item in pairs(inv.get_contents()) do
-    if not is_fuel(item.name) then return false end
+    if not is_fuel(item.name) then
+      return false
+    end
   end
   return true
 end
@@ -179,7 +223,9 @@ local status_names
 local function status_name(s)
   if not status_names then
     status_names = {}
-    for k, v in pairs(defines.entity_status) do status_names[v] = k end
+    for k, v in pairs(defines.entity_status) do
+      status_names[v] = k
+    end
   end
   return status_names[s.status] or "?"
 end
@@ -192,8 +238,8 @@ end
 local function supplying(src)
   local s = src.status
   return s == defines.entity_status.working
-      or s == defines.entity_status.low_power
-      or s == defines.entity_status.waiting_for_space_in_destination
+    or s == defines.entity_status.low_power
+    or s == defines.entity_status.waiting_for_space_in_destination
 end
 
 -- Whether an inserter from a fuel chest waits only for the burner's slot to empty: it
@@ -206,30 +252,42 @@ end
 local function burns(e, name)
   local cats = e.burner.fuel_categories
   for _, c in ipairs(prototypes.item[name].fuel_categories or {}) do
-    if cats[c] then return true end
+    if cats[c] then
+      return true
+    end
   end
   return false
 end
 local function moves(ins, name)
-  if not ins.use_filters then return true end
+  if not ins.use_filters then
+    return true
+  end
   local listed = false
   for i = 1, ins.filter_slot_count do
     local f = ins.get_filter(i)
-    if f and f.name == name then listed = true end
+    if f and f.name == name then
+      listed = true
+    end
   end
-  if ins.inserter_filter_mode == "blacklist" then return not listed end
+  if ins.inserter_filter_mode == "blacklist" then
+    return not listed
+  end
   return listed
 end
 local function waits_for_slot(ins, chest, e)
-  if ins.status ~= defines.entity_status.waiting_for_source_items then return false end
+  if ins.status ~= defines.entity_status.waiting_for_source_items then
+    return false
+  end
   local slot = e.burner.inventory
-  if slot.is_empty() then return false end
+  if slot.is_empty() then
+    return false
+  end
   local inv = chest.get_inventory(defines.inventory.chest)
   local any = false
   for _, item in pairs(inv.get_contents()) do
     if is_fuel(item.name) and burns(e, item.name) and moves(ins, item.name) then
       any = true
-      if slot.get_insertable_count({name = item.name, quality = item.quality}) > 0 then
+      if slot.get_insertable_count({ name = item.name, quality = item.quality }) > 0 then
         return false
       end
     end
@@ -258,16 +316,22 @@ end
 -- furnace making plates is no fuel feed: such a burner counts as having none.
 function M.feeds(e)
   local sources, box = sources_around(e)
-  local f = {other = false, other_ok = false, why = nil, chests = {}, chest_ok = false}
+  local f = { other = false, other_ok = false, why = nil, chests = {}, chest_ok = false }
   local seen = {}
   local function line(src)
     f.other = true
-    if supplying(src) then f.other_ok = true else f.why = src.name .. " " .. status_name(src) end
+    if supplying(src) then
+      f.other_ok = true
+    else
+      f.why = src.name .. " " .. status_name(src)
+    end
   end
   for _, src in pairs(sources) do
     if src ~= e and drops_into(src, box) then
       if src.type == "mining-drill" then
-        if M.mines_fuel(src) then line(src) end
+        if M.mines_fuel(src) then
+          line(src)
+        end
       else
         local from = pickup_source(src)
         local chest = from and CHEST_TYPES[from.type]
@@ -298,9 +362,11 @@ function M.feeds(e)
             end
           end
         elseif from and (from.type == "furnace" or from.type == "assembling-machine") then
-          if makes_fuel(from) then line(src) end
+          if makes_fuel(from) then
+            line(src)
+          end
         else
-          line(src)                        -- the ground, anything else
+          line(src) -- the ground, anything else
         end
       end
     end
@@ -321,7 +387,7 @@ end
 -- The burners (furnace, mining drill, boiler) the inserters picking up from the chest
 -- drop into -- all that the chest feeds (review: a group of only the burners under the
 -- scan's cheap check overrated its time left), each once.
-local FED_TYPES = {furnace = true, ["mining-drill"] = true, boiler = true}
+local FED_TYPES = { furnace = true, ["mining-drill"] = true, boiler = true }
 function M.chest_burners(chest)
   local out, seen = {}, {}
   local sources = sources_around(chest)
@@ -329,11 +395,17 @@ function M.chest_burners(chest)
     if ins.type == "inserter" and pickup_source(ins) == chest then
       local d = ins.drop_position
       local best, bd = nil, math.huge
-      for _, b in pairs(ins.surface.find_entities_filtered{
-          area = {{d.x - 0.1, d.y - 0.1}, {d.x + 0.1, d.y + 0.1}}, force = ins.force}) do
+      for _, b in
+        pairs(ins.surface.find_entities_filtered {
+          area = { { d.x - 0.1, d.y - 0.1 }, { d.x + 0.1, d.y + 0.1 } },
+          force = ins.force,
+        })
+      do
         if b.valid and FED_TYPES[b.type] and b.burner then
           local dist = u.distance(b.position, d)
-          if dist < bd then best, bd = b, dist end
+          if dist < bd then
+            best, bd = b, dist
+          end
         end
       end
       if best and not seen[best.unit_number or best] then
@@ -354,9 +426,13 @@ end
 -- belt's gap made it look unfed and hand-fed at once, the task cancelled next scan).
 function M.inserter_self_fed(ins)
   local held = ins.held_stack
-  if held and held.valid_for_read and is_fuel(held.name) then return true end
+  if held and held.valid_for_read and is_fuel(held.name) then
+    return true
+  end
   local from = pickup_source(ins)
-  if not from then return false end
+  if not from then
+    return false
+  end
   local kind
   if BELT_TYPES[from.type] then
     kind = belt_kind(from)
@@ -378,7 +454,9 @@ end
 -- is that machine's, not a store she may take from).
 function M.picked_from(chest)
   for _, ins in pairs(sources_around(chest)) do
-    if ins.type == "inserter" and pickup_source(ins) == chest then return true end
+    if ins.type == "inserter" and pickup_source(ins) == chest then
+      return true
+    end
   end
   return false
 end
@@ -388,7 +466,9 @@ function M.mines_item(drill, item)
   local res = drill.mining_target
   local mineable = res and res.valid and res.prototype.mineable_properties
   for _, product in pairs((mineable and mineable.products) or {}) do
-    if product.type == "item" and product.name == item then return true end
+    if product.type == "item" and product.name == item then
+      return true
+    end
   end
   return false
 end
@@ -416,7 +496,9 @@ M.DRILL_CHEST_KEEP = 10
 -- line -- an ore chest feeding a furnace: review) -- none.
 function M.store_share(chest, item)
   local n = chest.get_item_count(item)
-  if n <= 0 then return 0 end
+  if n <= 0 then
+    return 0
+  end
   -- (a chest with a role is judged by it: a store -- even feeding a belt -- and a central
   -- surplus chest give everything, a consumer's or a belt's surplus chest nothing --
   -- commands/chest_roles.lua)
@@ -426,8 +508,12 @@ function M.store_share(chest, item)
   if by_role and by_role > 0 and is_fuel(item) and drill_fills(chest, item) then
     return math.max(0, by_role - M.DRILL_CHEST_KEEP)
   end
-  if by_role then return by_role end
-  if not M.picked_from(chest) then return n end
+  if by_role then
+    return by_role
+  end
+  if not M.picked_from(chest) then
+    return n
+  end
   if is_fuel(item) and drill_fills(chest, item) then
     return math.max(0, n - M.DRILL_CHEST_KEEP)
   end
@@ -438,8 +524,12 @@ end
 -- now): no inserter picks from it, or it is a fuel drill's output chest.
 function M.is_store(chest, item)
   local by_role = roles.store(chest, item)
-  if by_role ~= nil then return by_role end
-  if not M.picked_from(chest) then return true end
+  if by_role ~= nil then
+    return by_role
+  end
+  if not M.picked_from(chest) then
+    return true
+  end
   return is_fuel(item) and drill_fills(chest, item)
 end
 
@@ -467,9 +557,10 @@ M.BELT_TYPES = BELT_TYPES
 -- furnace was read as having no ore line and fed by hand, and the drill itself was
 -- fuelled -- factorio-ai STATUS item 5).
 function M.drill_mined_out(drill)
-  if drill.status == defines.entity_status.no_minable_resources then return true end
-  return drill.surface.count_entities_filtered{area = drill.mining_area,
-                                               type = "resource"} == 0
+  if drill.status == defines.entity_status.no_minable_resources then
+    return true
+  end
+  return drill.surface.count_entities_filtered { area = drill.mining_area, type = "resource" } == 0
 end
 
 return M

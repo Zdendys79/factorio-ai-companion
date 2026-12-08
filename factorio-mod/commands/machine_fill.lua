@@ -17,14 +17,18 @@ local FILL_RADIUS = 3
 function M.fill(c, pos, item, count)
   local inv = c.entity.get_inventory(defines.inventory.character_main)
   local have = inv.get_item_count(item)
-  if have == 0 then return {error = "No " .. item} end
-  local es = c.entity.surface.find_entities_filtered{position = pos, radius = FILL_RADIUS}
+  if have == 0 then
+    return { error = "No " .. item }
+  end
+  local es = c.entity.surface.find_entities_filtered { position = pos, radius = FILL_RADIUS }
   local target, bd = nil, 1e18
   for _, e in ipairs(es) do
     if e.valid and e ~= c.entity and e.type ~= "resource" then
       local dx, dy = e.position.x - pos.x, e.position.y - pos.y
       local d = dx * dx + dy * dy
-      if d < bd then bd, target = d, e end
+      if d < bd then
+        bd, target = d, e
+      end
     end
   end
   local ins = 0
@@ -32,24 +36,28 @@ function M.fill(c, pos, item, count)
     -- (pcall: the nearest entity may be one with no inventory at all -- a pole, a tree
     -- -- and an error here would stall the task pool's tick, step after step; as the
     -- insert step does -- independent review)
-    local ok, r = pcall(target.insert, {name = item, count = math.min(count, have)})
+    local ok, r = pcall(target.insert, { name = item, count = math.min(count, have) })
     if not ok then
       u.log_error("fill: " .. target.name .. ".insert failed: " .. tostring(r), "machine_fill")
-      return {error = "Could not insert (" .. target.name .. " takes no " .. item .. ")"}
+      return { error = "Could not insert (" .. target.name .. " takes no " .. item .. ")" }
     end
     if r > 0 then
-      local removed = inv.remove{name = item, count = r}
+      local removed = inv.remove { name = item, count = r }
       if removed < r then
         -- (her inventory held less than it said: what is missing goes back out)
-        target.remove_item{name = item, count = r - removed}
-        u.log_error(string.format("fill: %d %s put in, only %d taken from her inventory",
-                                  r, item, removed), "machine_fill")
+        target.remove_item { name = item, count = r - removed }
+        u.log_error(
+          string.format("fill: %d %s put in, only %d taken from her inventory", r, item, removed),
+          "machine_fill"
+        )
       end
       ins = removed
     end
   end
-  if ins > 0 then return {inserted = ins, item = item, into = target.name} end
-  return {error = "Could not insert"}
+  if ins > 0 then
+    return { inserted = ins, item = item, into = target.name }
+  end
+  return { error = "Could not insert" }
 end
 
 return M

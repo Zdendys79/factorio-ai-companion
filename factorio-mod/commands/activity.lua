@@ -28,11 +28,18 @@ local M = {}
 -- the mod-side queues one of which holding her running entry means she has an action in
 -- hand (init.lua's companion_queue_status list; the craft queue -- a timed hand craft
 -- she stands for -- counts as crafting, below)
-local QUEUE_TABLES = {"walking_queues", "harvest_queues", "gather_queues", "fuel_queues",
-                      "build_queues", "belt_queues", "combat_queues"}
+local QUEUE_TABLES = {
+  "walking_queues",
+  "harvest_queues",
+  "gather_queues",
+  "fuel_queues",
+  "build_queues",
+  "belt_queues",
+  "combat_queues",
+}
 
 -- a queue entry's states after its job ended
-local ENDED = {done = true, failed = true}
+local ENDED = { done = true, failed = true }
 
 -- a gap longer than this between two samples of a companion (her entity was invalid --
 -- dead, respawning -- so she was not sampled) is credited to neither side
@@ -65,15 +72,25 @@ function M.state(cid, entity)
   for _, name in ipairs(QUEUE_TABLES) do
     local qs = storage[name]
     local q = qs and qs[cid]
-    if M.running(q) and not q.follow_player then return "busy" end
+    if M.running(q) and not q.follow_player then
+      return "busy"
+    end
   end
-  if storage.active_step and storage.active_step[cid] then return "busy" end
+  if storage.active_step and storage.active_step[cid] then
+    return "busy"
+  end
   local mining = entity.mining_state
-  if mining and mining.mining then return "busy" end
+  if mining and mining.mining then
+    return "busy"
+  end
   local walking = entity.walking_state
-  if walking and walking.walking then return "busy" end
+  if walking and walking.walking then
+    return "busy"
+  end
   local crafting = storage.craft_queues and storage.craft_queues[cid]
-  if crafting or (entity.crafting_queue_size or 0) > 0 then return "craft_only" end
+  if crafting or (entity.crafting_queue_size or 0) > 0 then
+    return "craft_only"
+  end
   return "idle"
 end
 
@@ -85,14 +102,16 @@ function M.tick()
   local tick = game.tick
   storage.activity = storage.activity or {}
   local companions = storage.companions or {}
-  for cid in pairs(storage.activity) do            -- a companion gone: her record too
-    if not companions[cid] then storage.activity[cid] = nil end
+  for cid in pairs(storage.activity) do -- a companion gone: her record too
+    if not companions[cid] then
+      storage.activity[cid] = nil
+    end
   end
   for cid, c in pairs(companions) do
     if c.entity and c.entity.valid then
       local rec = storage.activity[cid]
       if not rec then
-        rec = {busy = 0, idle = 0, last = tick}
+        rec = { busy = 0, idle = 0, last = tick }
         storage.activity[cid] = rec
       end
       local dt = tick - (rec.last or tick)
@@ -102,7 +121,9 @@ function M.tick()
           rec.idle = (rec.idle or 0) + dt
         else
           rec.busy = (rec.busy or 0) + dt
-          if state == "craft_only" then rec.craft_only = (rec.craft_only or 0) + dt end
+          if state == "craft_only" then
+            rec.craft_only = (rec.craft_only or 0) + dt
+          end
         end
       end
       rec.last = tick
@@ -110,7 +131,9 @@ function M.tick()
       local pos = c.entity.position
       if rec.x then
         local d = math.sqrt((pos.x - rec.x) ^ 2 + (pos.y - rec.y) ^ 2)
-        if d <= MAX_STEP_TILES then rec.walked = (rec.walked or 0) + d end
+        if d <= MAX_STEP_TILES then
+          rec.walked = (rec.walked or 0) + d
+        end
       end
       rec.x, rec.y = pos.x, pos.y
     end
@@ -131,9 +154,15 @@ end
 --   first sample
 function M.counters(cid)
   local rec = storage.activity and storage.activity[cid]
-  if not rec then return nil end
-  return {busy = rec.busy or 0, idle = rec.idle or 0, craft_only = rec.craft_only or 0,
-          walked = math.floor(rec.walked or 0)}
+  if not rec then
+    return nil
+  end
+  return {
+    busy = rec.busy or 0,
+    idle = rec.idle or 0,
+    craft_only = rec.craft_only or 0,
+    walked = math.floor(rec.walked or 0),
+  }
 end
 
 return M

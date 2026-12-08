@@ -28,17 +28,21 @@ local CLEARING = {}
 
 local M = {}
 
-M.APPROACH_RETRIES = 2       -- fresh walks to a piece before the step fails (as the belt queue)
-M.STALL_TICKS = 600          -- no progress this long fails the step (queues_core's backstop)
-M.STALL_MOVE = 5             -- tiles she must move to count as progress (bypass shuffles)
-M.LOOKAHEAD = 8              -- pieces ahead she walks toward while laying (walk_ahead)
+M.APPROACH_RETRIES = 2 -- fresh walks to a piece before the step fails (as the belt queue)
+M.STALL_TICKS = 600 -- no progress this long fails the step (queues_core's backstop)
+M.STALL_MOVE = 5 -- tiles she must move to count as progress (bypass shuffles)
+M.LOOKAHEAD = 8 -- pieces ahead she walks toward while laying (walk_ahead)
 
 -- Stop a walk of the lay's own (the step ends or is cancelled, a deadline ran out).
 function M.stop_walk(cid, c, active)
-  if c and active.clear_state then clearing.release(cid, c) end   -- (mid-clearing)
+  if c and active.clear_state then
+    clearing.release(cid, c)
+  end -- (mid-clearing)
   if active.walking then
     storage.walking_queues[cid] = nil
-    if c then c.entity.walking_state = {walking = false} end
+    if c then
+      c.entity.walking_state = { walking = false }
+    end
     active.walking = false
   end
 end
@@ -46,7 +50,8 @@ end
 -- Start a walk of the lay's own toward `aim` (a free spot for her near it).
 local function start_walk(cid, c, active, aim)
   storage.walking_queues[cid] = {
-    target = c.entity.surface.find_non_colliding_position("character", aim, 3, 0.5) or aim}
+    target = c.entity.surface.find_non_colliding_position("character", aim, 3, 0.5) or aim,
+  }
   active.walking = true
 end
 
@@ -60,22 +65,27 @@ local function approach(cid, c, active, p, reach, done, total)
     M.stop_walk(cid, c, active)
     active.approach_deadline = nil
     if (active.approach_tries or 0) >= M.APPROACH_RETRIES then
-      return string.format("cannot reach belt tile (%s,%s) -- %d/%d laid before giving up",
-                           p.x, p.y, done, total)
+      return string.format(
+        "cannot reach belt tile (%s,%s) -- %d/%d laid before giving up",
+        p.x,
+        p.y,
+        done,
+        total
+      )
     end
     active.approach_tries = (active.approach_tries or 0) + 1
   end
   if not active.approach_deadline then
-    active.approach_deadline = u.approach_deadline(c.entity.position, {x = p.x, y = p.y})
+    active.approach_deadline = u.approach_deadline(c.entity.position, { x = p.x, y = p.y })
   end
   if not active.walking then
-    local aim = {x = p.x, y = p.y}
+    local aim = { x = p.x, y = p.y }
     if (active.approach_tries or 0) > 0 then
       local pos = c.entity.position
       local d = u.distance(pos, aim)
       local back = math.min(d, math.max(0, reach - 2))
       if d > 0 then
-        aim = {x = aim.x + (pos.x - aim.x) / d * back, y = aim.y + (pos.y - aim.y) / d * back}
+        aim = { x = aim.x + (pos.x - aim.x) / d * back, y = aim.y + (pos.y - aim.y) / d * back }
       end
     end
     start_walk(cid, c, active, aim)
@@ -89,11 +99,13 @@ end
 -- than reach - 2. No deadline of its own -- the no-progress check covers it, and a
 -- piece out of reach gets approach's.
 local function walk_ahead(cid, c, active, step, done)
-  if active.walking then return end
+  if active.walking then
+    return
+  end
   local q = step.pieces[math.min(#step.pieces, done + M.LOOKAHEAD)]
   local reach = c.entity.build_distance or 10
-  if q and u.distance(c.entity.position, {x = q.x, y = q.y}) > reach - 2 then
-    start_walk(cid, c, active, {x = q.x, y = q.y})
+  if q and u.distance(c.entity.position, { x = q.x, y = q.y }) > reach - 2 then
+    start_walk(cid, c, active, { x = q.x, y = q.y })
   end
 end
 
@@ -105,12 +117,13 @@ local function place_tile(c, t, p, done, total)
   local surf = c.entity.surface
   local tx, ty = math.floor(p.x), math.floor(p.y)
   if build_area.tile_outside(tx, ty) then
-    return string.format("outside the build area (+-%d): %s at (%s,%s)", build_area.BOUND,
-                         p.entity, tx, ty)
+    return string.format("outside the build area (+-%d): %s at (%s,%s)", build_area.BOUND, p.entity, tx, ty)
   end
   local item = prototypes.item[p.entity]
   local result = item and item.place_as_tile_result
-  if not result then return p.entity .. " places no tile" end
+  if not result then
+    return p.entity .. " places no tile"
+  end
   local tile = surf.get_tile(tx, ty)
   if not tile.collides_with("water_tile") then
     -- (ground already: nothing used, its reservation let go)
@@ -124,21 +137,28 @@ local function place_tile(c, t, p, done, total)
     return string.format("Out of %s mid-build (%d/%d placed)", p.entity, done, total)
   end
   -- never a free build: the real item used first, given back if the tile did not take
-  if c.entity.remove_item{name = p.entity, count = 1} < 1 then
+  if c.entity.remove_item { name = p.entity, count = 1 } < 1 then
     return "item vanished before consuming"
   end
   -- (fish swim off as a player's landfill makes them; anything else on the water --
   -- a building -- keeps the tile water)
   local fish_only = true
-  for _, e in pairs(surf.find_entities_filtered{area = {{tx, ty}, {tx + 1, ty + 1}}}) do
-    if e.type ~= "fish" then fish_only = false; break end
+  for _, e in pairs(surf.find_entities_filtered { area = { { tx, ty }, { tx + 1, ty + 1 } } }) do
+    if e.type ~= "fish" then
+      fish_only = false
+      break
+    end
   end
-  surf.set_tiles({{name = result.result.name, position = {tx, ty}}}, true,
-                 fish_only or "abort_on_collision", true, true)
+  surf.set_tiles(
+    { { name = result.result.name, position = { tx, ty } } },
+    true,
+    fish_only or "abort_on_collision",
+    true,
+    true
+  )
   if surf.get_tile(tx, ty).name ~= result.result.name then
-    c.entity.insert{name = p.entity, count = 1}
-    return string.format("%s not placed at (%s,%s): something stands on the water",
-                         p.entity, tx, ty)
+    c.entity.insert { name = p.entity, count = 1 }
+    return string.format("%s not placed at (%s,%s): something stands on the water", p.entity, tx, ty)
   end
   ledger.consume(t, p.entity, 1)
   return nil
@@ -147,39 +167,58 @@ end
 -- Place the piece `p` where she stands within reach. Returns nil when it stands (its
 -- item used, its reservation consumed, recorded in t.placed), or the failure reason.
 local function place(cid, c, t, p, done, total, st)
-  if p.tile then return place_tile(c, t, p, done, total) end
+  if p.tile then
+    return place_tile(c, t, p, done, total)
+  end
   local surf = c.entity.surface
   local inv = c.entity.get_main_inventory()
-  local pos = {x = p.x, y = p.y}
+  local pos = { x = p.x, y = p.y }
   local dir = u.dir_map[p.dir or 0] or defines.direction.north
   local outside = build_area.refusal(p.entity, pos, dir)
-  if outside then return outside end
+  if outside then
+    return outside
+  end
   -- (the tile cleared by her, in real time: commands/clearing.lua -- not from afar)
-  if clearing.step(cid, c, st, p.entity, pos, dir) == "busy" then return CLEARING end
+  if clearing.step(cid, c, st, p.entity, pos, dir) == "busy" then
+    return CLEARING
+  end
   if inv.get_item_count(p.entity) < 1 then
     return string.format("Out of %s mid-build (%d/%d placed)", p.entity, done, total)
   end
   -- (create_entity's type -- the underground side -- is not a can_place_entity field)
-  if not surf.can_place_entity{name = p.entity, position = pos, direction = dir,
-                               force = c.entity.force} then
+  if
+    not surf.can_place_entity {
+      name = p.entity,
+      position = pos,
+      direction = dir,
+      force = c.entity.force,
+    }
+  then
     return string.format("Cannot place %s at (%s,%s)", p.entity, p.x, p.y)
   end
-  local placed = surf.create_entity{name = p.entity, position = pos, direction = dir,
-                                    force = c.entity.force, type = p.ug}
-  if not placed then return "create_entity returned nil" end
+  local placed = surf.create_entity {
+    name = p.entity,
+    position = pos,
+    direction = dir,
+    force = c.entity.force,
+    type = p.ug,
+  }
+  if not placed then
+    return "create_entity returned nil"
+  end
   if p.ug and placed.belt_to_ground_type ~= p.ug then
     local got = placed.belt_to_ground_type
     placed.destroy()
     return "underground belt stood as " .. tostring(got) .. ", not " .. p.ug
   end
   -- never a free build: the real item used, undone if it is gone
-  if c.entity.remove_item{name = p.entity, count = 1} < 1 then
+  if c.entity.remove_item { name = p.entity, count = 1 } < 1 then
     placed.destroy()
     return "item vanished before consuming"
   end
   ledger.consume(t, p.entity, 1)
   t.placed = t.placed or {}
-  t.placed[#t.placed + 1] = {entity = p.entity, x = placed.position.x, y = placed.position.y}
+  t.placed[#t.placed + 1] = { entity = p.entity, x = placed.position.x, y = placed.position.y }
   return nil
 end
 
@@ -190,10 +229,14 @@ end
 local function stalled(c, active, laid)
   local inv = c.entity.get_main_inventory().get_item_count()
   local pos = c.entity.position
-  if not active.lay_since or active.lay_laid ~= laid or active.lay_inv ~= inv
-      or u.distance(pos, active.lay_pos) > M.STALL_MOVE then
+  if
+    not active.lay_since
+    or active.lay_laid ~= laid
+    or active.lay_inv ~= inv
+    or u.distance(pos, active.lay_pos) > M.STALL_MOVE
+  then
     active.lay_since, active.lay_laid, active.lay_inv = game.tick, laid, inv
-    active.lay_pos = {x = pos.x, y = pos.y}
+    active.lay_pos = { x = pos.x, y = pos.y }
     return false
   end
   return game.tick - active.lay_since >= M.STALL_TICKS
@@ -216,21 +259,24 @@ function M.tick(cid, c, t, step, active)
   end
   if stalled(c, active, done) then
     M.stop_walk(cid, c, active)
-    return nil, string.format("lay made no progress for %d ticks (%d/%d laid)",
-                              M.STALL_TICKS, done, total)
+    return nil, string.format("lay made no progress for %d ticks (%d/%d laid)", M.STALL_TICKS, done, total)
   end
   -- (a walk the walker ended -- arrived or given up -- is no walk of hers any more)
-  if active.walking and not storage.walking_queues[cid] then active.walking = false end
+  if active.walking and not storage.walking_queues[cid] then
+    active.walking = false
+  end
   local reach = c.entity.build_distance or 10
-  if u.distance(c.entity.position, {x = p.x, y = p.y}) > reach then
+  if u.distance(c.entity.position, { x = p.x, y = p.y }) > reach then
     local why = approach(cid, c, active, p, reach, done, total)
-    if why then return nil, why end
+    if why then
+      return nil, why
+    end
     return "running"
   end
   active.clear_state = active.clear_state or {}
   local why = place(cid, c, t, p, done, total, active.clear_state)
   if why == CLEARING then
-    active.lay_since = nil            -- (mining a tree is progress: no stall meanwhile)
+    active.lay_since = nil -- (mining a tree is progress: no stall meanwhile)
     return "running"
   end
   if why then

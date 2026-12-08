@@ -9,7 +9,7 @@
 local M = {}
 
 -- a task's base priority by its kind
-M.BASE = {build = 2, relocate = 3, dismantle = 4}
+M.BASE = { build = 2, relocate = 3, dismantle = 4 }
 M.DEFAULT_KIND = "build"
 -- the highest a build request may be raised to (/fac_task_submit "priority"): just below
 -- the plain relocation, so a build ranks below a relocation or a dismantling at equal
@@ -32,10 +32,10 @@ end
 -- @return number|nil the priority; nil and an error text when refused
 function M.build_request(kind, p)
   if (kind or M.DEFAULT_KIND) ~= "build" then
-    return nil, "\"priority\" is only for kind \"build\" tasks"
+    return nil, '"priority" is only for kind "build" tasks'
   end
   if type(p) ~= "number" or p ~= p or p == math.huge or p == -math.huge then
-    return nil, "\"priority\" must be a finite number"
+    return nil, '"priority" must be a finite number'
   end
   return math.min(M.BUILD_MAX, math.max(M.BASE.build, p))
 end

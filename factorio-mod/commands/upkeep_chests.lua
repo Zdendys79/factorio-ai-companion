@@ -26,7 +26,9 @@ end
 -- The chest in the book (a new entity at the key starts afresh).
 function M.remember(book, chest)
   local ck = key_of(chest)
-  if not book[ck] or book[ck].chest ~= chest then book[ck] = {chest = chest} end
+  if not book[ck] or book[ck].chest ~= chest then
+    book[ck] = { chest = chest }
+  end
 end
 
 -- Each chest of the book judged (ctx: {pos = her position, radius = the scan's,
@@ -49,7 +51,7 @@ function M.judge(book, ctx)
       if not rec.tick or game.tick - rec.tick >= ctx.recheck then
         rec.burners, rec.tick = F.chest_burners(chest), game.tick
       end
-      local g = {chest = chest, usage = 0, energy = 0, fill = 1}
+      local g = { chest = chest, usage = 0, energy = 0, fill = 1 }
       for _, b in ipairs(rec.burners) do
         local _, _, usage, energy
         if b.valid and not (b.type == "mining-drill" and F.drill_mined_out(b)) then
@@ -63,11 +65,15 @@ function M.judge(book, ctx)
       local inv = chest.get_inventory(defines.inventory.chest)
       if g.usage <= 0 then
         book[ck] = nil
-      elseif inv and (inv.get_insertable_count(ctx.fuel) > 0
-                      or inv.get_insertable_count(ctx.wood) > 0)
-             and not ctx.is_off(chest) then
+      elseif
+        inv
+        and (inv.get_insertable_count(ctx.fuel) > 0 or inv.get_insertable_count(ctx.wood) > 0)
+        and not ctx.is_off(chest)
+      then
         local need = N.chest_need(g, ctx.target_s, ctx.fuel, ctx.fill[ck] ~= nil)
-        if not need then ctx.fill[ck] = nil end
+        if not need then
+          ctx.fill[ck] = nil
+        end
         ctx.add(need, chest)
       end
     end

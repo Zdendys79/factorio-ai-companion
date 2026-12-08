@@ -13,24 +13,34 @@
 -- relief).
 local M = {}
 
-M.PICK_R = 2          -- tiles round her: the same reach as the walk's tree clearing
-M.PICK_MAX = 8        -- item-entities picked per pass at most (a big spill: over passes)
+M.PICK_R = 2 -- tiles round her: the same reach as the walk's tree clearing
+M.PICK_MAX = 8 -- item-entities picked per pass at most (a big spill: over passes)
 
 -- Pick up to PICK_MAX item-entities within PICK_R of character `e`; returns how many
 -- items went into her inventory.
 function M.pick_near(e)
   local inv = e.get_main_inventory()
-  if not inv then return 0 end
+  if not inv then
+    return 0
+  end
   local moved_total, seen = 0, 0
-  local items = e.surface.find_entities_filtered{position = e.position, radius = M.PICK_R,
-                                                 type = "item-entity"}
+  local items = e.surface.find_entities_filtered {
+    position = e.position,
+    radius = M.PICK_R,
+    type = "item-entity",
+  }
   for _, it in ipairs(items) do
-    if seen >= M.PICK_MAX then break end
+    if seen >= M.PICK_MAX then
+      break
+    end
     if it.valid and it.stack and it.stack.valid_for_read then
       seen = seen + 1
       local moved = inv.insert(it.stack)
-      if moved >= it.stack.count then it.destroy()
-      elseif moved > 0 then it.stack.count = it.stack.count - moved end
+      if moved >= it.stack.count then
+        it.destroy()
+      elseif moved > 0 then
+        it.stack.count = it.stack.count - moved
+      end
       moved_total = moved_total + moved
     end
   end

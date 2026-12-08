@@ -68,8 +68,11 @@ local function derive_needs(steps, upto, mode)
         local e = s.pieces[j].entity
         needs[e] = (needs[e] or 0) + 1
       end
-    elseif (s.type == "fuel" or s.type == "insert") and mode ~= "places"
-           and not (mode == "required" and s.optional) then
+    elseif
+      (s.type == "fuel" or s.type == "insert")
+      and mode ~= "places"
+      and not (mode == "required" and s.optional)
+    then
       needs[s.item] = (needs[s.item] or 0) + (s.count or 1)
     elseif s.type == "remove" then
       local item, n = rail_parts.item_of(s.entity)
@@ -77,7 +80,9 @@ local function derive_needs(steps, upto, mode)
     end
   end
   for item, count in pairs(needs) do
-    if count <= 0 then needs[item] = nil end
+    if count <= 0 then
+      needs[item] = nil
+    end
   end
   return needs
 end
@@ -89,7 +94,9 @@ end
 -- a fuel / insert step with its own unused part (t.reserved - t.consumed, 0.16.173) --
 -- and t.consumed records what release_reservations must not release twice.
 function M.consume(t, item, n)
-  if not item or not n or n <= 0 then return end
+  if not item or not n or n <= 0 then
+    return
+  end
   t.consumed = t.consumed or {}
   local still = (t.reserved and t.reserved[item] or 0) - (t.consumed[item] or 0)
   local take = math.min(n, math.max(0, still))
@@ -127,7 +134,9 @@ end
 
 local function fail_task(task_id, reason)
   local t = storage.tasks[task_id]
-  if not t or t.status ~= "active" then return end
+  if not t or t.status ~= "active" then
+    return
+  end
   release_reservations(t)
   t.status = "failed"
   t.error = reason
@@ -138,8 +147,13 @@ local function fail_task(task_id, reason)
   t.done_tick = game.tick
   journal.add(task_id, t)
   u.log_error(string.format("task %d failed: %s", task_id, tostring(reason)), "task_pool")
-  events.emit({kind = "task", id = task_id, cid = t.cid, status = "failed",
-               error = tostring(reason)})
+  events.emit({
+    kind = "task",
+    id = task_id,
+    cid = t.cid,
+    status = "failed",
+    error = tostring(reason),
+  })
 end
 
 -- A task withdrawn by its own submitter (the mod's upkeep, commands/upkeep.lua: the need
@@ -148,24 +162,33 @@ end
 -- real errors out of view).
 local function cancel_task(task_id, reason)
   local t = storage.tasks[task_id]
-  if not t or t.status ~= "active" then return end
+  if not t or t.status ~= "active" then
+    return
+  end
   release_reservations(t)
   t.status = "cancelled"
   t.error = reason
   t.done_tick = game.tick
   journal.add(task_id, t)
-  events.emit({kind = "task", id = task_id, cid = t.cid, status = "cancelled",
-               error = reason and tostring(reason) or nil})
+  events.emit({
+    kind = "task",
+    id = task_id,
+    cid = t.cid,
+    status = "cancelled",
+    error = reason and tostring(reason) or nil,
+  })
 end
 
 local function complete_task(task_id)
   local t = storage.tasks[task_id]
-  if not t or t.status ~= "active" then return end
+  if not t or t.status ~= "active" then
+    return
+  end
   release_reservations(t)
   t.status = "done"
   t.done_tick = game.tick
   journal.add(task_id, t)
-  events.emit({kind = "task", id = task_id, cid = t.cid, status = "done"})
+  events.emit({ kind = "task", id = task_id, cid = t.cid, status = "done" })
 end
 
 -- Submit a new task_list under a fresh task_id (2026-07-07 design). `steps` is a
@@ -177,17 +200,25 @@ end
 -- request may carry its own `p` (already validated by priority.build_request).
 function M.submit_task(cid, steps, kind, p)
   local c = u.get_companion(cid)
-  if not c then return {error = "Invalid companion"} end
-  if not steps or #steps == 0 then return {error = "Empty step list"} end
+  if not c then
+    return { error = "Invalid companion" }
+  end
+  if not steps or #steps == 0 then
+    return { error = "Empty step list" }
+  end
   kind = kind or priority.DEFAULT_KIND
   local base
   if kind == priority.UPKEEP_KIND then
     base = type(p) == "number" and p or nil
   else
     base = priority.base(kind)
-    if kind == "build" and type(p) == "number" then base = p end
+    if kind == "build" and type(p) == "number" then
+      base = p
+    end
   end
-  if not base then return {error = "Unknown task kind: " .. tostring(kind)} end
+  if not base then
+    return { error = "Unknown task kind: " .. tostring(kind) }
+  end
 
   local needs = derive_needs(steps)
   local inv = c.entity.get_main_inventory()
@@ -234,12 +265,14 @@ function M.submit_task(cid, steps, kind, p)
     -- (task_pool.lua's building state; commands/build_plan.lua M.placed)
     placed = {},
   }
-  return {task_id = task_id, needs = remaining_needs, kind = kind, priority = base}
+  return { task_id = task_id, needs = remaining_needs, kind = kind, priority = base }
 end
 
 function M.get_task_status(task_id)
   local t = storage.tasks[task_id]
-  if not t then return {active = false} end
+  if not t then
+    return { active = false }
+  end
   return {
     active = t.status == "active",
     status = t.status,
@@ -251,7 +284,7 @@ function M.get_task_status(task_id)
     cursor_type = (t.steps[t.cursor] or {}).type,
     total_steps = #t.steps,
     needs = t.needs,
-    ctx = t.ctx,  -- px/py/sx/sy/dir: useful for diagnosing placement failures externally
+    ctx = t.ctx, -- px/py/sx/sy/dir: useful for diagnosing placement failures externally
     -- Action-timing instrumentation (2026-07-28): created_tick already existed
     -- (used internally) but was never returned to callers before; done_tick/
     -- step_ticks are new. All three are nil-safe for a task created before a
@@ -305,14 +338,20 @@ end
 -- `walked_from`, nil: not known).
 local function step_record(t, step, start_tick, walked_from, failed)
   t.step_ticks = t.step_ticks or {}
-  local e = {type = step.type, start = start_tick, done = game.tick, failed = failed or nil,
-             x = step.x, y = step.y}
-  if walked_from then          -- (a record made again mid-step counts from 0: never below)
+  local e = {
+    type = step.type,
+    start = start_tick,
+    done = game.tick,
+    failed = failed or nil,
+    x = step.x,
+    y = step.y,
+  }
+  if walked_from then -- (a record made again mid-step counts from 0: never below)
     e.walked = math.max(0, math.floor((activity.walked(t.cid) - walked_from) * 10 + 0.5) / 10)
   end
   local c = storage.companions and storage.companions[t.cid]
   if c and c.entity and c.entity.valid then
-    e.at = {math.floor(c.entity.position.x * 10) / 10, math.floor(c.entity.position.y * 10) / 10}
+    e.at = { math.floor(c.entity.position.x * 10) / 10, math.floor(c.entity.position.y * 10) / 10 }
   end
   t.step_ticks[t.cursor] = e
 end
@@ -329,18 +368,24 @@ end
 -- @param start_tick the tick the step started (active.step_start_tick), for step_ticks
 local function step_failed(task_id, reason, start_tick, walked_from)
   local t = storage.tasks[task_id]
-  if not t or t.status ~= "active" then return end
+  if not t or t.status ~= "active" then
+    return
+  end
   local step = t.steps[t.cursor]
   if step and step.optional then
     t.step_errors = t.step_errors or {}
-    t.step_errors[#t.step_errors + 1] = {step = t.cursor, error = tostring(reason)}
+    t.step_errors[#t.step_errors + 1] = { step = t.cursor, error = tostring(reason) }
     clear_ensure_ctx(t)
     step_record(t, step, start_tick, walked_from, true)
     t.cursor = t.cursor + 1
     M.step_passed(t, step)
-    if t.cursor > #t.steps then complete_task(task_id) end
+    if t.cursor > #t.steps then
+      complete_task(task_id)
+    end
   else
-    if step then step_record(t, step, start_tick, walked_from, true) end
+    if step then
+      step_record(t, step, start_tick, walked_from, true)
+    end
     fail_task(task_id, reason)
   end
 end
@@ -361,7 +406,9 @@ end
 -- The steps of `t` from its cursor on (what is still ahead).
 local function steps_ahead(t)
   local out = {}
-  for i = t.cursor, #t.steps do out[#out + 1] = t.steps[i] end
+  for i = t.cursor, #t.steps do
+    out[#out + 1] = t.steps[i]
+  end
   return out
 end
 

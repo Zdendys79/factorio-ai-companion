@@ -23,21 +23,28 @@ function M.find(surface, name, pos, force, direction)
   -- the base's passages kept free of them; never any other neutral thing)
   local proto = prototypes.entity[name]
   local natural = proto and (proto.type == "tree" or proto.type == "simple-entity")
-  local forces = (name:find("^crash%-site") or natural) and {force, "neutral"} or force
-  local es = surface.find_entities_filtered{name = name, position = pos, radius = 1,
-                                            force = forces}
+  local forces = (name:find("^crash%-site") or natural) and { force, "neutral" } or force
+  local es = surface.find_entities_filtered { name = name, position = pos, radius = 1, force = forces }
   local t, td = nil, nil
   for _, e in ipairs(es) do
     local d = (e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2
-    if (not td or d < td)
-       and (direction == nil or rail_parts.same_direction(name, e.direction, direction)) then
+    if
+      (not td or d < td)
+      and (direction == nil or rail_parts.same_direction(name, e.direction, direction))
+    then
       t, td = e, d
     end
   end
-  if not t then return nil end
+  if not t then
+    return nil
+  end
   local bb, m = t.selection_box, BOX_MARGIN
-  if pos.x < bb.left_top.x - m or pos.x > bb.right_bottom.x + m
-     or pos.y < bb.left_top.y - m or pos.y > bb.right_bottom.y + m then
+  if
+    pos.x < bb.left_top.x - m
+    or pos.x > bb.right_bottom.x + m
+    or pos.y < bb.left_top.y - m
+    or pos.y > bb.right_bottom.y + m
+  then
     return nil
   end
   return t

@@ -29,11 +29,15 @@ local crash_site = require("crash-site")
 -- event (not tried before) gives a DEFINITIVE per-chunk completion signal instead of an
 -- ambiguous poll, and will show for the first time whether requested chunks ever
 -- actually fire this event at all.
-local function chunk_key(cx, cy) return cx .. ":" .. cy end
+local function chunk_key(cx, cy)
+  return cx .. ":" .. cy
+end
 
 script.on_event(defines.events.on_chunk_generated, function(ev)
   local pending = storage.pending_chunks
-  if not pending then return end
+  if not pending then
+    return
+  end
   local key = chunk_key(ev.position.x, ev.position.y)
   if pending[key] then
     pending[key] = nil
@@ -67,9 +71,8 @@ commands.add_command("fac_regenerate_map", nil, function(cmd)
     -- recorded as pending -- and actually performed on fac_regenerate_map_status's
     -- FIRST poll instead, which the caller only calls after at least one RCON
     -- round-trip (>=1 tick) has passed since this command returned.
-    storage.pending_crash_site = {surface_index = surf.index, x = spawn.x, y = spawn.y,
-                                   requested = false}
-    u.json_response({regenerated = true, seed = mgs.seed})
+    storage.pending_crash_site = { surface_index = surf.index, x = spawn.x, y = spawn.y, requested = false }
+    u.json_response({ regenerated = true, seed = mgs.seed })
   end)
 end)
 
@@ -77,7 +80,7 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
   u.safe_command(function()
     local pending = storage.pending_crash_site
     if not pending then
-      u.json_response({done = true, already_done = true})
+      u.json_response({ done = true, already_done = true })
       return
     end
     local surf = game.surfaces[pending.surface_index]
@@ -105,12 +108,21 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
       pending.total_chunks = (2 * R + 1) * (2 * R + 1)
       for cx = -R, R do
         for cy = -R, R do
-          local ok, err = pcall(function() surf.delete_chunk({ccx + cx, ccy + cy}) end)
+          local ok, err = pcall(function()
+            surf.delete_chunk({ ccx + cx, ccy + cy })
+          end)
           if not ok then
-            u.log_error("regenerate_map: delete_chunk(" .. (ccx + cx) .. "," .. (ccy + cy)
-              .. ") failed: " .. tostring(err), "regenerate_map")
+            u.log_error(
+              "regenerate_map: delete_chunk("
+                .. (ccx + cx)
+                .. ","
+                .. (ccy + cy)
+                .. ") failed: "
+                .. tostring(err),
+              "regenerate_map"
+            )
           end
-          storage.pending_chunks[chunk_key(ccx + cx, ccy + cy)] = {cx = ccx + cx, cy = ccy + cy}
+          storage.pending_chunks[chunk_key(ccx + cx, ccy + cy)] = { cx = ccx + cx, cy = ccy + cy }
         end
       end
       -- Per-chunk requests (radius=0 each), not one bulk request_to_generate_chunks(
@@ -118,13 +130,13 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
       -- individual per-chunk requests did every time tested.
       for cx = -R, R do
         for cy = -R, R do
-          surf.request_to_generate_chunks({(ccx + cx) * 32, (ccy + cy) * 32}, 0)
+          surf.request_to_generate_chunks({ (ccx + cx) * 32, (ccy + cy) * 32 }, 0)
         end
       end
       surf.force_generate_chunk_requests()
       pending.requested = true
       pending.request_tick = game.tick
-      u.json_response({done = false, generating = true})
+      u.json_response({ done = false, generating = true })
       return
     end
 
@@ -147,13 +159,21 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
     local cx, cy = math.floor(pending.x / 32), math.floor(pending.y / 32)
     local spawn_key = chunk_key(cx, cy)
     local event_done = storage.pending_chunks == nil or not storage.pending_chunks[spawn_key]
-    local poll_done = surf.is_chunk_generated({cx, cy})
+    local poll_done = surf.is_chunk_generated({ cx, cy })
     if event_done ~= poll_done then
-      u.log_error(string.format(
-        "regenerate_map: is_chunk_generated=%s but on_chunk_generated-tracked done=%s "
-        .. "for spawn chunk (%d,%d) at tick %d (requested at tick %d)",
-        tostring(poll_done), tostring(event_done), cx, cy, game.tick, pending.request_tick or -1),
-        "regenerate_map")
+      u.log_error(
+        string.format(
+          "regenerate_map: is_chunk_generated=%s but on_chunk_generated-tracked done=%s "
+            .. "for spawn chunk (%d,%d) at tick %d (requested at tick %d)",
+          tostring(poll_done),
+          tostring(event_done),
+          cx,
+          cy,
+          game.tick,
+          pending.request_tick or -1
+        ),
+        "regenerate_map"
+      )
     end
 
     -- Self-heal against a missed on_chunk_generated event, generalized to EVERY
@@ -167,7 +187,7 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
         -- save/reload). Can't retry a chunk with no known coordinates, so just drop
         -- it rather than crash on chunk.cx below.
         storage.pending_chunks[key] = nil
-      elseif surf.is_chunk_generated({chunk.cx, chunk.cy}) then
+      elseif surf.is_chunk_generated({ chunk.cx, chunk.cy }) then
         storage.pending_chunks[key] = nil
       else
         remaining[#remaining + 1] = chunk
@@ -176,11 +196,17 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
 
     if #remaining > 0 then
       if pending.request_tick and (game.tick - pending.request_tick) > 600 then
-        u.log_error(string.format(
-          "regenerate_map: %d/%s chunks still not generated %d ticks after "
-          .. "force_generate_chunk_requests() -- that call is documented as blocking, "
-          .. "so this stall itself is the anomaly worth investigating next",
-          #remaining, tostring(pending.total_chunks), game.tick - pending.request_tick), "regenerate_map")
+        u.log_error(
+          string.format(
+            "regenerate_map: %d/%s chunks still not generated %d ticks after "
+              .. "force_generate_chunk_requests() -- that call is documented as blocking, "
+              .. "so this stall itself is the anomaly worth investigating next",
+            #remaining,
+            tostring(pending.total_chunks),
+            game.tick - pending.request_tick
+          ),
+          "regenerate_map"
+        )
       end
       -- RETRY (2026-07-08, 6th attempt, root-caused via live isolation testing; now
       -- applied to EVERY chunk still outstanding, not just spawn): confirmed live that
@@ -193,7 +219,7 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
       -- eventually sticks, this converges; if it never can stick (a genuine engine
       -- limitation), this at minimum keeps retrying instead of silently doing nothing.
       for _, chunk in ipairs(remaining) do
-        surf.request_to_generate_chunks({chunk.cx * 32, chunk.cy * 32}, 0)
+        surf.request_to_generate_chunks({ chunk.cx * 32, chunk.cy * 32 }, 0)
       end
       surf.force_generate_chunk_requests()
       -- 2026-07-08 diagnostic (task #22): return the diagnostic fields DIRECTLY in
@@ -206,11 +232,17 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
       -- worthless for diagnosing this mod's real internal state.
       local errs = storage.errors or {}
       local last_err = #errs > 0 and errs[#errs].error or nil
-      u.json_response({done = false, generating = true, pending_chunks = #remaining,
-                        total_chunks = pending.total_chunks,
-                        event_done = event_done, poll_done = poll_done,
-                        ticks_since_request = pending.request_tick and (game.tick - pending.request_tick) or -1,
-                        error_count = #errs, last_error = last_err})
+      u.json_response({
+        done = false,
+        generating = true,
+        pending_chunks = #remaining,
+        total_chunks = pending.total_chunks,
+        event_done = event_done,
+        poll_done = poll_done,
+        ticks_since_request = pending.request_tick and (game.tick - pending.request_tick) or -1,
+        error_count = #errs,
+        last_error = last_err,
+      })
       return
     end
     -- Fresh crash site at the (unchanged) spawn point, same function freeplay's own
@@ -218,10 +250,15 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
     -- ship_items/part_items (this mod isn't the freeplay scenario, so there's no
     -- storage.crashed_ship_items to reuse) -- the ship's own default wreck loot
     -- (iron-plate etc., scattered by create_crash_site itself) still applies regardless.
-    crash_site.create_crash_site(surf, {pending.x, pending.y}, {["firearm-magazine"] = 8},
-                                 {}, crash_site.default_ship_parts())
+    crash_site.create_crash_site(
+      surf,
+      { pending.x, pending.y },
+      { ["firearm-magazine"] = 8 },
+      {},
+      crash_site.default_ship_parts()
+    )
     storage.pending_crash_site = nil
     storage.pending_chunks = nil
-    u.json_response({done = true, spawned = true})
+    u.json_response({ done = true, spawned = true })
   end)
 end)

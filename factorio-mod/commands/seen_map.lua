@@ -20,15 +20,15 @@
 -- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)).
 local M = {}
 
-M.CHARACTER_R = 2          -- chunks round a companion's chunk (5x5)
-M.GENERATE_RADIUS = 5      -- chunks round a companion generated (a player: 20, slowly)
-M.RADAR_NEAR_R = 3         -- chunks round a radar's chunk (7x7)
-M.RADAR_FAR_R = 14         -- chunks a radar's sector scan reaches
-M.SECTOR_TICKS = 2000      -- ticks a sector scan takes (10 MJ / 300 kW)
-M.PLAYER_R = 6             -- chunks round a connected player looked at for charted ones (13x13)
-M.CHART_BATCH = 150        -- seen chunks charted for the players' map per update
-M.EVERY = 60               -- ticks between two updates
-M.RADAR_LIST_TICKS = 600   -- the radars looked up again this often
+M.CHARACTER_R = 2 -- chunks round a companion's chunk (5x5)
+M.GENERATE_RADIUS = 5 -- chunks round a companion generated (a player: 20, slowly)
+M.RADAR_NEAR_R = 3 -- chunks round a radar's chunk (7x7)
+M.RADAR_FAR_R = 14 -- chunks a radar's sector scan reaches
+M.SECTOR_TICKS = 2000 -- ticks a sector scan takes (10 MJ / 300 kW)
+M.PLAYER_R = 6 -- chunks round a connected player looked at for charted ones (13x13)
+M.CHART_BATCH = 150 -- seen chunks charted for the players' map per update
+M.EVERY = 60 -- ticks between two updates
+M.RADAR_LIST_TICKS = 600 -- the radars looked up again this often
 
 local function book(si)
   storage.seen_chunks = storage.seen_chunks or {}
@@ -44,7 +44,7 @@ local function mark(surf, seen, cx, cy, r)
     for y = cy - r, cy + r do
       local k = x .. "," .. y
       if not seen[k] then
-        if surf.is_chunk_generated({x, y}) then
+        if surf.is_chunk_generated({ x, y }) then
           seen[k] = game.tick
           storage.seen_chart_dirty = true
         else
@@ -59,16 +59,20 @@ end
 -- the far sector chunks of a radar, nearest first (relative chunk offsets)
 local far_offsets = nil
 local function offsets()
-  if far_offsets then return far_offsets end
+  if far_offsets then
+    return far_offsets
+  end
   far_offsets = {}
   for dx = -M.RADAR_FAR_R, M.RADAR_FAR_R do
     for dy = -M.RADAR_FAR_R, M.RADAR_FAR_R do
       if math.max(math.abs(dx), math.abs(dy)) > M.RADAR_NEAR_R then
-        far_offsets[#far_offsets + 1] = {dx, dy, dx * dx + dy * dy}
+        far_offsets[#far_offsets + 1] = { dx, dy, dx * dx + dy * dy }
       end
     end
   end
-  table.sort(far_offsets, function(a, b) return a[3] < b[3] end)
+  table.sort(far_offsets, function(a, b)
+    return a[3] < b[3]
+  end)
   return far_offsets
 end
 
@@ -78,7 +82,9 @@ local function radars()
   end
   local list = {}
   for _, s in pairs(game.surfaces) do
-    for _, e in pairs(s.find_entities_filtered{type = "radar"}) do list[#list + 1] = e end
+    for _, e in pairs(s.find_entities_filtered { type = "radar" }) do
+      list[#list + 1] = e
+    end
   end
   storage.seen_radars, storage.seen_radars_next = list, game.tick + M.RADAR_LIST_TICKS
   -- (the scan state of a radar gone is dropped)
@@ -98,9 +104,11 @@ local function seed_from_buildings()
   storage.seen_seeded = true
   for _, s in pairs(game.surfaces) do
     local seen = book(s.index)
-    for _, e in pairs(s.find_entities_filtered{force = "player"}) do
+    for _, e in pairs(s.find_entities_filtered { force = "player" }) do
       local k = math.floor(e.position.x / 32) .. "," .. math.floor(e.position.y / 32)
-      if not seen[k] then seen[k] = game.tick end
+      if not seen[k] then
+        seen[k] = game.tick
+      end
     end
   end
   storage.seen_chart_dirty = true
@@ -109,7 +117,9 @@ end
 -- the chunks of the record not yet charted for the players' map, up to a batch (a chunk charted
 -- is remembered in storage.seen_charted, so each is charted once)
 function M.chart_seen()
-  if not storage.seen_chart_dirty then return end       -- (everything seen is charted)
+  if not storage.seen_chart_dirty then
+    return
+  end -- (everything seen is charted)
   storage.seen_charted = storage.seen_charted or {}
   local left = M.CHART_BATCH
   for si, seen in pairs(storage.seen_chunks or {}) do
@@ -122,22 +132,30 @@ function M.chart_seen()
           local cx, cy = k:match("^(%-?%d+),(%-?%d+)$")
           if cx then
             local x, y = tonumber(cx) * 32, tonumber(cy) * 32
-            game.forces.player.chart(surf, {{x, y}, {x + 31.99, y + 31.99}})   -- (this chunk only)
+            game.forces.player.chart(surf, { { x, y }, { x + 31.99, y + 31.99 } }) -- (this chunk only)
           end
           done[k] = true
           left = left - 1
-          if left <= 0 then return end
+          if left <= 0 then
+            return
+          end
         end
       end
     end
   end
-  storage.seen_chart_dirty = false      -- (a whole pass found nothing more; a new seen chunk sets it)
+  storage.seen_chart_dirty = false -- (a whole pass found nothing more; a new seen chunk sets it)
 end
 
 function M.tick()
-  if game.tick % M.EVERY ~= 0 then return end
-  if not storage.seen_seeded then seed_from_buildings() end
-  if storage.seen_chart_dirty == nil then storage.seen_chart_dirty = true end   -- (a save made before this)
+  if game.tick % M.EVERY ~= 0 then
+    return
+  end
+  if not storage.seen_seeded then
+    seed_from_buildings()
+  end
+  if storage.seen_chart_dirty == nil then
+    storage.seen_chart_dirty = true
+  end -- (a save made before this)
   for _, c in pairs(storage.companions or {}) do
     local e = c.entity
     if e and e.valid then
@@ -155,7 +173,7 @@ function M.tick()
       for x = cx - M.PLAYER_R, cx + M.PLAYER_R do
         for y = cy - M.PLAYER_R, cy + M.PLAYER_R do
           local k = x .. "," .. y
-          if not seen[k] and pl.force.is_chunk_charted(pl.surface, {x, y}) then
+          if not seen[k] and pl.force.is_chunk_charted(pl.surface, { x, y }) then
             seen[k] = game.tick
             -- (already on the map: not charted again)
             storage.seen_charted = storage.seen_charted or {}
@@ -166,7 +184,9 @@ function M.tick()
       end
     end
   end
-  if #game.connected_players > 0 then M.chart_seen() end
+  if #game.connected_players > 0 then
+    M.chart_seen()
+  end
   storage.radar_scan = storage.radar_scan or {}
   for _, r in pairs(radars()) do
     if r.valid and r.status == defines.entity_status.working then
@@ -174,13 +194,13 @@ function M.tick()
       local cx, cy = math.floor(r.position.x / 32), math.floor(r.position.y / 32)
       mark(r.surface, seen, cx, cy, M.RADAR_NEAR_R)
       local id = r.unit_number
-      local st = storage.radar_scan[id] or {i = 0, next = game.tick + M.SECTOR_TICKS}
+      local st = storage.radar_scan[id] or { i = 0, next = game.tick + M.SECTOR_TICKS }
       storage.radar_scan[id] = st
       if game.tick >= st.next then
         -- (a sector already seen costs no scan; the next one is generated first, then booked:
         -- the scan moves on when it is)
         local offs = offsets()
-        st.next = game.tick + M.SECTOR_TICKS     -- (every sector seen: looked at again then)
+        st.next = game.tick + M.SECTOR_TICKS -- (every sector seen: looked at again then)
         for _ = 1, #offs do
           local o = offs[(st.i % #offs) + 1]
           local k = (cx + o[1]) .. "," .. (cy + o[2])
@@ -189,7 +209,7 @@ function M.tick()
               st.i = (st.i % #offs) + 1
               st.next = game.tick + M.SECTOR_TICKS
             else
-              r.surface.request_to_generate_chunks({(cx + o[1]) * 32 + 16, (cy + o[2]) * 32 + 16}, 0)
+              r.surface.request_to_generate_chunks({ (cx + o[1]) * 32 + 16, (cy + o[2]) * 32 + 16 }, 0)
             end
             break
           end
@@ -207,7 +227,9 @@ function M.is_seen(si, x, y)
 end
 
 remote.add_interface("fac_seen", {
-  is_seen = function(si, x, y) return M.is_seen(si, x, y) end,
+  is_seen = function(si, x, y)
+    return M.is_seen(si, x, y)
+  end,
   -- the pieces (squares of `size` tiles from (x0, y0)) holding a seen chunk, as "i,j"
   -- (column, row) joined by ';' -- the dashboard reads only those
   pieces = function(si, x0, y0, size)
@@ -216,12 +238,15 @@ remote.add_interface("fac_seen", {
       local cx, cy = k:match("^(%-?%d+),(%-?%d+)$")
       if cx then
         -- (a chunk across a piece's edge: both pieces)
-        for _, dx in ipairs({0, 31}) do
-          for _, dy in ipairs({0, 31}) do
+        for _, dx in ipairs({ 0, 31 }) do
+          for _, dy in ipairs({ 0, 31 }) do
             local i = math.floor((tonumber(cx) * 32 + dx - x0) / size)
             local j = math.floor((tonumber(cy) * 32 + dy - y0) / size)
             local key = i .. "," .. j
-            if not got[key] then got[key] = true; out[#out + 1] = key end
+            if not got[key] then
+              got[key] = true
+              out[#out + 1] = key
+            end
           end
         end
       end
@@ -230,7 +255,9 @@ remote.add_interface("fac_seen", {
   end,
   count = function(si)
     local n = 0
-    for _ in pairs((storage.seen_chunks or {})[si] or {}) do n = n + 1 end
+    for _ in pairs((storage.seen_chunks or {})[si] or {}) do
+      n = n + 1
+    end
     return n
   end,
 })

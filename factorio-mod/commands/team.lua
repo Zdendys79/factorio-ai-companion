@@ -21,19 +21,25 @@ local u = require("commands.init")
 local M = {}
 
 M.WORD = "team"
-M.AREA_R = 14           -- tiles: the same area (their reach, a build's footprint and routes)
+M.AREA_R = 14 -- tiles: the same area (their reach, a build's footprint and routes)
 
 -- The first place a step list works at ({x, y}), or nil: the first step with a position, the
 -- first piece of an expanded plan.
 function M.anchor_of(steps)
-  if type(steps) ~= "table" then return nil end
+  if type(steps) ~= "table" then
+    return nil
+  end
   for _, s in ipairs(steps) do
     if type(s) == "table" and type(s.x) == "number" and type(s.y) == "number" then
-      return {x = s.x, y = s.y}
+      return { x = s.x, y = s.y }
     end
-    if type(s) == "table" and type(s.pieces) == "table" and s.pieces[1]
-       and type(s.pieces[1].x) == "number" then
-      return {x = s.pieces[1].x, y = s.pieces[1].y}
+    if
+      type(s) == "table"
+      and type(s.pieces) == "table"
+      and s.pieces[1]
+      and type(s.pieces[1].x) == "number"
+    then
+      return { x = s.pieces[1].x, y = s.pieces[1].y }
     end
   end
   return nil
@@ -56,9 +62,13 @@ end
 
 -- Whether companion `cid` works within AREA_R of `anchor` (stands there or has a task there).
 local function works_near(cid, c, anchor, anchors)
-  if u.distance(c.entity.position, anchor) <= M.AREA_R then return true end
+  if u.distance(c.entity.position, anchor) <= M.AREA_R then
+    return true
+  end
   for _, a in ipairs(anchors[cid] or {}) do
-    if u.distance(a, anchor) <= M.AREA_R then return true end
+    if u.distance(a, anchor) <= M.AREA_R then
+      return true
+    end
   end
   return false
 end
@@ -71,8 +81,12 @@ function M.pick(anchor, surface, primary)
   local near_id, near_c, near_d = nil, nil, math.huge
   for cid, c in pairs(storage.companions or {}) do
     -- (a scout takes no team task: commands/scout.lua)
-    if c.entity and c.entity.valid and (not surface or c.entity.surface.name == surface)
-       and c.role ~= "scout" then
+    if
+      c.entity
+      and c.entity.valid
+      and (not surface or c.entity.surface.name == surface)
+      and c.role ~= "scout"
+    then
       local n = (open[cid] or 0) + ((storage.active_step and storage.active_step[cid]) and 1 or 0)
       local d = anchor and u.distance(c.entity.position, anchor) or 0
       -- 1. already working in that area (with something open): it keeps the area
@@ -81,7 +95,9 @@ function M.pick(anchor, surface, primary)
       end
       -- 2. the fewest open tasks, then the nearest, then the lowest id
       local key = n * 1e9 + d * 1e3 + cid
-      if best_key == nil or key < best_key then best, best_id, best_key = c, cid, key end
+      if best_key == nil or key < best_key then
+        best, best_id, best_key = c, cid, key
+      end
     end
   end
   if primary then
@@ -91,21 +107,30 @@ function M.pick(anchor, surface, primary)
     -- (docs/second_helper_serine.md, S2b)
     local low, low_c = nil, nil
     for cid, c in pairs(storage.companions or {}) do
-      if c.entity and c.entity.valid and (not surface or c.entity.surface.name == surface)
-         and c.role ~= "scout" and (low == nil or cid < low) then
+      if
+        c.entity
+        and c.entity.valid
+        and (not surface or c.entity.surface.name == surface)
+        and c.role ~= "scout"
+        and (low == nil or cid < low)
+      then
         low, low_c = cid, c
       end
     end
     return low, low_c
   end
-  if near_id then return near_id, near_c end
+  if near_id then
+    return near_id, near_c
+  end
   return best_id, best
 end
 
 -- u.find_companion that also understands "team" (anchor: where the task works first, or nil;
 -- surface: the planet's name the task is for, or nil = any; primary: stay with the primary body).
 function M.find(identifier, anchor, surface, primary)
-  if identifier == M.WORD then return M.pick(anchor, surface, primary) end
+  if identifier == M.WORD then
+    return M.pick(anchor, surface, primary)
+  end
   return u.find_companion(identifier)
 end
 
@@ -114,32 +139,46 @@ end
 local function doing(cid)
   local active = storage.active_step and storage.active_step[cid]
   local t = active and storage.tasks and storage.tasks[active.task_id]
-  if not t then return "idle" end
+  if not t then
+    return "idle"
+  end
   local s = t.steps and t.steps[t.cursor]
-  return string.format("%s #%s: step %d/%d %s (%s)", tostring(t.kind or "task"),
-                       tostring(active.task_id), t.cursor or 0, #(t.steps or {}),
-                       tostring(s and s.type or "?"), tostring(active.state or "?"))
+  return string.format(
+    "%s #%s: step %d/%d %s (%s)",
+    tostring(t.kind or "task"),
+    tostring(active.task_id),
+    t.cursor or 0,
+    #(t.steps or {}),
+    tostring(s and s.type or "?"),
+    tostring(active.state or "?")
+  )
 end
 
-local TOP_ITEMS = 12      -- the items a helper's dashboard card lists (most first)
+local TOP_ITEMS = 12 -- the items a helper's dashboard card lists (most first)
 
 -- A helper's main inventory, its TOP_ITEMS largest counts: [{name, count}].
 local function top_items(c)
   local inv = c.entity.get_inventory(defines.inventory.character_main)
-  if not inv then return {} end
+  if not inv then
+    return {}
+  end
   local by_name, rows = {}, {}
-  for _, it in pairs(inv.get_contents()) do     -- (one entry per name and quality)
+  for _, it in pairs(inv.get_contents()) do -- (one entry per name and quality)
     local row = by_name[it.name]
     if not row then
-      row = {name = it.name, count = 0}
+      row = { name = it.name, count = 0 }
       by_name[it.name] = row
       rows[#rows + 1] = row
     end
     row.count = row.count + it.count
   end
-  table.sort(rows, function(a, b) return a.count > b.count end)
+  table.sort(rows, function(a, b)
+    return a.count > b.count
+  end)
   local out = {}
-  for i = 1, math.min(TOP_ITEMS, #rows) do out[i] = rows[i] end
+  for i = 1, math.min(TOP_ITEMS, #rows) do
+    out[i] = rows[i]
+  end
   return out
 end
 
@@ -154,16 +193,27 @@ commands.add_command("fac_team_status", nil, function()
       if c.entity and c.entity.valid then
         local col = c.color or u.get_companion_color(cid)
         out[#out + 1] = {
-          id = cid, name = c.name or ("#" .. cid),
-          color = string.format("#%02x%02x%02x", math.floor((col.r or 1) * 255),
-                                math.floor((col.g or 1) * 255), math.floor((col.b or 1) * 255)),
-          x = c.entity.position.x, y = c.entity.position.y,
-          surface = c.entity.surface.name, open_tasks = open[cid] or 0,
-          doing = doing(cid), items = top_items(c)}
+          id = cid,
+          name = c.name or ("#" .. cid),
+          color = string.format(
+            "#%02x%02x%02x",
+            math.floor((col.r or 1) * 255),
+            math.floor((col.g or 1) * 255),
+            math.floor((col.b or 1) * 255)
+          ),
+          x = c.entity.position.x,
+          y = c.entity.position.y,
+          surface = c.entity.surface.name,
+          open_tasks = open[cid] or 0,
+          doing = doing(cid),
+          items = top_items(c),
+        }
       end
     end
-    table.sort(out, function(a, b) return a.id < b.id end)
-    u.json_response({helpers = out})
+    table.sort(out, function(a, b)
+      return a.id < b.id
+    end)
+    u.json_response({ helpers = out })
   end)
 end)
 

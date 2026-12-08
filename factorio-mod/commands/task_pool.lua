@@ -184,13 +184,21 @@ local CRAFT_QUEUE_WAIT_TICKS = 1800
 -- longest healthy sum: two raw waits and a smelt wait (3 x 14400) with their gathers and crafts.
 local ENSURE_STEP_MAX_TICKS = 108000
 -- the steps that act on their target by hand, only within her reach (the acting state)
-local REACH_STEPS = {remove = true, fuel = true, insert = true, set_recipe = true,
-                     take = true, fill = true, take_out = true, take_belt = true,
-                     replace = true}
+local REACH_STEPS = {
+  remove = true,
+  fuel = true,
+  insert = true,
+  set_recipe = true,
+  take = true,
+  fill = true,
+  take_out = true,
+  take_belt = true,
+  replace = true,
+}
 
 local M = {}
 
-local FUEL_REACH = 3      -- mirrors fac_building_fuel's own radius (building.lua)
+local FUEL_REACH = 3 -- mirrors fac_building_fuel's own radius (building.lua)
 local step_target_pos = targeting.step_target_pos
 local task_ready = targeting.task_ready
 local run_read_drop_position = steps.run_read_drop_position
@@ -244,44 +252,68 @@ M.get_task_status = ledger.get_task_status
 -- stamped with an end tick: no reader waits for it.
 local function end_step_gather(cid)
   local g = storage.gather_queues and storage.gather_queues[cid]
-  if not g or g.state == "done" then return end
+  if not g or g.state == "done" then
+    return
+  end
   g.state = "done"
   local c = u.get_companion(cid)
   -- (her mining stops with it: a done gather no longer runs the step that stops it)
-  if c and c.entity.mining_state.mining then c.entity.mining_state = {mining = false} end
+  if c and c.entity.mining_state.mining then
+    c.entity.mining_state = { mining = false }
+  end
   local walk = storage.walking_queues and storage.walking_queues[cid]
   if walk and (g.walk == nil or walk == g.walk) then
-    if c then clearing.release(cid, c) else storage.walking_queues[cid] = nil end
+    if c then
+      clearing.release(cid, c)
+    else
+      storage.walking_queues[cid] = nil
+    end
   end
 end
 
 function M.cancel_task(task_id)
   local t = storage.tasks[task_id]
-  if not t then return {cancelled = false, error = "no task " .. tostring(task_id)} end
-  if t.status ~= "active" then return {cancelled = false, status = t.status} end
+  if not t then
+    return { cancelled = false, error = "no task " .. tostring(task_id) }
+  end
+  if t.status ~= "active" then
+    return { cancelled = false, status = t.status }
+  end
   local active = storage.active_step[t.cid]
   if active and active.task_id == task_id then
     storage.active_step[t.cid] = nil
-    local own_walk = active.state == "walking" or active.state == "building"
+    local own_walk = active.state == "walking"
+      or active.state == "building"
       or active.state == "laying"
       or (active.state == "ensuring" and active.ensuring_kind == "fetch_walk")
-    if active.state == "building" then storage.build_queues[t.cid] = nil end
+    if active.state == "building" then
+      storage.build_queues[t.cid] = nil
+    end
     if active.state == "ensuring" and active.ensuring_kind == "gather" then
       end_step_gather(t.cid)
     end
-    if active.state == "building" or (active.state == "acting" and active.cand_clear)
-       or active.state == "removing"
-       or (active.state == "ensuring" and active.ensuring_kind == "chop") then
+    if
+      active.state == "building"
+      or (active.state == "acting" and active.cand_clear)
+      or active.state == "removing"
+      or (active.state == "ensuring" and active.ensuring_kind == "chop")
+    then
       local c = u.get_companion(t.cid)
-      if c then clearing.release(t.cid, c) end       -- (mid-clearing: her mining and steps stop)
+      if c then
+        clearing.release(t.cid, c)
+      end -- (mid-clearing: her mining and steps stop)
     end
     if own_walk then
       local c = u.get_companion(t.cid)
-      if c then clearing.release(t.cid, c) else storage.walking_queues[t.cid] = nil end
+      if c then
+        clearing.release(t.cid, c)
+      else
+        storage.walking_queues[t.cid] = nil
+      end
     end
   end
   ledger.cancel_task(task_id, "cancelled by its submitter")
-  return {cancelled = true}
+  return { cancelled = true }
 end
 
 -- step_target_pos/task_ready moved to task_pool_targeting.lua (2026-07-19
@@ -309,7 +341,7 @@ M.CONTROLLER = "controller"
 local function task_eff(t, c)
   -- (an ensure_item step ranks from where the task delivers: targeting.rank_pos)
   local pos = targeting.rank_pos(t)
-  local dist = pos and u.distance(c.entity.position, pos) or 0  -- instant steps: distance 0
+  local dist = pos and u.distance(c.entity.position, pos) or 0 -- instant steps: distance 0
   -- (a task from an older save has no priority: a build's)
   local p = priority.aged(t.priority or priority.base(priority.DEFAULT_KIND), t.created_tick)
   -- (the distance shrinks with the waiting time: a far task is not starved by near ones for ever)
@@ -327,14 +359,23 @@ local function pick_next(cid, c, record, exclude)
   local held_id, held_eff, held_pos = nil, -math.huge, nil
   local cands = record and picklog.enabled() and {} or nil
   for task_id, t in pairs(storage.tasks) do
-    local ready = t.cid == cid and t.status == "active" and task_ready(t)
-                  and t.cursor <= #t.steps and task_id ~= exclude
+    local ready = t.cid == cid
+      and t.status == "active"
+      and task_ready(t)
+      and t.cursor <= #t.steps
+      and task_id ~= exclude
     if ready and t.wait_held_until and game.tick < t.wait_held_until then
       local eff = task_eff(t, c)
       if cands then
-        cands[#cands + 1] = {id = task_id, kind = t.kind, p = t.priority or 0,
-                             age = game.tick - (t.created_tick or game.tick), d = 0,
-                             eff = eff, held = true}
+        cands[#cands + 1] = {
+          id = task_id,
+          kind = t.kind,
+          p = t.priority or 0,
+          age = game.tick - (t.created_tick or game.tick),
+          d = 0,
+          eff = eff,
+          held = true,
+        }
       end
       if eff > held_eff or (eff == held_eff and (not held_id or task_id < held_id)) then
         held_id, held_eff = task_id, eff
@@ -344,9 +385,14 @@ local function pick_next(cid, c, record, exclude)
       local eff = task_eff(t, c)
       if cands then
         local pos = targeting.rank_pos(t)
-        cands[#cands + 1] = {id = task_id, kind = t.kind, p = t.priority or 0,
-                             age = game.tick - (t.created_tick or game.tick),
-                             d = pos and u.distance(c.entity.position, pos) or 0, eff = eff}
+        cands[#cands + 1] = {
+          id = task_id,
+          kind = t.kind,
+          p = t.priority or 0,
+          age = game.tick - (t.created_tick or game.tick),
+          d = pos and u.distance(c.entity.position, pos) or 0,
+          eff = eff,
+        }
       end
       if eff > best_eff or (eff == best_eff and (not best_task_id or task_id < best_task_id)) then
         best_task_id, best_eff = task_id, eff
@@ -362,18 +408,24 @@ local function pick_next(cid, c, record, exclude)
     best_task_id, best_eff, best_pos = held_id, held_eff, held_pos
   end
   local chosen = best_task_id
-  if req_eff and req_eff >= best_eff then       -- (a tie: the controller's command)
+  if req_eff and req_eff >= best_eff then -- (a tie: the controller's command)
     chosen, best_eff, best_pos = M.CONTROLLER, req_eff, req_pos
   end
   if cands then
     local r = requests.pending(cid)
     if r then
-      cands[#cands + 1] = {id = M.CONTROLLER, kind = r.kind,
-                           p = priority.base(priority.DEFAULT_KIND), age = game.tick - r.tick,
-                           d = r.pos and u.distance(c.entity.position, r.pos) or 0,
-                           eff = req_eff}
+      cands[#cands + 1] = {
+        id = M.CONTROLLER,
+        kind = r.kind,
+        p = priority.base(priority.DEFAULT_KIND),
+        age = game.tick - r.tick,
+        d = r.pos and u.distance(c.entity.position, r.pos) or 0,
+        eff = req_eff,
+      }
     end
-    if #cands > 0 then picklog.write(cid, chosen, cands) end
+    if #cands > 0 then
+      picklog.write(cid, chosen, cands)
+    end
   end
   return chosen, best_eff, best_pos
 end
@@ -402,7 +454,9 @@ local function walk_blocked(cid, c, active)
   if game.tick - (active.step_start_tick or game.tick) >= WALK_HARD_MAX_TICKS then
     return string.format("walk exceeded %d ticks (hard bound)", WALK_HARD_MAX_TICKS)
   end
-  if not (q and q.unclearable_since) then return nil end
+  if not (q and q.unclearable_since) then
+    return nil
+  end
   -- (she is clearing something now -- a tree stand on the way: not blocked, the clock starts again)
   if q.clearing_target or (q.clearing_ticks or 0) > (q.unclearable_clear_seen or 0) then
     q.unclearable_clear_seen = q.clearing_ticks or 0
@@ -411,12 +465,14 @@ local function walk_blocked(cid, c, active)
   end
   local pos = c.entity.position
   if u.distance(pos, q.unclearable_pos) >= WALK_BLOCKED_PROGRESS then
-    q.unclearable_since, q.unclearable_pos = game.tick, {x = pos.x, y = pos.y}
+    q.unclearable_since, q.unclearable_pos = game.tick, { x = pos.x, y = pos.y }
     return nil
   end
   if game.tick - q.unclearable_since >= WALK_BLOCKED_TICKS then
-    return string.format("walk blocked %d ticks by an obstacle that cannot be cleared "
-                         .. "(likely a cliff)", game.tick - q.unclearable_since)
+    return string.format(
+      "walk blocked %d ticks by an obstacle that cannot be cleared " .. "(likely a cliff)",
+      game.tick - q.unclearable_since
+    )
   end
   return nil
 end
@@ -430,7 +486,9 @@ local WAIT_YIELD_TICKS = 600
 -- itself, would drop every walk; it waits for her to be free, as before).
 local function walk_preempted(cid, c, active, t)
   local best_id, best_eff, best_pos = pick_next(cid, c)
-  if not best_id or best_id == active.task_id or not best_pos then return false end
+  if not best_id or best_id == active.task_id or not best_pos then
+    return false
+  end
   return best_eff > task_eff(t, c) * PREEMPT_MARGIN
 end
 
@@ -497,14 +555,18 @@ end
 -- a task with a truly active supplier is not the case this guards against --
 -- see the reservation_epoch mechanism just below, which re-evaluates needs the
 -- moment ANY inventory change makes them satisfiable, well before this ceiling).
-local TASK_NEEDS_UNMET_GIVEUP_TICKS = 6000  -- 100 game-seconds @ 60 ticks/s
+local TASK_NEEDS_UNMET_GIVEUP_TICKS = 6000 -- 100 game-seconds @ 60 ticks/s
 
 local function refresh_needs()
   local ids = {}
   for task_id, t in pairs(storage.tasks) do
-    if t.status == "active" and next(t.needs) ~= nil then ids[#ids + 1] = task_id end
+    if t.status == "active" and next(t.needs) ~= nil then
+      ids[#ids + 1] = task_id
+    end
   end
-  if #ids == 0 then return end
+  if #ids == 0 then
+    return
+  end
   table.sort(ids)
   for _, task_id in ipairs(ids) do
     local t = storage.tasks[task_id]
@@ -523,8 +585,13 @@ local function refresh_needs()
       for item, deficit in pairs(t.needs) do
         missing[#missing + 1] = item .. "x" .. deficit
       end
-      ledger.fail_task(task_id, "needs never satisfied within "
-        .. TASK_NEEDS_UNMET_GIVEUP_TICKS .. " ticks: " .. table.concat(missing, ","))
+      ledger.fail_task(
+        task_id,
+        "needs never satisfied within "
+          .. TASK_NEEDS_UNMET_GIVEUP_TICKS
+          .. " ticks: "
+          .. table.concat(missing, ",")
+      )
     end
   end
   -- Re-fetch: any task failed just above must be excluded from the reservation
@@ -533,10 +600,14 @@ local function refresh_needs()
   local ids2 = {}
   for _, task_id in ipairs(ids) do
     local t = storage.tasks[task_id]
-    if t.status == "active" then ids2[#ids2 + 1] = task_id end
+    if t.status == "active" then
+      ids2[#ids2 + 1] = task_id
+    end
   end
   ids = ids2
-  if #ids == 0 then return end
+  if #ids == 0 then
+    return
+  end
   storage.inv_count_cache = storage.inv_count_cache or {}
   -- reservation_epoch check (2026-07-09, see release_reservations' own comment for the
   -- full live-caught symptom): a task's needs must be re-evaluated not just when ITS
@@ -603,8 +674,12 @@ end
 -- result a pool step could overwrite -- ended within the read window (an entry without
 -- run_end_tick, an older save, holds only while running).
 local function holds_pool(q, grace)
-  if activity.running(q) then return true end
-  if not grace or type(q) ~= "table" or q.run_end_tick == nil then return false end
+  if activity.running(q) then
+    return true
+  end
+  if not grace or type(q) ~= "table" or q.run_end_tick == nil then
+    return false
+  end
   return game.tick - q.run_end_tick < read_window()
 end
 
@@ -620,7 +695,9 @@ local HOLD_STARVE_TICKS = 3600
 -- lasted HOLD_STARVE_TICKS without a break (note_controller_hold). Read-only.
 local function controller_walk_held(cid)
   local ended = storage.controller_walk_end and storage.controller_walk_end[cid]
-  if ended == nil or game.tick - ended >= read_window() then return false end
+  if ended == nil or game.tick - ended >= read_window() then
+    return false
+  end
   local since = storage.controller_hold_since and storage.controller_hold_since[cid]
   return since == nil or game.tick - since < HOLD_STARVE_TICKS
 end
@@ -644,12 +721,12 @@ end
 -- pool starts gathers and builds itself, never fuel or belt jobs).
 local function busy_elsewhere(cid)
   return holds_pool(storage.gather_queues and storage.gather_queues[cid], true)
-      or holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false)
-      or holds_pool(storage.build_queues and storage.build_queues[cid], true)
-      or holds_pool(storage.belt_queues and storage.belt_queues[cid], false)
-      -- (an attack the controller's queued request started -- controller_requests.lua)
-      or (storage.combat_queues and storage.combat_queues[cid]) ~= nil
-      or controller_walk_held(cid)
+    or holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false)
+    or holds_pool(storage.build_queues and storage.build_queues[cid], true)
+    or holds_pool(storage.belt_queues and storage.belt_queues[cid], false)
+    -- (an attack the controller's queued request started -- controller_requests.lua)
+    or (storage.combat_queues and storage.combat_queues[cid]) ~= nil
+    or controller_walk_held(cid)
 end
 
 -- A task whose helper is gone (died, disappeared) ends FAILED at once ("its helper is gone"): its
@@ -667,9 +744,11 @@ end
 -- The tree standing at `pos` (the nearest of those within a tile), or nil.
 local function nearest_tree(surface, pos)
   local best, best_d = nil, math.huge
-  for _, tr in ipairs(surface.find_entities_filtered{type = "tree", position = pos, radius = 1}) do
+  for _, tr in ipairs(surface.find_entities_filtered { type = "tree", position = pos, radius = 1 }) do
     local d = u.distance(pos, tr.position)
-    if tr.valid and d < best_d then best, best_d = tr, d end
+    if tr.valid and d < best_d then
+      best, best_d = tr, d
+    end
   end
   return best
 end
@@ -679,22 +758,31 @@ function M.tick()
   refresh_needs()
   for cid, active in pairs(storage.active_step) do
     local c = u.get_companion(cid)
-    if not c then storage.active_step[cid] = nil; goto continue end
+    if not c then
+      storage.active_step[cid] = nil
+      goto continue
+    end
     local t = storage.tasks[active.task_id]
     if not t or t.status ~= "active" then
       -- (a walk of the step's own stops with it -- review: a task failed or cancelled
       -- through the ledger left her walking to its target, the idle pick blocked)
-      if active.state == "building" or (active.state == "acting" and active.cand_clear)
-         or active.state == "removing"
-         or (active.state == "ensuring" and active.ensuring_kind == "chop") then
-        clearing.release(cid, c)         -- (mid-clearing: her mining and steps stop)
+      if
+        active.state == "building"
+        or (active.state == "acting" and active.cand_clear)
+        or active.state == "removing"
+        or (active.state == "ensuring" and active.ensuring_kind == "chop")
+      then
+        clearing.release(cid, c) -- (mid-clearing: her mining and steps stop)
       end
-      if active.state == "walking" or active.state == "laying" or (active.state == "ensuring"
-          and active.ensuring_kind == "fetch_walk") then
-        clearing.release(cid, c)         -- (the walk's obstacle mining stops with it)
+      if
+        active.state == "walking"
+        or active.state == "laying"
+        or (active.state == "ensuring" and active.ensuring_kind == "fetch_walk")
+      then
+        clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
       end
       if active.state == "ensuring" and active.ensuring_kind == "gather" then
-        end_step_gather(cid)             -- (as M.cancel_task)
+        end_step_gather(cid) -- (as M.cancel_task)
       end
       -- (a build it started ends too -- as M.cancel_task: no entity placed after it;
       -- one that finished in this same tick before the task ended -- the needs
@@ -704,8 +792,7 @@ function M.tick()
         if t and st.placed and st.position then
           local s = t.steps[t.cursor]
           t.placed = t.placed or {}
-          t.placed[#t.placed + 1] = rail_parts.record(s and s.entity, st.position,
-                                                      st.direction)
+          t.placed[#t.placed + 1] = rail_parts.record(s and s.entity, st.position, st.direction)
         end
         storage.build_queues[cid] = nil
       end
@@ -718,24 +805,33 @@ function M.tick()
       t.ctx = t.ctx or {}
       local since = t.ctx.ensure_since
       if not since or since.cursor ~= t.cursor then
-        since = {cursor = t.cursor, tick = active.step_start_tick or game.tick}
+        since = { cursor = t.cursor, tick = active.step_start_tick or game.tick }
         t.ctx.ensure_since = since
       end
     end
-    if step and step.type == "ensure_item"
-       and game.tick - t.ctx.ensure_since.tick > ENSURE_STEP_MAX_TICKS then
+    if
+      step
+      and step.type == "ensure_item"
+      and game.tick - t.ctx.ensure_since.tick > ENSURE_STEP_MAX_TICKS
+    then
       local stack = t.ctx and t.ctx.ensure_stack
       local top = stack and stack[#stack]
       local why = string.format(
         "ensure_item not done in %d ticks (state %s, %s; still after %s x%s)",
-        game.tick - t.ctx.ensure_since.tick, tostring(active.state), tostring(active.ensuring_kind),
-        top and top.item or "-", top and tostring(top.count) or "-")
+        game.tick - t.ctx.ensure_since.tick,
+        tostring(active.state),
+        tostring(active.ensuring_kind),
+        top and top.item or "-",
+        top and tostring(top.count) or "-"
+      )
       if active.state == "ensuring" and active.ensuring_kind == "gather" then
         end_step_gather(cid)
       end
-      if active.state == "ensuring" and (active.ensuring_kind == "chop"
-                                         or active.ensuring_kind == "fetch_walk") then
-        clearing.release(cid, c)         -- (as M.cancel_task: its own walk or chop stops)
+      if
+        active.state == "ensuring"
+        and (active.ensuring_kind == "chop" or active.ensuring_kind == "fetch_walk")
+      then
+        clearing.release(cid, c) -- (as M.cancel_task: its own walk or chop stops)
       end
       u.log_error(why, "task_pool")
       ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
@@ -748,15 +844,16 @@ function M.tick()
       if not storage.walking_queues[cid] then
         -- Arrived (or walking_queue was never set for a non-walk step) -> act.
         active.state = "acting"
-      elseif walk_pos and u.distance(c.entity.position, walk_pos)
-                          <= targeting.step_reach(c.entity, step) then
+      elseif walk_pos and u.distance(c.entity.position, walk_pos) <= targeting.step_reach(c.entity, step) then
         -- within the step's reach (targeting.step_reach: a build, take, fill or empty
         -- reaches 10 tiles): no need to come closer -- an enclosed burner's centre was
         -- never reached, the walk timed out 2.5 tiles from it
-        clearing.release(cid, c)         -- (an obstacle she was mining on the way stops too)
+        clearing.release(cid, c) -- (an obstacle she was mining on the way stops too)
         active.state = "acting"
-      elseif (active.approach_deadline and game.tick >= active.approach_deadline
-              + u.clearing_grace(cid)) or walk_blocked(cid, c, active) then
+      elseif
+        (active.approach_deadline and game.tick >= active.approach_deadline + u.clearing_grace(cid))
+        or walk_blocked(cid, c, active)
+      then
         -- Bounded give-up (2026-07-08/09, task-pool's OWN walking phase previously had
         -- NO deadline at all -- see the dispatch site's own comment for the live
         -- symptom this caused). Mirrors queues.lua's identical "cannot reach -> fail
@@ -779,35 +876,44 @@ function M.tick()
         local obstacle = q.clearing_target
         local why = string.format(
           "could not reach step target (walking timed out: %s tiles left, she at %.1f,%.1f, "
-          .. "path %s/%s%s, stuck %d samples, bypass round %d left, %d tries, waypoint "
-          .. "stall %d ticks, after %d ticks; mining %s, clearing %s, %d ticks cleared, %s "
-          .. "free slots)",
-          left, pos.x, pos.y, tostring(q.path_idx or "-"), tostring(q.path and #q.path or "-"),
-          q.path_pending and " pending" or "", math.floor(q.stuck_ticks or 0),
-          math.floor(q.bypass_ticks or 0), math.floor(q.bypass_attempts or 0),
+            .. "path %s/%s%s, stuck %d samples, bypass round %d left, %d tries, waypoint "
+            .. "stall %d ticks, after %d ticks; mining %s, clearing %s, %d ticks cleared, %s "
+            .. "free slots)",
+          left,
+          pos.x,
+          pos.y,
+          tostring(q.path_idx or "-"),
+          tostring(q.path and #q.path or "-"),
+          q.path_pending and " pending" or "",
+          math.floor(q.stuck_ticks or 0),
+          math.floor(q.bypass_ticks or 0),
+          math.floor(q.bypass_attempts or 0),
           math.floor(q.waypoint_stall_ticks or 0),
           game.tick - (active.step_start_tick or game.tick),
           tostring(c.entity.mining_state and c.entity.mining_state.mining or false),
           (obstacle and obstacle.valid) and obstacle.name or "-",
           math.floor(q.clearing_ticks or 0),
-          inv and tostring(inv.count_empty_stacks()) or "?")
+          inv and tostring(inv.count_empty_stacks()) or "?"
+        )
         local blocked = walk_blocked(cid, c, active)
-        if blocked then why = why .. "; " .. blocked end
+        if blocked then
+          why = why .. "; " .. blocked
+        end
         u.log_error(why, "task_pool")
-        clearing.release(cid, c)         -- (the walk's obstacle mining stops with it)
+        clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
         ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
         storage.active_step[cid] = nil
         goto continue
       elseif game.tick % PREEMPT_CHECK_TICKS == 0 and walk_preempted(cid, c, active, t) then
         -- a better step takes over (walk_preempted): the walk dropped, the task keeps its
         -- cursor; the idle pick below starts the better one this same tick
-        clearing.release(cid, c)         -- (the walk's obstacle mining stops with it)
+        clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
         storage.active_step[cid] = nil
         storage.walk_preempts = storage.walk_preempts or {}
         storage.walk_preempts[cid] = (storage.walk_preempts[cid] or 0) + 1
         goto continue
       else
-        goto continue  -- still walking, check again next tick
+        goto continue -- still walking, check again next tick
       end
     end
 
@@ -815,8 +921,10 @@ function M.tick()
       -- a pick-up in real mining time (task_pool_remove.lua); its end runs through the
       -- acting state below, this same tick, with the result
       local going, done_ok, done_err = pickup.tick(cid, c, active)
-      if going then goto continue end
-      active.remove_result = {ok = done_ok, err = done_err}
+      if going then
+        goto continue
+      end
+      active.remove_result = { ok = done_ok, err = done_err }
       active.state = "acting"
     end
 
@@ -829,13 +937,19 @@ function M.tick()
       -- distance (independent review: a pick-up mined from tens of tiles away). Out
       -- of reach it fails "Too far".
       local reach_pos = REACH_STEPS[step.type] and step_target_pos(t, step)
-      local too_far = reach_pos and not active.remove_result
-                      and u.distance(c.entity.position, reach_pos)
-                          > targeting.step_reach(c.entity, step)
+      local too_far = reach_pos
+        and not active.remove_result
+        and u.distance(c.entity.position, reach_pos) > targeting.step_reach(c.entity, step)
       if too_far then
-        ok, err = false, string.format("Too far: %s target (%.1f,%.1f) is %.1f tiles from her",
-                                       step.type, reach_pos.x, reach_pos.y,
-                                       u.distance(c.entity.position, reach_pos))
+        ok, err =
+          false,
+          string.format(
+            "Too far: %s target (%.1f,%.1f) is %.1f tiles from her",
+            step.type,
+            reach_pos.x,
+            reach_pos.y,
+            u.distance(c.entity.position, reach_pos)
+          )
       elseif step.type == "lay" then
         -- a run of belt pieces (task_pool_lay.lua): laid in its own "laying" state below,
         -- this same tick on (each piece recorded in t.placed as it stands); the opening
@@ -851,11 +965,17 @@ function M.tick()
         local pos = step_target_pos(t, step)
         -- the explicit step.dir (simple 0-3) translated to the engine's direction
         local place_dir = 0
-        if step.dir ~= nil then place_dir = u.dir_map[step.dir] end
+        if step.dir ~= nil then
+          place_dir = u.dir_map[step.dir]
+        end
         if step.dir16 ~= nil then
           if not rail_parts.valid_index(step.dir16) then
-            ledger.step_failed(active.task_id, "place: dir16 must be 0-15",
-                               active.step_start_tick, active.step_start_walked)
+            ledger.step_failed(
+              active.task_id,
+              "place: dir16 must be 0-15",
+              active.step_start_tick,
+              active.step_start_walked
+            )
             storage.active_step[cid] = nil
             goto continue
           end
@@ -874,8 +994,16 @@ function M.tick()
           local chosen = nil
           for _, cand in ipairs(step.candidates) do
             local cdir = u.dir_map[cand.dir or 0]
-            if surf.can_place_entity{name = step.entity, position = {x = cand.x, y = cand.y}, direction = cdir, force = c.entity.force, mirror = step.mirror} then
-              chosen = {x = cand.x, y = cand.y, dir = cdir}
+            if
+              surf.can_place_entity {
+                name = step.entity,
+                position = { x = cand.x, y = cand.y },
+                direction = cdir,
+                force = c.entity.force,
+                mirror = step.mirror,
+              }
+            then
+              chosen = { x = cand.x, y = cand.y, dir = cdir }
               break
             end
           end
@@ -892,13 +1020,22 @@ function M.tick()
             -- (she clears them herself, one candidate after another: commands/clearing.lua
             -- walks to each tree and mines it in real time -- no removal from afar)
             local reach = c.entity.build_distance or 10
-            active.cand_clear = active.cand_clear or {idx = 1, st = {}}
+            active.cand_clear = active.cand_clear or { idx = 1, st = {} }
             local cc = active.cand_clear
             while cc.idx <= #step.candidates do
               local cand = step.candidates[cc.idx]
-              if u.distance(c.entity.position, cand) <= reach
-                 and clearing.step(cid, c, cc.st, step.entity, {x = cand.x, y = cand.y},
-                                   u.dir_map[cand.dir or 0]) == "busy" then
+              if
+                u.distance(c.entity.position, cand) <= reach
+                and clearing.step(
+                    cid,
+                    c,
+                    cc.st,
+                    step.entity,
+                    { x = cand.x, y = cand.y },
+                    u.dir_map[cand.dir or 0]
+                  )
+                  == "busy"
+              then
                 goto continue
               end
               cc.idx, cc.st = cc.idx + 1, {}
@@ -924,16 +1061,31 @@ function M.tick()
             if game.tick < active.candidate_retry_deadline then
               goto continue
             end
-            ledger.step_failed(active.task_id, "no candidate position free for " .. step.entity, active.step_start_tick, active.step_start_walked)
+            ledger.step_failed(
+              active.task_id,
+              "no candidate position free for " .. step.entity,
+              active.step_start_tick,
+              active.step_start_walked
+            )
             storage.active_step[cid] = nil
             goto continue
           end
-          pos, place_dir = {x = chosen.x, y = chosen.y}, chosen.dir
+          pos, place_dir = { x = chosen.x, y = chosen.y }, chosen.dir
         end
         -- (the whole plan's bounds: a piece must not close her in them -- escape.lua, rule 93)
         t.escape_bounds = t.escape_bounds or escape.bounds(t.steps)
-        local r = queues.start_build(cid, step.entity, pos, place_dir, step.mirror, step.filter,
-                                       step.ug, step.chest, t.escape_bounds, step.splitter)
+        local r = queues.start_build(
+          cid,
+          step.entity,
+          pos,
+          place_dir,
+          step.mirror,
+          step.filter,
+          step.ug,
+          step.chest,
+          t.escape_bounds,
+          step.splitter
+        )
         if r.error then
           ledger.step_failed(active.task_id, r.error, active.step_start_tick, active.step_start_walked)
           storage.active_step[cid] = nil
@@ -955,8 +1107,15 @@ function M.tick()
           if type(step.more) == "number" then
             count = c.entity.get_main_inventory().get_item_count(step.item) + step.more
           end
-          t.ctx.ensure_stack = {{item = step.item, count = count, no_pull = step.no_pull,
-                                 raw = step.raw, no_mine = step.no_mine}}
+          t.ctx.ensure_stack = {
+            {
+              item = step.item,
+              count = count,
+              no_pull = step.no_pull,
+              raw = step.raw,
+              no_mine = step.no_mine,
+            },
+          }
         end
         local kind, err2 = ensure_item.start_ensure_item_action(c, cid, t)
         if kind == "satisfied" then
@@ -980,7 +1139,9 @@ function M.tick()
             ledger.step_record(t, step, active.step_start_tick, active.step_start_walked)
             t.cursor = t.cursor + 1
             storage.active_step[cid] = nil
-            if t.cursor > #t.steps then ledger.complete_task(active.task_id) end
+            if t.cursor > #t.steps then
+              ledger.complete_task(active.task_id)
+            end
           end
           -- else: stay in "acting" this same tick's next pass (goto continue below
           -- falls through to end-of-loop; re-entering "acting" next tick reassesses
@@ -1021,7 +1182,12 @@ function M.tick()
           active.chop_wood_before = c.entity.get_main_inventory().get_item_count("wood")
           active.chop_tree = nearest_tree(c.entity.surface, t.ctx.wood_target)
         else
-          ledger.step_failed(active.task_id, err2 or "ensure_item failed", active.step_start_tick, active.step_start_walked)
+          ledger.step_failed(
+            active.task_id,
+            err2 or "ensure_item failed",
+            active.step_start_tick,
+            active.step_start_walked
+          )
           storage.active_step[cid] = nil
         end
       elseif step.type == "remove" then
@@ -1039,10 +1205,8 @@ function M.tick()
           active.remove_result = nil
         else
           local pos = step_target_pos(t, step)
-          local want_dir = rail_parts.valid_index(step.dir16)
-                           and rail_parts.direction(step.dir16) or nil
-          local target = pos and entity_at.find(c.entity.surface, step.entity, pos,
-                                                c.entity.force, want_dir)
+          local want_dir = rail_parts.valid_index(step.dir16) and rail_parts.direction(step.dir16) or nil
+          local target = pos and entity_at.find(c.entity.surface, step.entity, pos, c.entity.force, want_dir)
           if step.dir16 ~= nil and not want_dir then
             ok, err = false, "remove: dir16 must be 0-15"
           elseif not pos then
@@ -1054,8 +1218,9 @@ function M.tick()
           elseif entity_at.player_built(target) then
             -- (a player's build: judged by its function, never taken down for its shape;
             -- "Kept" is no "Not found": the caller must not take it for gone)
-            ok, err = false, "Kept: the " .. step.entity .. " at the target was built by a "
-              .. "player -- not taken down"
+            ok, err =
+              false,
+              "Kept: the " .. step.entity .. " at the target was built by a " .. "player -- not taken down"
           else
             pickup.begin(c, active, target)
           end
@@ -1101,9 +1266,11 @@ function M.tick()
           -- never the inserter itself even at distance 0. Fixed to the real type;
           -- the `if fi then` check right below already skips non-burner inserters
           -- (no fuel_inventory), so widening to all "inserter"-type entities is safe.
-          local es = c.entity.surface.find_entities_filtered{
-            position = pos, radius = FUEL_REACH,
-            type = {"furnace", "boiler", "inserter", "mining-drill"}}
+          local es = c.entity.surface.find_entities_filtered {
+            position = pos,
+            radius = FUEL_REACH,
+            type = { "furnace", "boiler", "inserter", "mining-drill" },
+          }
           -- NEAREST-FIRST BUG (2026-07-28, live-caught during coal-row-refuel discard-
           -- pause investigation, episode 69): find_entities_filtered's return order is
           -- NOT distance-sorted (engine-internal order, observed live: a burner-inserter
@@ -1135,15 +1302,19 @@ function M.tick()
             -- the position; one she cannot empty fails the step, no item handed to
             -- its neighbours (review: they took the whole budget, the step "done")
             local swap_err = steps.swap_at_target(c, step, es[1], pos, have)
-            if swap_err then es = {} end
+            if swap_err then
+              es = {}
+            end
             for _, e in ipairs(es) do
-              if remaining <= 0 then break end
+              if remaining <= 0 then
+                break
+              end
               local fi = e.get_fuel_inventory()
               if fi then
                 local n = math.min(remaining, have)
-                local inserted = fi.insert({name = step.item, count = n})
+                local inserted = fi.insert({ name = step.item, count = n })
                 if inserted > 0 then
-                  c.entity.remove_item({name = step.item, count = inserted})
+                  c.entity.remove_item({ name = step.item, count = inserted })
                   remaining = remaining - inserted
                   have = have - inserted
                   delivered = delivered + inserted
@@ -1162,13 +1333,21 @@ function M.tick()
             elseif delivered == 0 then
               ok, err = false, "no burner nearby had room for " .. step.item
             else
-              ledger.consume(t, step.item, delivered)   -- used up: out of the reservations
-              if step.item == "coal" then   -- (the early coal wait's trace: where her coal goes)
-                log(string.format("[ai-companion] [COALPUT] fuel step: %d coal into burners at "
-                                  .. "(%.1f,%.1f) (task %s kind %s)", delivered, pos.x, pos.y,
-                                  tostring(t.id), tostring(t.kind)))
+              ledger.consume(t, step.item, delivered) -- used up: out of the reservations
+              if step.item == "coal" then -- (the early coal wait's trace: where her coal goes)
+                log(
+                  string.format(
+                    "[ai-companion] [COALPUT] fuel step: %d coal into burners at "
+                      .. "(%.1f,%.1f) (task %s kind %s)",
+                    delivered,
+                    pos.x,
+                    pos.y,
+                    tostring(t.id),
+                    tostring(t.kind)
+                  )
+                )
               end
-              result = {inserted = delivered, item = step.item}   -- (reported in step_results)
+              result = { inserted = delivered, item = step.item } -- (reported in step_results)
             end
           end
         end
@@ -1204,8 +1383,12 @@ function M.tick()
       -- transitioned to their own separate polling state) -- every OTHER step
       -- type completes synchronously within this same tick, so their ok/err is
       -- resolved here.
-      if step.type ~= "place" and step.type ~= "ensure_item" and step.type ~= "lay"
-         and active.state == "acting" then
+      if
+        step.type ~= "place"
+        and step.type ~= "ensure_item"
+        and step.type ~= "lay"
+        and active.state == "acting"
+      then
         if ok then
           -- step_ticks: see the "ensure_item" cursor-advance site above for the
           -- full rationale (same capture, same pre-increment cursor key).
@@ -1222,7 +1405,9 @@ function M.tick()
           -- (a fuel / insert step's item: the need recomputed for the steps ahead)
           ledger.step_passed(t, step)
           storage.active_step[cid] = nil
-          if t.cursor > #t.steps then ledger.complete_task(active.task_id) end
+          if t.cursor > #t.steps then
+            ledger.complete_task(active.task_id)
+          end
         else
           ledger.step_failed(active.task_id, err, active.step_start_tick, active.step_start_walked)
           storage.active_step[cid] = nil
@@ -1236,7 +1421,9 @@ function M.tick()
         ledger.step_record(t, step, active.step_start_tick, active.step_start_walked)
         t.cursor = t.cursor + 1
         storage.active_step[cid] = nil
-        if t.cursor > #t.steps then ledger.complete_task(active.task_id) end
+        if t.cursor > #t.steps then
+          ledger.complete_task(active.task_id)
+        end
       elseif not res then
         ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
         storage.active_step[cid] = nil
@@ -1247,7 +1434,7 @@ function M.tick()
     if active.state == "building" then
       local st = queues.get_build_status(cid)
       if st.active then
-        goto continue  -- still building, check again next tick
+        goto continue -- still building, check again next tick
       elseif st.placed then
         -- Sync ctx to the REAL placed position (2026-07-07, live-caught): create_entity
         -- can snap a 2x2 entity to a different grid alignment than the 1x1 ore tile
@@ -1273,9 +1460,16 @@ function M.tick()
         ledger.step_record(t, step, active.step_start_tick, active.step_start_walked)
         t.cursor = t.cursor + 1
         storage.active_step[cid] = nil
-        if t.cursor > #t.steps then ledger.complete_task(active.task_id) end
+        if t.cursor > #t.steps then
+          ledger.complete_task(active.task_id)
+        end
       else
-        ledger.step_failed(active.task_id, st.error or "build failed", active.step_start_tick, active.step_start_walked)
+        ledger.step_failed(
+          active.task_id,
+          st.error or "build failed",
+          active.step_start_tick,
+          active.step_start_walked
+        )
         storage.active_step[cid] = nil
       end
     end
@@ -1288,7 +1482,9 @@ function M.tick()
       -- one incremental step of progress per round trip through this state.
       if active.ensuring_kind == "gather" then
         local st = queues.get_gather_status(cid)
-        if st.active then goto continue end
+        if st.active then
+          goto continue
+        end
         active.state = "acting"
       elseif active.ensuring_kind == "craft" then
         local st = queues.get_craft_status(cid)
@@ -1296,16 +1492,21 @@ function M.tick()
         -- begin_crafting, the product comes a craft's time later -- live: the step saw
         -- 4 of 5 gears and crafted 5 more; bounded: crafts the controller queued too
         -- count there -- after CRAFT_QUEUE_WAIT_TICKS the step judges her stock anyway)
-        if st.active then goto continue end
+        if st.active then
+          goto continue
+        end
         if c.entity.crafting_queue_size > 0 then
-          active.craft_queue_until = active.craft_queue_until
-                                     or game.tick + CRAFT_QUEUE_WAIT_TICKS
-          if game.tick < active.craft_queue_until then goto continue end
+          active.craft_queue_until = active.craft_queue_until or game.tick + CRAFT_QUEUE_WAIT_TICKS
+          if game.tick < active.craft_queue_until then
+            goto continue
+          end
         end
         active.craft_queue_until = nil
         active.state = "acting"
       elseif active.ensuring_kind == "fetch_walk" then
-        if fetch.poll(c, cid, active, t) then goto continue end
+        if fetch.poll(c, cid, active, t) then
+          goto continue
+        end
       elseif active.ensuring_kind == "chop_walk" or active.ensuring_kind == "chop_mine" then
         -- (a chop a save of an older mod left half done: it starts again as the timed chop)
         storage.walking_queues[cid] = nil
@@ -1365,8 +1566,13 @@ function M.tick()
   -- read yet.
   for cid, c in pairs(storage.companions or {}) do
     note_controller_hold(cid, false)
-    if c.entity and c.entity.valid and not storage.active_step[cid]
-       and not storage.walking_queues[cid] and not busy_elsewhere(cid) then
+    if
+      c.entity
+      and c.entity.valid
+      and not storage.active_step[cid]
+      and not storage.walking_queues[cid]
+      and not busy_elsewhere(cid)
+    then
       local task_id = pick_next(cid, c, true)
       -- (the pool had its turn: an unbroken hold of the controller's walks starts anew)
       note_controller_hold(cid, true)
@@ -1379,7 +1585,7 @@ function M.tick()
         local step = t.steps[t.cursor]
         local pos = step_target_pos(t, step)
         if pos and u.distance(c.entity.position, pos) > targeting.step_reach(c.entity, step) then
-          storage.walking_queues[cid] = {target = pos}
+          storage.walking_queues[cid] = { target = pos }
           -- approach_deadline (2026-07-08/09, live-caught: run_reactive's own new
           -- async-pending stale-exemption -- added specifically to stop penalizing
           -- LEGITIMATE in-flight task-pool work -- immediately started firing its
@@ -1405,14 +1611,21 @@ function M.tick()
           -- walking->acting transition (M.tick just flips active.state in place).
           -- route_extend: the walk's first route may extend the deadline to its length
           -- (control.lua on_script_path_request_finished)
-          storage.active_step[cid] = {task_id = task_id, state = "walking",
-                                       approach_deadline = walk_deadline,
-                                       step_start_tick = game.tick, route_extend = true,
-                                       step_start_walked = activity.walked(cid)}
+          storage.active_step[cid] = {
+            task_id = task_id,
+            state = "walking",
+            approach_deadline = walk_deadline,
+            step_start_tick = game.tick,
+            route_extend = true,
+            step_start_walked = activity.walked(cid),
+          }
         else
-          storage.active_step[cid] = {task_id = task_id, state = "acting",
-                                       step_start_tick = game.tick,
-                                       step_start_walked = activity.walked(cid)}
+          storage.active_step[cid] = {
+            task_id = task_id,
+            state = "acting",
+            step_start_tick = game.tick,
+            step_start_walked = activity.walked(cid),
+          }
         end
       end
     end
@@ -1428,7 +1641,8 @@ function M.get_diag(cid)
   local active = storage.active_step and storage.active_step[cid]
   local out = {
     active_step = active and {
-      task_id = active.task_id, state = active.state,
+      task_id = active.task_id,
+      state = active.state,
       approach_deadline = active.approach_deadline,
       ticks_until_deadline = active.approach_deadline and (active.approach_deadline - game.tick) or nil,
       candidate_retry_deadline = active.candidate_retry_deadline,
@@ -1473,21 +1687,33 @@ function M.get_diag(cid)
   -- building, stepping_away, escaping -- and its bounded counters)
   local bq = storage.build_queues and storage.build_queues[cid]
   if bq then
-    out.build = {state = bq.state, entity = bq.entity, position = bq.position,
-                 step_away_count = bq.self_collision_step_away_count,
-                 escape_moves = bq.escape_moves, reapproach_count = bq.reapproach_count,
-                 step_away_target = bq.step_away_target, approach = bq.approach,
-                 approach_deadline = bq.approach_deadline,
-                 step_away_deadline = bq.step_away_deadline,
-                 collision_retry_deadline = bq.collision_retry_deadline,
-                 collision_clear_until = bq.collision_clear_until,
-                 clearing = bq.clear ~= nil, failed = bq.failed}
+    out.build = {
+      state = bq.state,
+      entity = bq.entity,
+      position = bq.position,
+      step_away_count = bq.self_collision_step_away_count,
+      escape_moves = bq.escape_moves,
+      reapproach_count = bq.reapproach_count,
+      step_away_target = bq.step_away_target,
+      approach = bq.approach,
+      approach_deadline = bq.approach_deadline,
+      step_away_deadline = bq.step_away_deadline,
+      collision_retry_deadline = bq.collision_retry_deadline,
+      collision_clear_until = bq.collision_clear_until,
+      clearing = bq.clear ~= nil,
+      failed = bq.failed,
+    }
   end
   if active and active.task_id then
     local t = storage.tasks[active.task_id]
     if t then
-      out.task = {status = t.status, cursor = t.cursor, total_steps = #t.steps,
-                  needs = t.needs, step_type = t.steps[t.cursor] and t.steps[t.cursor].type}
+      out.task = {
+        status = t.status,
+        cursor = t.cursor,
+        total_steps = #t.steps,
+        needs = t.needs,
+        step_type = t.steps[t.cursor] and t.steps[t.cursor].type,
+      }
     end
   end
   -- Merge in gather's own richer engine-level diagnostics (state/selected/
@@ -1508,7 +1734,9 @@ function M.get_diag(cid)
   -- actionable RIGHT NOW rather than dumping the whole history every time.
   local errs = storage.errors or {}
   local recent = {}
-  for i = math.max(1, #errs - 4), #errs do recent[#recent + 1] = errs[i] end
+  for i = math.max(1, #errs - 4), #errs do
+    recent[#recent + 1] = errs[i]
+  end
   out.recent_errors = recent
   return out
 end

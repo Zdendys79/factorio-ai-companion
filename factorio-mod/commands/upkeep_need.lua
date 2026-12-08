@@ -42,8 +42,10 @@ M.CHEST_STACKS = 4
 M.CHEST_LOW_STACKS = 2
 
 -- statuses in which a burner needs no fuel now (a mined-out drill, nothing to smelt)
-M.NO_NEED = {[defines.entity_status.no_minable_resources] = true,
-             [defines.entity_status.no_ingredients] = true}
+M.NO_NEED = {
+  [defines.entity_status.no_minable_resources] = true,
+  [defines.entity_status.no_ingredients] = true,
+}
 
 -- Whether a burner needs no fuel now: NO_NEED, or a drill whose resource is gone
 -- whatever its status (upkeep_feeds.drill_mined_out: one without fuel reads no_fuel).
@@ -58,9 +60,13 @@ end
 -- showed a need until the slot ran empty)
 function M.fuel_seconds(e, fuel)
   local burner = e.burner
-  if not burner or not burner.inventory then return nil end
-  local usage = e.prototype.get_max_energy_usage(e.quality)   -- joules per tick
-  if not usage or usage <= 0 then return nil end
+  if not burner or not burner.inventory then
+    return nil
+  end
+  local usage = e.prototype.get_max_energy_usage(e.quality) -- joules per tick
+  if not usage or usage <= 0 then
+    return nil
+  end
   local inv = burner.inventory
   local energy = (burner.remaining_burning_fuel or 0) + F.inventory_fuel(inv)
   local full = energy
@@ -69,8 +75,7 @@ function M.fuel_seconds(e, fuel)
     local held = stack.valid_for_read
     local proto = held and stack.prototype or prototypes.item[fuel]
     if proto then
-      full = full + math.max(0, proto.stack_size - (held and stack.count or 0))
-                    * (proto.fuel_value or 0)
+      full = full + math.max(0, proto.stack_size - (held and stack.count or 0)) * (proto.fuel_value or 0)
     end
   end
   return energy / (usage * 60), full / (usage * 60), usage, energy
@@ -79,8 +84,9 @@ end
 -- Its output's fill, 0 .. 1 (products piling up -- nothing takes them off).
 function M.output_fill(e)
   local s = e.status
-  if s == defines.entity_status.full_output
-     or s == defines.entity_status.waiting_for_space_in_destination then
+  if
+    s == defines.entity_status.full_output or s == defines.entity_status.waiting_for_space_in_destination
+  then
     return 1
   end
   if e.type == "furnace" then
@@ -101,9 +107,13 @@ end
 -- The priority of a need from its time left and target, lowered by an output's fill
 -- (nil: not short).
 function M.priority_of(t, target, fill)
-  if target <= 1 then return nil end
+  if target <= 1 then
+    return nil
+  end
   local p = math.log(target / math.max(1, t), 2)
-  if p <= 1 then return nil end
+  if p <= 1 then
+    return nil
+  end
   return 1 + (p - 1) * (1 - 0.9 * fill)
 end
 
@@ -112,7 +122,9 @@ end
 -- judges items, not seconds), and the items its slots still take.
 function M.fuel_slot_share(e, fuel)
   local inv = e.burner and e.burner.inventory
-  if not inv or #inv == 0 then return 1, 0 end
+  if not inv or #inv == 0 then
+    return 1, 0
+  end
   local held, cap = 0, 0
   for i = 1, #inv do
     local stack = inv[i]
@@ -122,7 +134,9 @@ function M.fuel_slot_share(e, fuel)
       held = held + (stack.valid_for_read and stack.count or 0)
     end
   end
-  if cap <= 0 then return 1, 0 end
+  if cap <= 0 then
+    return 1, 0
+  end
   return held / cap, cap - held
 end
 
@@ -139,17 +153,24 @@ end
 -- its seconds left against min(target_s, a full slot), lowered by its output's fill,
 -- at least MIN_P.
 function M.burner_need(e, target_s, fuel, filling)
-  if M.no_need(e) then return nil end
+  if M.no_need(e) then
+    return nil
+  end
   local share, room = M.fuel_slot_share(e, fuel)
-  if share >= 1 or room < M.MIN_ROOM then return nil end
+  if share >= 1 or room < M.MIN_ROOM then
+    return nil
+  end
   local t, full, usage = M.fuel_seconds(e, fuel)
-  if not t then return nil end
-  if not (filling or M.fuel_low(share, t)) then return nil end
+  if not t then
+    return nil
+  end
+  if not (filling or M.fuel_low(share, t)) then
+    return nil
+  end
   local target = math.min(target_s, full)
   local fill = M.output_fill(e)
-  local p = math.max(M.MIN_P, 1 + (math.log(target / math.max(1, t), 2) - 1)
-                                  * (1 - 0.9 * fill))
-  return {p = p, t = t, target = target, usage = usage, fill = fill, full = true}
+  local p = math.max(M.MIN_P, 1 + (math.log(target / math.max(1, t), 2) - 1) * (1 - 0.9 * fill))
+  return { p = p, t = t, target = target, usage = usage, fill = fill, full = true }
 end
 
 -- A fuel chest's need for the burners it feeds (group: {chest, usage = their joules per
@@ -165,7 +186,9 @@ end
 -- min(target_s, what a full chest and theirs last), at least MIN_P.
 function M.chest_need(group, target_s, fuel, filling)
   local proto = prototypes.item[fuel]
-  if not proto or (proto.fuel_value or 0) <= 0 then return nil end
+  if not proto or (proto.fuel_value or 0) <= 0 then
+    return nil
+  end
   local chest = group.chest
   local held_j = F.inventory_fuel(chest.get_inventory(defines.inventory.chest))
   local stack_j = proto.stack_size * proto.fuel_value
@@ -180,10 +203,19 @@ function M.chest_need(group, target_s, fuel, filling)
     return nil
   end
   local missing_j = M.CHEST_STACKS * stack_j - held_j
-  if missing_j < M.MIN_ROOM * proto.fuel_value then return nil end
+  if missing_j < M.MIN_ROOM * proto.fuel_value then
+    return nil
+  end
   local p = M.priority_of(t, target, group.fill) or M.MIN_P
-  return {p = p, t = t, target = target, usage = group.usage, fill = group.fill,
-          into = chest, missing_j = missing_j}
+  return {
+    p = p,
+    t = t,
+    target = target,
+    usage = group.usage,
+    fill = group.fill,
+    into = chest,
+    missing_j = missing_j,
+  }
 end
 
 return M

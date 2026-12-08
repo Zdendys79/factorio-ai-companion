@@ -11,8 +11,8 @@ local Regs = require("commands.upkeep_feed_regs")
 local M = {}
 
 M.TARGET_S = 300
-M.LINE_RECHECK_TICKS = 600        -- a furnace seen fed by a line: judged again after this
-M.OUTPUT_STOP_SHARE = 0.5         -- an output this full (of a stack): no feed
+M.LINE_RECHECK_TICKS = 600 -- a furnace seen fed by a line: judged again after this
+M.OUTPUT_STOP_SHARE = 0.5 -- an output this full (of a stack): no feed
 -- Zdendys 2026-11-09: a device whose input holds more than this share of a stack is not
 -- fed; below it, it is fed to full
 M.FEED_SKIP_SHARE = 0.5
@@ -31,9 +31,11 @@ local raw_cache = {}
 local function is_raw(item)
   if raw_cache[item] == nil then
     raw_cache[item] = false
-    for _, res in pairs(prototypes.get_entity_filtered{{filter = "type", type = "resource"}}) do
+    for _, res in pairs(prototypes.get_entity_filtered { { filter = "type", type = "resource" } }) do
       for _, p in pairs((res.mineable_properties and res.mineable_properties.products) or {}) do
-        if p.name == item then raw_cache[item] = true end
+        if p.name == item then
+          raw_cache[item] = true
+        end
       end
     end
   end
@@ -45,11 +47,15 @@ end
 -- unknown; the registration OWN: false.
 local function recipe_of(e)
   local reg = Regs.get(e)
-  if reg == Regs.OWN then return false end
+  if reg == Regs.OWN then
+    return false
+  end
   local ok, r = pcall(e.get_recipe)
   if not ok then
-    u.log_error("upkeep feed: get_recipe of the " .. e.name .. " at " .. pos_key(e)
-                .. " failed: " .. tostring(r), "upkeep")
+    u.log_error(
+      "upkeep feed: get_recipe of the " .. e.name .. " at " .. pos_key(e) .. " failed: " .. tostring(r),
+      "upkeep"
+    )
   elseif r then
     return r
   end
@@ -67,7 +73,9 @@ end
 -- The one item ingredient of a furnace recipe and its amount per craft, or nil.
 local function input_of(recipe)
   for _, ing in pairs(recipe.ingredients) do
-    if ing.type == "item" then return ing.name, ing.amount end
+    if ing.type == "item" then
+      return ing.name, ing.amount
+    end
   end
   return nil
 end
@@ -75,7 +83,9 @@ end
 -- Whether `item` is one of the recipe's products.
 local function makes(recipe, item)
   for _, p in pairs(recipe.products) do
-    if p.name == item then return true end
+    if p.name == item then
+      return true
+    end
   end
   return false
 end
@@ -84,7 +94,9 @@ end
 local function wrong_output(e, recipe)
   local inv = e.get_inventory(defines.inventory.crafter_output)
   for _, it in pairs((inv and inv.get_contents()) or {}) do
-    if not makes(recipe, it.name) then return it.name, it.count end
+    if not makes(recipe, it.name) then
+      return it.name, it.count
+    end
   end
   return nil
 end
@@ -100,7 +112,9 @@ end
 -- speed of 0).
 local function timing(e, recipe, item, amount)
   local speed = e.crafting_speed or 0
-  if speed <= 0 then return nil end
+  if speed <= 0 then
+    return nil
+  end
   local secs = recipe.energy / speed
   local stack = prototypes.item[item].stack_size
   return secs, math.min(M.TARGET_S, stack / amount * secs), stack
@@ -114,8 +128,7 @@ local function idle_by_choice(e, c)
   if s == defines.entity_status.full_output or s == defines.entity_status.no_power then
     return true
   end
-  if s == defines.entity_status.no_fuel
-     and u.distance(c.entity.position, e.position) > N.SCAN_RADIUS then
+  if s == defines.entity_status.no_fuel and u.distance(c.entity.position, e.position) > N.SCAN_RADIUS then
     return true
   end
   return N.output_fill(e) >= M.OUTPUT_STOP_SHARE
@@ -128,7 +141,9 @@ end
 -- of a smelted input).
 local function feed_need(e, recipe, b, seen, c)
   local item, amount = input_of(recipe)
-  if not item then return nil end
+  if not item then
+    return nil
+  end
   local key = pos_key(e) .. "|" .. item
   seen[key] = true
   local secs, target, stack = timing(e, recipe, item, amount)
@@ -138,11 +153,15 @@ local function feed_need(e, recipe, b, seen, c)
     return nil
   end
   local inv = e.get_inventory(defines.inventory.crafter_input)
-  if not inv then return nil end
+  if not inv then
+    return nil
+  end
   local held = inv.get_item_count(item)
   -- (a fill in chunks -- her ore mined MINE_CHUNK at a time -- goes on to full past half
   -- a stack: b.filling, set by the feed when a task brought less than full -- review)
-  if held >= stack then b.filling[key] = nil end
+  if held >= stack then
+    b.filling[key] = nil
+  end
   if held > M.FEED_SKIP_SHARE * stack and not b.filling[key] then
     -- (above half a stack: not fed -- an earlier dry mark is stale -- review: a much
     -- later single dry scan counted as two in a row)
@@ -153,14 +172,20 @@ local function feed_need(e, recipe, b, seen, c)
   local p = math.log(target / math.max(1, t), 2)
   p = math.max(M.MIN_P, 1 + (p - 1) * (1 - 0.9 * N.output_fill(e)))
   local seen_line = b.lines[key]
-  if seen_line and game.tick - seen_line < M.LINE_RECHECK_TICKS then return nil end
+  if seen_line and game.tick - seen_line < M.LINE_RECHECK_TICKS then
+    return nil
+  end
   b.lines[key] = nil
   local line, why = lines.input_line(e, item, b.picks)
   if line == "line" then
     -- (a line feeds it now: no fill of hers goes on -- review)
     b.down[key], b.filling[key] = nil, nil
-    if b.mined then b.mined[key] = nil end
-    if b.foreign then b.foreign[key] = nil end
+    if b.mined then
+      b.mined[key] = nil
+    end
+    if b.foreign then
+      b.foreign[key] = nil
+    end
     b.lines[key] = game.tick
     return nil
   elseif line == "mined_out" then
@@ -171,9 +196,14 @@ local function feed_need(e, recipe, b, seen, c)
     b.lines[key] = game.tick
     if b.mined and not b.mined[key] then
       b.mined[key] = true
-      log(string.format("[ai-companion] upkeep feed: the drill into the %s at %s is mined "
-                        .. "out -- not fed by hand (the controller's to replace)", e.name,
-                        pos_key(e)))
+      log(
+        string.format(
+          "[ai-companion] upkeep feed: the drill into the %s at %s is mined "
+            .. "out -- not fed by hand (the controller's to replace)",
+          e.name,
+          pos_key(e)
+        )
+      )
     end
     return nil
   elseif line == "foreign" then
@@ -184,15 +214,24 @@ local function feed_need(e, recipe, b, seen, c)
     b.lines[key] = game.tick
     if b.foreign and not b.foreign[key] then
       b.foreign[key] = true
-      log(string.format("[ai-companion] upkeep feed: a drill of another ore drops into the "
-                        .. "%s at %s -- no %s fed by hand (%s)", e.name, pos_key(e), item,
-                        table.concat(why or {}, " ")))
+      log(
+        string.format(
+          "[ai-companion] upkeep feed: a drill of another ore drops into the "
+            .. "%s at %s -- no %s fed by hand (%s)",
+          e.name,
+          pos_key(e),
+          item,
+          table.concat(why or {}, " ")
+        )
+      )
     end
     return nil
   elseif line == "dry" then
     b.down[key] = b.down[key] or game.tick
     -- (two scans in a row delivering nothing, and its input running low)
-    if b.down[key] == game.tick or t >= N.LINE_DRY_S then return nil end
+    if b.down[key] == game.tick or t >= N.LINE_DRY_S then
+      return nil
+    end
   else
     b.down[key] = nil
   end
@@ -204,9 +243,21 @@ local function feed_need(e, recipe, b, seen, c)
   if not raw and not b.mine[key] then
     want = math.min(want, M.free_of(c, item))
   end
-  if want < 1 then return nil end
-  return {key = key, e = e, item = item, p = p, t = t, want = want, gap = stack - held,
-          raw = raw, line = line, why = why and table.concat(why, " ") or ""}
+  if want < 1 then
+    return nil
+  end
+  return {
+    key = key,
+    e = e,
+    item = item,
+    p = p,
+    t = t,
+    want = want,
+    gap = stack - held,
+    raw = raw,
+    line = line,
+    why = why and table.concat(why, " ") or "",
+  }
 end
 
 -- The furnace `e`'s need: a clear of a wrong output item, a feed, or nil. Registers the
@@ -228,11 +279,17 @@ function M.need_of(e, b, seen, c, inv, unknown, owned)
     local item, amount = input_of(recipe)
     seen[key] = true
     -- (its feed key stays judged too: its back-off and its marks are kept -- review)
-    if item then seen[pos_key(e) .. "|" .. item] = true end
-    if inv.get_insertable_count(bad) < 1 then return nil end
+    if item then
+      seen[pos_key(e) .. "|" .. item] = true
+    end
+    if inv.get_insertable_count(bad) < 1 then
+      return nil
+    end
     local _, target = timing(e, recipe, item or bad, amount or 1)
-    if not target then return nil end
-    return {key = key, e = e, item = bad, p = math.log(target, 2), want = n, clear = true}
+    if not target then
+      return nil
+    end
+    return { key = key, e = e, item = bad, p = math.log(target, 2), want = n, clear = true }
   end
   return feed_need(e, recipe, b, seen, c)
 end

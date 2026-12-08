@@ -8,7 +8,9 @@ local M = {}
 
 -- The inventory an upkeep task fills: the fuel chest (need.into) or the burner's slot.
 function M.target_inventory(e, need)
-  if need.into then return need.into.get_inventory(defines.inventory.chest) end
+  if need.into then
+    return need.into.get_inventory(defines.inventory.chest)
+  end
   return e.burner.inventory
 end
 
@@ -17,10 +19,14 @@ end
 -- CHEST_STACKS (need.missing_j, upkeep_need.chest_need). (amount, room)
 function M.wanted(e, need, item)
   local proto = prototypes.item[item]
-  if not proto or not proto.fuel_value or proto.fuel_value <= 0 then return 0, 0 end
+  if not proto or not proto.fuel_value or proto.fuel_value <= 0 then
+    return 0, 0
+  end
   local inv = M.target_inventory(e, need)
   local room = inv and inv.get_insertable_count(item) or 0
-  if need.full then return room, room end
+  if need.full then
+    return room, room
+  end
   local missing_j = math.max(0, need.missing_j or 0)
   return math.min(math.ceil(missing_j / proto.fuel_value), room), room
 end
@@ -29,7 +35,9 @@ end
 -- array -- it has no fuel_category, live).
 local function chemical(proto)
   for _, cat in ipairs(proto.fuel_categories or {}) do
-    if cat == "chemical" then return true end
+    if cat == "chemical" then
+      return true
+    end
   end
   return false
 end
@@ -39,12 +47,18 @@ end
 -- -- review: a chest's partial stack of nutrients or a fuel cell is no fuel to top up)
 function M.held_fuel(cfg, n)
   local inv = M.target_inventory(n.e, n)
-  if not inv or inv.get_insertable_count(cfg.FUEL) > 0 then return nil end
+  if not inv or inv.get_insertable_count(cfg.FUEL) > 0 then
+    return nil
+  end
   for i = 1, #inv do
     local stack = inv[i]
-    if stack.valid_for_read and stack.name ~= cfg.FUEL
-       and chemical(stack.prototype) and (stack.prototype.fuel_value or 0) > 0
-       and inv.get_insertable_count(stack.name) > 0 then
+    if
+      stack.valid_for_read
+      and stack.name ~= cfg.FUEL
+      and chemical(stack.prototype)
+      and (stack.prototype.fuel_value or 0) > 0
+      and inv.get_insertable_count(stack.name) > 0
+    then
       return stack.name
     end
   end
@@ -58,13 +72,21 @@ end
 -- min(the batch, the room).
 function M.other(cfg, n, item, free, partial)
   local coal, fuel = prototypes.item[cfg.FUEL], prototypes.item[item]
-  if not (coal and fuel and (fuel.fuel_value or 0) > 0) then return 0 end
+  if not (coal and fuel and (fuel.fuel_value or 0) > 0) then
+    return 0
+  end
   local want, room = M.wanted(n.e, n, item)
   local least = math.ceil(cfg.MIN_BATCH * coal.fuel_value / fuel.fuel_value)
   local amount = math.min(math.max(want, least), room)
-  if amount < 1 then return 0 end
-  if free >= amount then return amount end
-  if partial and free >= math.min(least, room) then return free end
+  if amount < 1 then
+    return 0
+  end
+  if free >= amount then
+    return amount
+  end
+  if partial and free >= math.min(least, room) then
+    return free
+  end
   return 0
 end
 
@@ -73,7 +95,9 @@ end
 -- (amount, room, the coal worth the energy taken out).
 function M.wanted_after_swap(cfg, n)
   local coal = prototypes.item[cfg.FUEL]
-  if not coal or (coal.fuel_value or 0) <= 0 then return 0, 0, 0 end
+  if not coal or (coal.fuel_value or 0) <= 0 then
+    return 0, 0, 0
+  end
   local inv = n.e.burner.inventory
   local room, out_j = 0, 0
   for i = 1, #inv do
@@ -95,8 +119,7 @@ end
 -- single one).
 function M.swap_fits(n, item, into)
   for _, it in pairs(n.e.burner.inventory.get_contents()) do
-    if it.name ~= item
-       and into.get_insertable_count({name = it.name, quality = it.quality}) < it.count then
+    if it.name ~= item and into.get_insertable_count({ name = it.name, quality = it.quality }) < it.count then
       return false
     end
   end
@@ -125,7 +148,9 @@ function M.coal(cfg, n, free, extra, swap)
   local amount = math.min(math.max(want, least), room)
   local avail = math.max(0, free + (extra or 0))
   local take = math.min(amount, avail)
-  if take < least then return 0, avail < amount end
+  if take < least then
+    return 0, avail < amount
+  end
   return take, avail < amount
 end
 
@@ -141,7 +166,9 @@ end
 -- p ~9.5 -- each outranked every feed) -- at least MIN_BATCH, for a burner held by
 -- another fuel what its swap needs (review: a fetch of less never let the swap happen).
 function M.short_entry(cfg, n)
-  if n.t >= n.target then return nil end
+  if n.t >= n.target then
+    return nil
+  end
   local want, room = M.wanted(n.e, n, cfg.FUEL)
   local least = cfg.MIN_BATCH
   if room < 1 and not n.into then
@@ -150,9 +177,8 @@ function M.short_entry(cfg, n)
     least = out + cfg.MIN_BATCH
   end
   local coal = prototypes.item[cfg.FUEL]
-  want = math.min(want, math.ceil(math.max(0, n.target - n.t) * n.usage * 60
-                                  / coal.fuel_value))
-  return {want = math.min(math.max(want, least), room), t = n.t, target = n.target}
+  want = math.min(want, math.ceil(math.max(0, n.target - n.t) * n.usage * 60 / coal.fuel_value))
+  return { want = math.min(math.max(want, least), room), t = n.t, target = n.target }
 end
 
 -- What she may give of a fuel other than coal (`inv` her main inventory): wood above
@@ -160,7 +186,9 @@ end
 -- `extra` as in choose.
 local function free_other(cfg, inv, item, extra, keep, cid)
   local free = inv.get_item_count(item) - R.get(cid, item) + (extra[item] or 0)
-  if item == cfg.WOOD and keep then free = free - cfg.WOOD_KEEP end
+  if item == cfg.WOOD and keep then
+    free = free - cfg.WOOD_KEEP
+  end
   return free
 end
 
@@ -182,19 +210,25 @@ function M.choose(cfg, n, extra, inv, blocked, free_coal, cid)
   local held = M.held_fuel(cfg, n)
   if held then
     local amount = M.other(cfg, n, held, free_other(cfg, inv, held, extra, true, cid), true)
-    if amount >= 1 or n.into then return held, amount, false, false end
+    if amount >= 1 or n.into then
+      return held, amount, false, false
+    end
     -- (a swap only when her inventory has room for what comes out -- review: else the
     -- step failed at every scan)
     local coal_n, coal_short = 0, false
     if not blocked and M.swap_fits(n, cfg.FUEL, inv) then
       coal_n, coal_short = M.coal(cfg, n, free_coal, extra[cfg.FUEL], true)
     end
-    if coal_n >= 1 then return cfg.FUEL, coal_n, false, true end
+    if coal_n >= 1 then
+      return cfg.FUEL, coal_n, false, true
+    end
     amount = M.other(cfg, n, held, free_other(cfg, inv, held, extra, false, cid), true)
     return held, amount, amount < 1 and coal_short, false
   end
   local wood_n = M.other(cfg, n, cfg.WOOD, free_other(cfg, inv, cfg.WOOD, extra, true, cid), true)
-  if wood_n >= 1 or blocked then return cfg.WOOD, wood_n, false, false end
+  if wood_n >= 1 or blocked then
+    return cfg.WOOD, wood_n, false, false
+  end
   local amount, coal_short = M.coal(cfg, n, free_coal, extra[cfg.FUEL])
   return cfg.FUEL, amount, coal_short, false
 end

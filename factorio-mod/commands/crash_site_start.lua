@@ -25,14 +25,19 @@ local crash_site = require("crash-site")
 
 local M = {}
 
-M.START_TICKS = 3600       -- the map's first game minute counts as its start
-local SITE = {-5, -6}      -- freeplay's own crash site position
+M.START_TICKS = 3600 -- the map's first game minute counts as its start
+local SITE = { -5, -6 } -- freeplay's own crash site position
 
 -- Whether the freeplay interface this needs is there.
 local function has_freeplay()
   local fp = remote.interfaces["freeplay"]
-  return fp and fp.get_init_ran and fp.get_disable_crashsite and fp.set_disable_crashsite
-    and fp.get_ship_items and fp.get_debris_items and fp.get_ship_parts
+  return fp
+    and fp.get_init_ran
+    and fp.get_disable_crashsite
+    and fp.set_disable_crashsite
+    and fp.get_ship_items
+    and fp.get_debris_items
+    and fp.get_ship_parts
 end
 
 -- Whether the chunks the wreck lands in are generated (its parts land up to ~50 tiles
@@ -42,16 +47,22 @@ local function chunks_ready(surf)
   local ready = true
   for dx = -1, 1 do
     for dy = -1, 1 do
-      if not surf.is_chunk_generated({cx + dx, cy + dy}) then ready = false end
+      if not surf.is_chunk_generated({ cx + dx, cy + dy }) then
+        ready = false
+      end
     end
   end
-  if not ready then surf.request_to_generate_chunks({SITE[1], SITE[2]}, 1) end
+  if not ready then
+    surf.request_to_generate_chunks({ SITE[1], SITE[2] }, 1)
+  end
   return ready
 end
 
 -- One decision per save (see the file header). Called from the mod's nth-tick handler.
 function M.tick()
-  if storage.crash_site_checked then return end
+  if storage.crash_site_checked then
+    return
+  end
   if not has_freeplay() then
     storage.crash_site_checked = true
     log("[ai-companion] crash site: no freeplay interface -- nothing to do")
@@ -65,20 +76,36 @@ function M.tick()
   if game.tick > M.START_TICKS then
     remote.call("freeplay", "set_disable_crashsite", true)
     storage.crash_site_checked = true
-    log("[ai-companion] crash site: the map is past its start (tick " .. game.tick
-        .. ") and never had one -- freeplay's disabled (it would fall onto her buildings)")
+    log(
+      "[ai-companion] crash site: the map is past its start (tick "
+        .. game.tick
+        .. ") and never had one -- freeplay's disabled (it would fall onto her buildings)"
+    )
     return
   end
-  if not chunks_ready(surf) then return end   -- built on a later tick, still at the start
+  if not chunks_ready(surf) then
+    return
+  end -- built on a later tick, still at the start
   storage.crash_site_checked = true
   remote.call("freeplay", "set_disable_crashsite", true)
-  local ok, err = pcall(crash_site.create_crash_site, surf, SITE,
-                        remote.call("freeplay", "get_ship_items") or {},
-                        remote.call("freeplay", "get_debris_items") or {},
-                        remote.call("freeplay", "get_ship_parts"))
+  local ok, err = pcall(
+    crash_site.create_crash_site,
+    surf,
+    SITE,
+    remote.call("freeplay", "get_ship_items") or {},
+    remote.call("freeplay", "get_debris_items") or {},
+    remote.call("freeplay", "get_ship_parts")
+  )
   if ok then
-    log("[ai-companion] crash site: built at the map's start (tick " .. game.tick
-        .. ", {" .. SITE[1] .. "," .. SITE[2] .. "}); freeplay's own on the first join disabled")
+    log(
+      "[ai-companion] crash site: built at the map's start (tick "
+        .. game.tick
+        .. ", {"
+        .. SITE[1]
+        .. ","
+        .. SITE[2]
+        .. "}); freeplay's own on the first join disabled"
+    )
   else
     u.log_error("crash site: building it failed: " .. tostring(err), "crash_site")
   end

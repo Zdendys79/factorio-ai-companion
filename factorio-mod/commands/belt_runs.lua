@@ -6,23 +6,34 @@
 
 local M = {}
 
-local BELT_TYPES = {["transport-belt"] = true, ["underground-belt"] = true}
+local BELT_TYPES = { ["transport-belt"] = true, ["underground-belt"] = true }
 
 -- Whether `p` is a belt piece a lay can carry (no role, recipe, filter or mirror, and
 -- not optional: a lay's failure fails its task, an optional piece is placed on its own).
 local function belt_piece(p)
   local proto = prototypes.entity[p.entity]
-  return proto and BELT_TYPES[proto.type] and not p.role and not p.recipe
-    and not p.filter and not p.mirror and not p.optional
+  return proto
+    and BELT_TYPES[proto.type]
+    and not p.role
+    and not p.recipe
+    and not p.filter
+    and not p.mirror
+    and not p.optional
 end
 
 -- Whether `b` follows `a` in one run: the next tile (adjacent), or the exit paired with
 -- an underground entrance on its line within the prototype's max distance.
 local function follows(a, b)
   local dx, dy = b.x - a.x, b.y - a.y
-  if math.abs(dx) + math.abs(dy) == 1 then return true end
-  if a.ug ~= "input" or b.ug ~= "output" or a.entity ~= b.entity then return false end
-  if dx ~= 0 and dy ~= 0 then return false end
+  if math.abs(dx) + math.abs(dy) == 1 then
+    return true
+  end
+  if a.ug ~= "input" or b.ug ~= "output" or a.entity ~= b.entity then
+    return false
+  end
+  if dx ~= 0 and dy ~= 0 then
+    return false
+  end
   -- (max_underground_distance: the entrance-to-exit span -- 5 for the yellow tier,
   -- data/base/prototypes/entity/transport-belts.lua max_distance)
   local max = prototypes.entity[a.entity].max_underground_distance or 0
@@ -35,11 +46,13 @@ end
 function M.group(pieces)
   local out, run = {}, nil
   local function flush()
-    if not run then return end
+    if not run then
+      return
+    end
     if #run >= 2 then
-      out[#out + 1] = {lay = run}
+      out[#out + 1] = { lay = run }
     else
-      out[#out + 1] = {piece = run[1]}
+      out[#out + 1] = { piece = run[1] }
     end
     run = nil
   end
@@ -48,7 +61,11 @@ function M.group(pieces)
       run[#run + 1] = p
     else
       flush()
-      if belt_piece(p) then run = {p} else out[#out + 1] = {piece = p} end
+      if belt_piece(p) then
+        run = { p }
+      else
+        out[#out + 1] = { piece = p }
+      end
     end
   end
   flush()

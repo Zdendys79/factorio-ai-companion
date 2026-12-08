@@ -6,11 +6,10 @@ local F = require("commands.upkeep_feeds")
 local M = {}
 
 -- the machines an inserter takes from by their output (the rest: by their chest)
-local MACHINE_TYPES = {furnace = true, ["assembling-machine"] = true}
+local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
 -- a source that stands for want of energy delivers nothing, however stocked it is (the
 -- fuel upkeep fuels a burner inserter; meanwhile the machine is hers when it runs low)
-local STOPPED = {[defines.entity_status.no_fuel] = true,
-                 [defines.entity_status.no_power] = true}
+local STOPPED = { [defines.entity_status.no_fuel] = true, [defines.entity_status.no_power] = true }
 
 -- an empty pickup's last contents are remembered this long (memory below)
 M.MEMORY_TICKS = 36000
@@ -18,7 +17,9 @@ M.MEMORY_TICKS = 36000
 -- The item names a list of contents ({name, count} entries) holds, added to `set`.
 local function add_names(set, contents)
   for _, it in pairs(contents or {}) do
-    if (it.count or 0) > 0 then set[it.name] = true end
+    if (it.count or 0) > 0 then
+      set[it.name] = true
+    end
   end
 end
 
@@ -34,10 +35,11 @@ local function source_items(from)
   end
   -- (by its type: inventory index 1 is a container's chest but a furnace's FUEL --
   -- independent review: an iron furnace feeding a steel furnace read as coal, no line)
-  local which = MACHINE_TYPES[from.type] and defines.inventory.crafter_output
-                or defines.inventory.chest
+  local which = MACHINE_TYPES[from.type] and defines.inventory.crafter_output or defines.inventory.chest
   local inv = from.get_inventory(which)
-  if inv then add_names(set, inv.get_contents()) end
+  if inv then
+    add_names(set, inv.get_contents())
+  end
   return set
 end
 
@@ -53,7 +55,9 @@ local function source_holds(from, item, memory)
   local set = source_items(from)
   local unit = from.unit_number
   if next(set) then
-    if memory and unit then memory[unit] = {tick = game.tick, items = set} end
+    if memory and unit then
+      memory[unit] = { tick = game.tick, items = set }
+    end
     return set[item] == true
   end
   local last = memory and unit and memory[unit]
@@ -68,7 +72,9 @@ local function mines(drill, item)
   local res = drill.mining_target
   local mineable = res and res.valid and res.prototype.mineable_properties
   for _, product in pairs((mineable and mineable.products) or {}) do
-    if product.type == "item" and product.name == item then return true end
+    if product.type == "item" and product.name == item then
+      return true
+    end
   end
   return false
 end
@@ -93,7 +99,7 @@ function M.input_line(machine, item, memory)
   -- seen holding it, a hand holding it; one only "unknown" does not outweigh a mined-out
   -- drill)
   local found, why, mined_out, known_dry = nil, {}, false, false
-  local foreign = false              -- (a drill of another resource, still mining)
+  local foreign = false -- (a drill of another resource, still mining)
   for _, src in pairs(sources) do
     local into = src.valid and F.drops_into(src, box)
     if src.valid and not into then
@@ -104,11 +110,13 @@ function M.input_line(machine, item, memory)
       -- its pickup) -- a line whatever its status says (live: an inserter from a chest
       -- of 788 ore reported waiting_for_source_items at one scan)
       local its, stocked, unknown = nil, false, false
-      local gone = false             -- (a drill of another item with its resource gone)
+      local gone = false -- (a drill of another item with its resource gone)
       if src.type == "mining-drill" then
         its = mines(src, item)
         gone = not its and F.drill_mined_out(src)
-        if gone then mined_out = true end
+        if gone then
+          mined_out = true
+        end
       else
         local held = src.held_stack
         if held and held.valid_for_read then
@@ -124,10 +132,12 @@ function M.input_line(machine, item, memory)
       end
       if its then
         if (stocked and not STOPPED[src.status]) or F.supplying(src) then
-          return "line", {F.status_name(src)}
+          return "line", { F.status_name(src) }
         end
         found = "dry"
-        if not unknown then known_dry = true end
+        if not unknown then
+          known_dry = true
+        end
         why[#why + 1] = src.name .. ":" .. F.status_name(src)
       elseif gone then
         why[#why + 1] = src.name .. ":mined-out"
@@ -135,16 +145,24 @@ function M.input_line(machine, item, memory)
         -- (foreign: a drill with a resource it mines whose product is no fuel -- a coal
         -- drill dropping into a burner feeds its fuel slot, not its input; a drill with no
         -- target read is no proof of another ore)
-        if src.type == "mining-drill" and src.mining_target and src.mining_target.valid
-           and not F.mines_fuel(src) then
+        if
+          src.type == "mining-drill"
+          and src.mining_target
+          and src.mining_target.valid
+          and not F.mines_fuel(src)
+        then
           foreign = true
         end
         why[#why + 1] = src.name .. ":not-for-" .. item
       end
     end
   end
-  if mined_out and not known_dry then return "mined_out", why end
-  if foreign and not known_dry then return "foreign", why end
+  if mined_out and not known_dry then
+    return "mined_out", why
+  end
+  if foreign and not known_dry then
+    return "foreign", why
+  end
   return found, why
 end
 

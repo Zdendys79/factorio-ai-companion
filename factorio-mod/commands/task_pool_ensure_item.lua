@@ -31,8 +31,8 @@ local M = {}
 -- type="resource") is chopped via its own small bounded walk+mine sub-state.
 -- Should normally be the FIRST step of a task whose later place/fuel steps
 -- consume the same item, so the whole task is self-sufficient once submitted.
-local HAND_CRAFTABLE_CATEGORIES = {["crafting"] = true, ["hand-crafting"] = true}
-local WOOD_CHOP_MAX_TREES = 10      -- mirrors _chop_wood's own max_trees bound (spatial_demo.py)
+local HAND_CRAFTABLE_CATEGORIES = { ["crafting"] = true, ["hand-crafting"] = true }
+local WOOD_CHOP_MAX_TREES = 10 -- mirrors _chop_wood's own max_trees bound (spatial_demo.py)
 -- ENSURE_ITEM_GATHER_MAX_ATTEMPTS (2026-07-17, independent-review-caught HIGH-
 -- severity gap before this feature ever shipped): the raw-resource gather path
 -- had NO bound at all -- a genuinely scarce/partially-unreachable patch (a real,
@@ -83,22 +83,29 @@ local SMELT_WAIT_TICKS = 14400
 -- Lua instead of a JSON round-trip over RCON, since this now runs INSIDE the mod.
 local function resolve_recipe(item)
   local r = prototypes.recipe[item]
-  if not r then return nil end
+  if not r then
+    return nil
+  end
   local ingredients = {}
   for _, x in ipairs(r.ingredients) do
-    ingredients[#ingredients + 1] = {name = x.name, amount = x.amount}
+    ingredients[#ingredients + 1] = { name = x.name, amount = x.amount }
   end
   local yield = 1
   for _, p in ipairs(r.products) do
-    if p.name == item then yield = p.amount; break end
+    if p.name == item then
+      yield = p.amount
+      break
+    end
   end
   local hand_craftable = false
-  for _, cat in ipairs(r.categories or {"crafting"}) do
-    if HAND_CRAFTABLE_CATEGORIES[cat] then hand_craftable = true; break end
+  for _, cat in ipairs(r.categories or { "crafting" }) do
+    if HAND_CRAFTABLE_CATEGORIES[cat] then
+      hand_craftable = true
+      break
+    end
   end
-  return {ingredients = ingredients, yield = yield, hand_craftable = hand_craftable}
+  return { ingredients = ingredients, yield = yield, hand_craftable = hand_craftable }
 end
-
 
 -- The need's shortfall taken from the places holding it (task_pool_fetch): "fetch" (a
 -- walk set up), "satisfied" or "push" (something taken: judged again next pass), "far"
@@ -106,10 +113,14 @@ end
 -- nil (no place gave any).
 local function from_places(c, t, need, held, far_ok)
   local fetched, got = fetch.start(c, t, need.item, need.count - held(need.item), far_ok)
-  if fetched == "fetch" or fetched == "far" then return fetched end
+  if fetched == "fetch" or fetched == "far" then
+    return fetched
+  end
   if fetched == "taken" and got > 0 then
-    if held(need.item) >= need.count then return "satisfied" end
-    return "push"      -- (the rest from the next place: judged again next tick)
+    if held(need.item) >= need.count then
+      return "satisfied"
+    end
+    return "push" -- (the rest from the next place: judged again next tick)
   end
   return nil
 end
@@ -147,7 +158,9 @@ function M.start_ensure_item_action(c, cid, t)
     -- raw (the step's option -- the upkeep's getting material): the item counts as all
     -- she holds of it (review: reservations made while she mined moved the target, and
     -- she mined far more than asked)
-    if need.raw and item == need.item then return inv.get_item_count(item) end
+    if need.raw and item == need.item then
+      return inv.get_item_count(item)
+    end
     -- this task's own part of storage.reserved: its reservation less what its steps
     -- used up already (ledger.consume took that out of storage.reserved)
     local own = ((t.reserved or {})[item] or 0) - ((t.consumed or {})[item] or 0)
@@ -157,7 +170,9 @@ function M.start_ensure_item_action(c, cid, t)
   if held(need.item) >= need.count then
     -- (a build shortage it reported is over -- review: it stayed listed KEEP_TICKS; its
     -- own wait first, so that it does not count as one still waiting)
-    if t.ctx.raw_wait_deadline then t.ctx.raw_wait_deadline[need.item] = nil end
+    if t.ctx.raw_wait_deadline then
+      t.ctx.raw_wait_deadline[need.item] = nil
+    end
     Stores.clear(cid, need.item)
     return "satisfied"
   end
@@ -170,7 +185,9 @@ function M.start_ensure_item_action(c, cid, t)
     -- (Zdendys 2026-11-09: wood first from the stores -- the supply chests --, only then
     -- chopping)
     local kind = from_places(c, t, need, held)
-    if kind then return kind end
+    if kind then
+      return kind
+    end
   end
   if need.item == "wood" then
     -- Wood has NO gather()-compatible resource-tile path (trees are type="tree",
@@ -199,24 +216,36 @@ function M.start_ensure_item_action(c, cid, t)
     -- gets picked once a given radius has candidates (still nearest-first
     -- within that radius); it only avoids needlessly extending the SEARCH
     -- (and therefore the walk) beyond what the nearby area can already supply.
-    local WOOD_SEARCH_RADII = {20, 50, 100, 200}
+    local WOOD_SEARCH_RADII = { 20, 50, 100, 200 }
     local best, best_d = nil, math.huge
     for _, radius in ipairs(WOOD_SEARCH_RADII) do
-      local trees = c.entity.surface.find_entities_filtered{
-        type = "tree", position = c.entity.position, radius = radius}
+      local trees = c.entity.surface.find_entities_filtered {
+        type = "tree",
+        position = c.entity.position,
+        radius = radius,
+      }
       for _, tr in ipairs(trees) do
         local key = math.floor(tr.position.x) .. "," .. math.floor(tr.position.y)
         -- (only what was seen: game rule 82, commands/seen_map.lua)
-        if tr.valid and not t.ctx.wood_tried[key]
-           and seen_map.is_seen(c.entity.surface.index, tr.position.x, tr.position.y) then
+        if
+          tr.valid
+          and not t.ctx.wood_tried[key]
+          and seen_map.is_seen(c.entity.surface.index, tr.position.x, tr.position.y)
+        then
           local d = u.distance(c.entity.position, tr.position)
-          if d < best_d then best, best_d = tr, d end
+          if d < best_d then
+            best, best_d = tr, d
+          end
         end
       end
-      if best then break end
+      if best then
+        break
+      end
     end
-    if not best then return nil, "no reachable tree found for wood" end
-    t.ctx.wood_target = {x = best.position.x, y = best.position.y}
+    if not best then
+      return nil, "no reachable tree found for wood"
+    end
+    t.ctx.wood_target = { x = best.position.x, y = best.position.y }
     return "chop"
   end
   local recipe = resolve_recipe(need.item)
@@ -257,11 +286,15 @@ function M.start_ensure_item_action(c, cid, t)
       local fetched, got = fetch.start(c, t, need.item, deficit)
       -- (only a take starts the wait anew -- here, or a fetch walk's, task_pool_fetch.poll:
       -- review, a walk to an unreachable chest that reset it kept the wait for ever)
-      if fetched == "fetch" then return "fetch" end
+      if fetched == "fetch" then
+        return "fetch"
+      end
       if fetched == "taken" and got > 0 then
         t.ctx.raw_wait_deadline[need.item] = nil
-        if held(need.item) >= need.count then return "satisfied" end
-        return "push"      -- (the rest from the next place: judged again next tick)
+        if held(need.item) >= need.count then
+          return "satisfied"
+        end
+        return "push" -- (the rest from the next place: judged again next tick)
       end
       if Stores.can_be_had(cid, c, need.item) then
         Stores.report(cid, need.item, deficit)
@@ -269,38 +302,63 @@ function M.start_ensure_item_action(c, cid, t)
         if not deadline then
           deadline = game.tick + RAW_WAIT_TICKS
           t.ctx.raw_wait_deadline[need.item] = deadline
-          log("[ai-companion] [SUPPLY_SHORT] ensure_item: short of " .. deficit .. " "
-              .. need.item .. ", no store holds it and a drill of it stands -- no hand "
-              .. "mining: waiting for its drills (more drills with chests are needed)")
+          log(
+            "[ai-companion] [SUPPLY_SHORT] ensure_item: short of "
+              .. deficit
+              .. " "
+              .. need.item
+              .. ", no store holds it and a drill of it stands -- no hand "
+              .. "mining: waiting for its drills (more drills with chests are needed)"
+          )
         end
-        if game.tick < deadline then return "wait" end
-        return nil, DRILL_WAIT_REASON .. need.item .. " within " .. RAW_WAIT_TICKS
-          .. " ticks while a drill of it stands (no hand mining -- more drills with "
-          .. "chests are needed)"
+        if game.tick < deadline then
+          return "wait"
+        end
+        return nil,
+          DRILL_WAIT_REASON
+            .. need.item
+            .. " within "
+            .. RAW_WAIT_TICKS
+            .. " ticks while a drill of it stands (no hand mining -- more drills with "
+            .. "chests are needed)"
       end
       -- (no_mine: the controller mines itself while no drill of it can be had -- its
       -- own patch choice, e.g. away from its drills' ore; the step only fetches)
       if need.no_mine then
         -- (the controller's hand mining is a shortage too -- review: it was unseen)
         Stores.report(cid, need.item, deficit, true)
-        return nil, NO_MINE_REASON .. need.item .. " (no store holds it, no drill of it "
-          .. "with a chest)"
+        return nil, NO_MINE_REASON .. need.item .. " (no store holds it, no drill of it " .. "with a chest)"
       end
       Stores.report(cid, need.item, deficit, true)
     end
     t.ctx.gather_attempts = t.ctx.gather_attempts or {}
     t.ctx.gather_attempts[need.item] = (t.ctx.gather_attempts[need.item] or 0) + 1
     if t.ctx.gather_attempts[need.item] > ENSURE_ITEM_GATHER_MAX_ATTEMPTS then
-      return nil, "could not gather enough " .. need.item .. " after " ..
-        ENSURE_ITEM_GATHER_MAX_ATTEMPTS .. " attempts (likely scarce/unreachable)"
+      return nil,
+        "could not gather enough "
+          .. need.item
+          .. " after "
+          .. ENSURE_ITEM_GATHER_MAX_ATTEMPTS
+          .. " attempts (likely scarce/unreachable)"
     end
     -- (what is hand-mined, for which task: the log that tells a hand mining beside a working
     -- production what asked for it)
-    log("[ai-companion] [HANDMINE] " .. deficit .. " " .. need.item .. " for a "
-        .. tostring(t.kind) .. " task (attempt " .. t.ctx.gather_attempts[need.item] .. "): no "
-        .. "store holds it and no drill of it with a chest stands")
+    log(
+      "[ai-companion] [HANDMINE] "
+        .. deficit
+        .. " "
+        .. need.item
+        .. " for a "
+        .. tostring(t.kind)
+        .. " task (attempt "
+        .. t.ctx.gather_attempts[need.item]
+        .. "): no "
+        .. "store holds it and no drill of it with a chest stands"
+    )
     local r = queues.start_gather(cid, need.item, deficit, nil, true)
-    if r.error then return nil, r.error end
+    if r.error then
+      return nil, r.error
+    end
     return "gather"
   end
   if not recipe.hand_craftable then
@@ -328,7 +386,9 @@ function M.start_ensure_item_action(c, cid, t)
     -- (no_pull: the step takes nothing from places -- the upkeep's getting material)
     if not need.no_pull then
       local kind = from_places(c, t, need, held)
-      if kind then return kind end
+      if kind then
+        return kind
+      end
     end
     t.ctx.smelt_wait_deadline = t.ctx.smelt_wait_deadline or {}
     local deadline = t.ctx.smelt_wait_deadline[need.item]
@@ -339,8 +399,12 @@ function M.start_ensure_item_action(c, cid, t)
     if game.tick < deadline then
       return "wait"
     end
-    return nil, need.item .. " recipe is not hand-craftable and no furnace produced " ..
-      "enough within " .. SMELT_WAIT_TICKS .. " ticks (needs a real machine, e.g. smelting)"
+    return nil,
+      need.item
+        .. " recipe is not hand-craftable and no furnace produced "
+        .. "enough within "
+        .. SMELT_WAIT_TICKS
+        .. " ticks (needs a real machine, e.g. smelting)"
   end
   -- A hand-craftable item is taken from the places holding it first -- a production's
   -- store chest (the mall row's pick points), any free chest or machine output
@@ -362,19 +426,26 @@ function M.start_ensure_item_action(c, cid, t)
     if at_hand then
       local crafts = math.ceil((need.count - held(need.item)) / recipe.yield)
       for _, ing in ipairs(recipe.ingredients) do
-        if held(ing.name) < ing.amount * crafts then at_hand = false; break end
+        if held(ing.name) < ing.amount * crafts then
+          at_hand = false
+          break
+        end
       end
     end
     if at_hand then
       need.far = true
     elseif kind == "far" then
       kind = from_places(c, t, need, held, false)
-      if kind then return kind end
+      if kind then
+        return kind
+      end
     elseif kind then
       return kind
     end
   end
-  if need.far and why == nil then why = "far" end
+  if need.far and why == nil then
+    why = "far"
+  end
   -- (no room for the item in her inventory: no place was searched -- the craft is booked
   -- "noroom", not as a production's shortfall)
   if why == nil and not need.no_pull and inv.get_insertable_count(need.item) <= 0 then
@@ -383,15 +454,15 @@ function M.start_ensure_item_action(c, cid, t)
   -- (a far piece's ingredients: crafted on the spot too, booked with no shelf; so a no-room
   -- craft's: her full inventory made the root's craft, not a production)
   local quiet = (why == "far" or why == "far-part") and "far-part"
-                or ((why == "noroom" or why == "noroom-part") and "noroom-part")
-                or (why == "exempt" and "exempt") or nil
+    or ((why == "noroom" or why == "noroom-part") and "noroom-part")
+    or (why == "exempt" and "exempt")
+    or nil
   -- (a recipe her force has not unlocked cannot be crafted -- get_craftable_count counts
   -- only the ingredients, begin_crafting then makes nothing and the step would ask again
   -- for ever: in 2.1 even copper-cable starts locked)
   local unlocked = c.entity.force.recipes[need.item]
   if not (unlocked and unlocked.enabled) then
-    return nil, "ensure_item: the " .. need.item .. " recipe is not unlocked yet and no "
-                .. "place holds it"
+    return nil, "ensure_item: the " .. need.item .. " recipe is not unlocked yet and no " .. "place holds it"
   end
   -- (crafts for the shortfall only, not the whole count -- live: holding 4 of 5 gears
   -- she crafted 5 more, her plates fetched for them)
@@ -399,12 +470,14 @@ function M.start_ensure_item_action(c, cid, t)
   for _, ing in ipairs(recipe.ingredients) do
     local needed_amount = craft_count * ing.amount
     if held(ing.name) < needed_amount then
-      stack[#stack + 1] = {item = ing.name, count = needed_amount, quiet = quiet}
+      stack[#stack + 1] = { item = ing.name, count = needed_amount, quiet = quiet }
       return "push"
     end
   end
   local r = queues.start_craft(cid, need.item, craft_count)
-  if r.error then return nil, r.error end
+  if r.error then
+    return nil, r.error
+  end
   Policy.note(need.item, r.target * recipe.yield, why)
   return "craft"
 end

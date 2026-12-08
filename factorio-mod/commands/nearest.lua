@@ -12,29 +12,37 @@ local M = {}
 local function seen_only(surf, list)
   local out = {}
   for _, e in ipairs(list) do
-    if seen_map.is_seen(surf.index, e.position.x, e.position.y) then out[#out + 1] = e end
+    if seen_map.is_seen(surf.index, e.position.x, e.position.y) then
+      out[#out + 1] = e
+    end
   end
   return out
 end
 
 -- Circle radii tried in order; past the last one the whole MAX_HALF square is searched.
-local RINGS = {32, 96, 200}
+local RINGS = { 32, 96, 200 }
 M.MAX_HALF = 200
 
 -- A circle of radius r holds every candidate nearer than r, so the minimum within the
 -- first non-empty circle is the global minimum; the square is the final catch-all.
 local function search_areas(center)
   local areas = {}
-  for _, r in ipairs(RINGS) do areas[#areas + 1] = {position = center, radius = r} end
+  for _, r in ipairs(RINGS) do
+    areas[#areas + 1] = { position = center, radius = r }
+  end
   local h = M.MAX_HALF
-  areas[#areas + 1] = {area = {{center.x - h, center.y - h}, {center.x + h, center.y + h}}}
+  areas[#areas + 1] = { area = { { center.x - h, center.y - h }, { center.x + h, center.y + h } } }
   return areas
 end
 
 local function with_area(filter, area)
   local f = {}
-  for k, v in pairs(filter) do f[k] = v end
-  for k, v in pairs(area) do f[k] = v end
+  for k, v in pairs(filter) do
+    f[k] = v
+  end
+  for k, v in pairs(area) do
+    f[k] = v
+  end
   return f
 end
 
@@ -45,12 +53,16 @@ function M.nearest_entity(surf, center, filter)
     local es = seen_only(surf, surf.find_entities_filtered(with_area(filter, area)))
     if #es > 0 then
       local best = surf.get_closest(center, es)
-      if best and best.valid then return best, u.distance(best.position, center) end
+      if best and best.valid then
+        return best, u.distance(best.position, center)
+      end
       u.log_error("surface.get_closest returned no entity for " .. #es .. " candidates", "nearest_entity")
       local min
       for _, e in ipairs(es) do
         local d = u.distance(e.position, center)
-        if not min or d < min then min, best = d, e end
+        if not min or d < min then
+          min, best = d, e
+        end
       end
       return best, min
     end
@@ -67,7 +79,9 @@ local function min_tile(tiles, center)
   local best, min
   for _, t in ipairs(tiles) do
     local d = u.distance(t.position, center)
-    if not min or d < min then min, best = d, t.position end
+    if not min or d < min then
+      min, best = d, t.position
+    end
   end
   return best, min
 end
@@ -76,12 +90,14 @@ end
 -- none exists within MAX_HALF.
 function M.nearest_tile(surf, center, names)
   for _, area in ipairs(search_areas(center)) do
-    local tiles = seen_only(surf, surf.find_tiles_filtered(with_area({name = names}, area)))
+    local tiles = seen_only(surf, surf.find_tiles_filtered(with_area({ name = names }, area)))
     if #tiles > 0 then
       local best, min = min_tile(tiles, center)
       if area.radius then
-        local again = seen_only(surf, surf.find_tiles_filtered{name = names, position = center,
-                                                             radius = min + TILE_MARGIN})
+        local again = seen_only(
+          surf,
+          surf.find_tiles_filtered { name = names, position = center, radius = min + TILE_MARGIN }
+        )
         best, min = min_tile(again, center)
       end
       return best, min

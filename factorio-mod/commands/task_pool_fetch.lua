@@ -27,12 +27,12 @@ local Policy = require("commands.hand_craft_policy")
 
 local M = {}
 
-M.FETCH_REACH = 8        -- tiles: within her reach (10) without a walk
-M.MIN_TAKE = 10          -- a place holding less (unless the whole shortfall) is no source
-M.RESCAN_TICKS = 60      -- no place held it: searched again after this
-M.TRIED_TICKS = 3600     -- a place the step gave up on is tried again after this
-local SOURCE_TYPES = {"furnace", "assembling-machine", "container", "logistic-container"}
-local MACHINE_TYPES = {furnace = true, ["assembling-machine"] = true}
+M.FETCH_REACH = 8 -- tiles: within her reach (10) without a walk
+M.MIN_TAKE = 10 -- a place holding less (unless the whole shortfall) is no source
+M.RESCAN_TICKS = 60 -- no place held it: searched again after this
+M.TRIED_TICKS = 3600 -- a place the step gave up on is tried again after this
+local SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
+local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
 
 local function pos_key(e)
   return string.format("%.1f,%.1f", e.position.x, e.position.y)
@@ -40,8 +40,9 @@ end
 
 -- The inventory a place gives from: a machine's output, a chest's chest.
 local function source_inv(e)
-  return e.get_inventory(MACHINE_TYPES[e.type] and defines.inventory.crafter_output
-                         or defines.inventory.chest)
+  return e.get_inventory(
+    MACHINE_TYPES[e.type] and defines.inventory.crafter_output or defines.inventory.chest
+  )
 end
 
 -- How much of `item` she may take from the place `e` (it holds `n`): a chest its store
@@ -52,7 +53,9 @@ end
 local function share_of(e, item, n)
   if not MACHINE_TYPES[e.type] then
     -- (a store chest the stock upkeep is about to take from is not a source for a fetch)
-    if Stock.claimed(pos_key(e), item) then return 0 end
+    if Stock.claimed(pos_key(e), item) then
+      return 0
+    end
     return F.store_share(e, item)
   end
   if e.type == "furnace" and (Regs.own(e) or Stock.claimed(pos_key(e), item)) then
@@ -83,8 +86,12 @@ local function pick(c, item, want, tried)
   local pos = c.entity.position
   local least = math.min(M.MIN_TAKE, want)
   local whole, whole_d, some, some_d = nil, math.huge, nil, math.huge
-  for _, e in pairs(c.entity.surface.find_entities_filtered{type = SOURCE_TYPES,
-                                                            force = c.entity.force}) do
+  for _, e in
+    pairs(c.entity.surface.find_entities_filtered {
+      type = SOURCE_TYPES,
+      force = c.entity.force,
+    })
+  do
     local inv = e.valid and not given_up(tried, tried_key(e, item)) and source_inv(e)
     local n = inv and inv.get_item_count(item) or 0
     if n >= least then
@@ -93,8 +100,12 @@ local function pick(c, item, want, tried)
         -- (what she may take of it -- read only for a nearer candidate: area searches)
         local s = share_of(e, item, n)
         if s >= least then
-          if s >= want and d < whole_d then whole, whole_d = e, d end
-          if d < some_d then some, some_d = e, d end
+          if s >= want and d < whole_d then
+            whole, whole_d = e, d
+          end
+          if d < some_d then
+            some, some_d = e, d
+          end
         end
       end
     end
@@ -105,18 +116,36 @@ end
 -- Take up to `want` of `item` out of the place `e` into her inventory (what does not
 -- fit goes back); judged again first (an inserter set up meanwhile). Returns the count.
 local function take(c, e, item, want)
-  if not (e and e.valid) then return 0 end
+  if not (e and e.valid) then
+    return 0
+  end
   local inv = source_inv(e)
   local n = inv and math.min(want, share_of(e, item, inv.get_item_count(item))) or 0
-  if n <= 0 then return 0 end
-  local removed = inv.remove{name = item, count = n}
-  if removed <= 0 then return 0 end
-  local put = c.entity.insert{name = item, count = removed}
-  if put < removed then inv.insert{name = item, count = removed - put} end
-  if put > 0 then inv_watch.gained(c.entity) end
-  if item == "coal" and put > 0 then     -- (the early coal wait's trace: who takes what)
-    log(string.format("[ai-companion] [COALTAKE] fetch: %d coal from %s at (%.1f,%.1f) (%d left)",
-                      put, e.name, e.position.x, e.position.y, inv.get_item_count(item)))
+  if n <= 0 then
+    return 0
+  end
+  local removed = inv.remove { name = item, count = n }
+  if removed <= 0 then
+    return 0
+  end
+  local put = c.entity.insert { name = item, count = removed }
+  if put < removed then
+    inv.insert { name = item, count = removed - put }
+  end
+  if put > 0 then
+    inv_watch.gained(c.entity)
+  end
+  if item == "coal" and put > 0 then -- (the early coal wait's trace: who takes what)
+    log(
+      string.format(
+        "[ai-companion] [COALTAKE] fetch: %d coal from %s at (%.1f,%.1f) (%d left)",
+        put,
+        e.name,
+        e.position.x,
+        e.position.y,
+        inv.get_item_count(item)
+      )
+    )
   end
   return put
 end
@@ -132,43 +161,51 @@ function M.start(c, t, item, want, far_ok)
   if type(next_scan) == "table" and next_scan.item == item and game.tick < next_scan.tick then
     return nil
   end
-  local deficit = want      -- (the far rule judges the whole shortfall, not what fits)
+  local deficit = want -- (the far rule judges the whole shortfall, not what fits)
   want = math.min(want, c.entity.get_main_inventory().get_insertable_count(item))
   if want <= 0 then
     t.ctx.fetch_noroom_logged = t.ctx.fetch_noroom_logged or {}
     if not t.ctx.fetch_noroom_logged[item] then
       t.ctx.fetch_noroom_logged[item] = true
-      log("[ai-companion] ensure_item: no room in her inventory for " .. item
-          .. " -- nothing fetched")
+      log("[ai-companion] ensure_item: no room in her inventory for " .. item .. " -- nothing fetched")
     end
-    t.ctx.fetch_next_scan = {item = item, tick = game.tick + M.RESCAN_TICKS}
+    t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS }
     return nil
   end
   local e, some, some_d = pick(c, item, want, t.ctx.fetch_tried)
   if not e then
-    t.ctx.fetch_next_scan = {item = item, tick = game.tick + M.RESCAN_TICKS}
+    t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS }
     return nil
   end
   t.ctx.fetch_next_scan = nil
   local d = u.distance(c.entity.position, e.position)
   if far_ok and Policy.is_far(deficit, d) then
     -- (a nearer place holding part of it: from there rather than a craft of it all)
-    if not (some and not Policy.is_far(deficit, some_d)) then return "far" end
+    if not (some and not Policy.is_far(deficit, some_d)) then
+      return "far"
+    end
     e, d = some, some_d
   end
   if d <= M.FETCH_REACH then
     local got = take(c, e, item, want)
     if got <= 0 then
       t.ctx.fetch_tried[tried_key(e, item)] = game.tick + M.TRIED_TICKS
-      log("[ai-companion] ensure_item: nothing of " .. item .. " could be taken from the "
-          .. e.name .. " at " .. pos_key(e) .. " -- not tried again for " .. M.TRIED_TICKS
-          .. " ticks")
+      log(
+        "[ai-companion] ensure_item: nothing of "
+          .. item
+          .. " could be taken from the "
+          .. e.name
+          .. " at "
+          .. pos_key(e)
+          .. " -- not tried again for "
+          .. M.TRIED_TICKS
+          .. " ticks"
+      )
       return nil
     end
     return "taken", got
   end
-  t.ctx.fetch = {x = e.position.x, y = e.position.y, key = tried_key(e, item),
-                 item = item, want = want}
+  t.ctx.fetch = { x = e.position.x, y = e.position.y, key = tried_key(e, item), item = item, want = want }
   return "fetch"
 end
 
@@ -177,17 +214,28 @@ end
 -- after automation a craft is made only of what the places at hand cannot give).
 function M.take_near(c, item, want)
   want = math.min(want, c.entity.get_main_inventory().get_insertable_count(item))
-  if want <= 0 then return 0 end
+  if want <= 0 then
+    return 0
+  end
   local pos = c.entity.position
-  local near = c.entity.surface.find_entities_filtered{type = SOURCE_TYPES, position = pos,
-                                                       radius = M.FETCH_REACH,
-                                                       force = c.entity.force}
-  table.sort(near, function(a, b) return u.distance(pos, a.position) < u.distance(pos, b.position) end)
+  local near = c.entity.surface.find_entities_filtered {
+    type = SOURCE_TYPES,
+    position = pos,
+    radius = M.FETCH_REACH,
+    force = c.entity.force,
+  }
+  table.sort(near, function(a, b)
+    return u.distance(pos, a.position) < u.distance(pos, b.position)
+  end)
   local got = 0
   for _, e in ipairs(near) do
-    if got >= want then break end
+    if got >= want then
+      break
+    end
     local inv = e.valid and source_inv(e)
-    if inv and inv.get_item_count(item) > 0 then got = got + take(c, e, item, want - got) end
+    if inv and inv.get_item_count(item) > 0 then
+      got = got + take(c, e, item, want - got)
+    end
   end
   return got
 end
@@ -197,10 +245,10 @@ end
 function M.begin_walk(c, cid, active, t)
   local f = t.ctx.fetch
   -- (her walk: dropped with the step if the task ends meanwhile -- task_pool.lua)
-  storage.walking_queues[cid] = {target = {x = f.x, y = f.y}}
+  storage.walking_queues[cid] = { target = { x = f.x, y = f.y } }
   active.state = "ensuring"
   active.ensuring_kind = "fetch_walk"
-  active.fetch_deadline = u.approach_deadline(c.entity.position, {x = f.x, y = f.y})
+  active.fetch_deadline = u.approach_deadline(c.entity.position, { x = f.x, y = f.y })
 end
 
 -- The walk's tick: true while she is still on her way; else the take is done (or the
@@ -210,34 +258,51 @@ end
 function M.poll(c, cid, active, t)
   local f = t.ctx.fetch
   local near = f and u.distance(c.entity.position, f) <= M.FETCH_REACH
-  local timed_out = active.fetch_deadline
-                    and game.tick >= active.fetch_deadline + u.clearing_grace(cid)
-  if storage.walking_queues[cid] and not near and not timed_out then return true end
+  local timed_out = active.fetch_deadline and game.tick >= active.fetch_deadline + u.clearing_grace(cid)
+  if storage.walking_queues[cid] and not near and not timed_out then
+    return true
+  end
   if storage.walking_queues[cid] then
     storage.walking_queues[cid] = nil
-    c.entity.walking_state = {walking = false}
+    c.entity.walking_state = { walking = false }
   end
   active.state = "acting"
   t.ctx.fetch = nil
-  if not f then return false end
+  if not f then
+    return false
+  end
   local got = 0
   if near then
-    local found = c.entity.surface.find_entities_filtered{type = SOURCE_TYPES,
-                                                          position = f, radius = 0.6,
-                                                          force = c.entity.force}
+    local found = c.entity.surface.find_entities_filtered {
+      type = SOURCE_TYPES,
+      position = f,
+      radius = 0.6,
+      force = c.entity.force,
+    }
     local best, bd = nil, math.huge
     for _, e in pairs(found) do
       local d = u.distance(e.position, f)
-      if d < bd then best, bd = e, d end
+      if d < bd then
+        best, bd = e, d
+      end
     end
     got = take(c, best, f.item, f.want)
   end
   if got <= 0 then
     t.ctx.fetch_tried = t.ctx.fetch_tried or {}
     t.ctx.fetch_tried[f.key] = game.tick + M.TRIED_TICKS
-    log("[ai-companion] ensure_item: " .. f.item .. " not fetched from " .. f.key .. " ("
-        .. (near and "nothing to take there" or "not reached") .. ") -- not tried again "
-        .. "for " .. M.TRIED_TICKS .. " ticks")
+    log(
+      "[ai-companion] ensure_item: "
+        .. f.item
+        .. " not fetched from "
+        .. f.key
+        .. " ("
+        .. (near and "nothing to take there" or "not reached")
+        .. ") -- not tried again "
+        .. "for "
+        .. M.TRIED_TICKS
+        .. " ticks"
+    )
   elseif t.ctx.raw_wait_deadline then
     -- (a take: a raw material's wait for its drills starts anew -- task_pool_ensure_item)
     t.ctx.raw_wait_deadline[f.item] = nil
