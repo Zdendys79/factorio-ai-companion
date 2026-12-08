@@ -136,6 +136,16 @@ if [ -n "$lua_files" ]; then
   done <<< "$lua_files"
 fi
 
+# The clean-code ratchet (factorio-ai CLAUDE.md "Code", its .claude/skills/clean-code): luacheck
+# (.luacheckrc) on the staged *.lua files; a file may not get more findings of a code than it had.
+lint_py=/home/zdendys/workplace/factorio-ai/venv/bin/python
+lint_script=/home/zdendys/workplace/factorio-ai/scripts/lint_changed.py
+if [ ! -x "$lint_py" ] || [ ! -f "$lint_script" ]; then
+  echo "[pre-commit] WARNING: $lint_py or $lint_script missing -- the clean-code ratchet NOT run" >&2
+elif ! "$lint_py" "$lint_script" "$(git rev-parse --show-toplevel)"; then
+  fail=1
+fi
+
 if [ "$fail" = "1" ]; then
   echo ""
   echo "[pre-commit] Blocked by mechanical self-review checks (the full list this only"
