@@ -109,8 +109,43 @@ function M.find(identifier, anchor, surface, primary)
   return u.find_companion(identifier)
 end
 
+-- What a helper does now, for the dashboard: "<task kind> #id: step k/n <step type> (<state>)",
+-- or "idle" with no step in flight.
+local function doing(cid)
+  local active = storage.active_step and storage.active_step[cid]
+  local t = active and storage.tasks and storage.tasks[active.task_id]
+  if not t then return "idle" end
+  local s = t.steps and t.steps[t.cursor]
+  return string.format("%s #%s: step %d/%d %s (%s)", tostring(t.kind or "task"),
+                       tostring(active.task_id), t.cursor or 0, #(t.steps or {}),
+                       tostring(s and s.type or "?"), tostring(active.state or "?"))
+end
+
+local TOP_ITEMS = 12      -- the items a helper's dashboard card lists (most first)
+
+-- A helper's main inventory, its TOP_ITEMS largest counts: [{name, count}].
+local function top_items(c)
+  local inv = c.entity.get_inventory(defines.inventory.character_main)
+  if not inv then return {} end
+  local by_name, rows = {}, {}
+  for _, it in pairs(inv.get_contents()) do     -- (one entry per name and quality)
+    local row = by_name[it.name]
+    if not row then
+      row = {name = it.name, count = 0}
+      by_name[it.name] = row
+      rows[#rows + 1] = row
+    end
+    row.count = row.count + it.count
+  end
+  table.sort(rows, function(a, b) return a.count > b.count end)
+  local out = {}
+  for i = 1, math.min(TOP_ITEMS, #rows) do out[i] = rows[i] end
+  return out
+end
+
 -- /fac_team_status -- the helpers for the dashboard (one light read): {helpers = [{id, name,
--- color "#rrggbb", x, y, surface, open_tasks}]} -- one entry per companion that stands.
+-- color "#rrggbb", x, y, surface, open_tasks, doing, items}]} -- one entry per companion that
+-- stands.
 commands.add_command("fac_team_status", nil, function()
   u.safe_command(function()
     local open = open_tasks()
@@ -123,7 +158,8 @@ commands.add_command("fac_team_status", nil, function()
           color = string.format("#%02x%02x%02x", math.floor((col.r or 1) * 255),
                                 math.floor((col.g or 1) * 255), math.floor((col.b or 1) * 255)),
           x = c.entity.position.x, y = c.entity.position.y,
-          surface = c.entity.surface.name, open_tasks = open[cid] or 0}
+          surface = c.entity.surface.name, open_tasks = open[cid] or 0,
+          doing = doing(cid), items = top_items(c)}
       end
     end
     table.sort(out, function(a, b) return a.id < b.id end)

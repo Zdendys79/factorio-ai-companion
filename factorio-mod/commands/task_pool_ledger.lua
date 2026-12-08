@@ -292,6 +292,7 @@ end
 -- item 8h). The trees found unreachable (wood_tried) stay excluded for the whole task.
 local function clear_ensure_ctx(t)
   t.ctx.ensure_stack = nil
+  t.ctx.ensure_since = nil
   t.ctx.gather_attempts, t.ctx.wood_chop_count = nil, nil
   t.ctx.smelt_wait_deadline, t.ctx.raw_wait_deadline = nil, nil
   t.ctx.fetch, t.ctx.fetch_tried, t.ctx.fetch_next_scan = nil, nil, nil

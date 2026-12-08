@@ -178,6 +178,11 @@ local rail_parts = require("commands.rail_parts")
 
 -- an ensure_item craft waits at most this long for her crafting queue to empty
 local CRAFT_QUEUE_WAIT_TICKS = 1800
+-- An ensure_item step ends within this many ticks from its first pick (kept in its task's ctx:
+-- a wait it yields and takes up again counts on): each of its gathers, crafts, fetches and
+-- waits is bounded, a cycle of them is not (point 3 of the pre-commit checklist). Above its
+-- longest healthy sum: two raw waits and a smelt wait (3 x 14400) with their gathers and crafts.
+local ENSURE_STEP_MAX_TICKS = 108000
 -- the steps that act on their target by hand, only within her reach (the acting state)
 local REACH_STEPS = {remove = true, fuel = true, insert = true, set_recipe = true,
                      take = true, fill = true, take_out = true, take_belt = true,
@@ -708,6 +713,35 @@ function M.tick()
       goto continue
     end
     local step = t.steps[t.cursor]
+
+    if step and step.type == "ensure_item" then
+      t.ctx = t.ctx or {}
+      local since = t.ctx.ensure_since
+      if not since or since.cursor ~= t.cursor then
+        since = {cursor = t.cursor, tick = active.step_start_tick or game.tick}
+        t.ctx.ensure_since = since
+      end
+    end
+    if step and step.type == "ensure_item"
+       and game.tick - t.ctx.ensure_since.tick > ENSURE_STEP_MAX_TICKS then
+      local stack = t.ctx and t.ctx.ensure_stack
+      local top = stack and stack[#stack]
+      local why = string.format(
+        "ensure_item not done in %d ticks (state %s, %s; still after %s x%s)",
+        game.tick - t.ctx.ensure_since.tick, tostring(active.state), tostring(active.ensuring_kind),
+        top and top.item or "-", top and tostring(top.count) or "-")
+      if active.state == "ensuring" and active.ensuring_kind == "gather" then
+        end_step_gather(cid)
+      end
+      if active.state == "ensuring" and (active.ensuring_kind == "chop"
+                                         or active.ensuring_kind == "fetch_walk") then
+        clearing.release(cid, c)         -- (as M.cancel_task: its own walk or chop stops)
+      end
+      u.log_error(why, "task_pool")
+      ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
+      storage.active_step[cid] = nil
+      goto continue
+    end
 
     if active.state == "walking" then
       local walk_pos = step_target_pos(t, step)

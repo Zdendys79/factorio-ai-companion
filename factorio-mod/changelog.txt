@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.294
+  Features:
+    - A hand craft run queues its whole count in her crafting queue at once and books what was made (research
+      triggers, the hand-craft record) when the recipe has left her queue or its deadline passed; a new run of the
+      same recipe carries the old run's queued rest; stopping cancels only that recipe's own entries.
+    - An ensure_item step fails after 108000 ticks counted from its start (kept across a preempted wait).
+    - /fac_team_status: each helper's current task and step ("doing") and her 12 largest inventory items.
+    - Pipes are no bulk material any more: their store chest is barred to 2 stacks.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.293
   Features:
     - A pool walk blocked by a spot she cannot clear (a cliff) fails after 1800 ticks without 8 tiles of
