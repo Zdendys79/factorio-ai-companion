@@ -10,7 +10,8 @@
 -- /fac_reserve_tiles <owner> remove -- release every tile of the owner;
 -- /fac_reserve_tiles <owner> list -- the owner's tiles;
 -- /fac_reserve_tiles <any> all -- every reserved tile, of any owner.
--- Replies {owner, tiles = n (the owner's count), taken = ["x:y", ...],
+-- Replies {owner, tiles = n (the owner's count), taken = ["x:y", ...], holders = {owner = n}
+-- (add only: whose tiles the taken ones are, so a refused reservation names who holds them),
 -- at = [[x, y], ...] (tile centres; list / all only)} or {error}. No game state is
 -- touched.
 local u = require("commands.init")
@@ -67,6 +68,7 @@ commands.add_command("fac_reserve_tiles", nil, function(cmd)
     storage.reserved_tiles = storage.reserved_tiles or {}
     local book = storage.reserved_tiles
     local taken = {}
+    local holders = {}
     local at = nil
     if op == "add" then
       if #words < 4 or (#words - 2) % 2 ~= 0 then
@@ -83,6 +85,7 @@ commands.add_command("fac_reserve_tiles", nil, function(cmd)
       for _, k in ipairs(tiles) do
         if book[k] and book[k] ~= owner then
           taken[#taken + 1] = k
+          holders[book[k]] = (holders[book[k]] or 0) + 1
         else
           book[k] = owner
         end
@@ -100,7 +103,7 @@ commands.add_command("fac_reserve_tiles", nil, function(cmd)
     for _, o in pairs(book) do
       if o == owner then n = n + 1 end
     end
-    u.json_response({owner = owner, tiles = n, taken = taken, at = at})
+    u.json_response({owner = owner, tiles = n, taken = taken, holders = holders, at = at})
   end)
 end)
 
