@@ -1,11 +1,12 @@
 -- Her material from the drills' supply chests (Zdendys 2026-11-09, factorio-ai
 -- docs/no_hand_mining.md: neither coal nor anything else is mined by hand once a drill
 -- of it can be had -- too few drills or stocks: more are built). Shared by the fuel
--- upkeep's getting coal (commands/upkeep_fetch.lua) and a build's ensure_item
--- (commands/task_pool_ensure_item.lua):
+-- upkeep's getting coal (commands/upkeep_fetch.lua), a build's ensure_item
+-- (commands/task_pool_ensure_item.lua) and the furnace feed (commands/upkeep_feed.lua):
 -- - can_be_had(c, item): a drill of her force within RADIUS of her mining `item` now
 --   (working, at low power, or its output full) into a plain chest that is a store of
 --   it (upkeep_feeds.is_store) -- read again after RECHECK_TICKS or a RECHECK_MOVE walk;
+-- - drill_mines(cid, c, item): the same for a drill dropping anywhere (a furnace, a belt);
 -- - report(cid, item, short, mining): a shortage for the controller (no store holds
 --   enough although such a drill stands -- nothing is mined then -- or, mining = true,
 --   mined by hand for want of one), kept KEEP_TICKS, read by shorts(cid) for
@@ -27,7 +28,8 @@ local MINING = {
   [defines.entity_status.waiting_for_space_in_destination] = true,
 }
 
--- storage.supply_stores = {drill = {[cid] = {[item] = {tick, yes, x, y}}},
+-- storage.supply_stores = {drill = {[cid] = {[item] = {tick, yes, x, y}}}, mines = (the
+--   same, any drill),
 --   short = {[cid] = {[item] = {short, tick, mining}}}}
 local function book(name, cid)
   storage.supply_stores = storage.supply_stores or {}
@@ -36,9 +38,39 @@ local function book(name, cid)
   return storage.supply_stores[name][cid]
 end
 
--- Whether a drill of `item` can be had by companion cid (c: her record; module header).
-function M.can_be_had(cid, c, item)
-  local seen_book = book("drill", cid)
+-- Whether a drill of her force within RADIUS of `pos` mines `item` now; with
+-- `into_store` only one dropping into a plain chest that is a store of it.
+local function drill_mining(surface, force, pos, item, into_store)
+  for _, d in
+    pairs(surface.find_entities_filtered {
+      type = "mining-drill",
+      position = pos,
+      radius = M.RADIUS,
+      force = force,
+    })
+  do
+    if d.valid and MINING[d.status] and F.mines_item(d, item) then
+      if not into_store then
+        return true
+      end
+      for _, chest in
+        pairs(
+          surface.find_entities_filtered { position = d.drop_position, type = "container", force = force }
+        )
+      do
+        if chest.valid and F.is_store(chest, item) then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- The answer of drill_mining for companion cid, kept in the book `name` until
+-- RECHECK_TICKS passed or she walked RECHECK_MOVE.
+local function cached(name, cid, c, item, into_store)
+  local seen_book = book(name, cid)
   local pos = c.entity.position
   local seen = seen_book[item]
   if
@@ -49,34 +81,20 @@ function M.can_be_had(cid, c, item)
   then
     return seen.yes
   end
-  local yes = false
-  local surface, force = c.entity.surface, c.entity.force
-  for _, d in
-    pairs(surface.find_entities_filtered {
-      type = "mining-drill",
-      position = pos,
-      radius = M.RADIUS,
-      force = force,
-    })
-  do
-    if d.valid and MINING[d.status] and F.mines_item(d, item) then
-      for _, chest in
-        pairs(
-          surface.find_entities_filtered { position = d.drop_position, type = "container", force = force }
-        )
-      do
-        if chest.valid and F.is_store(chest, item) then
-          yes = true
-          break
-        end
-      end
-      if yes then
-        break
-      end
-    end
-  end
+  local yes = drill_mining(c.entity.surface, c.entity.force, pos, item, into_store)
   seen_book[item] = { tick = game.tick, yes = yes, x = pos.x, y = pos.y }
   return yes
+end
+
+-- Whether a drill of `item` can be had by companion cid (c: her record; module header).
+function M.can_be_had(cid, c, item)
+  return cached("drill", cid, c, item, true)
+end
+
+-- Whether any drill of `item` mines near companion cid, whatever it drops into: once one
+-- does, the ore is being made and is no longer mined by hand to feed a furnace (P4).
+function M.drill_mines(cid, c, item)
+  return cached("mines", cid, c, item, false)
 end
 
 -- A shortage of `item` for the controller (module header).
@@ -111,7 +129,7 @@ end
 -- The shortages of cid reported within KEEP_TICKS: {[item] = {short, tick, mining}}
 -- (older ones dropped; the books of a companion no longer there too -- review).
 function M.shorts(cid)
-  for _, name in ipairs({ "drill", "short" }) do
+  for _, name in ipairs({ "drill", "mines", "short" }) do
     for other in pairs((storage.supply_stores and storage.supply_stores[name]) or {}) do
       if other ~= cid and not (storage.companions and storage.companions[other]) then
         storage.supply_stores[name][other] = nil

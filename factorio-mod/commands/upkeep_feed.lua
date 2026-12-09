@@ -37,7 +37,9 @@
 --   resource's product: ore) she does not stock is got first by an ensure_item step --
 --   from the stores (Zdendys 2026-11-09: no hand mining once a drill of it with a
 --   chest can be had; an ore chest an inserter picks from feeds a line -- never one:
---   upkeep_feeds.store_share), else mined --, at most MINE_CHUNK at a time (a whole slot
+--   upkeep_feeds.store_share), else mined -- only while no drill of it works within
+--   supply_stores.RADIUS (P4: no hand-mined ore once it is being made; then the feed
+--   fails and is held off, the shortage reported) --, at most MINE_CHUNK at a time (a whole slot
 --   took longer than the task pool's give-up); a
 --   smelted input (a steel furnace's plates) comes from her free stock (an open one
 --   keeps what it reserved: review -- its own reservation made it "no longer needed"
@@ -62,6 +64,7 @@ local lines = require("commands.upkeep_lines")
 local N = require("commands.upkeep_need")
 local Need = require("commands.upkeep_feed_need")
 local Regs = require("commands.upkeep_feed_regs")
+local Stores = require("commands.supply_stores")
 
 local M = {}
 
@@ -232,7 +235,7 @@ local function log_why(cid, n, log_once)
 end
 
 -- The steps of a feed or clear task for the need `n`, and the count it puts in.
-local function steps_of(c, n)
+local function steps_of(cid, c, n)
   local x, y = n.e.position.x, n.e.position.y
   if n.clear then
     return { { type = "take_out", x = x, y = y, item = n.item, count = n.want } }, n.want
@@ -243,7 +246,14 @@ local function steps_of(c, n)
     -- (got in a chunk -- from a store, else mined: at most MINE_CHUNK more than she has
     -- free)
     count = math.min(count, math.max(0, free) + M.MINE_CHUNK)
-    steps[1] = { type = "ensure_item", item = n.item, count = count }
+    -- (mined by hand only while no drill of it works anywhere near -- the start kit's
+    -- furnace; once one does, from the stores or not at all: P4, the shortage reported)
+    steps[1] = {
+      type = "ensure_item",
+      item = n.item,
+      count = count,
+      no_mine = Stores.drill_mines(cid, c, n.item) and "never" or nil,
+    }
   end
   steps[#steps + 1] = { type = "insert", x = x, y = y, entity = n.e.name, item = n.item, count = count }
   return steps, count
@@ -297,7 +307,7 @@ end
 
 -- A feed or clear task for the need `n` submitted; true when it was.
 local function submit(k, n)
-  local steps, count = steps_of(k.c, n)
+  local steps, count = steps_of(k.cid, k.c, n)
   local r = ledger.submit_task(k.cid, steps, "upkeep", n.p)
   if not r.task_id then
     u.log_error(

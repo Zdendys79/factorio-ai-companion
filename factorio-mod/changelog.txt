@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.299
+  Changes:
+    - A hand-fed furnace is no longer fed with hand-mined ore once a drill of that ore works within 300 tiles (P4):
+      the ore comes from the stores or the feed fails, is held off and the shortage is reported (as not mined).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.298
   Changes:
     - /fac_reserve_tiles <owner> all also replies each tile's owner (by, in the order of at).

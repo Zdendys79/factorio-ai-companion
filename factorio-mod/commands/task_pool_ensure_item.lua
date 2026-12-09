@@ -47,7 +47,7 @@ local ENSURE_ITEM_GATHER_MAX_ATTEMPTS = 5
 -- 2026-11-09); as the smelt wait below
 local RAW_WAIT_TICKS = 14400
 -- the start of a no_mine step's failure when it would have to mine (the controller's
--- cue to mine itself -- CompanionAPI.ensure_raw)
+-- cue to mine itself -- CompanionAPI.ensure_raw; with no_mine "never" nobody mines)
 local NO_MINE_REASON = "would mine "
 M.NO_MINE_REASON = NO_MINE_REASON
 -- the start of a step's failure after the drills' wait ran out (a drill of it with a
@@ -281,10 +281,11 @@ local function raw_from_stores(c, cid, t, need, held, inv, deficit)
     return raw_drill_wait(cid, t, need, deficit)
   end
   -- (no_mine: the controller mines itself while no drill of it can be had -- its
-  -- own patch choice, e.g. away from its drills' ore; the step only fetches)
+  -- own patch choice, e.g. away from its drills' ore; the step only fetches; "never":
+  -- the furnace feed's, nobody mines -- the shortage reported as not mined)
   if need.no_mine then
     -- (the controller's hand mining is a shortage too -- review: it was unseen)
-    Stores.report(cid, need.item, deficit, true)
+    Stores.report(cid, need.item, deficit, need.no_mine ~= "never")
     return nil, NO_MINE_REASON .. need.item .. " (no store holds it, no drill of it " .. "with a chest)"
   end
   Stores.report(cid, need.item, deficit, true)
