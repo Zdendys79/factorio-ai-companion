@@ -1,5 +1,18 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.16.294
+Version: 0.16.298
+  Changes:
+    - /fac_reserve_tiles <owner> all also replies each tile's owner (by, in the order of at).
+    - A fluid route whose fluid boxes cannot be read, and a tile's power reading that fails, are logged.
+---------------------------------------------------------------------------------------------------
+Version: 0.16.297
+  Changes:
+    - The Lua code refactored: small functions, files under 600 lines, no luacheck finding; no change of behaviour.
+---------------------------------------------------------------------------------------------------
+Version: 0.16.296
+  Changes:
+    - The Lua code formatted by stylua (bytecode unchanged); the fuel round takes the nearest burner.
+---------------------------------------------------------------------------------------------------
+Version: 0.16.295
   Features:
     - A hand craft run queues its whole count in her crafting queue at once and books what was made (research
       triggers, the hand-craft record) when the recipe has left her queue or its deadline passed; a new run of the
@@ -7,6 +20,10 @@ Version: 0.16.294
     - An ensure_item step fails after 108000 ticks counted from its start (kept across a preempted wait).
     - /fac_team_status: each helper's current task and step ("doing") and her 12 largest inventory items.
     - Pipes are no bulk material any more: their store chest is barred to 2 stacks.
+---------------------------------------------------------------------------------------------------
+Version: 0.16.294
+  Changes:
+    - A refused tile reservation names the holders of the taken tiles (holders: owner = count).
 ---------------------------------------------------------------------------------------------------
 Version: 0.16.293
   Features:

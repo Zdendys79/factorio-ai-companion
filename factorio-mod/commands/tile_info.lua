@@ -107,7 +107,9 @@ local function network_of(en, memo)
       local ok, w = pcall(function()
         return g.prototype.get_max_energy_production()
       end)
-      if ok and w then
+      if not ok then
+        u.log_error("power read: the max output of " .. g.name .. " unreadable: " .. tostring(w), "tile_info")
+      elseif w then
         max = max + w
       end
     end

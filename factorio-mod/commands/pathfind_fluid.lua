@@ -1,5 +1,7 @@
 -- The fluid entities a pipeline route (pathfind.lua) keeps off: the tiles touching their
 -- footprints, collected once per search (split from pathfind.lua).
+local u = require("commands.init")
+
 local M = {}
 
 -- entity types whose prototypes can have fluid boxes (base + Space Age; a heat exchanger
@@ -59,7 +61,9 @@ function M.adjacent(surf, area, tile_key)
     local ok, boxes = pcall(function()
       return e.prototype.fluidbox_prototypes
     end)
-    if ok and boxes and #boxes > 0 then
+    if not ok then
+      u.log_error("fluid route: fluid boxes of " .. e.name .. " unreadable: " .. tostring(boxes), "pathfind")
+    elseif boxes and #boxes > 0 then
       anon = anon + 1
       mark_around(fluid_adj, e, e.unit_number or ("anon" .. anon), tile_key)
     end
