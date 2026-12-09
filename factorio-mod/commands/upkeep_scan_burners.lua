@@ -1,0 +1,372 @@
+-- The fuel upkeep scan's first half (commands/upkeep.lua, its module header has the
+-- rules): every player burner within SCAN_RADIUS of her judged -- its fuel, what feeds
+-- it -- and the fuel chests she supplies judged; the result is the list of needs the
+-- upkeep makes its tasks from. Kept apart from upkeep.lua so each file has one job; the
+-- upkeep's settings come in as `cfg` (the upkeep module itself).
+local u = require("commands.init")
+local F = require("commands.upkeep_feeds")
+local N = require("commands.upkeep_need")
+local Chests = require("commands.upkeep_chests")
+local Logs = require("commands.upkeep_logs")
+
+local M = {}
+
+local log_once = Logs.log_once
+local UNDERFED_LOG_TICKS = N.UNDERFED_LOG_TICKS
+-- (an inserter only with a burner: a burner inserter -- electric ones have none)
+local BURNER_TYPES = { "furnace", "mining-drill", "boiler", "inserter" }
+-- a filling mark older than this is dropped (its burner gone or left alone)
+local FILLING_KEEP_TICKS = 36000
+
+-- Whether the burner `e` keeps the hand rescue of a dry supply line: a boiler (the
+-- plant's power -- electric drills cannot restart a dead plant) or, until the electric
+-- mining drill is researched, a drill mining its own fuel (a burner coal line whose belt
+-- ran dry restarts only by hand). Once it is researched such a line is replaced by an
+-- electric one (factorio-ai game rule 104), not restarted.
+local function restarts_supply(e)
+  if e.type == "boiler" then
+    return true
+  end
+  if e.type ~= "mining-drill" then
+    return false
+  end
+  local target = e.mining_target
+  if not (target ~= nil and target.valid and target.name == "coal") then
+    return false
+  end
+  local recipe = e.force.recipes["electric-mining-drill"]
+  return not (recipe and recipe.enabled)
+end
+
+local function key_of(e)
+  return string.format("%.1f,%.1f", e.position.x, e.position.y)
+end
+
+-- A burner whose supply line delivers nothing: {[key] = {first, last scan ticks,
+-- path: "line" / "chest"}}; the records of burners that left the scan dropped.
+local function down_book(cfg, cid)
+  storage.upkeep.down = storage.upkeep.down or {}
+  storage.upkeep.down[cid] = storage.upkeep.down[cid] or {}
+  local down = storage.upkeep.down[cid]
+  for k, d in pairs(down) do
+    if game.tick - d.last > cfg.SCAN_TICKS * 3 then
+      down[k] = nil
+    end -- left the scan
+  end
+  return down
+end
+
+-- The burners filled less than full (module header of upkeep.lua), stale marks dropped.
+local function filling_book(cid)
+  storage.upkeep.filling = storage.upkeep.filling or {}
+  storage.upkeep.filling[cid] = storage.upkeep.filling[cid] or {}
+  local fill = storage.upkeep.filling[cid]
+  for k, tick in pairs(fill) do
+    if game.tick - tick > FILLING_KEEP_TICKS then
+      fill[k] = nil
+    end
+  end
+  return fill
+end
+
+-- What feeds the burners whose fuel is not urgent (module header of upkeep.lua), the
+-- records older than FEEDS_RECHECK_TICKS dropped.
+local function feeds_book(cfg, cid)
+  storage.upkeep.feeds_seen = storage.upkeep.feeds_seen or {}
+  storage.upkeep.feeds_seen[cid] = storage.upkeep.feeds_seen[cid] or {}
+  local seen_feeds = storage.upkeep.feeds_seen[cid]
+  for k, v in pairs(seen_feeds) do
+    if game.tick - (v.tick or 0) >= cfg.FEEDS_RECHECK_TICKS then
+      seen_feeds[k] = nil
+    end
+  end
+  return seen_feeds
+end
+
+-- A need of the burner `e` into the scan's list (nil: none).
+local function add(s, need, e)
+  if need then
+    need.e, need.key = e, key_of(e)
+    need.dist = u.distance(s.pos, e.position)
+    s.needs[#s.needs + 1] = need
+  end
+end
+
+-- Whether the burner is held off after its task failed (upkeep.lua prune).
+local function is_off(s, e)
+  return s.off[key_of(e)] ~= nil and game.tick < s.off[key_of(e)].until_tick
+end
+
+-- Whether the burner's supply (path: its "line" or its fuel "chest") was down at this
+-- scan and the one before (a record older than the scan before, or of the other
+-- path, starts afresh -- review: a burner flipping between paths).
+local function down_twice(s, key, path)
+  local down, scan_ticks = s.down, s.cfg.SCAN_TICKS
+  local d = down[key]
+  if not d or d.path ~= path or game.tick - d.last > scan_ticks * 3 / 2 then
+    down[key] = { first = game.tick, last = game.tick, path = path }
+    return false
+  end
+  d.last = game.tick
+  return game.tick - d.first >= scan_ticks
+end
+
+local function need_of(s, e)
+  return s.cfg.burner_need(e, s.fill[key_of(e)] ~= nil)
+end
+
+-- A burner inserter's need (live: one that picks up a fuel feeds itself from what it
+-- carries and keeps ~1 item -- the 4-item rule of the other burners would flag it
+-- forever; a fully drained one never restarts by itself, even with coal at its
+-- pickup): a self-fed one is left alone until it stands without fuel at two scans in
+-- a row, then served by hand (named underfed); any other one (it moves ore, plates or
+-- nothing) has no fuel feed -- served by its fuel time like an unfed burner.
+local function inserter_need(s, e)
+  local key = key_of(e)
+  if not F.inserter_self_fed(e) then
+    if not is_off(s, e) then
+      add(s, need_of(s, e), e)
+    end
+  elseif e.status ~= defines.entity_status.no_fuel then
+    s.down[key] = nil
+  elseif not is_off(s, e) and down_twice(s, key, "self") then
+    local need = need_of(s, e)
+    if need then
+      log_once(
+        "underfed",
+        s.cid,
+        key,
+        UNDERFED_LOG_TICKS,
+        string.format(
+          "[UNDERFED] %s at %s: it carries fuel yet stands without "
+            .. "fuel (drained -- it never restarts by itself) -- served "
+            .. "by hand",
+          e.name,
+          key
+        )
+      )
+    end
+    add(s, need, e)
+  end
+end
+
+-- A burner fed by a supply line of its own: its supply line feeds it while one of its
+-- sources supplies (the insertion limit keeps only a few items in it -- a boiler's
+-- ~12 s); down at two scans in a row (a sparse belt's inserter waits now and then), it
+-- is hers like an unfed one, named underfed
+-- (a line delivering nothing while the burner still has LINE_DRY_S of fuel is a
+-- slow line, not a dead one -- the wood smoke: a sparse coal belt sent her to
+-- burners with 130 s of fuel 120 times; it is hers once its fuel runs low)
+local function line_fed(s, e, f, own_t)
+  if f.other_ok or own_t >= s.cfg.LINE_DRY_S then
+    s.down[key_of(e)] = nil
+  elseif not is_off(s, e) and not restarts_supply(e) and down_twice(s, key_of(e), "line") then
+    -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
+    -- line's supply is what is repaired)
+    log_once(
+      "underfed",
+      s.cid,
+      key_of(e),
+      UNDERFED_LOG_TICKS,
+      string.format(
+        "[UNDERFED] %s at %s: its supply line delivers nothing "
+          .. "(%s), %.0f s of fuel left -- not fed by hand (a belt "
+          .. "leads to it): its line's supply is to be repaired",
+        e.name,
+        key_of(e),
+        tostring(f.why),
+        own_t
+      )
+    )
+  elseif not is_off(s, e) and down_twice(s, key_of(e), "line") then
+    local need = need_of(s, e)
+    if need then
+      log_once(
+        "underfed",
+        s.cid,
+        key_of(e),
+        UNDERFED_LOG_TICKS,
+        string.format(
+          "[UNDERFED] %s at %s: its supply line delivers nothing "
+            .. "(%s), %.0f s of fuel left -- served by hand",
+          e.name,
+          key_of(e),
+          tostring(f.why),
+          need.t
+        )
+      )
+    end
+    add(s, need, e)
+  end
+end
+
+-- A burner fed from a fuel chest by an inserter.
+local function chest_fed(s, e, f, own_t)
+  local chest = f.chests[1]
+  local ck = key_of(chest)
+  -- (its chest judged at every scan: kept at CHEST_STACKS, upkeep_need.chest_need)
+  Chests.remember(s.chests, chest)
+  -- running dry with no inserter from its chest supplying it at two scans in a row
+  -- (review: one scan's blip made a task the next one cancelled): served by hand
+  -- (review: the chest's need alone left it dry), named underfed when its chest
+  -- has fuel to give (an inserter from a chest with fuel waits for room in it at
+  -- the insertion limit -- a boiler's ~12 s: no rescue then)
+  if f.chest_ok or own_t >= s.cfg.FED_DRY_S then
+    s.down[key_of(e)] = nil
+  elseif not is_off(s, e) and down_twice(s, key_of(e), "chest") then
+    if F.inventory_fuel(chest.get_inventory(defines.inventory.chest)) > 0 then
+      log_once(
+        "underfed",
+        s.cid,
+        key_of(e),
+        UNDERFED_LOG_TICKS,
+        string.format(
+          "[UNDERFED] %s at %s: %.0f s of fuel left though its "
+            .. "fuel chest at %s holds fuel -- its chest's inserter "
+            .. "does not deliver (%s)",
+          e.name,
+          key_of(e),
+          own_t,
+          ck,
+          tostring(f.chest_why)
+        )
+      )
+    end
+    add(s, need_of(s, e), e)
+  end
+end
+
+-- A low burner's feeds read afresh: kept while calm (or its line supplies it), then the
+-- burner judged by its line, its fuel chest or as fed by nothing.
+local function judge_feeds(s, e, k, own_t, calm)
+  local f = F.feeds(e)
+  if calm or (f.other and f.other_ok and own_t >= s.cfg.LINE_DRY_S) then
+    s.seen_feeds[k] = {
+      tick = game.tick,
+      chest = f.chests[1],
+      kind = f.other and "other" or (#f.chests > 0 and "chest") or "none",
+    }
+  end
+  if f.other then
+    line_fed(s, e, f, own_t)
+  elseif #f.chests > 0 then
+    chest_fed(s, e, f, own_t)
+  elseif not is_off(s, e) then
+    add(s, need_of(s, e), e)
+  end
+end
+
+-- What feeds a burner whose fuel is not urgent: kept FEEDS_RECHECK_TICKS (review of
+-- 0.16.177: every line-fed burner passes the gate) -- one fed by a line is not hers
+-- then; one fed from a chest has its chest judged; one fed by nothing is filled to
+-- full. (a supplying line's burner is kept too while it has LINE_DRY_S of fuel --
+-- review: a line-fed drill holds ~133 s, a boiler ~12 s, under TARGET_S / 2 -- its
+-- line is judged only below LINE_DRY_S either way)
+-- The kept record of the burner's feeds still valid now (nil: read them afresh).
+local function kept_feeds(s, k, own_t, calm)
+  local seen = s.seen_feeds[k]
+  if seen and not (calm or (seen.kind == "other" and own_t >= s.cfg.LINE_DRY_S)) then
+    seen = nil
+  end
+  if seen and seen.kind == "chest" and not (seen.chest and seen.chest.valid) then
+    s.seen_feeds[k], seen = nil, nil
+  end
+  return seen
+end
+
+-- The burner's fuel: its seconds of fuel (false/nil: none judged), its key and whether
+-- it is low (a fill of it still going on counts as low).
+local function fuel_state(s, e)
+  -- (cheap first: a burner whose fuel is not low -- more than half a stack in its slot
+  -- and 5 minutes or more of it, Zdendys 2026-11-09, upkeep_need.fuel_low -- needs
+  -- nothing either way unless a fill of it goes on (filling); own_t still judges a
+  -- supply line's delivery)
+  local fuel, fill = s.cfg.FUEL, s.fill
+  local own_t = e.valid and e.burner and not N.no_need(e) and N.fuel_seconds(e, fuel)
+  local k = own_t and key_of(e)
+  local share, room
+  if own_t then
+    share, room = N.fuel_slot_share(e, fuel)
+  end
+  -- (a fill goes on only while a batch still fits -- review: 2 coal walked to a slot
+  -- of 48; upkeep_need.MIN_ROOM)
+  if share and (share >= 1 or room < N.MIN_ROOM) then
+    fill[k] = nil
+  end
+  local low = own_t and (N.fuel_low(share, own_t) or fill[k] ~= nil)
+  return own_t, k, low
+end
+
+-- One burner of the scan judged: its fuel low, then its feeds (kept or read afresh).
+local function judge_burner(s, e)
+  local own_t, k, low = fuel_state(s, e)
+  if not low then
+    return
+  end
+  local calm = own_t >= s.cfg.TARGET_S / 2
+  local seen = kept_feeds(s, k, own_t, calm)
+  if seen then
+    if seen.kind == "none" and not is_off(s, e) then
+      add(s, need_of(s, e), e)
+    end
+    if seen.kind == "chest" then
+      Chests.remember(s.chests, seen.chest)
+    end
+  elseif e.type == "inserter" then
+    inserter_need(s, e)
+  else
+    judge_feeds(s, e, k, own_t, calm)
+  end
+end
+
+-- The needs of the burners and fuel chests around the companion `c` (unsorted), and
+-- her filling book. `off`: her back-off book ({[key] = {until_tick, n}}).
+function M.collect(cfg, cid, c, off)
+  local pos = c.entity.position
+  local down = down_book(cfg, cid)
+  local fill = filling_book(cid)
+  local seen_feeds = feeds_book(cfg, cid)
+  -- the fuel chests she supplies (commands/upkeep_chests.lua)
+  local chests = Chests.book(cid)
+  local s = {
+    cfg = cfg,
+    cid = cid,
+    pos = pos,
+    off = off,
+    needs = {},
+    down = down,
+    fill = fill,
+    seen_feeds = seen_feeds,
+    chests = chests,
+  }
+  for _, e in
+    pairs(c.entity.surface.find_entities_filtered {
+      position = pos,
+      radius = cfg.SCAN_RADIUS,
+      force = c.entity.force,
+      type = BURNER_TYPES,
+    })
+  do
+    judge_burner(s, e)
+  end
+  -- each fuel chest she supplies: one need for all the burners it feeds
+  -- (commands/upkeep_chests.lua)
+  Chests.judge(chests, {
+    pos = pos,
+    radius = cfg.SCAN_RADIUS,
+    recheck = cfg.FEEDS_RECHECK_TICKS,
+    fuel = cfg.FUEL,
+    wood = cfg.WOOD,
+    target_s = cfg.TARGET_S,
+    fill = fill,
+    is_off = function(e)
+      return is_off(s, e)
+    end,
+    add = function(need, e)
+      add(s, need, e)
+    end,
+  })
+  return s.needs, fill
+end
+
+return M

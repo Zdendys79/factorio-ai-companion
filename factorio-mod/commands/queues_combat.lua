@@ -58,7 +58,7 @@ function M.start_combat(cid, target_pos)
 end
 
 function M.tick_combat_queues()
-  core.process_queue("combat_queues", function(cid, q, c)
+  core.process_queue("combat_queues", function(_cid, q, c)
     if q.cooldown > 0 then
       q.cooldown = q.cooldown - core.TICK_INTERVAL
       return false

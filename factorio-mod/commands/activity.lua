@@ -94,6 +94,58 @@ function M.state(cid, entity)
   return "idle"
 end
 
+-- Credit the ticks since the last sample to busy, idle and craft_only.
+-- @param rec table her activity record (mutated)
+-- @param cid number the companion id
+-- @param entity LuaEntity her character
+-- @param tick number the current tick
+local function credit_time(rec, cid, entity, tick)
+  local dt = tick - (rec.last or tick)
+  if dt > 0 and dt <= MAX_CREDIT_TICKS then
+    local state = M.state(cid, entity)
+    if state == "idle" then
+      rec.idle = (rec.idle or 0) + dt
+    else
+      rec.busy = (rec.busy or 0) + dt
+      if state == "craft_only" then
+        rec.craft_only = (rec.craft_only or 0) + dt
+      end
+    end
+  end
+  rec.last = tick
+end
+
+-- Add the tiles she walked (her moves between samples up to MAX_STEP_TILES).
+-- @param rec table her activity record (mutated)
+-- @param entity LuaEntity her character
+local function credit_walk(rec, entity)
+  local pos = entity.position
+  if rec.x then
+    local d = math.sqrt((pos.x - rec.x) ^ 2 + (pos.y - rec.y) ^ 2)
+    if d <= MAX_STEP_TILES then
+      rec.walked = (rec.walked or 0) + d
+    end
+  end
+  rec.x, rec.y = pos.x, pos.y
+end
+
+-- Sample one companion: her record made on first sight, then time and walk credited.
+-- @param cid number the companion id
+-- @param c table her storage.companions entry
+-- @param tick number the current tick
+local function sample(cid, c, tick)
+  if not (c.entity and c.entity.valid) then
+    return
+  end
+  local rec = storage.activity[cid]
+  if not rec then
+    rec = { busy = 0, idle = 0, last = tick }
+    storage.activity[cid] = rec
+  end
+  credit_time(rec, cid, c.entity, tick)
+  credit_walk(rec, c.entity)
+end
+
 -- Credit the ticks since each companion's last sample to busy or idle. Reads game.tick
 -- itself: control.lua's guard_tick runs every tick function as pcall(fn), with no
 -- argument (live check: a `tick` parameter was nil, the arithmetic failed every call
@@ -108,35 +160,7 @@ function M.tick()
     end
   end
   for cid, c in pairs(companions) do
-    if c.entity and c.entity.valid then
-      local rec = storage.activity[cid]
-      if not rec then
-        rec = { busy = 0, idle = 0, last = tick }
-        storage.activity[cid] = rec
-      end
-      local dt = tick - (rec.last or tick)
-      if dt > 0 and dt <= MAX_CREDIT_TICKS then
-        local state = M.state(cid, c.entity)
-        if state == "idle" then
-          rec.idle = (rec.idle or 0) + dt
-        else
-          rec.busy = (rec.busy or 0) + dt
-          if state == "craft_only" then
-            rec.craft_only = (rec.craft_only or 0) + dt
-          end
-        end
-      end
-      rec.last = tick
-      -- the tiles she walked (her moves between samples up to MAX_STEP_TILES)
-      local pos = c.entity.position
-      if rec.x then
-        local d = math.sqrt((pos.x - rec.x) ^ 2 + (pos.y - rec.y) ^ 2)
-        if d <= MAX_STEP_TILES then
-          rec.walked = (rec.walked or 0) + d
-        end
-      end
-      rec.x, rec.y = pos.x, pos.y
-    end
+    sample(cid, c, tick)
   end
 end
 

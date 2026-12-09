@@ -19,7 +19,6 @@
 local u = require("commands.init")
 local build_area = require("commands.build_area")
 local landfill_tile = require("commands.landfill_tile")
-local queues = require("commands.queues")
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
 

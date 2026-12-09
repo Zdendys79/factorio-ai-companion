@@ -19,6 +19,39 @@ local M = {}
 
 -- ---- needs derivation + reservation ledger ----
 
+-- A lay step's part of derive_needs.
+-- (a run of belt pieces, task_pool_lay.lua: every piece, as place steps, for
+-- "places" -- task_ready compares the cumulative reservation, which a laid piece
+-- stays in; else the pieces not yet laid -- the steps ahead against the task's
+-- unused reservation, which a laid piece left; at submit none is laid yet)
+local function add_lay_needs(needs, s, mode)
+  for j = (mode == "places") and 1 or ((s.laid or 0) + 1), #(s.pieces or {}) do
+    local e = s.pieces[j].entity
+    needs[e] = (needs[e] or 0) + 1
+  end
+end
+
+-- One step's part of derive_needs (its modes there): added into `needs` in place.
+local function add_step_needs(needs, s, mode)
+  if s.type == "place" or s.type == "replace" then
+    -- (a replace takes its NEW building's item as a place does -- the OLD one comes
+    -- back to her, not needed; a rail by its placing item -- rail_parts.item_of)
+    local item, n = rail_parts.item_of(s.entity)
+    needs[item] = (needs[item] or 0) + n
+  elseif s.type == "lay" then
+    add_lay_needs(needs, s, mode)
+  elseif
+    (s.type == "fuel" or s.type == "insert")
+    and mode ~= "places"
+    and not (mode == "required" and s.optional)
+  then
+    needs[s.item] = (needs[s.item] or 0) + (s.count or 1)
+  elseif s.type == "remove" then
+    local item, n = rail_parts.item_of(s.entity)
+    needs[item] = (needs[item] or 0) - n
+  end
+end
+
 -- "remove" steps (2026-07-07, coal_pair upgrade task) SUPPLY an item the task's
 -- OWN later "place" steps then consume (e.g. picking up the 2 existing coal_pair
 -- drills before repositioning them) -- netted against place/fuel demand here so
@@ -53,31 +86,7 @@ local function derive_needs(steps, upto, mode)
   -- next line (s.type) rather than degrade gracefully, so this costs nothing and
   -- removes that risk entirely regardless of whether the invariant ever holds.
   for i = 1, math.min(upto or #steps, #steps) do
-    local s = steps[i]
-    if s.type == "place" or s.type == "replace" then
-      -- (a replace takes its NEW building's item as a place does -- the OLD one comes
-      -- back to her, not needed; a rail by its placing item -- rail_parts.item_of)
-      local item, n = rail_parts.item_of(s.entity)
-      needs[item] = (needs[item] or 0) + n
-    elseif s.type == "lay" then
-      -- (a run of belt pieces, task_pool_lay.lua: every piece, as place steps, for
-      -- "places" -- task_ready compares the cumulative reservation, which a laid piece
-      -- stays in; else the pieces not yet laid -- the steps ahead against the task's
-      -- unused reservation, which a laid piece left; at submit none is laid yet)
-      for j = (mode == "places") and 1 or ((s.laid or 0) + 1), #(s.pieces or {}) do
-        local e = s.pieces[j].entity
-        needs[e] = (needs[e] or 0) + 1
-      end
-    elseif
-      (s.type == "fuel" or s.type == "insert")
-      and mode ~= "places"
-      and not (mode == "required" and s.optional)
-    then
-      needs[s.item] = (needs[s.item] or 0) + (s.count or 1)
-    elseif s.type == "remove" then
-      local item, n = rail_parts.item_of(s.entity)
-      needs[item] = (needs[item] or 0) - n
-    end
+    add_step_needs(needs, steps[i], mode)
   end
   for item, count in pairs(needs) do
     if count <= 0 then

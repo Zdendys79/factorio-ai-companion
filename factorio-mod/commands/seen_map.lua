@@ -146,6 +146,71 @@ function M.chart_seen()
   storage.seen_chart_dirty = false -- (a whole pass found nothing more; a new seen chunk sets it)
 end
 
+-- every companion sees the chunks round her; those farther round her are generated
+local function see_round_companions()
+  for _, c in pairs(storage.companions or {}) do
+    local e = c.entity
+    if e and e.valid then
+      local p = e.position
+      local cx, cy = math.floor(p.x / 32), math.floor(p.y / 32)
+      mark(e.surface, book(e.surface.index), cx, cy, M.CHARACTER_R)
+      e.surface.request_to_generate_chunks(p, M.GENERATE_RADIUS)
+    end
+  end
+end
+
+-- what a player's own game charted round him: seen, as for any companion
+local function see_round_player(pl)
+  local seen = book(pl.surface.index)
+  local cx, cy = math.floor(pl.position.x / 32), math.floor(pl.position.y / 32)
+  for x = cx - M.PLAYER_R, cx + M.PLAYER_R do
+    for y = cy - M.PLAYER_R, cy + M.PLAYER_R do
+      local k = x .. "," .. y
+      if not seen[k] and pl.force.is_chunk_charted(pl.surface, { x, y }) then
+        seen[k] = game.tick
+        -- (already on the map: not charted again)
+        storage.seen_charted = storage.seen_charted or {}
+        storage.seen_charted[pl.surface.index] = storage.seen_charted[pl.surface.index] or {}
+        storage.seen_charted[pl.surface.index][k] = true
+      end
+    end
+  end
+end
+
+-- a radar's sector scan: the next far chunk not yet seen (a sector already seen costs no scan;
+-- the next one is generated first, then booked: the scan moves on when it is)
+local function scan_sector(r, seen, cx, cy, st)
+  local offs = offsets()
+  st.next = game.tick + M.SECTOR_TICKS -- (every sector seen: looked at again then)
+  for _ = 1, #offs do
+    local o = offs[(st.i % #offs) + 1]
+    local k = (cx + o[1]) .. "," .. (cy + o[2])
+    if not seen[k] then
+      if mark(r.surface, seen, cx + o[1], cy + o[2], 0) then
+        st.i = (st.i % #offs) + 1
+        st.next = game.tick + M.SECTOR_TICKS
+      else
+        r.surface.request_to_generate_chunks({ (cx + o[1]) * 32 + 16, (cy + o[2]) * 32 + 16 }, 0)
+      end
+      return
+    end
+    st.i = (st.i % #offs) + 1
+  end
+end
+
+-- a working radar sees its near chunks and, every SECTOR_TICKS, one far sector
+local function see_by_radar(r)
+  local seen = book(r.surface.index)
+  local cx, cy = math.floor(r.position.x / 32), math.floor(r.position.y / 32)
+  mark(r.surface, seen, cx, cy, M.RADAR_NEAR_R)
+  local id = r.unit_number
+  local st = storage.radar_scan[id] or { i = 0, next = game.tick + M.SECTOR_TICKS }
+  storage.radar_scan[id] = st
+  if game.tick >= st.next then
+    scan_sector(r, seen, cx, cy, st)
+  end
+end
+
 function M.tick()
   if game.tick % M.EVERY ~= 0 then
     return
@@ -156,32 +221,10 @@ function M.tick()
   if storage.seen_chart_dirty == nil then
     storage.seen_chart_dirty = true
   end -- (a save made before this)
-  for _, c in pairs(storage.companions or {}) do
-    local e = c.entity
-    if e and e.valid then
-      local p = e.position
-      local cx, cy = math.floor(p.x / 32), math.floor(p.y / 32)
-      mark(e.surface, book(e.surface.index), cx, cy, M.CHARACTER_R)
-      e.surface.request_to_generate_chunks(p, M.GENERATE_RADIUS)
-    end
-  end
-  -- (what a player's own game charted round him: seen, as for any companion)
+  see_round_companions()
   for _, pl in pairs(game.connected_players) do
     if pl.valid and pl.surface then
-      local seen = book(pl.surface.index)
-      local cx, cy = math.floor(pl.position.x / 32), math.floor(pl.position.y / 32)
-      for x = cx - M.PLAYER_R, cx + M.PLAYER_R do
-        for y = cy - M.PLAYER_R, cy + M.PLAYER_R do
-          local k = x .. "," .. y
-          if not seen[k] and pl.force.is_chunk_charted(pl.surface, { x, y }) then
-            seen[k] = game.tick
-            -- (already on the map: not charted again)
-            storage.seen_charted = storage.seen_charted or {}
-            storage.seen_charted[pl.surface.index] = storage.seen_charted[pl.surface.index] or {}
-            storage.seen_charted[pl.surface.index][k] = true
-          end
-        end
-      end
+      see_round_player(pl)
     end
   end
   if #game.connected_players > 0 then
@@ -190,32 +233,7 @@ function M.tick()
   storage.radar_scan = storage.radar_scan or {}
   for _, r in pairs(radars()) do
     if r.valid and r.status == defines.entity_status.working then
-      local seen = book(r.surface.index)
-      local cx, cy = math.floor(r.position.x / 32), math.floor(r.position.y / 32)
-      mark(r.surface, seen, cx, cy, M.RADAR_NEAR_R)
-      local id = r.unit_number
-      local st = storage.radar_scan[id] or { i = 0, next = game.tick + M.SECTOR_TICKS }
-      storage.radar_scan[id] = st
-      if game.tick >= st.next then
-        -- (a sector already seen costs no scan; the next one is generated first, then booked:
-        -- the scan moves on when it is)
-        local offs = offsets()
-        st.next = game.tick + M.SECTOR_TICKS -- (every sector seen: looked at again then)
-        for _ = 1, #offs do
-          local o = offs[(st.i % #offs) + 1]
-          local k = (cx + o[1]) .. "," .. (cy + o[2])
-          if not seen[k] then
-            if mark(r.surface, seen, cx + o[1], cy + o[2], 0) then
-              st.i = (st.i % #offs) + 1
-              st.next = game.tick + M.SECTOR_TICKS
-            else
-              r.surface.request_to_generate_chunks({ (cx + o[1]) * 32 + 16, (cy + o[2]) * 32 + 16 }, 0)
-            end
-            break
-          end
-          st.i = (st.i % #offs) + 1
-        end
-      end
+      see_by_radar(r)
     end
   end
 end

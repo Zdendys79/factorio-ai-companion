@@ -85,45 +85,27 @@ end
 
 local WORDS = { [M.OWN] = true, [M.LOADING] = true, [M.RELEASE] = true }
 
--- Register the furnace at (x, y) -- the nearest of her force within 1 tile, by its own
--- position (a tile centre given for a 2x2 furnace matches) -- with `word`: a recipe it
--- smelts, OWN, LOADING or RELEASE (module header; LOADING / RELEASE for the companion
--- `cid`). A recipe the furnace cannot smelt is refused.
--- @return table {registered = true, at} or {error}
-function M.register(c, x, y, word, cid)
-  local proto = not WORDS[word] and prototypes.recipe[word]
-  if not WORDS[word] and not proto then
-    return { error = "unknown recipe " .. word }
-  end
+-- The furnace of her force nearest (x, y) within 1 tile, or nil.
+local function furnace_at(c, x, y)
   local best, bd = nil, math.huge
   for _, e in
-    pairs(
-      c.entity.surface.find_entities_filtered {
-        type = "furnace",
-        position = { x, y },
-        radius = 1,
-        force = c.entity.force,
-      }
-    )
+    pairs(c.entity.surface.find_entities_filtered {
+      type = "furnace",
+      position = { x, y },
+      radius = 1,
+      force = c.entity.force,
+    })
   do
     local d = u.distance(e.position, { x = x, y = y })
     if d < bd then
       best, bd = e, d
     end
   end
-  if not best then
-    return { error = string.format("no furnace at %.1f,%.1f", x, y) }
-  end
-  if proto and not smeltable(best, proto) then
-    return {
-      error = "the " .. best.name .. " at " .. pos_key(best) .. " does not smelt " .. word,
-    }
-  end
-  if not best.unit_number then
-    return { error = "the " .. best.name .. " at " .. pos_key(best) .. " has no unit number" }
-  end
-  local regs = M.init()
-  local reg = regs[best.unit_number] or { surface = best.surface.index, at = pos_key(best) }
+  return best
+end
+
+-- The registration `reg` changed by `word` for the companion `cid`.
+local function apply_word(reg, word, cid)
   if type(reg.loading) ~= "table" then
     reg.loading = nil
   end
@@ -140,6 +122,33 @@ function M.register(c, x, y, word, cid)
   else
     reg.recipe = word
   end
+end
+
+-- Register the furnace at (x, y) -- the nearest of her force within 1 tile, by its own
+-- position (a tile centre given for a 2x2 furnace matches) -- with `word`: a recipe it
+-- smelts, OWN, LOADING or RELEASE (module header; LOADING / RELEASE for the companion
+-- `cid`). A recipe the furnace cannot smelt is refused.
+-- @return table {registered = true, at} or {error}
+function M.register(c, x, y, word, cid)
+  local proto = not WORDS[word] and prototypes.recipe[word]
+  if not WORDS[word] and not proto then
+    return { error = "unknown recipe " .. word }
+  end
+  local best = furnace_at(c, x, y)
+  if not best then
+    return { error = string.format("no furnace at %.1f,%.1f", x, y) }
+  end
+  if proto and not smeltable(best, proto) then
+    return {
+      error = "the " .. best.name .. " at " .. pos_key(best) .. " does not smelt " .. word,
+    }
+  end
+  if not best.unit_number then
+    return { error = "the " .. best.name .. " at " .. pos_key(best) .. " has no unit number" }
+  end
+  local regs = M.init()
+  local reg = regs[best.unit_number] or { surface = best.surface.index, at = pos_key(best) }
+  apply_word(reg, word, cid)
   regs[best.unit_number] = (reg.recipe or reg.loading) and reg or nil
   return { registered = true, at = pos_key(best) }
 end

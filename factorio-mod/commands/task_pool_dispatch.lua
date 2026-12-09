@@ -1,0 +1,200 @@
+-- The task pool's idle dispatch (task_pool.lua tick): which companions are free for a
+-- step -- not held by a step, a walk, a job of another queue or the controller's walk just
+-- ended -- and the start of the step (or the controller's queued command) picked for them.
+local u = require("commands.init")
+local targeting = require("commands.task_pool_targeting")
+local requests = require("commands.controller_requests")
+local activity = require("commands.activity")
+local pick = require("commands.task_pool_pick")
+
+local M = {}
+
+local step_target_pos = targeting.step_target_pos
+
+-- an ended gather / build entry ("done" / "failed") keeps holding the pool this long
+-- after its job ended -- its caller's status poll has time to read the result before a
+-- pool step's start_gather / start_build would overwrite it (review); after that it
+-- holds nothing (live: a gather whose status nobody read -- its caller had given up --
+-- blocked every task until the next gather). At least ENDED_GRACE_TICKS, and about
+-- ENDED_GRACE_REAL_S of real time at a high game speed (60 ticks a second x speed).
+local ENDED_GRACE_TICKS = 600
+local ENDED_GRACE_REAL_S = 1
+
+-- The read window in game ticks now (ENDED_GRACE_TICKS, or ENDED_GRACE_REAL_S of real
+-- time at a high game speed).
+local function read_window()
+  return math.max(ENDED_GRACE_TICKS, 60 * ENDED_GRACE_REAL_S * game.speed)
+end
+
+-- Whether a queue entry holds the pool: running, or -- `grace` set: a queue whose
+-- result a pool step could overwrite -- ended within the read window (an entry without
+-- run_end_tick, an older save, holds only while running).
+local function holds_pool(q, grace)
+  if activity.running(q) then
+    return true
+  end
+  if not grace or type(q) ~= "table" or q.run_end_tick == nil then
+    return false
+  end
+  return game.tick - q.run_end_tick < read_window()
+end
+
+-- the controller's walks holding the pool without a break longer than this let it pick
+-- again (review: back-to-back service walks shut every upkeep task out -- a hand-fed
+-- boiler could run dry); its holds count from storage.controller_hold_since
+local HOLD_STARVE_TICKS = 3600
+
+-- Whether the controller's own walk (fac_move_to) ended within the read window
+-- (storage.controller_walk_end, control.lua): its controller has not read the arrival
+-- yet -- a pool step taking her now walked her off before the poll, and the controller's
+-- wait read that as stuck (factorio-ai smoke_no_give_up11). Not once such holds have
+-- lasted HOLD_STARVE_TICKS without a break (note_controller_hold). Read-only.
+local function controller_walk_held(cid)
+  local ended = storage.controller_walk_end and storage.controller_walk_end[cid]
+  if ended == nil or game.tick - ended >= read_window() then
+    return false
+  end
+  local since = storage.controller_hold_since and storage.controller_hold_since[cid]
+  return since == nil or game.tick - since < HOLD_STARVE_TICKS
+end
+
+-- The idle dispatch's book of the holds (controller_walk_held): the tick the current
+-- unbroken hold began, dropped once no walk holds (its window over) or the pool picked.
+local function note_controller_hold(cid, picked)
+  storage.controller_hold_since = storage.controller_hold_since or {}
+  local ended = storage.controller_walk_end and storage.controller_walk_end[cid]
+  local in_window = ended ~= nil and game.tick - ended < read_window()
+  if picked or not in_window then
+    storage.controller_hold_since[cid] = nil
+  elseif storage.controller_hold_since[cid] == nil then
+    storage.controller_hold_since[cid] = game.tick
+  end
+end
+
+-- 2026-07-08, task #42: true if cid is busy in gather/fuel/build/belt_queues (see the
+-- "Extended" comment at this function's call site below for the full rationale) --
+-- holds_pool: a running entry; a gather / build one also within its read window (the
+-- pool starts gathers and builds itself, never fuel or belt jobs).
+local function busy_elsewhere(cid)
+  return holds_pool(storage.gather_queues and storage.gather_queues[cid], true)
+    or holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false)
+    or holds_pool(storage.build_queues and storage.build_queues[cid], true)
+    or holds_pool(storage.belt_queues and storage.belt_queues[cid], false)
+    -- (an attack the controller's queued request started -- controller_requests.lua)
+    or (storage.combat_queues and storage.combat_queues[cid]) ~= nil
+    or controller_walk_held(cid)
+end
+
+-- The step of task `task_id` started for `c`: a walk to its target first when it is out
+-- of the step's reach, else acted on at once.
+local function start_step(cid, c, task_id)
+  local t = storage.tasks[task_id]
+  local step = t.steps[t.cursor]
+  local pos = step_target_pos(t, step)
+  if pos and u.distance(c.entity.position, pos) > targeting.step_reach(c.entity, step) then
+    storage.walking_queues[cid] = { target = pos }
+    -- approach_deadline (2026-07-08/09, live-caught: run_reactive's own new
+    -- async-pending stale-exemption -- added specifically to stop penalizing
+    -- LEGITIMATE in-flight task-pool work -- immediately started firing its
+    -- "task-pool work pending for 40 actions with no resolution" backstop
+    -- repeatedly, live, meaning this "walking" state genuinely never resolves
+    -- on its own sometimes). Root cause: unlike EVERY OTHER queue type in this
+    -- codebase (queues.lua's tick_gather_queues/tick_fuel_queues/
+    -- tick_build_queues, pathfind.lua's belt_connect walk), this generic
+    -- task-pool "walking" state (tick()'s own handler right above) had NO
+    -- deadline at all -- if storage.walking_queues[cid] never clears (a
+    -- persistently blocked approach, or some other queue silently claiming the
+    -- companion mid-walk), active.state just sits at "walking" forever, the
+    -- task never transitions to done/failed, and Python's own task_status()
+    -- poll waits indefinitely. Distance-scaled exactly like
+    -- tick_gather_queues' own q.approach_deadline (25 ticks/tile, floor 1800)
+    -- for consistency with the rest of the codebase's convention.
+    local walk_deadline = u.approach_deadline(c.entity.position, pos)
+    -- step_start_tick (2026-07-28, action-timing instrumentation): stamped
+    -- once here, when the step FIRST enters active_step -- covers the
+    -- walking phase too, so the eventual step_ticks entry (see M.tick's own
+    -- cursor-advance sites) reflects the full wall-to-wall duration, not
+    -- just the "acting" sub-phase. Never reset by the later
+    -- walking->acting transition (M.tick just flips active.state in place).
+    -- route_extend: the walk's first route may extend the deadline to its length
+    -- (control.lua on_script_path_request_finished)
+    storage.active_step[cid] = {
+      task_id = task_id,
+      state = "walking",
+      approach_deadline = walk_deadline,
+      step_start_tick = game.tick,
+      route_extend = true,
+      step_start_walked = activity.walked(cid),
+    }
+  else
+    storage.active_step[cid] = {
+      task_id = task_id,
+      state = "acting",
+      step_start_tick = game.tick,
+      step_start_walked = activity.walked(cid),
+    }
+  end
+end
+
+-- The idle companion `cid` gets the best step, or the controller's queued command, started.
+local function dispatch(cid, c)
+  local task_id = pick.pick_next(cid, c, true)
+  -- (the pool had its turn: an unbroken hold of the controller's walks starts anew)
+  note_controller_hold(cid, true)
+  if task_id == pick.CONTROLLER then
+    -- the controller's queued command starts now; its own queue holds the pool
+    -- from here (busy_elsewhere / walking_queues)
+    requests.run(cid)
+  elseif task_id then
+    start_step(cid, c, task_id)
+  end
+end
+
+-- Companion(s) currently idle -> pick the next (task, step) to start.
+-- MUST also check storage.walking_queues[cid] is empty, not just active_step[cid]
+-- (2026-07-08, Zdendys live-caught via a movement/distance statistics review: "could
+-- not reach furnace" firing even at trivial distances like 12-18 tiles, proving this
+-- was never about map layout). active_step[cid] only tracks whether the TASK POOL
+-- itself is driving this companion -- it says nothing about an UNRELATED walk Python
+-- may have just started via /fac_move_to (e.g. spatial_bc.py's go_to() for furnace
+-- servicing, iron_drill upgrade, etc.), which sets storage.walking_queues[cid]
+-- directly without ever touching active_step[cid]. Without this guard, THIS loop
+-- runs every tick and, the moment a task-pool task is ready to walk somewhere, freely
+-- overwrites storage.walking_queues[cid] mid-flight -- silently discarding whatever
+-- unrelated destination Python had just set, so the companion walks toward the
+-- task-pool's target instead while Python's wait_arrive() keeps blocking on a
+-- destination she was never actually walking to anymore. Confirmed live: coal_pair's
+-- task-pool build was active in the SAME window as a failed "could not reach furnace"
+-- iron_drill-upgrade go_to(), at a distance (12-18 tiles) trivially walkable otherwise.
+-- Extended (2026-07-08, task #42, same session as the walking_queues fix above):
+-- walking_queues[cid] alone only protects the WALKING phase of gather/fuel/build/
+-- belt_queues -- once one of those arrives and moves on to its own "acting" phase
+-- (mining, fueling, placing), walking_queues[cid] clears (arrival) while the
+-- companion is STILL busy for that subsystem's purposes. Without also checking
+-- these, the task pool could grab a companion mid-mine/mid-fuel/mid-build from a
+-- direct (non-task-pool) command and redirect her walking_queues[cid] to its own
+-- target, corrupting that other queue's in-progress state. The pool's own steps DO
+-- start some of these (a place step's start_build, ensure_item's start_gather) --
+-- their entries are covered by active_step[cid] while those steps run. A finished
+-- entry holds the pool ENDED_GRACE_TICKS more (holds_pool), so a pool step's
+-- start_build / start_gather cannot overwrite a result its other caller has not
+-- read yet.
+function M.dispatch_idle()
+  for cid, c in pairs(storage.companions or {}) do
+    note_controller_hold(cid, false)
+    if
+      c.entity
+      and c.entity.valid
+      and not storage.active_step[cid]
+      and not storage.walking_queues[cid]
+      and not busy_elsewhere(cid)
+    then
+      dispatch(cid, c)
+    end
+  end
+end
+
+M.holds_pool = holds_pool
+M.controller_walk_held = controller_walk_held
+
+return M

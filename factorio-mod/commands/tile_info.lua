@@ -256,6 +256,53 @@ end
 -- The most tiles a side of an area read takes (a bounded command: RCON times out).
 M.AREA_MAX_SIDE = 256
 
+-- Whether inventory `inv` of a described entity holds what it made (an output, a result
+-- other than the burnt fuel's, a chest).
+local function is_output_inventory(inv)
+  return inv:find("output") or (inv:find("result") and not inv:find("burnt")) or inv == "chest"
+end
+
+-- Entity `e` (described as `d`) counted into the area's machines and power in `out`.
+local function add_machine(out, e, d)
+  local m = out.machines[e.name] or { count = 0, status = {} }
+  out.machines[e.name] = m
+  m.count = m.count + 1
+  if d.status then
+    m.status[d.status] = (m.status[d.status] or 0) + 1
+  end
+  local working = d.status == "working" or d.status == "normal"
+  if d.energy_kw and not d.burner then
+    out.power_max_kw = out.power_max_kw + d.energy_kw
+    if working then
+      out.power_kw = out.power_kw + d.energy_kw
+    end
+  end
+  return working
+end
+
+-- Entity `e` (described as `d`) added to the area's sums: `out` (machines, power, errors),
+-- `makes` and `outputs` (by item name).
+local function add_to_area(out, makes, outputs, e, d)
+  local working = add_machine(out, e, d)
+  if working then
+    for _, r in pairs(d.rate or {}) do
+      makes[r.name] = (makes[r.name] or 0) + r.per_min
+    end
+  end
+  for inv, items in pairs(d.inventories or {}) do
+    if is_output_inventory(inv) then
+      for _, it in pairs(items) do
+        outputs[it.name] = (outputs[it.name] or 0) + it.count
+      end
+    end
+  end
+  for _, err in pairs(d.errors or {}) do
+    if #out.errors < 20 then
+      out.errors[#out.errors + 1] = e.name .. ": " .. err
+    end
+  end
+end
+
 -- An area's sums (x0, y0 .. x1, y1, whole tiles): its machines by name with their status
 -- counts, what its working machines make a minute (their recipes' rates, drills' mining),
 -- the power its working electric machines draw now (their prototypes' maximum), and the
@@ -282,37 +329,7 @@ function M.area_info(x0, y0, x1, y1)
     })
   do
     if e.valid and e.type ~= "character" then
-      local d = describe(e, memo)
-      local m = out.machines[e.name] or { count = 0, status = {} }
-      out.machines[e.name] = m
-      m.count = m.count + 1
-      if d.status then
-        m.status[d.status] = (m.status[d.status] or 0) + 1
-      end
-      local working = d.status == "working" or d.status == "normal"
-      if d.energy_kw and not d.burner then
-        out.power_max_kw = out.power_max_kw + d.energy_kw
-        if working then
-          out.power_kw = out.power_kw + d.energy_kw
-        end
-      end
-      if working then
-        for _, r in pairs(d.rate or {}) do
-          makes[r.name] = (makes[r.name] or 0) + r.per_min
-        end
-      end
-      for inv, items in pairs(d.inventories or {}) do
-        if inv:find("output") or (inv:find("result") and not inv:find("burnt")) or inv == "chest" then
-          for _, it in pairs(items) do
-            outputs[it.name] = (outputs[it.name] or 0) + it.count
-          end
-        end
-      end
-      for _, err in pairs(d.errors or {}) do
-        if #out.errors < 20 then
-          out.errors[#out.errors + 1] = e.name .. ": " .. err
-        end
-      end
+      add_to_area(out, makes, outputs, e, describe(e, memo))
     end
   end
   for name, per_min in pairs(makes) do

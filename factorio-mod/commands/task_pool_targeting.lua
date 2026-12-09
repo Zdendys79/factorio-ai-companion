@@ -57,6 +57,29 @@ end
 
 -- ---- step readiness + target position (for distance-priority scheduling) ----
 
+-- A step's position by its which= ("primary" / "secondary": the task's ctx.px/py or
+-- ctx.sx/sy); nil when the step has none.
+local function which_pos(t, step)
+  -- 2026-07-07, live-caught: "read_drop_position" was missing from this type
+  -- list, so its which="primary"/"secondary" never resolved (fell straight
+  -- through to `return nil`) -- failed with "no source position resolved" on
+  -- its very first live run despite drills placing correctly just before it.
+  if
+    step.type == "place"
+    or step.type == "fuel"
+    or step.type == "remove"
+    or step.type == "read_drop_position"
+  then
+    if step.which == "primary" and t.ctx.px then
+      return { x = t.ctx.px, y = t.ctx.py }
+    end
+    if step.which == "secondary" and t.ctx.sx then
+      return { x = t.ctx.sx, y = t.ctx.sy }
+    end
+  end
+  return nil
+end
+
 -- Returns the world position a given step will act at (nil if the step doesn't
 -- need a specific position -- e.g. find_patch/verify_tile run instantly wherever the
 -- companion currently stands).
@@ -93,24 +116,7 @@ function M.step_target_pos(t, step)
   if step.ref and t.ctx.saved and t.ctx.saved[step.ref] then
     return t.ctx.saved[step.ref]
   end
-  -- 2026-07-07, live-caught: "read_drop_position" was missing from this type
-  -- list, so its which="primary"/"secondary" never resolved (fell straight
-  -- through to `return nil`) -- failed with "no source position resolved" on
-  -- its very first live run despite drills placing correctly just before it.
-  if
-    step.type == "place"
-    or step.type == "fuel"
-    or step.type == "remove"
-    or step.type == "read_drop_position"
-  then
-    if step.which == "primary" and t.ctx.px then
-      return { x = t.ctx.px, y = t.ctx.py }
-    end
-    if step.which == "secondary" and t.ctx.sx then
-      return { x = t.ctx.sx, y = t.ctx.sy }
-    end
-  end
-  return nil
+  return which_pos(t, step)
 end
 
 -- Where a task's current step ranks from (the scheduler's distance): its own target;

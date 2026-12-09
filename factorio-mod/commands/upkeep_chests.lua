@@ -31,6 +31,50 @@ function M.remember(book, chest)
   end
 end
 
+-- The joint draw of the burners a chest feeds: {chest, usage, energy, fill = the
+-- lowest output fill}; an invalid burner or a mined-out drill does not count.
+local function burner_group(chest, burners, fuel)
+  local g = { chest = chest, usage = 0, energy = 0, fill = 1 }
+  for _, b in ipairs(burners) do
+    local usage, energy
+    if b.valid and not (b.type == "mining-drill" and F.drill_mined_out(b)) then
+      usage, energy = select(3, N.fuel_seconds(b, fuel))
+    end
+    if usage then
+      g.usage, g.energy = g.usage + usage, g.energy + energy
+      g.fill = math.min(g.fill, N.output_fill(b))
+    end
+  end
+  return g
+end
+
+-- One chest of the book judged (see M.judge).
+local function judge_one(book, ck, rec, ctx)
+  local chest = rec.chest
+  if not (chest and chest.valid) or u.distance(ctx.pos, chest.position) > ctx.radius then
+    book[ck] = nil
+    return
+  end
+  if not rec.tick or game.tick - rec.tick >= ctx.recheck then
+    rec.burners, rec.tick = F.chest_burners(chest), game.tick
+  end
+  local g = burner_group(chest, rec.burners, ctx.fuel)
+  local inv = chest.get_inventory(defines.inventory.chest)
+  if g.usage <= 0 then
+    book[ck] = nil
+  elseif
+    inv
+    and (inv.get_insertable_count(ctx.fuel) > 0 or inv.get_insertable_count(ctx.wood) > 0)
+    and not ctx.is_off(chest)
+  then
+    local need = N.chest_need(g, ctx.target_s, ctx.fuel, ctx.fill[ck] ~= nil)
+    if not need then
+      ctx.fill[ck] = nil
+    end
+    ctx.add(need, chest)
+  end
+end
+
 -- Each chest of the book judged (ctx: {pos = her position, radius = the scan's,
 -- recheck = ticks after which its burners are read again, fuel, wood = the fuels whose
 -- room makes it fillable, target_s, fill = the filling marks by key, is_off(e), add(need,
@@ -44,39 +88,7 @@ end
 -- whose chest supplies them). A chest's filling mark is dropped once it needs nothing.
 function M.judge(book, ctx)
   for ck, rec in pairs(book) do
-    local chest = rec.chest
-    if not (chest and chest.valid) or u.distance(ctx.pos, chest.position) > ctx.radius then
-      book[ck] = nil
-    else
-      if not rec.tick or game.tick - rec.tick >= ctx.recheck then
-        rec.burners, rec.tick = F.chest_burners(chest), game.tick
-      end
-      local g = { chest = chest, usage = 0, energy = 0, fill = 1 }
-      for _, b in ipairs(rec.burners) do
-        local _, _, usage, energy
-        if b.valid and not (b.type == "mining-drill" and F.drill_mined_out(b)) then
-          _, _, usage, energy = N.fuel_seconds(b, ctx.fuel)
-        end
-        if usage then
-          g.usage, g.energy = g.usage + usage, g.energy + energy
-          g.fill = math.min(g.fill, N.output_fill(b))
-        end
-      end
-      local inv = chest.get_inventory(defines.inventory.chest)
-      if g.usage <= 0 then
-        book[ck] = nil
-      elseif
-        inv
-        and (inv.get_insertable_count(ctx.fuel) > 0 or inv.get_insertable_count(ctx.wood) > 0)
-        and not ctx.is_off(chest)
-      then
-        local need = N.chest_need(g, ctx.target_s, ctx.fuel, ctx.fill[ck] ~= nil)
-        if not need then
-          ctx.fill[ck] = nil
-        end
-        ctx.add(need, chest)
-      end
-    end
+    judge_one(book, ck, rec, ctx)
   end
 end
 

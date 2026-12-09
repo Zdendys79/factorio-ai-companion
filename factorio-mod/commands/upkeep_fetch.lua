@@ -169,6 +169,28 @@ local function fetch_steps(c, item, amount, least_mined, least, need, have, fill
     mined
 end
 
+-- The scheduler's effective priority of task `t` (step `s`) from `pos`.
+local function effective_from(t, s, pos)
+  return priority.effective_aged(
+    priority.aged(t.priority or 1, t.created_tick),
+    u.distance(pos, { x = s.x, y = s.y }),
+    t.created_tick and (game.tick - t.created_tick) or 0
+  )
+end
+
+-- Whether task `t` is an open upkeep task with `item` still reserved and a step at a
+-- position, whose effective priority from `pos` reaches p (see delivers_first).
+local function outranks_fetch(t, pos, item, p)
+  local s = t and t.steps and t.steps[1]
+  if not (t and t.status == "active" and t.reserved and s and s.x and s.y) then
+    return false
+  end
+  if (t.reserved[item] or 0) - ((t.consumed or {})[item] or 0) <= 0 then
+    return false
+  end
+  return effective_from(t, s, pos) >= p
+end
+
 -- Whether one of her open upkeep tasks still holds `item` reserved (she carries it for
 -- that task) AND would be picked before a fetch of priority p (the scheduler's
 -- effective priority from where she stands; a fetch's step has no position: its full
@@ -177,23 +199,7 @@ end
 local function delivers_first(cid, c, item, p)
   local pos = c.entity.position
   for _, task_id in pairs(storage.upkeep.tasks and storage.upkeep.tasks[cid] or {}) do
-    local t = storage.tasks[task_id]
-    local s = t and t.steps and t.steps[1]
-    if
-      t
-      and t.status == "active"
-      and t.reserved
-      and s
-      and s.x
-      and s.y
-      and (t.reserved[item] or 0) - ((t.consumed or {})[item] or 0) > 0
-      and priority.effective_aged(
-          priority.aged(t.priority or 1, t.created_tick),
-          u.distance(pos, { x = s.x, y = s.y }),
-          t.created_tick and (game.tick - t.created_tick) or 0
-        )
-        >= p
-    then
+    if outranks_fetch(storage.tasks[task_id], pos, item, p) then
       return true
     end
   end
@@ -250,6 +256,103 @@ local function forget_ended(b, item)
   b.task_id = nil
 end
 
+-- No need short any more: the open fetch task withdrawn, unless it is being acted on.
+local function withdraw(b, t, item, acting)
+  if t and not acting(b.task_id) then -- not short any more
+    ledger.cancel_task(b.task_id, "upkeep: no longer short of " .. item)
+    storage.tasks[b.task_id] = nil
+    b.task_id = nil
+  end
+end
+
+-- The needs summed and the most urgent one (the least time left against its own
+-- target): want, t_min, urgent (its coal), target.
+local function most_urgent(short, target_s)
+  local want, t_min, urgent, target, worst = 0, math.huge, 0, target_s, math.huge
+  for _, n in ipairs(short) do
+    want = want + n.want
+    local nt = n.target or target_s
+    local rel = n.t / math.max(1, nt)
+    if rel < worst then
+      worst, t_min, urgent, target = rel, n.t, n.want, nt
+    end
+  end
+  return want, t_min, urgent, target
+end
+
+-- Whether the fetch is held off this scan (a search that found no store, a failure).
+local function held_off(b)
+  -- (after a search found no store: none again before SHORT_HOLD_TICKS -- a search of
+  -- the containers within 300 tiles; the shortage stands meanwhile)
+  if b.short_until and game.tick < b.short_until then
+    return true
+  end
+  -- (the shortage is set by this scan's search alone -- review: an early return kept a
+  -- stale one)
+  b.supply_short, b.short_until = nil, nil
+  if b.off_until and game.tick < b.off_until then
+    return true
+  end
+  return false
+end
+
+-- No source found: the next search held off; a shortage set and logged unless a store
+-- holding enough is only left out.
+local function no_source(b, cid, item, how, S, t_min, least, log_once)
+  b.short_until = game.tick + M.SHORT_HOLD_TICKS
+  -- (a store holding enough is only left out after a failed take: no shortage --
+  -- review: Python built pairs while coal stood there)
+  if how == "left out" then
+    return
+  end
+  -- (a drill of it stands, no store holds enough: no hand mining -- Zdendys
+  -- 2026-11-09; more drills with chests are Python's to plan)
+  b.supply_short = { item = item, short = S, tick = game.tick }
+  log_once(
+    "supply",
+    cid,
+    item,
+    SUPPLY_LOG_TICKS,
+    string.format(
+      "[SUPPLY_SHORT] upkeep: short of %d %s (%.0f s left) and no "
+        .. "store within %d holds %d -- a drill of it stands, so no "
+        .. "hand mining: more drills with supply chests are needed",
+      S,
+      item,
+      t_min,
+      M.SOURCE_RADIUS,
+      least
+    )
+  )
+end
+
+-- The fetch task submitted and booked (`how` and `got`: fetch_steps; S, t_min, p: M.update).
+local function submit_fetch(b, cid, item, steps, how, got, S, t_min, p)
+  local r = ledger.submit_task(cid, steps, "upkeep", p)
+  if r.task_id then
+    b.task_id, b.got = r.task_id, got
+    -- (mining by hand -- no drill of it to be had: a shortage Python is told of too)
+    if how == "mine" then
+      b.mined = { item = item, short = S, tick = game.tick }
+    end
+    -- (every one logged: one at a time, a failed one held off -- rare)
+    log(
+      string.format(
+        "[ai-companion] upkeep: fetching %d %s (task %d, %s; short %d, " .. "%.0f s left, p %.2f)",
+        got,
+        item,
+        r.task_id,
+        how,
+        S,
+        t_min,
+        p
+      )
+    )
+  else
+    u.log_error("upkeep: the fetch submit failed: " .. tostring(r.error), "upkeep")
+  end
+end
+
 -- One scan's getting material for companion cid.
 -- short: the needs she had no free coal for ({want = coal wanted, t = seconds left,
 -- target = its own target in seconds -- min(T, what its full slot / chest lasts):
@@ -266,23 +369,11 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     b.supply_short, b.short_until = nil, nil
   end
   if #short == 0 then
-    if t and not acting(b.task_id) then -- not short any more
-      ledger.cancel_task(b.task_id, "upkeep: no longer short of " .. item)
-      storage.tasks[b.task_id] = nil
-      b.task_id = nil
-    end
+    withdraw(b, t, item, acting)
     return
   end
   -- (the most urgent need: the least time left against its own target)
-  local want, t_min, urgent, target, worst = 0, math.huge, 0, target_s, math.huge
-  for _, n in ipairs(short) do
-    want = want + n.want
-    local nt = n.target or target_s
-    local rel = n.t / math.max(1, nt)
-    if rel < worst then
-      worst, t_min, urgent, target = rel, n.t, n.want, nt
-    end
-  end
+  local want, t_min, urgent, target = most_urgent(short, target_s)
   -- (her coal under the floor counts too -- review: a take of 7 left her short again at
   -- once, a trip every few seconds)
   local S = math.max(1, want - free)
@@ -291,15 +382,7 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     t.priority = p
     return
   end
-  -- (after a search found no store: none again before SHORT_HOLD_TICKS -- a search of
-  -- the containers within 300 tiles; the shortage stands meanwhile)
-  if b.short_until and game.tick < b.short_until then
-    return
-  end
-  -- (the shortage is set by this scan's search alone -- review: an early return kept a
-  -- stale one)
-  b.supply_short, b.short_until = nil, nil
-  if b.off_until and game.tick < b.off_until then
+  if held_off(b) then
     return
   end
   -- what she carries for an open upkeep task the scheduler would pick first is delivered
@@ -340,56 +423,10 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     not Stores.can_be_had(cid, c, item)
   )
   if not steps then
-    b.short_until = game.tick + M.SHORT_HOLD_TICKS
-    -- (a store holding enough is only left out after a failed take: no shortage --
-    -- review: Python built pairs while coal stood there)
-    if how == "left out" then
-      return
-    end
-    -- (a drill of it stands, no store holds enough: no hand mining -- Zdendys
-    -- 2026-11-09; more drills with chests are Python's to plan)
-    b.supply_short = { item = item, short = S, tick = game.tick }
-    log_once(
-      "supply",
-      cid,
-      item,
-      SUPPLY_LOG_TICKS,
-      string.format(
-        "[SUPPLY_SHORT] upkeep: short of %d %s (%.0f s left) and no "
-          .. "store within %d holds %d -- a drill of it stands, so no "
-          .. "hand mining: more drills with supply chests are needed",
-        S,
-        item,
-        t_min,
-        M.SOURCE_RADIUS,
-        least
-      )
-    )
+    no_source(b, cid, item, how, S, t_min, least, log_once)
     return
   end
-  local r = ledger.submit_task(cid, steps, "upkeep", p)
-  if r.task_id then
-    b.task_id, b.got = r.task_id, got
-    -- (mining by hand -- no drill of it to be had: a shortage Python is told of too)
-    if how == "mine" then
-      b.mined = { item = item, short = S, tick = game.tick }
-    end
-    -- (every one logged: one at a time, a failed one held off -- rare)
-    log(
-      string.format(
-        "[ai-companion] upkeep: fetching %d %s (task %d, %s; short %d, " .. "%.0f s left, p %.2f)",
-        got,
-        item,
-        r.task_id,
-        how,
-        S,
-        t_min,
-        p
-      )
-    )
-  else
-    u.log_error("upkeep: the fetch submit failed: " .. tostring(r.error), "upkeep")
-  end
+  submit_fetch(b, cid, item, steps, how, got, S, t_min, p)
 end
 
 -- The material cid is supply short of, for the status (Python plans more drills with

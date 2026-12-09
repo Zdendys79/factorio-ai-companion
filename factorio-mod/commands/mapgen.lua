@@ -76,7 +76,206 @@ commands.add_command("fac_regenerate_map", nil, function(cmd)
   end)
 end)
 
-commands.add_command("fac_regenerate_map_status", nil, function(cmd)
+-- The FIRST poll after fac_regenerate_map: delete the chunks round spawn and request them
+-- again, each recorded in storage.pending_chunks.
+-- @param pending table storage.pending_crash_site (mutated: total_chunks, requested,
+--   request_tick)
+-- @param surf LuaSurface the surface regenerated
+local function request_chunks(pending, surf)
+  -- FIRST poll after fac_regenerate_map: now do the delete+regenerate-request work
+  -- (see the comment in fac_regenerate_map for why it's deferred to here instead of
+  -- running immediately after the seed change). R=4 chunks (~128 tiles, 81 chunks
+  -- total) -- comfortably covers the opening's IMMEDIATE needs (coal/stone/iron
+  -- typically found within 100 tiles); anything beyond this ring keeps using the
+  -- OLD seed's terrain, which is fine since decide()'s own resource-search radii
+  -- extend further out regardless.
+  local ccx, ccy = math.floor(pending.x / 32), math.floor(pending.y / 32)
+  local R = 4
+  -- 2026-07-08, 6th attempt: delete_chunk's own result was silently discarded by a
+  -- bare pcall in every prior attempt -- log any failure instead (u.log_error, same
+  -- pattern as queues.lua's gather-queue error path) so a delete failure on the
+  -- spawn-adjacent chunk specifically is finally visible rather than indistinguishable
+  -- from a clean deletion. Also seed storage.pending_chunks BEFORE requesting, so the
+  -- on_chunk_generated handler above can track completion precisely per chunk instead
+  -- of relying purely on a single later is_chunk_generated poll.
+  -- Each entry stores {cx,cy} (not just `true`) so the completion check below can
+  -- retry generation for any SPECIFIC chunk still outstanding, not only the spawn one.
+  storage.pending_chunks = {}
+  pending.total_chunks = (2 * R + 1) * (2 * R + 1)
+  for cx = -R, R do
+    for cy = -R, R do
+      local ok, err = pcall(function()
+        surf.delete_chunk({ ccx + cx, ccy + cy })
+      end)
+      if not ok then
+        u.log_error(
+          "regenerate_map: delete_chunk(" .. (ccx + cx) .. "," .. (ccy + cy) .. ") failed: " .. tostring(err),
+          "regenerate_map"
+        )
+      end
+      storage.pending_chunks[chunk_key(ccx + cx, ccy + cy)] = { cx = ccx + cx, cy = ccy + cy }
+    end
+  end
+  -- Per-chunk requests (radius=0 each), not one bulk request_to_generate_chunks(
+  -- pos, R) call -- the bulk form never completed live even standalone, but
+  -- individual per-chunk requests did every time tested.
+  for cx = -R, R do
+    for cy = -R, R do
+      surf.request_to_generate_chunks({ (ccx + cx) * 32, (ccy + cy) * 32 }, 0)
+    end
+  end
+  surf.force_generate_chunk_requests()
+  pending.requested = true
+  pending.request_tick = game.tick
+  u.json_response({ done = false, generating = true })
+end
+
+-- The spawn chunk's state by the event and by the poll; a disagreement is logged.
+-- @param pending table storage.pending_crash_site
+-- @param surf LuaSurface the surface regenerated
+-- @return boolean, boolean event_done, poll_done
+local function check_spawn_chunk(pending, surf)
+  -- Completion check (2026-07-11: fixed a real bug caught live the same day -- the
+  -- previous version only checked the SINGLE spawn chunk was done, then treated the
+  -- WHOLE 81-chunk (R=4) request as finished and unconditionally created the crash
+  -- site, even though storage.pending_chunks (populated for all 81 chunks above,
+  -- cleared per-chunk by the real on_chunk_generated event) could still have OTHER
+  -- chunks outstanding. Live-caught: chunk (-2,0) -- inside the R=4 grid, NOT the
+  -- spawn chunk -- stayed genuinely ungenerated (is_chunk_generated=false) for
+  -- 30000+ ticks after the mod had already declared done=true and spawned the crash
+  -- site, and the companion ended up standing exactly there: zero resources of any
+  -- kind within 400 tiles, a silent "mine coal: no progress for 12 actions -> abort"
+  -- a few actions later with no error anywhere pointing at the real cause. Fix:
+  -- require EVERY requested chunk confirmed generated, not just the spawn one.
+  --
+  -- Keep the original 2026-07-08 spawn-chunk event-vs-poll disagreement check too
+  -- (still valuable in isolation: it pinpoints the exact chunk the crash site will
+  -- use) alongside the new all-chunks check below.
+  local cx, cy = math.floor(pending.x / 32), math.floor(pending.y / 32)
+  local spawn_key = chunk_key(cx, cy)
+  local event_done = storage.pending_chunks == nil or not storage.pending_chunks[spawn_key]
+  local poll_done = surf.is_chunk_generated({ cx, cy })
+  if event_done ~= poll_done then
+    u.log_error(
+      string.format(
+        "regenerate_map: is_chunk_generated=%s but on_chunk_generated-tracked done=%s "
+          .. "for spawn chunk (%d,%d) at tick %d (requested at tick %d)",
+        tostring(poll_done),
+        tostring(event_done),
+        cx,
+        cy,
+        game.tick,
+        pending.request_tick or -1
+      ),
+      "regenerate_map"
+    )
+  end
+  return event_done, poll_done
+end
+
+-- The requested chunks not generated yet; a generated or malformed entry is dropped.
+-- @param surf LuaSurface the surface regenerated
+-- @return table list of {cx, cy}
+local function collect_remaining(surf)
+  -- Self-heal against a missed on_chunk_generated event, generalized to EVERY
+  -- requested chunk (not just spawn): if the engine already reports a chunk
+  -- generated, trust that and clear it rather than retrying it forever.
+  local remaining = {}
+  for key, chunk in pairs(storage.pending_chunks or {}) do
+    if type(chunk) ~= "table" then
+      -- Defensive: an older/pre-fix persisted save could still have a bare `true`
+      -- here instead of {cx,cy} (this table lives in `storage`, which survives
+      -- save/reload). Can't retry a chunk with no known coordinates, so just drop
+      -- it rather than crash on chunk.cx below.
+      storage.pending_chunks[key] = nil
+    elseif surf.is_chunk_generated({ chunk.cx, chunk.cy }) then
+      storage.pending_chunks[key] = nil
+    else
+      remaining[#remaining + 1] = chunk
+    end
+  end
+  return remaining
+end
+
+-- Request the outstanding chunks again and reply with the diagnostic fields.
+-- @param pending table storage.pending_crash_site
+-- @param surf LuaSurface the surface regenerated
+-- @param remaining table the chunks still outstanding (collect_remaining)
+-- @param event_done boolean the spawn chunk done by the event
+-- @param poll_done boolean the spawn chunk done by the poll
+local function retry_remaining(pending, surf, remaining, event_done, poll_done)
+  if pending.request_tick and (game.tick - pending.request_tick) > 600 then
+    u.log_error(
+      string.format(
+        "regenerate_map: %d/%s chunks still not generated %d ticks after "
+          .. "force_generate_chunk_requests() -- that call is documented as blocking, "
+          .. "so this stall itself is the anomaly worth investigating next",
+        #remaining,
+        tostring(pending.total_chunks),
+        game.tick - pending.request_tick
+      ),
+      "regenerate_map"
+    )
+  end
+  -- RETRY (2026-07-08, 6th attempt, root-caused via live isolation testing; now
+  -- applied to EVERY chunk still outstanding, not just spawn): confirmed live that
+  -- is_chunk_generated() reads TRUE immediately within the SAME command as
+  -- force_generate_chunk_requests(), but reverts to FALSE in the very next command
+  -- (just 2 ticks later) and stays false even after 2000+ ticks of passive waiting
+  -- -- the "generated" signal does not persist on its own. Re-asserting the
+  -- request on every poll for every chunk still outstanding, instead of passively
+  -- waiting, re-triggers the same transient-success mechanism repeatedly -- if it
+  -- eventually sticks, this converges; if it never can stick (a genuine engine
+  -- limitation), this at minimum keeps retrying instead of silently doing nothing.
+  for _, chunk in ipairs(remaining) do
+    surf.request_to_generate_chunks({ chunk.cx * 32, chunk.cy * 32 }, 0)
+  end
+  surf.force_generate_chunk_requests()
+  -- 2026-07-08 diagnostic (task #22): return the diagnostic fields DIRECTLY in
+  -- this response instead of requiring a separate /c query -- discovered live that
+  -- raw /c console commands run in a DIFFERENT storage/sandbox than this mod's own
+  -- registered commands.add_command handlers (already documented above re:
+  -- require("crash-site") failing from /c) -- every earlier /c-based diagnostic
+  -- query tonight (pending_chunks count, storage.errors, is_chunk_generated) was
+  -- silently reading the WRONG storage table the entire time, making them
+  -- worthless for diagnosing this mod's real internal state.
+  local errs = storage.errors or {}
+  local last_err = #errs > 0 and errs[#errs].error or nil
+  u.json_response({
+    done = false,
+    generating = true,
+    pending_chunks = #remaining,
+    total_chunks = pending.total_chunks,
+    event_done = event_done,
+    poll_done = poll_done,
+    ticks_since_request = pending.request_tick and (game.tick - pending.request_tick) or -1,
+    error_count = #errs,
+    last_error = last_err,
+  })
+end
+
+-- Every chunk generated: the crash site made, the pending records cleared.
+-- @param pending table storage.pending_crash_site
+-- @param surf LuaSurface the surface regenerated
+local function spawn_crash_site(pending, surf)
+  -- Fresh crash site at the (unchanged) spawn point, same function freeplay's own
+  -- scenario uses (core/lualib/crash-site.lua) -- not a reimplementation. Minimal
+  -- ship_items/part_items (this mod isn't the freeplay scenario, so there's no
+  -- storage.crashed_ship_items to reuse) -- the ship's own default wreck loot
+  -- (iron-plate etc., scattered by create_crash_site itself) still applies regardless.
+  crash_site.create_crash_site(
+    surf,
+    { pending.x, pending.y },
+    { ["firearm-magazine"] = 8 },
+    {},
+    crash_site.default_ship_parts()
+  )
+  storage.pending_crash_site = nil
+  storage.pending_chunks = nil
+  u.json_response({ done = true, spawned = true })
+end
+
+commands.add_command("fac_regenerate_map_status", nil, function(_cmd)
   u.safe_command(function()
     local pending = storage.pending_crash_site
     if not pending then
@@ -86,179 +285,16 @@ commands.add_command("fac_regenerate_map_status", nil, function(cmd)
     local surf = game.surfaces[pending.surface_index]
 
     if not pending.requested then
-      -- FIRST poll after fac_regenerate_map: now do the delete+regenerate-request work
-      -- (see the comment in fac_regenerate_map for why it's deferred to here instead of
-      -- running immediately after the seed change). R=4 chunks (~128 tiles, 81 chunks
-      -- total) -- comfortably covers the opening's IMMEDIATE needs (coal/stone/iron
-      -- typically found within 100 tiles); anything beyond this ring keeps using the
-      -- OLD seed's terrain, which is fine since decide()'s own resource-search radii
-      -- extend further out regardless.
-      local ccx, ccy = math.floor(pending.x / 32), math.floor(pending.y / 32)
-      local R = 4
-      -- 2026-07-08, 6th attempt: delete_chunk's own result was silently discarded by a
-      -- bare pcall in every prior attempt -- log any failure instead (u.log_error, same
-      -- pattern as queues.lua's gather-queue error path) so a delete failure on the
-      -- spawn-adjacent chunk specifically is finally visible rather than indistinguishable
-      -- from a clean deletion. Also seed storage.pending_chunks BEFORE requesting, so the
-      -- on_chunk_generated handler above can track completion precisely per chunk instead
-      -- of relying purely on a single later is_chunk_generated poll.
-      -- Each entry stores {cx,cy} (not just `true`) so the completion check below can
-      -- retry generation for any SPECIFIC chunk still outstanding, not only the spawn one.
-      storage.pending_chunks = {}
-      pending.total_chunks = (2 * R + 1) * (2 * R + 1)
-      for cx = -R, R do
-        for cy = -R, R do
-          local ok, err = pcall(function()
-            surf.delete_chunk({ ccx + cx, ccy + cy })
-          end)
-          if not ok then
-            u.log_error(
-              "regenerate_map: delete_chunk("
-                .. (ccx + cx)
-                .. ","
-                .. (ccy + cy)
-                .. ") failed: "
-                .. tostring(err),
-              "regenerate_map"
-            )
-          end
-          storage.pending_chunks[chunk_key(ccx + cx, ccy + cy)] = { cx = ccx + cx, cy = ccy + cy }
-        end
-      end
-      -- Per-chunk requests (radius=0 each), not one bulk request_to_generate_chunks(
-      -- pos, R) call -- the bulk form never completed live even standalone, but
-      -- individual per-chunk requests did every time tested.
-      for cx = -R, R do
-        for cy = -R, R do
-          surf.request_to_generate_chunks({ (ccx + cx) * 32, (ccy + cy) * 32 }, 0)
-        end
-      end
-      surf.force_generate_chunk_requests()
-      pending.requested = true
-      pending.request_tick = game.tick
-      u.json_response({ done = false, generating = true })
+      request_chunks(pending, surf)
       return
     end
 
-    -- Completion check (2026-07-11: fixed a real bug caught live the same day -- the
-    -- previous version only checked the SINGLE spawn chunk was done, then treated the
-    -- WHOLE 81-chunk (R=4) request as finished and unconditionally created the crash
-    -- site, even though storage.pending_chunks (populated for all 81 chunks above,
-    -- cleared per-chunk by the real on_chunk_generated event) could still have OTHER
-    -- chunks outstanding. Live-caught: chunk (-2,0) -- inside the R=4 grid, NOT the
-    -- spawn chunk -- stayed genuinely ungenerated (is_chunk_generated=false) for
-    -- 30000+ ticks after the mod had already declared done=true and spawned the crash
-    -- site, and the companion ended up standing exactly there: zero resources of any
-    -- kind within 400 tiles, a silent "mine coal: no progress for 12 actions -> abort"
-    -- a few actions later with no error anywhere pointing at the real cause. Fix:
-    -- require EVERY requested chunk confirmed generated, not just the spawn one.
-    --
-    -- Keep the original 2026-07-08 spawn-chunk event-vs-poll disagreement check too
-    -- (still valuable in isolation: it pinpoints the exact chunk the crash site will
-    -- use) alongside the new all-chunks check below.
-    local cx, cy = math.floor(pending.x / 32), math.floor(pending.y / 32)
-    local spawn_key = chunk_key(cx, cy)
-    local event_done = storage.pending_chunks == nil or not storage.pending_chunks[spawn_key]
-    local poll_done = surf.is_chunk_generated({ cx, cy })
-    if event_done ~= poll_done then
-      u.log_error(
-        string.format(
-          "regenerate_map: is_chunk_generated=%s but on_chunk_generated-tracked done=%s "
-            .. "for spawn chunk (%d,%d) at tick %d (requested at tick %d)",
-          tostring(poll_done),
-          tostring(event_done),
-          cx,
-          cy,
-          game.tick,
-          pending.request_tick or -1
-        ),
-        "regenerate_map"
-      )
-    end
-
-    -- Self-heal against a missed on_chunk_generated event, generalized to EVERY
-    -- requested chunk (not just spawn): if the engine already reports a chunk
-    -- generated, trust that and clear it rather than retrying it forever.
-    local remaining = {}
-    for key, chunk in pairs(storage.pending_chunks or {}) do
-      if type(chunk) ~= "table" then
-        -- Defensive: an older/pre-fix persisted save could still have a bare `true`
-        -- here instead of {cx,cy} (this table lives in `storage`, which survives
-        -- save/reload). Can't retry a chunk with no known coordinates, so just drop
-        -- it rather than crash on chunk.cx below.
-        storage.pending_chunks[key] = nil
-      elseif surf.is_chunk_generated({ chunk.cx, chunk.cy }) then
-        storage.pending_chunks[key] = nil
-      else
-        remaining[#remaining + 1] = chunk
-      end
-    end
-
+    local event_done, poll_done = check_spawn_chunk(pending, surf)
+    local remaining = collect_remaining(surf)
     if #remaining > 0 then
-      if pending.request_tick and (game.tick - pending.request_tick) > 600 then
-        u.log_error(
-          string.format(
-            "regenerate_map: %d/%s chunks still not generated %d ticks after "
-              .. "force_generate_chunk_requests() -- that call is documented as blocking, "
-              .. "so this stall itself is the anomaly worth investigating next",
-            #remaining,
-            tostring(pending.total_chunks),
-            game.tick - pending.request_tick
-          ),
-          "regenerate_map"
-        )
-      end
-      -- RETRY (2026-07-08, 6th attempt, root-caused via live isolation testing; now
-      -- applied to EVERY chunk still outstanding, not just spawn): confirmed live that
-      -- is_chunk_generated() reads TRUE immediately within the SAME command as
-      -- force_generate_chunk_requests(), but reverts to FALSE in the very next command
-      -- (just 2 ticks later) and stays false even after 2000+ ticks of passive waiting
-      -- -- the "generated" signal does not persist on its own. Re-asserting the
-      -- request on every poll for every chunk still outstanding, instead of passively
-      -- waiting, re-triggers the same transient-success mechanism repeatedly -- if it
-      -- eventually sticks, this converges; if it never can stick (a genuine engine
-      -- limitation), this at minimum keeps retrying instead of silently doing nothing.
-      for _, chunk in ipairs(remaining) do
-        surf.request_to_generate_chunks({ chunk.cx * 32, chunk.cy * 32 }, 0)
-      end
-      surf.force_generate_chunk_requests()
-      -- 2026-07-08 diagnostic (task #22): return the diagnostic fields DIRECTLY in
-      -- this response instead of requiring a separate /c query -- discovered live that
-      -- raw /c console commands run in a DIFFERENT storage/sandbox than this mod's own
-      -- registered commands.add_command handlers (already documented above re:
-      -- require("crash-site") failing from /c) -- every earlier /c-based diagnostic
-      -- query tonight (pending_chunks count, storage.errors, is_chunk_generated) was
-      -- silently reading the WRONG storage table the entire time, making them
-      -- worthless for diagnosing this mod's real internal state.
-      local errs = storage.errors or {}
-      local last_err = #errs > 0 and errs[#errs].error or nil
-      u.json_response({
-        done = false,
-        generating = true,
-        pending_chunks = #remaining,
-        total_chunks = pending.total_chunks,
-        event_done = event_done,
-        poll_done = poll_done,
-        ticks_since_request = pending.request_tick and (game.tick - pending.request_tick) or -1,
-        error_count = #errs,
-        last_error = last_err,
-      })
+      retry_remaining(pending, surf, remaining, event_done, poll_done)
       return
     end
-    -- Fresh crash site at the (unchanged) spawn point, same function freeplay's own
-    -- scenario uses (core/lualib/crash-site.lua) -- not a reimplementation. Minimal
-    -- ship_items/part_items (this mod isn't the freeplay scenario, so there's no
-    -- storage.crashed_ship_items to reuse) -- the ship's own default wreck loot
-    -- (iron-plate etc., scattered by create_crash_site itself) still applies regardless.
-    crash_site.create_crash_site(
-      surf,
-      { pending.x, pending.y },
-      { ["firearm-magazine"] = 8 },
-      {},
-      crash_site.default_ship_parts()
-    )
-    storage.pending_crash_site = nil
-    storage.pending_chunks = nil
-    u.json_response({ done = true, spawned = true })
+    spawn_crash_site(pending, surf)
   end)
 end)

@@ -249,6 +249,134 @@ local function steps_of(c, n)
   return steps, count
 end
 
+-- Every furnace of her force on the surface judged (Need.need_of): the needs found, by
+-- key too; the units and positions present.
+local function collect(k)
+  local needs, by_key, present, seen_pos = {}, {}, {}, {}
+  for _, e in
+    pairs(k.surface.find_entities_filtered {
+      type = "furnace",
+      force = k.c.entity.force,
+    })
+  do
+    if e.valid and e.name ~= "recycler" then
+      if e.unit_number then
+        present[e.unit_number] = true
+      end
+      seen_pos[pos_key(e)] = true
+      local need = Need.need_of(e, k.b, k.seen, k.c, k.inv, k.unknown, k.owned)
+      if need then
+        by_key[need.key] = need
+        needs[#needs + 1] = need
+      end
+    end
+  end
+  return needs, by_key, present, seen_pos
+end
+
+-- (book entries of furnaces gone are dropped -- a line fed again was dropped by
+-- feed_need; a registration only by its own surface's scan: review -- a visit to
+-- another surface wiped every registration)
+local function drop_gone(k, present, seen_pos)
+  local b = k.b
+  for _, book in pairs({ b.down, b.lines, k.off, b.filling, b.mined, b.foreign }) do
+    for key in pairs(book) do
+      if not k.seen[key] then
+        book[key] = nil
+      end
+    end
+  end
+  Regs.prune(k.surface.index, present)
+  -- (a furnace gone leaves the hand-fed list -- review)
+  for pos in pairs(k.hand) do
+    if not seen_pos[pos] then
+      k.hand[pos] = nil
+    end
+  end
+end
+
+-- A feed or clear task for the need `n` submitted; true when it was.
+local function submit(k, n)
+  local steps, count = steps_of(k.c, n)
+  local r = ledger.submit_task(k.cid, steps, "upkeep", n.p)
+  if not r.task_id then
+    u.log_error(
+      "upkeep feed: submit for the " .. n.e.name .. " at " .. n.key .. " failed: " .. tostring(r.error),
+      "upkeep"
+    )
+    return false
+  end
+  -- (less than full this time -- ore mined in a chunk, plates she has: the fill
+  -- goes on past half a stack until it is full)
+  if not n.clear then
+    k.b.filling[n.key] = count < n.gap or nil
+  end
+  -- (why it is hers -- logged only for a feed that goes out: review)
+  log_why(k.cid, n, k.log_once)
+  k.mine[n.key] = r.task_id
+  return true
+end
+
+-- the task slots by priority
+local function fill_slots(k, needs)
+  table.sort(needs, function(a, b2)
+    return a.p > b2.p
+  end)
+  local open = 0
+  for _ in pairs(k.mine) do
+    open = open + 1
+  end
+  for _, n in ipairs(needs) do
+    local held_off = k.off[n.key] and game.tick < k.off[n.key][1]
+    if not k.mine[n.key] and not held_off and open < M.MAX_TASKS and submit(k, n) then
+      open = open + 1
+    end
+  end
+end
+
+-- the open tasks: priority kept up to date, those no longer needed cancelled -- one
+-- for a furnace the controller now loads itself even while she acts on it (review:
+-- she kept mining and inserting for it while the controller's loop filled it;
+-- task_pool.cancel_task stops her step cleanly)
+local function refresh_open(k, by_key, acting)
+  local mine = k.mine
+  for key, task_id in pairs(mine) do
+    local t = storage.tasks[task_id]
+    local pos = key:match("^(.-)|")
+    if by_key[key] and t then
+      t.priority = by_key[key].p
+    elseif t and k.owned[pos] then
+      task_pool.cancel_task(task_id)
+      log(
+        "[ai-companion] upkeep feed: the task at "
+          .. key
+          .. " cancelled -- the "
+          .. "controller loads that furnace itself now"
+      )
+      storage.tasks[task_id] = nil
+      mine[key] = nil
+    elseif t and not acting(task_id) then
+      ledger.cancel_task(task_id, "upkeep feed: no longer needed")
+      storage.tasks[task_id] = nil
+      mine[key] = nil
+    end
+  end
+end
+
+-- The hand-fed list and the line picks forgotten once old.
+local function forget_old(f, hand)
+  for key, v in pairs(hand) do
+    if game.tick - v.tick >= HAND_KEEP_TICKS then
+      hand[key] = nil
+    end
+  end
+  for unit, v in pairs(f.picks) do
+    if game.tick - v.tick >= lines.MEMORY_TICKS then
+      f.picks[unit] = nil
+    end
+  end
+end
+
 -- The feed scan of one companion (module header). `acting(task_id)`: whether that task
 -- is her current step; `log_once(book, cid, key, every, msg)`: the upkeep's log books.
 function M.scan(cid, c, acting, log_once)
@@ -270,111 +398,26 @@ function M.scan(cid, c, acting, log_once)
   -- only for the surface they were made on -- review)
   f.unknown[cid] = {}
   f.scanned[cid] = s
-  local unknown = f.unknown[cid]
   prune(mine, off, hand, b.down)
-  local needs, by_key, seen, present, seen_pos, owned = {}, {}, {}, {}, {}, {}
-  local inv = c.entity.get_main_inventory()
-  for _, e in
-    pairs(surface.find_entities_filtered {
-      type = "furnace",
-      force = c.entity.force,
-    })
-  do
-    if e.valid and e.name ~= "recycler" then
-      if e.unit_number then
-        present[e.unit_number] = true
-      end
-      seen_pos[pos_key(e)] = true
-      local need = Need.need_of(e, b, seen, c, inv, unknown, owned)
-      if need then
-        by_key[need.key] = need
-        needs[#needs + 1] = need
-      end
-    end
-  end
-  -- (book entries of furnaces gone are dropped -- a line fed again was dropped by
-  -- feed_need; a registration only by its own surface's scan: review -- a visit to
-  -- another surface wiped every registration)
-  for _, book in pairs({ b.down, b.lines, off, b.filling, b.mined, b.foreign }) do
-    for key in pairs(book) do
-      if not seen[key] then
-        book[key] = nil
-      end
-    end
-  end
-  Regs.prune(surface.index, present)
-  -- (a furnace gone leaves the hand-fed list -- review)
-  for pos in pairs(hand) do
-    if not seen_pos[pos] then
-      hand[pos] = nil
-    end
-  end
-  -- the task slots by priority
-  table.sort(needs, function(a, b2)
-    return a.p > b2.p
-  end)
-  local open = 0
-  for _ in pairs(mine) do
-    open = open + 1
-  end
-  for _, n in ipairs(needs) do
-    local held_off = off[n.key] and game.tick < off[n.key][1]
-    if not mine[n.key] and not held_off and open < M.MAX_TASKS then
-      local steps, count = steps_of(c, n)
-      local r = ledger.submit_task(cid, steps, "upkeep", n.p)
-      if r.task_id then
-        -- (less than full this time -- ore mined in a chunk, plates she has: the fill
-        -- goes on past half a stack until it is full)
-        if not n.clear then
-          b.filling[n.key] = count < n.gap or nil
-        end
-        -- (why it is hers -- logged only for a feed that goes out: review)
-        log_why(cid, n, log_once)
-        mine[n.key] = r.task_id
-        open = open + 1
-      else
-        u.log_error(
-          "upkeep feed: submit for the " .. n.e.name .. " at " .. n.key .. " failed: " .. tostring(r.error),
-          "upkeep"
-        )
-      end
-    end
-  end
-  -- the open tasks: priority kept up to date, those no longer needed cancelled -- one
-  -- for a furnace the controller now loads itself even while she acts on it (review:
-  -- she kept mining and inserting for it while the controller's loop filled it;
-  -- task_pool.cancel_task stops her step cleanly)
-  for key, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    local pos = key:match("^(.-)|")
-    if by_key[key] and t then
-      t.priority = by_key[key].p
-    elseif t and owned[pos] then
-      task_pool.cancel_task(task_id)
-      log(
-        "[ai-companion] upkeep feed: the task at "
-          .. key
-          .. " cancelled -- the "
-          .. "controller loads that furnace itself now"
-      )
-      storage.tasks[task_id] = nil
-      mine[key] = nil
-    elseif t and not acting(task_id) then
-      ledger.cancel_task(task_id, "upkeep feed: no longer needed")
-      storage.tasks[task_id] = nil
-      mine[key] = nil
-    end
-  end
-  for key, v in pairs(hand) do
-    if game.tick - v.tick >= HAND_KEEP_TICKS then
-      hand[key] = nil
-    end
-  end
-  for unit, v in pairs(f.picks) do
-    if game.tick - v.tick >= lines.MEMORY_TICKS then
-      f.picks[unit] = nil
-    end
-  end
+  local k = {
+    cid = cid,
+    c = c,
+    surface = surface,
+    b = b,
+    mine = mine,
+    off = off,
+    hand = hand,
+    unknown = f.unknown[cid],
+    seen = {},
+    owned = {},
+    inv = c.entity.get_main_inventory(),
+    log_once = log_once,
+  }
+  local needs, by_key, present, seen_pos = collect(k)
+  drop_gone(k, present, seen_pos)
+  fill_slots(k, needs)
+  refresh_open(k, by_key, acting)
+  forget_old(f, hand)
 end
 
 -- The surface index of the companion `cid` (u.get_companion: only one whose entity is
@@ -391,6 +434,59 @@ local function on_her_surface(f, cid)
   return type(book) == "table" and book or {}
 end
 
+-- the feeds held off after failures, on her surface: [{at, item, until_tick}]
+local function held_off(f, cid)
+  local out = {}
+  for key, v in pairs(on_her_surface(f.backoff, cid)) do
+    local pos, item
+    if type(key) == "string" then
+      pos, item = key:match("^(.-)|(.+)$")
+    end
+    if pos and type(v) == "table" and game.tick < (v[1] or 0) then
+      out[#out + 1] = { at = pos, item = item, until_tick = v[1] }
+    end
+  end
+  return out
+end
+
+-- her open feed tasks: [{key, task_id, priority}]
+local function open_tasks(f, cid)
+  local out = {}
+  for key, task_id in pairs((f.tasks and f.tasks[cid]) or {}) do
+    local t = storage.tasks[task_id]
+    if t and t.status == "active" then
+      out[#out + 1] = { key = key, task_id = task_id, priority = t.priority }
+    end
+  end
+  return out
+end
+
+-- the furnaces fed by hand lately, on her surface: [{at, item, tick, supply}]
+local function hand_fed(f, cid)
+  local out = {}
+  for pos, v in pairs(on_her_surface(f.hand, cid)) do
+    if type(v) == "table" then
+      out[#out + 1] = {
+        at = pos,
+        item = v.item,
+        tick = v.tick,
+        supply = v.supply or "none",
+      }
+    end
+  end
+  return out
+end
+
+-- (her last scan's lists, only while she is still on its surface)
+local function unknown_inputs(f, cid)
+  local out = {}
+  local here = f.scanned and f.scanned[cid] ~= nil and f.scanned[cid] == her_surface(cid)
+  for pos in pairs((here and f.unknown and f.unknown[cid]) or {}) do
+    out[#out + 1] = pos
+  end
+  return out
+end
+
 -- The feed upkeep's part of the status -- her current surface's: its open tasks, the
 -- furnaces fed by hand lately (rule 6; hand_fed: [{at, item, tick, supply}] -- the tick of the
 -- last feed), the furnaces whose input it cannot tell, the feeds held off after
@@ -399,38 +495,12 @@ end
 -- by their position).
 function M.status(cid)
   local f = (storage.upkeep and storage.upkeep.feed) or {}
-  local out = { tasks = {}, hand_fed = {}, unknown = {}, held_off = {} }
-  for key, v in pairs(on_her_surface(f.backoff, cid)) do
-    local pos, item
-    if type(key) == "string" then
-      pos, item = key:match("^(.-)|(.+)$")
-    end
-    if pos and type(v) == "table" and game.tick < (v[1] or 0) then
-      out.held_off[#out.held_off + 1] = { at = pos, item = item, until_tick = v[1] }
-    end
-  end
-  for key, task_id in pairs((f.tasks and f.tasks[cid]) or {}) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" then
-      out.tasks[#out.tasks + 1] = { key = key, task_id = task_id, priority = t.priority }
-    end
-  end
-  for pos, v in pairs(on_her_surface(f.hand, cid)) do
-    if type(v) == "table" then
-      out.hand_fed[#out.hand_fed + 1] = {
-        at = pos,
-        item = v.item,
-        tick = v.tick,
-        supply = v.supply or "none",
-      }
-    end
-  end
-  -- (her last scan's lists, only while she is still on its surface)
-  local here = f.scanned and f.scanned[cid] ~= nil and f.scanned[cid] == her_surface(cid)
-  for pos in pairs((here and f.unknown and f.unknown[cid]) or {}) do
-    out.unknown[#out.unknown + 1] = pos
-  end
-  return out
+  return {
+    tasks = open_tasks(f, cid),
+    hand_fed = hand_fed(f, cid),
+    unknown = unknown_inputs(f, cid),
+    held_off = held_off(f, cid),
+  }
 end
 
 -- Upkeep switched off: its open feed tasks not being acted on cancelled (the record of

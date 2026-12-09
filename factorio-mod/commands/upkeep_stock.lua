@@ -99,6 +99,25 @@ function M.building(cid)
   return false
 end
 
+-- What `e` holds of `item` for her: a furnace's output, or the plate STORE chest of its
+-- production (chest_roles: the output inserter fills it, nothing else takes from it for
+-- her: Zdendys's store); 0 for anything else.
+local function source_count(e, item)
+  local inv = nil
+  if e.valid and e.type == "furnace" then
+    inv = e.get_inventory(defines.inventory.crafter_output)
+  elseif e.valid and roles.store(e, item) then
+    inv = e.get_inventory(defines.inventory.chest)
+  end
+  return inv and inv.get_item_count(item) or 0
+end
+
+-- Whether the source `e` is held off for `item` (`off`: a failed take's back-off).
+local function held_off(e, off, item)
+  local v = off[pos_key(e) .. "|" .. item]
+  return v ~= nil and game.tick < v[1]
+end
+
 -- The source for `want` of `item` nearest her among `furnaces`: (furnace, count there)
 -- or nil -- one holding the whole of it, else the nearest holding MIN_TAKE at least (no
 -- walk for a plate or two); never a furnace the controller marked its own (it loads
@@ -109,18 +128,13 @@ local function source_for(c, furnaces, off, item, want)
   local least = math.min(M.MIN_TAKE, want)
   local whole, whole_d, whole_n, some, some_d, some_n = nil, math.huge, 0, nil, math.huge, 0
   for _, e in pairs(furnaces) do
-    -- (a furnace's output, or the plate STORE chest of its production -- chest_roles: the
-    -- output inserter fills it, nothing else takes from it for her: Zdendys's store)
-    local inv = nil
-    if e.valid and e.type == "furnace" then
-      inv = e.get_inventory(defines.inventory.crafter_output)
-    elseif e.valid and roles.store(e, item) then
-      inv = e.get_inventory(defines.inventory.chest)
-    end
-    local n = inv and inv.get_item_count(item) or 0
-    local held_off = n >= least and off[pos_key(e) .. "|" .. item]
-    held_off = held_off and game.tick < held_off[1]
-    if n >= least and not held_off and not Regs.own(e) and (e.type ~= "furnace" or not F.picked_from(e)) then
+    local n = source_count(e, item)
+    if
+      n >= least
+      and not held_off(e, off, item)
+      and not Regs.own(e)
+      and (e.type ~= "furnace" or not F.picked_from(e))
+    then
       local d = u.distance(pos, e.position)
       if n >= want and d < whole_d then
         whole, whole_d, whole_n = e, d, n
@@ -208,99 +222,100 @@ local function prune(cid, s, mine)
   end
 end
 
-function M.scan(cid, c, acting, log_once)
-  local s = M.init()
-  local mine, from, off = per(s.tasks, cid), per(s.from, cid), per(s.backoff, cid)
-  prune(cid, s, mine)
-  local building = M.building(cid)
-  local inv = c.entity.get_main_inventory()
-  local wanted = {}
-  local furnaces = nil -- (one surface search per scan, only when a task is due)
-  if not building then
-    local open = 0
-    for _ in pairs(mine) do
-      open = open + 1
-    end
-    for _, item in ipairs(M.STOCK_ITEMS) do
-      local stack = prototypes.item[item].stack_size
-      local have = inv.get_item_count(item)
-      -- (what fits her inventory: a full one takes nothing -- no walk for it)
-      local want = math.min(math.ceil(M.TARGET_SHARE * stack) - have, inv.get_insertable_count(item))
-      if have < M.LOW_SHARE * stack and want >= 1 then
-        wanted[item] = want
-        if not mine[item] and open < M.MAX_TASKS then
-          if not furnaces then
-            furnaces = c.entity.surface.find_entities_filtered {
-              type = "furnace",
-              force = c.entity.force,
-            }
-            -- (the chests with a role, from the role book itself -- no area search)
-            for _, r in pairs(storage.chest_roles or {}) do
-              local ch = r.entity
-              if ch and ch.valid and ch.surface == c.entity.surface and ch.force == c.entity.force then
-                furnaces[#furnaces + 1] = ch
-              end
-            end
-          end
-          local src, n = source_for(c, furnaces, off, item, want)
-          local step_type = "take_out"
-          local limit = src and u.distance(c.entity.position, src.position) or math.huge
-          local belt, bn = belt_source(c, item, math.min(M.MIN_TAKE, want), limit)
-          if
-            belt
-            and not (off[pos_key(belt) .. "|" .. item] and game.tick < off[pos_key(belt) .. "|" .. item][1])
-          then
-            src, n, step_type = belt, bn, "take_belt"
-          end
-          if not src then
-            log_once(
-              "nosource",
-              cid,
-              item,
-              NOSOURCE_LOG_TICKS,
-              string.format(
-                "upkeep stock: %d %s on hand (under half a stack) and no furnace output, "
-                  .. "store chest or belt to take it from",
-                have,
-                item
-              )
-            )
-          else
-            local r = ledger.submit_task(
-              cid,
-              {
-                {
-                  type = step_type,
-                  x = src.position.x,
-                  y = src.position.y,
-                  item = item,
-                  count = math.min(want, n),
-                },
-              },
-              "upkeep",
-              priority_of(want)
-            )
-            if r.task_id then
-              mine[item] = r.task_id
-              from[item] = pos_key(src)
-              open = open + 1
-            else
-              u.log_error("upkeep stock: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
-            end
-          end
-        end
-      end
+-- The furnaces and the chests with a role on her surface: where her stock is taken from.
+local function stock_places(c)
+  local furnaces = c.entity.surface.find_entities_filtered {
+    type = "furnace",
+    force = c.entity.force,
+  }
+  -- (the chests with a role, from the role book itself -- no area search)
+  for _, r in pairs(storage.chest_roles or {}) do
+    local ch = r.entity
+    if ch and ch.valid and ch.surface == c.entity.surface and ch.force == c.entity.force then
+      furnaces[#furnaces + 1] = ch
     end
   end
-  -- open tasks still wanted: their priority kept up to date (review)
+  return furnaces
+end
+
+-- Where `want` of `item` is taken from (a furnace output, a store chest, or a nearer belt
+-- not held off): the source, how many it gives, the step type; nil when none.
+local function pick_source(k, item, want)
+  local c, off = k.c, k.off
+  k.furnaces = k.furnaces or stock_places(c) -- (one surface search per scan, only when a task is due)
+  local src, n = source_for(c, k.furnaces, off, item, want)
+  local step_type = "take_out"
+  local limit = src and u.distance(c.entity.position, src.position) or math.huge
+  local belt, bn = belt_source(c, item, math.min(M.MIN_TAKE, want), limit)
+  if
+    belt and not (off[pos_key(belt) .. "|" .. item] and game.tick < off[pos_key(belt) .. "|" .. item][1])
+  then
+    src, n, step_type = belt, bn, "take_belt"
+  end
+  return src, n, step_type
+end
+
+-- A task taking `want` of `item` for her stock, from its source (or the missing source logged).
+local function submit_take(k, item, want, have)
+  local src, n, step_type = pick_source(k, item, want)
+  if not src then
+    k.log_once(
+      "nosource",
+      k.cid,
+      item,
+      NOSOURCE_LOG_TICKS,
+      string.format(
+        "upkeep stock: %d %s on hand (under half a stack) and no furnace output, "
+          .. "store chest or belt to take it from",
+        have,
+        item
+      )
+    )
+    return
+  end
+  local r = ledger.submit_task(k.cid, {
+    {
+      type = step_type,
+      x = src.position.x,
+      y = src.position.y,
+      item = item,
+      count = math.min(want, n),
+    },
+  }, "upkeep", priority_of(want))
+  if r.task_id then
+    k.mine[item] = r.task_id
+    k.from[item] = pos_key(src)
+    k.open = k.open + 1
+  else
+    u.log_error("upkeep stock: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
+  end
+end
+
+-- A stock item under LOW_SHARE of a stack is wanted; a task for it submitted when none is
+-- open and a task slot is free.
+local function judge_item(k, item)
+  local stack = prototypes.item[item].stack_size
+  local have = k.inv.get_item_count(item)
+  -- (what fits her inventory: a full one takes nothing -- no walk for it)
+  local want = math.min(math.ceil(M.TARGET_SHARE * stack) - have, k.inv.get_insertable_count(item))
+  if not (have < M.LOW_SHARE * stack and want >= 1) then
+    return
+  end
+  k.wanted[item] = want
+  if not k.mine[item] and k.open < M.MAX_TASKS then
+    submit_take(k, item, want, have)
+  end
+end
+
+-- The open tasks: those still wanted get their priority kept up to date (review); those no
+-- longer wanted (the stock filled, or a build became ready) cancelled unless being acted on.
+local function refresh_open(mine, from, wanted, acting, building)
   for item, task_id in pairs(mine) do
     local t = storage.tasks[task_id]
     if wanted[item] and t then
       t.priority = priority_of(wanted[item])
     end
   end
-  -- open tasks no longer wanted (the stock filled, or a build became ready) cancelled
-  -- unless being acted on
   for item, task_id in pairs(mine) do
     if not wanted[item] and not acting(task_id) then
       ledger.cancel_task(
@@ -312,6 +327,37 @@ function M.scan(cid, c, acting, log_once)
       from[item] = nil
     end
   end
+end
+
+-- One companion's stock scan (upkeep.lua): her stock items under LOW_SHARE of a stack
+-- get a take task each, the open ones kept up to date or cancelled.
+function M.scan(cid, c, acting, log_once)
+  local s = M.init()
+  local mine, from, off = per(s.tasks, cid), per(s.from, cid), per(s.backoff, cid)
+  prune(cid, s, mine)
+  local building = M.building(cid)
+  local wanted = {}
+  if not building then
+    local open = 0
+    for _ in pairs(mine) do
+      open = open + 1
+    end
+    local k = {
+      cid = cid,
+      c = c,
+      inv = c.entity.get_main_inventory(),
+      mine = mine,
+      from = from,
+      off = off,
+      open = open,
+      wanted = wanted,
+      log_once = log_once,
+    }
+    for _, item in ipairs(M.STOCK_ITEMS) do
+      judge_item(k, item)
+    end
+  end
+  refresh_open(mine, from, wanted, acting, building)
 end
 
 -- The stock part of the status: its open tasks, each with its source ("x,y").

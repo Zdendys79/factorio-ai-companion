@@ -75,6 +75,71 @@ function M.start_fuel_group(cid, per, radius)
   return { started = true, per = per or 20, radius = radius or 200 }
 end
 
+-- find: the next burner that needs fuel, her walk toward it started; done when none is left
+local function state_find(cid, q, c, surf)
+  local e = find_next_burner(surf, c.entity.position, q.radius, q.per, q.blacklist, q.served)
+  if not e then
+    if next(q.served) then
+      q.served = {}
+      return
+    end -- round complete, some still need more -> new round
+    q.run_end_tick = game.tick
+    q.state = "done"
+    return -- truly nothing left to fuel -> done
+  end
+  q.target_pos = { x = e.position.x, y = e.position.y }
+  q.target_key = tile_key(e.position)
+  q.approach_deadline = game.tick + APPROACH_TIMEOUT
+  storage.walking_queues[cid] =
+    { target = surf.find_non_colliding_position("character", e.position, 2, 0.5) or e.position }
+  q.state = "approach"
+end
+
+-- approach: in reach -> fuel; past its deadline -> the burner skipped for good
+local function state_approach(cid, q, c)
+  if u.distance(c.entity.position, q.target_pos) <= (c.entity.reach_distance or 10) then
+    storage.walking_queues[cid] = nil
+    c.entity.walking_state = { walking = false }
+    q.state = "fuel"
+  elseif game.tick >= (q.approach_deadline or 0) then -- unreachable -> skip PERMANENTLY (every round)
+    storage.walking_queues[cid] = nil
+    c.entity.walking_state = { walking = false }
+    q.blacklist[q.target_key] = true
+    q.state = "find"
+  end
+end
+
+-- One burner topped up toward q.per from her own coal (real items moved, counted).
+local function top_up(q, e, inv)
+  local fi = e.get_fuel_inventory()
+  local have = inv.get_item_count("coal")
+  if not (fi and have > 0) then
+    return
+  end
+  local want = q.per - fi.get_item_count("coal")
+  if want <= 0 then
+    return
+  end
+  local r = fi.insert { name = "coal", count = math.min(want, have) }
+  if r > 0 then
+    inv.remove { name = "coal", count = r }
+    q.fueled = q.fueled + r
+    q.machines = q.machines + 1
+  end
+end
+
+-- fuel: the target burner topped up, then the next one is found
+local function state_fuel(q, surf, inv)
+  q.served[q.target_key] = true -- mark BEFORE fueling: at-most-once per ROUND
+  -- (the burner nearest the target: a neighbour's box may reach into the radius too)
+  local near = surf.find_entities_filtered { position = q.target_pos, radius = 1, type = FUEL_TYPES }
+  local e = #near > 0 and surf.get_closest(q.target_pos, near) or nil
+  if e and e.valid then
+    top_up(q, e, inv)
+  end
+  q.state = "find"
+end
+
 function M.tick_fuel_queues()
   process_queue("fuel_queues", function(cid, q, c)
     local surf = c.entity.surface
@@ -96,60 +161,17 @@ function M.tick_fuel_queues()
     end
 
     if q.state == "find" then
-      local e = find_next_burner(surf, c.entity.position, q.radius, q.per, q.blacklist, q.served)
-      if not e then
-        if next(q.served) then
-          q.served = {}
-          return false
-        end -- round complete, some still need more -> new round
-        q.run_end_tick = game.tick
-        q.state = "done"
-        return false -- truly nothing left to fuel -> done
-      end
-      q.target_pos = { x = e.position.x, y = e.position.y }
-      q.target_key = tile_key(e.position)
-      q.approach_deadline = game.tick + APPROACH_TIMEOUT
-      storage.walking_queues[cid] =
-        { target = surf.find_non_colliding_position("character", e.position, 2, 0.5) or e.position }
-      q.state = "approach"
+      state_find(cid, q, c, surf)
       return false
     end
 
     if q.state == "approach" then
-      if u.distance(c.entity.position, q.target_pos) <= (c.entity.reach_distance or 10) then
-        storage.walking_queues[cid] = nil
-        c.entity.walking_state = { walking = false }
-        q.state = "fuel"
-      elseif game.tick >= (q.approach_deadline or 0) then -- unreachable -> skip PERMANENTLY (every round)
-        storage.walking_queues[cid] = nil
-        c.entity.walking_state = { walking = false }
-        q.blacklist[q.target_key] = true
-        q.state = "find"
-      end
+      state_approach(cid, q, c)
       return false
     end
 
     if q.state == "fuel" then
-      q.served[q.target_key] = true -- mark BEFORE fueling: at-most-once per ROUND
-      -- (the burner nearest the target: a neighbour's box may reach into the radius too)
-      local near = surf.find_entities_filtered { position = q.target_pos, radius = 1, type = FUEL_TYPES }
-      local e = #near > 0 and surf.get_closest(q.target_pos, near) or nil
-      if e and e.valid then
-        local fi = e.get_fuel_inventory()
-        local have = inv.get_item_count("coal")
-        if fi and have > 0 then
-          local want = q.per - fi.get_item_count("coal")
-          if want > 0 then
-            local r = fi.insert { name = "coal", count = math.min(want, have) }
-            if r > 0 then
-              inv.remove { name = "coal", count = r }
-              q.fueled = q.fueled + r
-              q.machines = q.machines + 1
-            end
-          end
-        end
-      end
-      q.state = "find"
+      state_fuel(q, surf, inv)
       return false
     end
     q.run_end_tick = game.tick

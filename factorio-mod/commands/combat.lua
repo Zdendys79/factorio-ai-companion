@@ -14,12 +14,12 @@ commands.add_command("fac_world_enemies", nil, function(cmd)
     end
     local radius = tonumber(args[2]) or 30
 
-    local enemies = c.entity.surface.find_entities_filtered {
+    local enemies = c.entity.surface.find_entities_filtered({
       position = c.entity.position,
       radius = radius,
       force = "enemy",
       type = { "unit", "unit-spawner", "turret" },
-    }
+    })
 
     local result = {}
     for _, e in ipairs(enemies) do
@@ -57,7 +57,7 @@ end)
 commands.add_command("fac_action_attack_start", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id = u.find_companion(args[1])
     if not id then
       u.not_found()
       return

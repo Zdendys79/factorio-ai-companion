@@ -295,6 +295,75 @@ local function waits_for_slot(ins, chest, e)
   return any
 end
 
+-- `src` is a supply line of the burner's own: noted, supplying or why not.
+local function note_line(f, src)
+  f.other = true
+  if supplying(src) then
+    f.other_ok = true
+  else
+    f.why = src.name .. " " .. status_name(src)
+  end
+end
+
+-- The inserter `src` takes from the fuel chest `from` into the burner `e`: whether it
+-- supplies, the chest listed once.
+local function note_chest(f, seen, src, from, e)
+  if supplying(src) then
+    f.chest_ok = true
+  elseif waits_for_slot(src, from, e) then
+    f.chest_ok, f.chest_waits = true, true
+  else
+    f.chest_why = src.name .. " " .. status_name(src)
+  end
+  if not seen[from.unit_number or from] then
+    seen[from.unit_number or from] = true
+    f.chests[#f.chests + 1] = from
+  end
+end
+
+-- a belt, a chest a line fills, or a logistic chest: a fuel line unless it
+-- carries only what is no fuel; an empty one is a coal line run dry (its
+-- inserter's status tells) -- unless its inserter holds what is no fuel (a
+-- gap on an ore belt)
+local function line_carries_fuel(src, from, store)
+  local kind = store and chest_kind(from) or belt_kind(from)
+  return kind == "fuel" or (kind == "empty" and not holds_no_fuel(src))
+end
+
+-- Whether `from` is a machine (furnace, assembler) making a fuel; nil when no machine.
+local function machine_makes_fuel(from)
+  if from.type == "furnace" or from.type == "assembling-machine" then
+    return makes_fuel(from) == true
+  end
+  return nil
+end
+
+-- An inserter (or other non-drill source) dropping into the burner `e`, judged by what it
+-- picks up from.
+local function judge_inserter(f, seen, src, e)
+  local from = pickup_source(src)
+  local chest = from and CHEST_TYPES[from.type]
+  -- (a chest a drill mining no fuel fills is an ore buffer: no fuel feed)
+  local filled = chest and chest_filled_by(from)
+  local store = filled == "fuel" or (from and OTHER_STORES[from.type])
+  if store or (from and BELT_TYPES[from.type]) then
+    if line_carries_fuel(src, from, store) then
+      note_line(f, src)
+    end
+    return
+  end
+  if chest then
+    if not filled and fuel_chest(from) then
+      note_chest(f, seen, src, from, e)
+    end
+    return
+  end
+  local machine = from and machine_makes_fuel(from)
+  if machine == nil or machine then
+    note_line(f, src) -- a machine making a fuel; the ground, anything else
+  end
+end
+
 -- What feeds the burner its fuel: {other, other_ok, why, chests, chest_ok, chest_waits,
 -- chest_why} (chest_waits: chest_ok only because its inserter waits for the slot to
 -- empty -- waits_for_slot -- the LINE_MIN_ITEMS rule not applied).
@@ -318,56 +387,14 @@ function M.feeds(e)
   local sources, box = sources_around(e)
   local f = { other = false, other_ok = false, why = nil, chests = {}, chest_ok = false }
   local seen = {}
-  local function line(src)
-    f.other = true
-    if supplying(src) then
-      f.other_ok = true
-    else
-      f.why = src.name .. " " .. status_name(src)
-    end
-  end
   for _, src in pairs(sources) do
     if src ~= e and drops_into(src, box) then
       if src.type == "mining-drill" then
         if M.mines_fuel(src) then
-          line(src)
+          note_line(f, src)
         end
       else
-        local from = pickup_source(src)
-        local chest = from and CHEST_TYPES[from.type]
-        -- (a chest a drill mining no fuel fills is an ore buffer: no fuel feed)
-        local filled = chest and chest_filled_by(from)
-        local store = filled == "fuel" or (from and OTHER_STORES[from.type])
-        if store or (from and BELT_TYPES[from.type]) then
-          -- a belt, a chest a line fills, or a logistic chest: a fuel line unless it
-          -- carries only what is no fuel; an empty one is a coal line run dry (its
-          -- inserter's status tells) -- unless its inserter holds what is no fuel (a
-          -- gap on an ore belt)
-          local kind = store and chest_kind(from) or belt_kind(from)
-          if kind == "fuel" or (kind == "empty" and not holds_no_fuel(src)) then
-            line(src)
-          end
-        elseif chest then
-          if not filled and fuel_chest(from) then
-            if supplying(src) then
-              f.chest_ok = true
-            elseif waits_for_slot(src, from, e) then
-              f.chest_ok, f.chest_waits = true, true
-            else
-              f.chest_why = src.name .. " " .. status_name(src)
-            end
-            if not seen[from.unit_number or from] then
-              seen[from.unit_number or from] = true
-              f.chests[#f.chests + 1] = from
-            end
-          end
-        elseif from and (from.type == "furnace" or from.type == "assembling-machine") then
-          if makes_fuel(from) then
-            line(src)
-          end
-        else
-          line(src) -- the ground, anything else
-        end
+        judge_inserter(f, seen, src, e)
       end
     end
   end
@@ -443,7 +470,7 @@ function M.inserter_self_fed(ins)
     local inv = from.get_inventory(VEHICLE_STORES[from.type])
     kind = inv and contents_kind(inv.get_contents()) or "empty"
   elseif from.type == "furnace" or from.type == "assembling-machine" then
-    return makes_fuel(from)
+    return makes_fuel(from) == true
   else
     return false
   end

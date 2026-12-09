@@ -98,6 +98,71 @@ commands.add_command("fac_upkeep_hold", nil, function(cmd)
   end)
 end)
 
+-- The options a submit carries beside its steps.
+-- @param steps any the parsed JSON
+-- @return any, string|nil, boolean the requested priority, the surface, primary
+local function submit_options(steps)
+  local requested = nil
+  if type(steps) == "table" then
+    requested = steps.priority
+  end
+  local surface = type(steps) == "table" and type(steps.surface) == "string" and steps.surface or nil
+  local primary = type(steps) == "table" and steps.primary == true
+  return requested, surface, primary
+end
+
+-- The task's steps, kind and name from the submitted value: {"kind": ..., "plan": {...}}
+-- expanded by build_plan, {"kind": ..., "steps": [...]} unwrapped, a plain array as is.
+-- @param steps table the parsed JSON
+-- @param c table the companion record (her force and surface expand the plan)
+-- @param id number the companion id (for the error reply)
+-- @return table|nil, string|nil, string|nil steps (nil: refused, replied), kind, name
+local function unwrap_steps(steps, c, id)
+  if type(steps) == "table" and type(steps.plan) == "table" then
+    local kind, name = steps.kind, steps.plan.name
+    local expanded, err = build_plan.expand(steps.plan, c.entity.force, c.entity.surface)
+    if not expanded then
+      u.error_response(err .. " (companion #" .. id .. ")", "task_submit")
+      return nil
+    end
+    return expanded, kind, name
+  elseif type(steps) == "table" and type(steps.steps) == "table" then
+    return steps.steps, steps.kind, nil
+  end
+  return steps, nil, nil
+end
+
+-- The build priority a submit asks for (none asked: nil).
+-- @param kind string|nil the task's kind
+-- @param requested any the submitted "priority"
+-- @param id number the companion id (for the error reply)
+-- @return boolean, number|nil ok (false: refused, replied), the priority
+local function requested_priority(kind, requested, id)
+  if requested == nil then
+    return true, nil
+  end
+  local build_p, err = priority.build_request(kind, requested)
+  if not build_p then
+    u.error_response(err .. " (companion #" .. id .. ")", "task_submit")
+    return false, nil
+  end
+  return true, build_p
+end
+
+-- Name and anchor kept on the task the submit made.
+-- @param result table the submit_task reply (mutated: name)
+-- @param name string|nil the plan's name
+-- @param anchor table|nil the anchor the team pick used
+local function keep_name_anchor(result, name, anchor)
+  if result.task_id and type(name) == "string" then
+    storage.tasks[result.task_id].name = name
+    result.name = name
+  end
+  if result.task_id and anchor and storage.tasks[result.task_id] then
+    storage.tasks[result.task_id].anchor = anchor
+  end
+end
+
 -- Usage: /fac_task_submit <id | team> <json_step_list | {"kind": KIND, "steps": json_step_list}
 --                              | {"kind": KIND, "plan": build_plan}>
 -- build_plan: a whole build, split into steps by the mod (commands/build_plan.lua).
@@ -136,29 +201,18 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     -- commands/priority.lua); a plain step array is a build. {"kind": ..., "plan":
     -- {...}}: a whole build plan, split into the task's steps by the mod itself
     -- (commands/build_plan.lua); the plan's name names the task.
-    local kind, name, anchor, requested = nil, nil, nil, nil
-    if type(steps) == "table" then
-      requested = steps.priority
-    end
-    local surface = type(steps) == "table" and type(steps.surface) == "string" and steps.surface or nil
-    local primary = type(steps) == "table" and steps.primary == true
-    if type(steps) == "table" and type(steps.plan) == "table" then
-      kind, name = steps.kind, steps.plan.name
-      local expanded, err = build_plan.expand(steps.plan, c.entity.force, c.entity.surface)
-      if not expanded then
-        u.error_response(err .. " (companion #" .. id .. ")", "task_submit")
-        return
-      end
-      steps = expanded
-    elseif type(steps) == "table" and type(steps.steps) == "table" then
-      kind = steps.kind
-      steps = steps.steps
+    local anchor = nil
+    local requested, surface, primary = submit_options(steps)
+    local kind, name
+    steps, kind, name = unwrap_steps(steps, c, id)
+    if not steps then
+      return
     end
     if args[1] == team.WORD then
       -- the helper by where the task works (the same area -> the same helper: they must not
       -- get in each other's way); the anchor kept on the task for the next pick
       anchor = team.anchor_of(steps)
-      id, c = team.find(args[1], anchor, surface, primary)
+      id = team.find(args[1], anchor, surface, primary)
       if not id then
         u.error_response("no helper" .. (surface and (" on " .. surface) or ""), "task_submit")
         return
@@ -168,23 +222,12 @@ commands.add_command("fac_task_submit", nil, function(cmd)
       u.error_response('kind "upkeep" is the mod\'s own (commands/upkeep.lua)', "task_submit")
       return
     end
-    local build_p
-    if requested ~= nil then
-      local err
-      build_p, err = priority.build_request(kind, requested)
-      if not build_p then
-        u.error_response(err .. " (companion #" .. id .. ")", "task_submit")
-        return
-      end
+    local p_ok, build_p = requested_priority(kind, requested, id)
+    if not p_ok then
+      return
     end
     local result = task_pool.submit_task(id, steps, kind, build_p)
-    if result.task_id and type(name) == "string" then
-      storage.tasks[result.task_id].name = name
-      result.name = name
-    end
-    if result.task_id and anchor and storage.tasks[result.task_id] then
-      storage.tasks[result.task_id].anchor = anchor
-    end
+    keep_name_anchor(result, name, anchor)
     result.id = id
     u.json_response(result)
   end)

@@ -196,27 +196,33 @@ function M.target_rank(chest, item)
   return r.at == "central" and 3 or 2
 end
 
+-- The chest nearest to (x, y) within half a tile, or nil.
+local function nearest_chest(x, y)
+  local chest
+  for _, e in
+    pairs(game.surfaces[1].find_entities_filtered {
+      position = { x, y },
+      radius = 0.5,
+      type = { "container", "logistic-container" },
+    })
+  do
+    if
+      not chest
+      or u.distance(e.position, { x = x, y = y }) < u.distance(chest.position, { x = x, y = y })
+    then
+      chest = e
+    end
+  end
+  return chest
+end
+
 commands.add_command("fac_chest_role", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s+(%S+)%s*(%S*)%s*(%S*)$", cmd.parameter)
     local x, y, role = tonumber(args[1]), tonumber(args[2]), args[3]
     local item = args[4] ~= "" and args[4] or nil
     local at = args[5] ~= "" and args[5] or nil
-    local chest
-    for _, e in
-      pairs(game.surfaces[1].find_entities_filtered {
-        position = { x, y },
-        radius = 0.5,
-        type = { "container", "logistic-container" },
-      })
-    do
-      if
-        not chest
-        or u.distance(e.position, { x = x, y = y }) < u.distance(chest.position, { x = x, y = y })
-      then
-        chest = e
-      end
-    end
+    local chest = nearest_chest(x, y)
     if not chest then
       u.json_response({ error = "no chest at " .. x .. "," .. y })
       return

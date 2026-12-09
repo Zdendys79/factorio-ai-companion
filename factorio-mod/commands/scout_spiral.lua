@@ -97,63 +97,73 @@ local function skip(s, why)
   s.target, s.hold, s.wait = nil, false, 0
 end
 
-local function step(cid, c, s)
-  local e = c.entity
-  if storage.active_step and storage.active_step[cid] then
+-- The next waypoints are pushed OUT_STEP farther out (up to OUT_MAX).
+local function push_out(s)
+  s.out = math.min(M.OUT_MAX, (s.out or 0) + M.OUT_STEP)
+end
+
+-- Her walk `q` still runs: one of the spiral's own past its deadline gets more time while she
+-- covers ground, else it is stopped and skipped as late.
+local function judge_walk(cid, e, s, q)
+  if q ~= s.queue then
     return
-  end -- (a task of hers runs)
-  local q = storage.walking_queues[cid]
-  if q then
-    if q ~= s.queue then
+  end -- (a walk of another owner's: left alone)
+  if s.target and s.deadline and game.tick > s.deadline then
+    -- (still walking on -- a far way round cliffs or through a forest she fells: more time)
+    if
+      u.distance(e.position, s.check_pos or e.position) >= M.PROGRESS
+      and game.tick - (s.started or game.tick) < M.MAX_TICKS
+    then
+      s.deadline = game.tick + M.MIN_TICKS
+      s.check_pos = { x = e.position.x, y = e.position.y }
+      s.detours = (s.detours or 0) + 1
       return
-    end -- (a walk of another owner's: left alone)
-    if s.target and s.deadline and game.tick > s.deadline then
-      -- (still walking on -- a far way round cliffs or through a forest she fells: more time)
-      if
-        u.distance(e.position, s.check_pos or e.position) >= M.PROGRESS
-        and game.tick - (s.started or game.tick) < M.MAX_TICKS
-      then
-        s.deadline = game.tick + M.MIN_TICKS
-        s.check_pos = { x = e.position.x, y = e.position.y }
-        s.detours = (s.detours or 0) + 1
-        return
-      end
-      storage.walking_queues[cid] = nil
-      e.walking_state = { walking = false }
-      skip(s, "late")
-      s.out = math.min(M.OUT_MAX, (s.out or 0) + M.OUT_STEP)
     end
-    return
+    storage.walking_queues[cid] = nil
+    e.walking_state = { walking = false }
+    skip(s, "late")
+    push_out(s)
   end
-  -- (her walk ended: there, or given up -- read from where she stands, not from the walk's
-  -- one-shot outcome, which a position reply of the controller's may have taken)
+end
+
+-- Her walk ended: there, or given up -- read from where she stands, not from the walk's
+-- one-shot outcome, which a position reply of the controller's may have taken.
+local function walk_ended(cid, e, s)
   if storage.walk_last_outcome then
     storage.walk_last_outcome[cid] = nil
   end
   if s.target then
     if u.distance(e.position, s.target) > M.ARRIVED then
       skip(s, "no_path")
-      s.out = math.min(M.OUT_MAX, (s.out or 0) + M.OUT_STEP)
+      push_out(s)
     elseif not s.clipped then
       s.out = 0 -- (the spiral's own point reached: back onto it)
     end
     s.target, s.queue = nil, nil
   end
-  if not s.hold then
-    s.theta = next_theta(s.theta)
+end
+
+-- The spiral's point `k` OUT_STEPs out, held to MAX_LEAD from her.
+-- @return table the point, boolean whether it was held back
+local function lead_point(e, s, k)
+  local p = spiral_point(s, s.theta, (s.out or 0) + k * M.OUT_STEP)
+  local d = u.distance(e.position, p)
+  local hold = d > M.MAX_LEAD
+  if hold then
+    -- (the point runs ahead of her: a point on her way to it, on ground made)
+    p = {
+      x = e.position.x + (p.x - e.position.x) * M.MAX_LEAD / d,
+      y = e.position.y + (p.y - e.position.y) * M.MAX_LEAD / d,
+    }
   end
+  return p, hold
+end
+
+-- Her next waypoint: the spiral's point, moved outward to the first free ground.
+local function next_waypoint(cid, e, s)
   local surface = e.surface
   for k = 0, M.OUT_TRIES do
-    local p = spiral_point(s, s.theta, (s.out or 0) + k * M.OUT_STEP)
-    local d = u.distance(e.position, p)
-    local hold = d > M.MAX_LEAD
-    if hold then
-      -- (the point runs ahead of her: a point on her way to it, on ground made)
-      p = {
-        x = e.position.x + (p.x - e.position.x) * M.MAX_LEAD / d,
-        y = e.position.y + (p.y - e.position.y) * M.MAX_LEAD / d,
-      }
-    end
+    local p, hold = lead_point(e, s, k)
     local g = ground(surface, p)
     if g == "free" then
       s.hold = hold
@@ -172,6 +182,23 @@ local function step(cid, c, s)
     end
   end
   skip(s, "water")
+end
+
+local function step(cid, c, s)
+  local e = c.entity
+  if storage.active_step and storage.active_step[cid] then
+    return
+  end -- (a task of hers runs)
+  local q = storage.walking_queues[cid]
+  if q then
+    judge_walk(cid, e, s, q)
+    return
+  end
+  walk_ended(cid, e, s)
+  if not s.hold then
+    s.theta = next_theta(s.theta)
+  end
+  next_waypoint(cid, e, s)
 end
 
 function M.tick()
@@ -204,6 +231,45 @@ local function status(cid, s)
   }
 end
 
+-- /fac_scout_spiral <cid> on [cx cy]: her spiral on (made with its centre the first time).
+local function spiral_on(id, c, s, w)
+  if c.role ~= "scout" then
+    u.json_response({ error = "not a scout" })
+    return
+  end
+  if not s then
+    s = {
+      cx = tonumber(w[3]) or 0,
+      cy = tonumber(w[4]) or 0,
+      theta = 0,
+      waypoints = 0,
+      skipped = 0,
+      out = 0,
+    }
+    storage.scout_spiral[id] = s
+  end
+  s.on, s.hold = true, true
+  -- (a walk of the spiral's own still running, from a saved game, goes on as hers)
+  if not (s.queue and storage.walking_queues[id] == s.queue) then
+    s.target, s.queue = nil, nil
+  end
+  u.json_response(status(id, s))
+end
+
+-- /fac_scout_spiral <cid> off: her spiral off, its own walk stopped.
+local function spiral_off(id, c, s)
+  s.on = false
+  -- (her spiral's own walk stopped; any other owner's walk is not hers to stop)
+  if s.queue and storage.walking_queues[id] == s.queue then
+    storage.walking_queues[id] = nil
+    if c.entity and c.entity.valid then
+      c.entity.walking_state = { walking = false }
+    end
+  end
+  s.target, s.queue = nil, nil
+  u.json_response(status(id, s))
+end
+
 commands.add_command("fac_scout_spiral", nil, function(cmd)
   u.safe_command(function()
     local w = {}
@@ -216,52 +282,15 @@ commands.add_command("fac_scout_spiral", nil, function(cmd)
       return
     end
     local s = state(id)
-    if w[2] == "status" then
-      if not s then
-        u.json_response({ error = "no spiral for this companion" })
-        return
-      end
-      u.json_response(status(id, s))
-      return
-    end
     if w[2] == "on" then
-      if c.role ~= "scout" then
-        u.json_response({ error = "not a scout" })
-        return
-      end
-      if not s then
-        s = {
-          cx = tonumber(w[3]) or 0,
-          cy = tonumber(w[4]) or 0,
-          theta = 0,
-          waypoints = 0,
-          skipped = 0,
-          out = 0,
-        }
-        storage.scout_spiral[id] = s
-      end
-      s.on, s.hold = true, true
-      -- (a walk of the spiral's own still running, from a saved game, goes on as hers)
-      if not (s.queue and storage.walking_queues[id] == s.queue) then
-        s.target, s.queue = nil, nil
-      end
-      u.json_response(status(id, s))
-      return
-    end
-    if not s then
+      spiral_on(id, c, s, w)
+    elseif not s then
       u.json_response({ error = "no spiral for this companion" })
-      return
+    elseif w[2] == "status" then
+      u.json_response(status(id, s))
+    else
+      spiral_off(id, c, s)
     end
-    s.on = false
-    -- (her spiral's own walk stopped; any other owner's walk is not hers to stop)
-    if s.queue and storage.walking_queues[id] == s.queue then
-      storage.walking_queues[id] = nil
-      if c.entity and c.entity.valid then
-        c.entity.walking_state = { walking = false }
-      end
-    end
-    s.target, s.queue = nil, nil
-    u.json_response(status(id, s))
   end)
 end)
 

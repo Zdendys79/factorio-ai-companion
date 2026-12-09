@@ -148,7 +148,7 @@ end)
 commands.add_command("fac_gather", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s*(%S*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id = u.find_companion(args[1])
     if not id then
       u.not_found()
       return
@@ -205,7 +205,7 @@ end)
 commands.add_command("fac_fuel_group", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s*(%d*)%s*(%d*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id = u.find_companion(args[1])
     if not id then
       u.not_found()
       return

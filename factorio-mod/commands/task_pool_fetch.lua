@@ -3,9 +3,10 @@
 -- no walk while her inventory has enough). An ensure_item step short of an item -- a
 -- smelted plate, a raw item, wood, or a hand-craftable one before it is crafted
 -- (factorio-ai game rule 6: a production's store, the mall row's pick points) -- takes
--- the missing amount from the nearest place holding it: a furnace's or an assembler's output, a chest -- never one an inserter
--- picks from (it feeds a line or a machine: a fuel chest, a plate row's output; a coal
--- drill's output chest excepted, less its partner's keep -- upkeep_feeds.store_share)
+-- the missing amount from the nearest place holding it: a furnace's or an assembler's
+-- output, a chest -- never one an inserter picks from (it feeds a line or a machine: a
+-- fuel chest, a plate row's output; a coal drill's output chest excepted, less its
+-- partner's keep -- upkeep_feeds.store_share)
 -- nor a furnace the controller loads itself (upkeep_feed_regs "own" / "loading"). The
 -- raw materials of a build come so too (task_pool_ensure_item.lua). Within
 -- FETCH_REACH of her it is taken at once; farther she walks there (a bounded walk) and
@@ -251,6 +252,25 @@ function M.begin_walk(c, cid, active, t)
   active.fetch_deadline = u.approach_deadline(c.entity.position, { x = f.x, y = f.y })
 end
 
+-- The take on arrival: from the place nearest the fetch's spot (never the first match).
+-- @return number how many were taken
+local function take_at(c, f)
+  local found = c.entity.surface.find_entities_filtered {
+    type = SOURCE_TYPES,
+    position = f,
+    radius = 0.6,
+    force = c.entity.force,
+  }
+  local best, bd = nil, math.huge
+  for _, e in pairs(found) do
+    local d = u.distance(e.position, f)
+    if d < bd then
+      best, bd = e, d
+    end
+  end
+  return take(c, best, f.item, f.want)
+end
+
 -- The walk's tick: true while she is still on her way; else the take is done (or the
 -- walk given up -- that place not tried again for TRIED_TICKS, logged) and the step
 -- goes back to "acting", which judges her stock afresh; a take starts a raw material's
@@ -273,20 +293,7 @@ function M.poll(c, cid, active, t)
   end
   local got = 0
   if near then
-    local found = c.entity.surface.find_entities_filtered {
-      type = SOURCE_TYPES,
-      position = f,
-      radius = 0.6,
-      force = c.entity.force,
-    }
-    local best, bd = nil, math.huge
-    for _, e in pairs(found) do
-      local d = u.distance(e.position, f)
-      if d < bd then
-        best, bd = e, d
-      end
-    end
-    got = take(c, best, f.item, f.want)
+    got = take_at(c, f)
   end
   if got <= 0 then
     t.ctx.fetch_tried = t.ctx.fetch_tried or {}

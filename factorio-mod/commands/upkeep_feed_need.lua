@@ -134,6 +134,105 @@ local function idle_by_choice(e, c)
   return N.output_fill(e) >= M.OUTPUT_STOP_SHARE
 end
 
+-- The furnace's input `held` against its stack: true when it is not fed now (above
+-- FEED_SKIP_SHARE of a stack and no fill in chunks going on).
+local function full_enough(b, key, held, stack)
+  -- (a fill in chunks -- her ore mined MINE_CHUNK at a time -- goes on to full past half
+  -- a stack: b.filling, set by the feed when a task brought less than full -- review)
+  if held >= stack then
+    b.filling[key] = nil
+  end
+  if held > M.FEED_SKIP_SHARE * stack and not b.filling[key] then
+    -- (above half a stack: not fed -- an earlier dry mark is stale -- review: a much
+    -- later single dry scan counted as two in a row)
+    b.down[key] = nil
+    return true
+  end
+  return false
+end
+
+-- A line feeds it now: no fill of hers goes on -- review.
+local function on_line(b, key)
+  b.down[key], b.filling[key] = nil, nil
+  if b.mined then
+    b.mined[key] = nil
+  end
+  if b.foreign then
+    b.foreign[key] = nil
+  end
+  b.lines[key] = game.tick
+end
+
+-- (its drill's resource is gone: not fed by hand -- the controller's to replace (a
+-- base unit relocated, a plate row's drill not yet); judged again after
+-- LINE_RECHECK_TICKS, logged once while it lasts)
+local function on_mined_out(b, key, e)
+  b.down[key], b.filling[key] = nil, nil
+  b.lines[key] = game.tick
+  if b.mined and not b.mined[key] then
+    b.mined[key] = true
+    log(
+      string.format(
+        "[ai-companion] upkeep feed: the drill into the %s at %s is mined "
+          .. "out -- not fed by hand (the controller's to replace)",
+        e.name,
+        pos_key(e)
+      )
+    )
+  end
+end
+
+-- (a drill of another ore drops into it: not fed by hand -- that item there goes
+-- onto the line's belt as the wrong plate; judged again after LINE_RECHECK_TICKS,
+-- logged once while it lasts)
+local function on_foreign(b, key, e, item, why)
+  b.down[key], b.filling[key] = nil, nil
+  b.lines[key] = game.tick
+  if b.foreign and not b.foreign[key] then
+    b.foreign[key] = true
+    log(
+      string.format(
+        "[ai-companion] upkeep feed: a drill of another ore drops into the "
+          .. "%s at %s -- no %s fed by hand (%s)",
+        e.name,
+        pos_key(e),
+        item,
+        table.concat(why or {}, " ")
+      )
+    )
+  end
+end
+
+-- What feeds the furnace's input by line (lines.input_line): the verdict, its why and
+-- whether she feeds it by hand. `t`: the seconds its input lasts.
+local function judge_line(e, item, b, key, t)
+  local seen_line = b.lines[key]
+  if seen_line and game.tick - seen_line < M.LINE_RECHECK_TICKS then
+    return nil, nil, false
+  end
+  b.lines[key] = nil
+  local line, why = lines.input_line(e, item, b.picks)
+  if line == "line" then
+    on_line(b, key)
+    return line, why, false
+  elseif line == "mined_out" then
+    on_mined_out(b, key, e)
+    return line, why, false
+  elseif line == "foreign" then
+    on_foreign(b, key, e, item, why)
+    return line, why, false
+  elseif line == "dry" then
+    b.down[key] = b.down[key] or game.tick
+    -- (two scans in a row delivering nothing, and its input running low)
+    if b.down[key] == game.tick or t >= N.LINE_DRY_S then
+      return line, why, false
+    end
+  else
+    b.down[key] = nil
+  end
+  return line, why, true
+end
+
 -- A furnace's feed need {key, e, item, p, t, want, gap (what it lacks to full), raw,
 -- line, why} or nil. `b`: the companion's books {down, lines, mine, picks, filling,
 -- mined};
@@ -157,83 +256,15 @@ local function feed_need(e, recipe, b, seen, c)
     return nil
   end
   local held = inv.get_item_count(item)
-  -- (a fill in chunks -- her ore mined MINE_CHUNK at a time -- goes on to full past half
-  -- a stack: b.filling, set by the feed when a task brought less than full -- review)
-  if held >= stack then
-    b.filling[key] = nil
-  end
-  if held > M.FEED_SKIP_SHARE * stack and not b.filling[key] then
-    -- (above half a stack: not fed -- an earlier dry mark is stale -- review: a much
-    -- later single dry scan counted as two in a row)
-    b.down[key] = nil
+  if full_enough(b, key, held, stack) then
     return nil
   end
   local t = held / amount * secs
   local p = math.log(target / math.max(1, t), 2)
   p = math.max(M.MIN_P, 1 + (p - 1) * (1 - 0.9 * N.output_fill(e)))
-  local seen_line = b.lines[key]
-  if seen_line and game.tick - seen_line < M.LINE_RECHECK_TICKS then
+  local line, why, by_hand = judge_line(e, item, b, key, t)
+  if not by_hand then
     return nil
-  end
-  b.lines[key] = nil
-  local line, why = lines.input_line(e, item, b.picks)
-  if line == "line" then
-    -- (a line feeds it now: no fill of hers goes on -- review)
-    b.down[key], b.filling[key] = nil, nil
-    if b.mined then
-      b.mined[key] = nil
-    end
-    if b.foreign then
-      b.foreign[key] = nil
-    end
-    b.lines[key] = game.tick
-    return nil
-  elseif line == "mined_out" then
-    -- (its drill's resource is gone: not fed by hand -- the controller's to replace (a
-    -- base unit relocated, a plate row's drill not yet); judged again after
-    -- LINE_RECHECK_TICKS, logged once while it lasts)
-    b.down[key], b.filling[key] = nil, nil
-    b.lines[key] = game.tick
-    if b.mined and not b.mined[key] then
-      b.mined[key] = true
-      log(
-        string.format(
-          "[ai-companion] upkeep feed: the drill into the %s at %s is mined "
-            .. "out -- not fed by hand (the controller's to replace)",
-          e.name,
-          pos_key(e)
-        )
-      )
-    end
-    return nil
-  elseif line == "foreign" then
-    -- (a drill of another ore drops into it: not fed by hand -- that item there goes
-    -- onto the line's belt as the wrong plate; judged again after LINE_RECHECK_TICKS,
-    -- logged once while it lasts)
-    b.down[key], b.filling[key] = nil, nil
-    b.lines[key] = game.tick
-    if b.foreign and not b.foreign[key] then
-      b.foreign[key] = true
-      log(
-        string.format(
-          "[ai-companion] upkeep feed: a drill of another ore drops into the "
-            .. "%s at %s -- no %s fed by hand (%s)",
-          e.name,
-          pos_key(e),
-          item,
-          table.concat(why or {}, " ")
-        )
-      )
-    end
-    return nil
-  elseif line == "dry" then
-    b.down[key] = b.down[key] or game.tick
-    -- (two scans in a row delivering nothing, and its input running low)
-    if b.down[key] == game.tick or t >= N.LINE_DRY_S then
-      return nil
-    end
-  else
-    b.down[key] = nil
   end
   local raw = is_raw(item)
   -- to full (Zdendys 2026-11-09: "always to full" -- no batch floor, none of her stock

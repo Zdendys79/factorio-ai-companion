@@ -106,4 +106,20 @@ function M.nearest_tile(surf, center, names)
   return nil
 end
 
+-- The entity of `list` nearest to `pos` among those `accept(e)` takes (the first of equal
+-- distances), or nil -- a pick from an engine result, whose order is no nearest-first.
+function M.closest_in(list, pos, accept)
+  local best, bd = nil, math.huge
+  for _, e in ipairs(list) do
+    if accept(e) then
+      local dx, dy = e.position.x - pos.x, e.position.y - pos.y
+      local d = dx * dx + dy * dy
+      if d < bd then
+        best, bd = e, d
+      end
+    end
+  end
+  return best
+end
+
 return M

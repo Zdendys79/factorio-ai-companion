@@ -5,6 +5,40 @@ local inv_watch = require("commands.inventory_watch")
 local fetch = require("commands.task_pool_fetch")
 local Policy = require("commands.hand_craft_policy")
 
+-- Why a hand craft of `item` is booked (hand_craft_policy.lua's reason; "far" / "far-part"
+-- when Python crafts a few pieces on the spot as their store lay far), or nil.
+local function craft_reason(force, item, under)
+  local why = Policy.reason(force, item, under)
+  if why == nil and (under == "far" or under == "far-part") then
+    why = under
+  end
+  return why
+end
+
+-- How many `item` one craft of `recipe` yields (1 when the recipe does not name it).
+local function recipe_yield(recipe, item)
+  for _, p in ipairs(recipe.products) do
+    if p.name == item then
+      return p.amount or 1
+    end
+  end
+  return 1
+end
+
+-- The ingredients `entity`'s main inventory lacks for `count` crafts of `recipe`:
+-- a list of {name, have, need}.
+local function missing_ingredients(entity, recipe, count)
+  local missing = {}
+  local inv = entity.get_inventory(defines.inventory.character_main)
+  for _, ing in ipairs(recipe.ingredients) do
+    local have, need = inv.get_item_count(ing.name), ing.amount * count
+    if have < need then
+      missing[#missing + 1] = { name = ing.name, have = have, need = need }
+    end
+  end
+  return missing
+end
+
 -- fac_item_craft <cid> <item> [count] [under]: `count` craft actions of `item` at once
 -- (begin_crafting). After "automation" (commands/hand_craft_policy.lua) what the places
 -- within her reach hold of it is taken first and only the rest is crafted; a craft that
@@ -38,17 +72,8 @@ commands.add_command("fac_item_craft", nil, function(cmd)
     end
     -- (under "far" / "far-part": Python crafts a few pieces on the spot as their store lay
     -- far -- booked far, its ingredients nowhere)
-    local why = Policy.reason(force, item, under)
-    if why == nil and (under == "far" or under == "far-part") then
-      why = under
-    end
-    local yield = 1
-    for _, p in ipairs(recipe.products) do
-      if p.name == item then
-        yield = p.amount or 1
-        break
-      end
-    end
+    local why = craft_reason(force, item, under)
+    local yield = recipe_yield(recipe, item)
     local taken = 0
     if why ~= "before" then
       taken = fetch.take_near(c, item, count * yield)
@@ -65,18 +90,11 @@ commands.add_command("fac_item_craft", nil, function(cmd)
       end
     end
     if c.entity.get_craftable_count(recipe) < count then
-      local missing = {}
-      local inv = c.entity.get_inventory(defines.inventory.character_main)
-      for _, ing in ipairs(recipe.ingredients) do
-        local have, need = inv.get_item_count(ing.name), ing.amount * count
-        if have < need then
-          missing[#missing + 1] = { name = ing.name, have = have, need = need }
-        end
-      end
+      local missing = missing_ingredients(c.entity, recipe, count)
       u.json_response({ id = id, error = "Missing", missing = missing, taken = taken })
       return
     end
-    local crafted = c.entity.begin_crafting { recipe = item, count = count }
+    local crafted = c.entity.begin_crafting({ recipe = item, count = count })
     -- headless: the companion's craft does not fire craft-item research triggers ->
     -- compensate (e.g. crafting a lab unlocks the automation-science-pack recipe).
     u.fire_craft_triggers(force, item, crafted)
@@ -115,11 +133,11 @@ commands.add_command("fac_item_pick", nil, function(cmd)
     end
     local filter = args[2] ~= "" and args[2] or nil
     local radius = tonumber(args[3]) or 5
-    local items = c.entity.surface.find_entities_filtered {
+    local items = c.entity.surface.find_entities_filtered({
       type = "item-entity",
       position = c.entity.position,
       radius = radius,
-    }
+    })
     local picked = {}
     for _, item in ipairs(items) do
       if item.valid and (not filter or item.stack.name == filter) then
@@ -182,7 +200,7 @@ end)
 commands.add_command("fac_item_craft_start", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id = u.find_companion(args[1])
     if not id then
       u.not_found()
       return

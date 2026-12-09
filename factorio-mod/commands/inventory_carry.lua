@@ -110,50 +110,74 @@ function M.hold(entity, cid)
   return held
 end
 
+-- Puts `stack` into her main inventory; what does not fit goes on the ground at her feet.
+-- @param stack LuaItemStack the stack to put
+-- @param main LuaInventory|nil her main inventory
+-- @param entity LuaEntity her new body
+-- @return boolean true when all of it went into the main inventory
+local function put_anywhere(stack, main, entity)
+  local put = main and main.valid and main.insert(stack) or 0
+  if put >= stack.count then
+    return true
+  end
+  if put > 0 then
+    stack.count = stack.count - put
+  end
+  entity.surface.spill_item_stack {
+    position = entity.position,
+    stack = stack,
+    enable_looted = true,
+    allow_belts = false,
+  }
+  return false
+end
+
+-- Puts `src` into its own empty `slot`, else anywhere (put_anywhere).
+-- @param slot LuaItemStack|nil its own slot in the new body
+-- @param src LuaItemStack the held stack
+-- @param main LuaInventory|nil her main inventory
+-- @param entity LuaEntity her new body
+-- @return boolean true when placed, false when (partly) spilled
+local function place(slot, src, main, entity)
+  if slot and not slot.valid_for_read and slot.set_stack(src) then
+    return true
+  end
+  return put_anywhere(src, main, entity)
+end
+
+-- Puts one held inventory (layout entry `l`) into the new body.
+-- @return number, number stacks placed, stacks spilled
+local function release_inventory(held, l, main, entity)
+  local placed, spilled = 0, 0
+  local dst = entity.get_inventory(l.kind)
+  for i = 1, l.size do
+    local src = held.scratch[l.offset + i]
+    if src.valid_for_read then
+      local slot = dst and dst.valid and i <= #dst and dst[i] or nil
+      if place(slot, src, main, entity) then
+        placed = placed + 1
+      else
+        spilled = spilled + 1
+      end
+    end
+  end
+  return placed, spilled
+end
+
 -- Puts the hold into the new body: each stack to its own slot, else into the main
 -- inventory, what fits nowhere on the ground at her feet. The hold ends.
 -- @return table {placed = stacks, spilled = stacks}
 function M.release(held, entity, cid)
   local placed, spilled = 0, 0
   local main = entity.get_inventory(defines.inventory.character_main)
-  local function put_anywhere(stack)
-    local put = main and main.valid and main.insert(stack) or 0
-    if put >= stack.count then
-      return true
-    end
-    if put > 0 then
-      stack.count = stack.count - put
-    end
-    entity.surface.spill_item_stack {
-      position = entity.position,
-      stack = stack,
-      enable_looted = true,
-      allow_belts = false,
-    }
-    return false
-  end
   for _, l in ipairs(held.layout) do
-    local dst = entity.get_inventory(l.kind)
-    for i = 1, l.size do
-      local src = held.scratch[l.offset + i]
-      if src.valid_for_read then
-        local slot = dst and dst.valid and i <= #dst and dst[i] or nil
-        if slot and not slot.valid_for_read and slot.set_stack(src) then
-          placed = placed + 1
-        elseif put_anywhere(src) then
-          placed = placed + 1
-        else
-          spilled = spilled + 1
-        end
-      end
-    end
+    local p, s = release_inventory(held, l, main, entity)
+    placed, spilled = placed + p, spilled + s
   end
   local cur = held.scratch[held.cursor_slot]
   if cur.valid_for_read then
     local hand = entity.cursor_stack
-    if hand and hand.valid and not hand.valid_for_read and hand.set_stack(cur) then
-      placed = placed + 1
-    elseif put_anywhere(cur) then
+    if place(hand and hand.valid and hand or nil, cur, main, entity) then
       placed = placed + 1
     else
       spilled = spilled + 1

@@ -7,34 +7,22 @@ local activity = require("commands.activity")
 local upkeep = require("commands.upkeep")
 local crash_site_start = require("commands.crash_site_start")
 local pole_route = require("commands.pole_route")
-local events = require("commands.events")
 local ground_pick = require("commands.ground_pick")
 local inv_watch = require("commands.inventory_watch")
 local chest_roles = require("commands.chest_roles")
-local queues_core = require("commands.queues_core")
 local carry = require("commands.inventory_carry")
-local clearing = require("commands.clearing")
 require("commands.scout")
 require("commands.companion_remote")
 local seen_map = require("commands.seen_map")
 local scout_spiral = require("commands.scout_spiral")
+local walk_path = require("commands.walk_path")
+local walk_clearing = require("commands.walk_clearing")
+local walk_end = require("commands.walk_end")
+local walk_waypoints = require("commands.walk_waypoints")
+local walk_steer = require("commands.walk_steer")
 
 -- Get version dynamically from mod info
 local MOD_VERSION = script.active_mods["ai-companion"] or "unknown"
-
--- Decorative rocks worth opportunistically clearing (2026-07-05, Zdendys's exhaustive
--- list: "All the rock types being searched for are: Big rock, big sandy rock: 120
--- tick / Huge rock: 180tick"). Named explicitly rather than matching the broader type='simple-entity'
--- prototype category: that type ALSO covers a lot of other-planet Space Age content
--- (Vulcanus volcanic-rock/stromatolite/demolisher-corpse, Fulgora rock/ruins,
--- lithium-iceberg, etc. -- confirmed live via prototypes.entity, 2026-07-05) that must
--- NOT be swept up by a home-planet obstacle-clearing rule if the companion ever operates
--- elsewhere. Trees, by contrast, ARE matched by the generic type='tree' prototype
--- category everywhere below -- confirmed live that this correctly covers every variant
--- Zdendys listed (tree-01/02/07/08/09 and color variants, dry-tree, dead-grey-trunk,
--- dead-tree-desert, dead-dry-hairy-tree, dry-hairy-tree), so no equivalent name list is
--- needed for trees.
-local CLEARABLE_ROCK_NAMES = { "big-rock", "big-sand-rock", "huge-rock" }
 
 -- WALK_TARGET_WALKABLE_RADIUS (2026-07-24, Zdendys: confirmed real gap -- fac_move_to/
 -- go_to() never validated or offset an unwalkable target (water, under a building) --
@@ -43,32 +31,6 @@ local CLEARABLE_ROCK_NAMES = { "big-rock", "big-sand-rock", "huge-rock" }
 -- tile or two into water/a building footprint, not so wide that a badly-chosen target
 -- silently teleports the intended destination somewhere far away and unexpected.
 local WALK_TARGET_WALKABLE_RADIUS = 3
-
--- The pathfinder's goal tolerance for a walk whose first request found NO PATH: a target
--- boxed in by a machine cell (an enclosed grass tile) has no open tile within the usual 2,
--- the walk then fell back to a straight line with no route round water or cliffs. One
--- wider request (once per walk) ends the route at the cell's edge instead.
-local PATH_WIDE_RADIUS = 6
-
--- WAYPOINT_STALL_REPATH_TICKS (2026-07-25, Zdendys: 2nd of 3 confirmed walking-
--- obstacle gaps -- see process_walking_queues' own "RE-PATH AFTER PROLONGED
--- WAYPOINT STALL" comment below for the full fix/derivation). 150 ticks (~2.5
--- real seconds at normal game speed) is comfortably longer than a single
--- bypass round (10 bypass_ticks x 5-tick sample interval = 50 ticks) -- long
--- enough that the perpendicular bypass genuinely gets a real chance to work
--- first, short enough that a persistently-blocked companion escalates to a
--- full re-path within a few real seconds, not tens of seconds.
-local WAYPOINT_STALL_REPATH_TICKS = 150
--- a TIGHT path waypoint -- a cliff within WAYPOINT_CLIFF_R, or anything that blocks her
--- within WAYPOINT_TIGHT_R tiles of it (a gap between machines) -- counts as reached only
--- within WAYPOINT_TIGHT_REACH (the others within 2), and she is steered onto it with
--- WAYPOINT_TIGHT_LATERAL slack across her way: no corner cut into a cliff's end or a
--- machine's corner. The reach covers get_direction's 0.5 dead zone on both axes (0.71),
--- so she never stands within the dead zone of a waypoint not yet reached.
-local WAYPOINT_CLIFF_R = 2.5
-local WAYPOINT_TIGHT_R = 1
-local WAYPOINT_TIGHT_REACH = 0.75
-local WAYPOINT_TIGHT_LATERAL = 0.3
 
 local function init_storage()
   storage.companion_messages = storage.companion_messages or {}
@@ -163,20 +125,17 @@ local subcommands = {}
 
 subcommands.spawn = function(player, args)
   local count = math.min(tonumber(args) or 1, 10)
-  table.insert(
-    storage.companion_messages,
-    {
-      player = player.name,
-      message = "spawn " .. count,
-      tick = game.tick,
-      read = false,
-      spawn_request = count,
-    }
-  )
+  table.insert(storage.companion_messages, {
+    player = player.name,
+    message = "spawn " .. count,
+    tick = game.tick,
+    read = false,
+    spawn_request = count,
+  })
   game.print("[" .. player.name .. "] Spawn " .. count .. " companion(s)...", u.print_color(u.COLORS.player))
 end
 
-subcommands.list = function(player)
+subcommands.list = function(_player)
   local count = 0
   for id, c in pairs(storage.companions) do
     if c.entity and c.entity.valid then
@@ -195,7 +154,7 @@ subcommands.list = function(player)
   end
 end
 
-subcommands.kill = function(player, args)
+subcommands.kill = function(_player, args)
   local id, killed = tonumber(args), 0
   local function kill_one(cid)
     local c = storage.companions[cid]
@@ -255,6 +214,37 @@ subcommands.name = function(player, args)
   game.print("#" .. id .. " -> " .. name, u.print_color(color))
 end
 
+-- "/fac <id> <msg>": the message to that companion; true when `first` named one.
+local function message_to_companion(player, first, rest)
+  local id, comp = u.find_companion(first)
+  if not id then
+    return false
+  end
+  table.insert(
+    storage.companion_messages,
+    { player = player.name, message = rest, tick = game.tick, read = false, target_companion = id }
+  )
+  game.print(
+    "[" .. player.name .. " -> " .. u.get_companion_display(id) .. "] " .. rest,
+    u.print_color(comp.color or u.get_companion_color(id))
+  )
+  return true
+end
+
+-- "/fac <subcommand> ..." run, or the text as a message to every companion.
+local function run_or_broadcast(player, param)
+  local sub, args = param:match("^(%S+)%s*(.*)")
+  if subcommands[sub] then
+    subcommands[sub](player, args)
+  else
+    table.insert(
+      storage.companion_messages,
+      { player = player and player.name or "server", message = param, tick = game.tick, read = false }
+    )
+    game.print("[" .. (player and player.name or "server") .. "] " .. param, u.print_color(u.COLORS.player))
+  end
+end
+
 local function handle_fac(cmd)
   local ok, err = pcall(function()
     local player = cmd.player_index and game.players[cmd.player_index]
@@ -272,30 +262,10 @@ local function handle_fac(cmd)
       return
     end
     local first, rest = param:match("^(%S+)%s+(.+)$")
-    if first and rest and not subcommands[first] then
-      local id, comp = u.find_companion(first)
-      if id then
-        table.insert(
-          storage.companion_messages,
-          { player = player.name, message = rest, tick = game.tick, read = false, target_companion = id }
-        )
-        game.print(
-          "[" .. player.name .. " -> " .. u.get_companion_display(id) .. "] " .. rest,
-          u.print_color(comp.color or u.get_companion_color(id))
-        )
-        return
-      end
+    if first and rest and not subcommands[first] and message_to_companion(player, first, rest) then
+      return
     end
-    local sub, args = param:match("^(%S+)%s*(.*)")
-    if subcommands[sub] then
-      subcommands[sub](player, args)
-    else
-      table.insert(
-        storage.companion_messages,
-        { player = player and player.name or "server", message = param, tick = game.tick, read = false }
-      )
-      game.print("[" .. (player and player.name or "server") .. "] " .. param, u.print_color(u.COLORS.player))
-    end
+    run_or_broadcast(player, param)
   end)
   if not ok then
     u.error_response(err, "fac")
@@ -380,305 +350,127 @@ local function guard_tick(name, fn, tick)
   end
 end
 
--- Trees matched by the generic type='tree' prototype category (covers every variant,
--- confirmed live 2026-07-05 -- see CLEARABLE_ROCK_NAMES comment above for why rocks are
--- NOT matched this same broad way) + the exact named rocks worth clearing. Two separate
--- find_entities_filtered calls (Factorio's filter ANDs type/name together within one
--- call, it can't OR a type against a name list) merged into one result list.
--- how far from the point a tile ahead of her an obstacle counts as in her way (a
--- big rock's centre lies ~1.5 tiles from where she stops at it)
-local IN_WAY_R = 1.5
--- the longest she mines one obstacle on the way before she leaves it for this walk (a
--- tree takes ~66 ticks, a huge rock a few hundred; one that never comes down -- her
--- inventory full -- must not hold her: review)
-local CLEAR_TARGET_MAX_TICKS = 900
-
-local function find_clearable_obstacles(surf, pos, radius)
-  local trees = surf.find_entities_filtered { position = pos, radius = radius, type = "tree" }
-  local rocks = surf.find_entities_filtered { position = pos, radius = radius, name = CLEARABLE_ROCK_NAMES }
-  local out = {}
-  for _, e in ipairs(trees) do
-    out[#out + 1] = e
-  end
-  for _, e in ipairs(rocks) do
-    out[#out + 1] = e
-  end
-  return out
-end
-
--- The obstacle of `list` to clear first: the nearest to the point one tile from `from`
--- toward `toward` (her way on -- the next waypoint or the target), or to `from` itself
--- without a heading; with `within`, only one at most that far from that point (in her
--- way). (The first match cut trees beside and behind her: a solid forest walk took 70
--- ticks a tree for one tile in seven, and a path along a forest's edge stopped at every
--- tree beside it -- factorio-ai live_verify_forest_walk_2026_11_19.) `skip`: tile keys
--- of obstacles given up on for this walk (CLEAR_TARGET_MAX_TICKS). nil for none.
-local function obstacle_ahead(list, from, toward, within, skip)
-  local p = from
-  if toward then
-    local d = u.distance(from, toward)
-    if d > 0 then
-      p = { x = from.x + (toward.x - from.x) / d, y = from.y + (toward.y - from.y) / d }
-    end
-  end
-  local best, bd = nil, within or math.huge
-  for _, e in ipairs(list) do
-    if e.valid and not (skip and skip[queues_core.tile_key(e.position)]) then
-      local dd = u.distance(e.position, p)
-      if dd < bd then
-        best, bd = e, dd
-      end
-    end
-  end
-  return best
-end
-
--- obstacle_ahead for her walk's clearing (q.clear_skip passed over), but only an obstacle
--- whose yield her inventory takes: with it full one never comes down (the engine keeps
--- mining it, CLEAR_TARGET_MAX_TICKS lost) -- such an obstacle is skipped for this walk at
--- once (logged) and the walk goes round it.
-local function minable_ahead(e, q, list, from, toward, within)
-  local inv = e.get_main_inventory()
-  for _ = 1, #list do
-    local o = obstacle_ahead(list, from, toward, within, q.clear_skip)
-    if not o or clearing.room_for(inv, o) then
-      return o
-    end
-    q.clear_skip = q.clear_skip or {}
-    q.clear_skip[queues_core.tile_key(o.position)] = true
-    u.log_error(
-      string.format(
-        "walk: %s at (%.1f,%.1f) not mined -- her inventory takes " .. "nothing of it; passed",
-        o.name,
-        o.position.x,
-        o.position.y
-      ),
-      "walk_inventory_full"
-    )
-  end
-  return nil
-end
-
--- Her way on for obstacle_ahead: the walk's next waypoint, else its target.
-local function walk_heading(q)
-  local wp = q.path and q.path_idx and q.path[q.path_idx]
-  return (wp and wp.position) or q.target
-end
-
--- Ask the game pathfinder for a route to q.target that goes AROUND large obstacles
--- (water, cliffs) -- the straight-line + perpendicular bypass only clears small
--- stuff (trees/rocks) and cannot navigate around a lake. Result arrives async via
--- on_script_path_request_finished and is stored as q.path (list of waypoints).
--- The path's START: her own position, unless her collision box overlaps a tile that
--- blocks characters (the "player" collision layer: water, out-of-map, ...). Live
--- RARE-WALK-01 (factorio-ai data/smoke_fixes_20261106_1025.log): she ended on the power
--- plant's shore with her box 0.12 tiles into the water row; every request from there
--- returned NO PATH, and the bypass only shuffled her along the shore, for ~400k ticks.
--- Then the path starts at the nearest free position, at most 2 tiles away, and the
--- queue is marked (q.start_shifted) so the walker goes onto that start first instead of
--- skipping it as "near" (independent review).
--- The character's own collision is transition-aware (she can stand with her box a bit
--- into a shore tile), the pathfinder's is not, so the shifted start is a TILE CENTRE
--- (force_to_tile_center): her box then lies inside one land tile, checked dry before it
--- is used (independent review: a transition-aware free spot can still be "wet").
--- Returns: the start position, and true when it was shifted.
-local function walk_start(e)
-  local p = e.position
-  -- her own box exactly (half 0.2): a margin would shift starts that are merely near water
-  if not u.char_spot_blocked(e.surface, p, 0.2) then
-    return p, false
-  end
-  local free = u.dry_char_spot(e.surface, p, 2, e)
-  if not free then
-    u.log_error(
-      string.format(
-        "walk start (%.2f,%.2f) overlaps a blocking tile and no dry "
-          .. "tile centre within 2 -- path from her position",
-        p.x,
-        p.y
-      ),
-      "walk_start_wet"
-    )
-    return p, false
-  end
-  u.log_error(
-    string.format(
-      "walk start (%.2f,%.2f) overlaps a blocking tile -- path from " .. "the dry tile centre (%.1f,%.1f)",
-      p.x,
-      p.y,
-      free.x,
-      free.y
-    ),
-    "walk_start_shifted"
-  )
-  return free, true
-end
-
-local function request_walk_path(cid, q, e)
-  local proto = prototypes.entity["character"]
-  local ok, id = pcall(function()
-    local start, shifted = walk_start(e)
-    q.start_shifted = shifted or nil
-    q.start_prev_dist = nil
-    return e.surface.request_path {
-      bounding_box = proto.collision_box,
-      collision_mask = proto.collision_mask,
-      start = start,
-      goal = q.target,
-      force = e.force,
-      radius = q.path_radius or 2,
-      can_open_gates = true,
-      -- CRITICAL: ignore the companion itself, otherwise its own collision box makes
-      -- the START position collide -> pathfinder returns nil (no path) every time.
-      entity_to_ignore = e,
-      pathfind_flags = { cache = false, low_priority = false },
-    }
-  end)
-  if ok and id then
-    storage.path_requests[id] = cid
-    q.path_req_id = id
-    q.path_pending = true
-    q.path_req_tick = game.tick
-  else
-    -- API/call failed -> fall back to straight-line; retry later. Logged: a broken
-    -- argument would otherwise silently turn pathfinding off everywhere (review)
-    if not ok then
-      u.log_error(
-        "walk path request for companion " .. cid .. " raised: " .. tostring(id),
-        "walk_path_request_error"
-      )
-    end
-    q.path_failed_tick = game.tick
-  end
-end
-
 -- a chest with a role gone: its role goes with it (commands/chest_roles.lua)
 script.on_event(defines.events.on_object_destroyed, function(ev)
   chest_roles.on_destroyed(ev)
 end)
 
-script.on_event(defines.events.on_script_path_request_finished, function(ev)
-  local cid = storage.path_requests and storage.path_requests[ev.id]
-  if not cid then
+script.on_event(defines.events.on_script_path_request_finished, walk_path.on_path_finished)
+
+-- TARGET-WALKABILITY FIX (2026-07-24, Zdendys, live discussion: confirmed real gap --
+-- fac_move_to()/go_to() pass a requested (x,y) through completely unvalidated; a
+-- target genuinely on water or under a building footprint gets a flat, permanent
+-- "no path" from request_walk_path below (its own radius=2 pathfinder tolerance only
+-- ever rescues a target that's merely NEAR unwalkable ground, not one that IS
+-- unwalkable itself) -- with no fallback to a nearby walkable tile at all. Fixed HERE
+-- (once per queue entry, not every tick) rather than in each of the ~7 individual
+-- writers of storage.walking_queues (fac_move_to, queues_build's approach walk,
+-- task_pool.lua's step-driven movement, etc. -- see fac_move_to's own
+-- giveup_enabled comment for that full list) so the fix applies uniformly to all of
+-- them from one place. find_non_colliding_position is the SAME primitive
+-- find_reachable_resource (queues_gather.lua) already uses for "can the companion
+-- stand here" checks -- if q.target is already walkable it returns (very close to)
+-- the same position unchanged, so this is a no-op for the ordinary case.
+-- follow_player is deliberately EXCLUDED: its own branch just above reassigns
+-- q.target to a REAL player's own live position every tick (see that branch's own
+-- code) -- always already valid, and re-checking every tick would be wasted work.
+-- Gated by q.target_checked so this only runs ONCE per queue entry: confirmed (see
+-- this fix's own research pass) every non-follow_player writer of
+-- storage.walking_queues always allocates a FRESH table for a new destination
+-- (never mutates an existing entry's .target in place), so a stale flag from an
+-- earlier, different target can never survive onto a new one.
+local function check_target(cid, q, e)
+  if q.follow_player or q.target_checked then
     return
   end
-  storage.path_requests[ev.id] = nil
-  local q = storage.walking_queues and storage.walking_queues[cid]
-  if not q then
-    return
-  end
-  -- only the queue's own latest request (independent review): a result of a request
-  -- made for a replaced queue, or one re-issued after the 600-tick timeout, would
-  -- otherwise become this queue's path (an old target, a wrong shifted start) or end
-  -- its wait for the first route. A queue without the id accepts a result only while it
-  -- waits for one (a queue from an older mod version); a fresh queue that has not
-  -- asked yet takes none (second review).
-  if q.path_req_id ~= ev.id and (q.path_req_id or not q.path_pending) then
-    return
-  end
-  q.path_pending = false
-  if ev.path and #ev.path > 0 then
-    q.path = ev.path -- array of {position=, needs_destroy_to_reach=}
-    q.path_idx = 1
-    -- the task pool's walk to a step: its deadline was set from the straight distance;
-    -- a route round a lake is longer -- the deadline grows to the route's length (25
-    -- ticks a tile, as u.approach_deadline), never shrinks (factorio-ai: a smoke's
-    -- upkeep walks timed out 63 and 103 tiles from their targets). Only by the walk's
-    -- FIRST route (route_extend, set at the walk's start): a stuck walk re-paths every
-    -- ~150 ticks, and each later route would push the deadline out again -- a walk
-    -- that never ends (review)
-    local active = storage.active_step and storage.active_step[cid]
-    if active and active.state == "walking" and active.approach_deadline and active.route_extend then
-      active.route_extend = nil
-      local len, prev = 0, ev.path[1].position
-      for i = 2, #ev.path do
-        local p = ev.path[i].position
-        len = len + u.distance(prev, p)
-        prev = p
-      end
-      local by_route = game.tick + math.max(1800, math.floor(len * 25))
-      if by_route > active.approach_deadline then
-        active.approach_deadline = by_route
-      end
-    end
-    -- DIAGNOSTIC (task #49, 2026-07-09): needs_destroy_to_reach is stored above but was
-    -- NEVER consulted anywhere in process_walking_queues -- if the pathfinder's route
-    -- requires destroying something (a rock too big for the generic radius=2/4
-    -- tree/rock scan, or a cliff, which needs explosives rather than mining_state) at a
-    -- waypoint, the mod would just aim at that waypoint's position forever with no code
-    -- path to act on it. Logging (not yet fixing) to confirm/refute this live before
-    -- writing a fix, per this project's own mandatory live-verify-before-fixing rule.
-    for _, wp in ipairs(ev.path) do
-      if wp.needs_destroy_to_reach then
-        u.log_error(
-          string.format(
-            "walking path for companion %d needs_destroy_to_reach near (%.1f,%.1f) -- "
-              .. "NOT currently acted on, character will likely get stuck here",
-            cid,
-            wp.position.x,
-            wp.position.y
-          ),
-          "walk_path_needs_destroy"
-        )
-        break
-      end
-    end
-  else
-    q.path = nil -- no route found / try later -> straight-line fallback
-    q.path_failed_tick = game.tick
-    if not q.path_radius then
-      -- boxed-in target: one request with a wide goal tolerance, at once (no cooldown),
-      -- before the walk counts as having no path
-      q.path_radius = PATH_WIDE_RADIUS
-      q.path_failed_tick = nil
-      return
-    end
-    -- the pathfinder's verdict, even with the wide goal tolerance: no route to the
-    -- target (not a "try again later" of a busy pathfinder) -- a gather judges its tile
-    -- unreachable by it (queues_gather)
-    if not ev.try_again_later then
-      q.no_path_tick = game.tick
-    end
-    -- DIAGNOSTIC (task #49, 2026-07-09): distinguishes "pathfinder genuinely found no
-    -- route" (this branch) from "needs to destroy something" (above) and from "still
-    -- pending" -- the three collapse into identical straight-line+bypass behavior today,
-    -- but have very different real causes/fixes.
+  q.target_checked = true
+  local ok, corrected = pcall(function()
+    return e.surface.find_non_colliding_position("character", q.target, WALK_TARGET_WALKABLE_RADIUS, 0.5)
+  end)
+  if ok and corrected and u.distance(corrected, q.target) > 0.1 then
     u.log_error(
       string.format(
-        "walking path request for companion %d returned NO PATH (target=(%.1f,%.1f))",
+        "walk target (%.1f,%.1f) for companion %d was not walkable -- retargeting to "
+          .. "nearest walkable position (%.1f,%.1f)",
+        q.target.x,
+        q.target.y,
         cid,
-        q.target and q.target.x or -1,
-        q.target and q.target.y or -1
+        corrected.x,
+        corrected.y
       ),
-      "walk_path_no_path"
+      "walk_target_retargeted"
     )
+    q.target = { x = corrected.x, y = corrected.y }
   end
-end)
+  -- else: q.target left unchanged -- either it was already walkable, or nothing
+  -- walkable exists within WALK_TARGET_WALKABLE_RADIUS; request_walk_path below
+  -- will report a genuine no-path in that case, same as before this fix existed
+  -- (no regression -- this only ever RESCUES a previously-guaranteed failure, never
+  -- introduces a new one).
+end
 
--- Whether a path waypoint is tight: a cliff within WAYPOINT_CLIFF_R, or an entity whose
--- collision mask meets her own within WAYPOINT_TIGHT_R tiles (belts, ghosts, items on the
--- ground and characters do not block her: not counted).
-local function waypoint_tight(e, wp)
-  local s = e.surface
-  if s.count_entities_filtered { type = "cliff", position = wp, radius = WAYPOINT_CLIFF_R } > 0 then
-    return true
-  end
-  local mine = e.prototype.collision_mask.layers
-  local r = WAYPOINT_TIGHT_R
-  for _, other in
-    pairs(s.find_entities_filtered {
-      area = { { wp.x - r, wp.y - r }, { wp.x + r, wp.y + r } },
-      type = "character",
-      invert = true,
-    })
-  do
-    for layer in pairs(other.prototype.collision_mask.layers) do
-      if mine[layer] then
-        return true
-      end
+-- The walk's target this update (a follow_player walk's: the player's position); false
+-- when the walk ends here (its queue removed).
+local function walk_target(cid, q)
+  if q.follow_player then
+    local p = game.players[q.follow_player]
+    if p and p.valid then
+      q.target = { x = p.position.x, y = p.position.y }
+    else
+      storage.walking_queues[cid] = nil
+      return false
     end
   end
-  return false
+  if not q.target then
+    storage.walking_queues[cid] = nil
+    return false
+  end
+  return true
+end
+
+-- A walk not yet at its target: given up, waiting for its first route, or steered toward
+-- its next waypoint (commands/walk_*.lua).
+local function walk_on(cid, q, e, dist)
+  if walk_end.gave_up(cid, q, e, dist) then
+    return
+  end
+  if walk_path.waits_for_route(cid, q, e) then
+    return
+  end
+  local goal = walk_waypoints.goal(cid, q, e)
+  walk_steer.track_waypoint_stall(q)
+  local moved = walk_steer.moved(q, e)
+  walk_clearing.stuck_scan(q, e, moved)
+  walk_steer.count_stuck(q, moved)
+  walk_steer.steer(cid, q, e, walk_waypoints.direction(q, e, goal))
+end
+
+-- One walking queue's update.
+local function walk_one(cid, q)
+  local c = u.get_companion(cid)
+  if not c then
+    storage.walking_queues[cid] = nil
+    return
+  end
+  walk_end.note_taken(cid, q)
+  if not walk_target(cid, q) then
+    return
+  end
+  local e = c.entity
+  -- (items on the ground she passes are picked up, like the trees in her way --
+  -- commands/ground_pick.lua)
+  if ground_pick.pick_near(e) > 0 then
+    inv_watch.gained(e)
+  end
+  check_target(cid, q, e)
+  local dist = u.distance(e.position, q.target)
+  -- (the trees and rocks in her way: commands/walk_clearing.lua)
+  walk_clearing.tick(q, e)
+  if dist < 2 then
+    walk_end.arrive(cid, q, e)
+  else
+    walk_on(cid, q, e, dist)
+  end
 end
 
 -- Walking queues: follow a pathfinder route around obstacles when available, with
@@ -688,671 +480,7 @@ local function process_walking_queues()
     return
   end
   for cid, q in pairs(storage.walking_queues) do
-    local c = u.get_companion(cid)
-    if not c then
-      storage.walking_queues[cid] = nil
-      goto skip
-    end
-    -- the controller's walk replaced by one of the mod's own (a task-pool step, upkeep,
-    -- a build's approach): its end as a job-end event, status "taken" -- its waiter
-    -- otherwise saw it only by its next position poll (factorio-ai docs/mod_events.md)
-    if storage.controller_walk_open and storage.controller_walk_open[cid] and not q.giveup_enabled then
-      storage.controller_walk_open[cid] = nil
-      events.emit({ kind = "walk", id = cid, cid = cid, status = "taken" })
-    end
-    if q.follow_player then
-      local p = game.players[q.follow_player]
-      if p and p.valid then
-        q.target = { x = p.position.x, y = p.position.y }
-      else
-        storage.walking_queues[cid] = nil
-        goto skip
-      end
-    end
-    if not q.target then
-      storage.walking_queues[cid] = nil
-      goto skip
-    end
-    local e = c.entity
-    -- (items on the ground she passes are picked up, like the trees in her way --
-    -- commands/ground_pick.lua)
-    if ground_pick.pick_near(e) > 0 then
-      inv_watch.gained(e)
-    end
-    -- TARGET-WALKABILITY FIX (2026-07-24, Zdendys, live discussion: confirmed real gap --
-    -- fac_move_to()/go_to() pass a requested (x,y) through completely unvalidated; a
-    -- target genuinely on water or under a building footprint gets a flat, permanent
-    -- "no path" from request_walk_path below (its own radius=2 pathfinder tolerance only
-    -- ever rescues a target that's merely NEAR unwalkable ground, not one that IS
-    -- unwalkable itself) -- with no fallback to a nearby walkable tile at all. Fixed HERE
-    -- (once per queue entry, not every tick) rather than in each of the ~7 individual
-    -- writers of storage.walking_queues (fac_move_to, queues_build's approach walk,
-    -- task_pool.lua's step-driven movement, etc. -- see fac_move_to's own
-    -- giveup_enabled comment for that full list) so the fix applies uniformly to all of
-    -- them from one place. find_non_colliding_position is the SAME primitive
-    -- find_reachable_resource (queues_gather.lua) already uses for "can the companion
-    -- stand here" checks -- if q.target is already walkable it returns (very close to)
-    -- the same position unchanged, so this is a no-op for the ordinary case.
-    -- follow_player is deliberately EXCLUDED: its own branch just above reassigns
-    -- q.target to a REAL player's own live position every tick (see that branch's own
-    -- code) -- always already valid, and re-checking every tick would be wasted work.
-    -- Gated by q.target_checked so this only runs ONCE per queue entry: confirmed (see
-    -- this fix's own research pass) every non-follow_player writer of
-    -- storage.walking_queues always allocates a FRESH table for a new destination
-    -- (never mutates an existing entry's .target in place), so a stale flag from an
-    -- earlier, different target can never survive onto a new one.
-    if not q.follow_player and not q.target_checked then
-      q.target_checked = true
-      local ok, corrected = pcall(function()
-        return e.surface.find_non_colliding_position("character", q.target, WALK_TARGET_WALKABLE_RADIUS, 0.5)
-      end)
-      if ok and corrected and u.distance(corrected, q.target) > 0.1 then
-        u.log_error(
-          string.format(
-            "walk target (%.1f,%.1f) for companion %d was not walkable -- retargeting to "
-              .. "nearest walkable position (%.1f,%.1f)",
-            q.target.x,
-            q.target.y,
-            cid,
-            corrected.x,
-            corrected.y
-          ),
-          "walk_target_retargeted"
-        )
-        q.target = { x = corrected.x, y = corrected.y }
-      end
-      -- else: q.target left unchanged -- either it was already walkable, or nothing
-      -- walkable exists within WALK_TARGET_WALKABLE_RADIUS; request_walk_path below
-      -- will report a genuine no-path in that case, same as before this fix existed
-      -- (no regression -- this only ever RESCUES a previously-guaranteed failure, never
-      -- introduces a new one).
-    end
-    local dist = u.distance(e.position, q.target)
-
-    -- Proactive reach=1 clearing (2026-07-05, Zdendys): "whenever the companion
-    -- encounters a decorative rock (an entity, not an ore deposit), or any tree
-    -- (within reach 1 of the character), it mines it" -- ANY tree or decorative rock within reach=1 gets mined on
-    -- sight, regardless of whether the companion is stuck, still approaching, or has
-    -- just arrived. MUST run unconditionally BEFORE the dist<2 arrival check below, not
-    -- inside the still-approaching `else` branch: live-testing found the two states race
-    -- -- a target whose collision box keeps the companion within [1, 2) tiles (e.g. a
-    -- big-rock placed as the destination itself) satisfies "arrived" (dist<2) on the very
-    -- tick it FIRST comes within reach=1, so a check placed only in the "still walking"
-    -- branch never runs at all for that tick (arrival short-circuits into the `if` branch
-    -- and removes the queue entry before the `else`'s clearing logic is ever reached).
-    --
-    -- NATIVE sustained mining (2026-07-05, Zdendys: "to je zakladni pozadavek jakehokoli
-    -- mininguu, to mod nevi?" -- correctly called out): a big-rock's mining_time is real
-    -- (tens of ticks or more, same as a player holding the mine button) -- a single
-    -- scripted `entity.mine{}` call does NOT model that gradual progress and simply fails
-    -- silently on anything with non-trivial mining_time. Reusing the EXACT pattern already
-    -- proven for ore/resource harvesting elsewhere in this mod (queues.lua's
-    -- start_mining_next/tick_harvest_queues): set `selected` + `mining_state={mining=true,
-    -- position=...}` and let the GAME ENGINE run the real mining cycle -- same speed,
-    -- animation, extraction as a real player. `q.clearing_target` tracks which entity is
-    -- currently being sustained-mined so mining_state is only ever ASSIGNED once per
-    -- target: re-assigning it every cycle (every 5 ticks here) would restart the engine's
-    -- mining_time countdown from zero every time and it would NEVER complete (the exact
-    -- "re-setting mining_state every tick" bug already caught and fixed in
-    -- tick_gather_queues, 2026-07-03).
-    if q.clearing_target and not q.clearing_target.valid then
-      q.clearing_target = nil -- previous target is gone (fully mined, or otherwise removed)
-      -- (the time spent on an obstacle that came down: the pool step's walk grace)
-      q.clearing_ticks = (q.clearing_ticks or 0) + (q.clearing_pending or 0)
-      q.clearing_pending = nil
-      inv_watch.gained(e) -- (its wood or stone came into her inventory)
-    end
-    -- Stale-but-still-valid target guard (cubic-dev-ai bot, 2026-07-05): a target only
-    -- ever got cleared above when the ENTITY itself became invalid -- not when the
-    -- companion simply walked away from it (e.g. redirected to a new q.target, or
-    -- follow_player moved elsewhere). Factorio's engine auto-cancels mining_state.mining
-    -- once the selected entity is out of reach, but q.clearing_target itself stayed set
-    -- (still a valid entity, just distant) -- and since ALL new-target acquisition below
-    -- is gated by `if not q.clearing_target`, a stale distant target would silently block
-    -- the reach=2 AND the radius=4 stuck-fallback scans from EVER picking a new, genuinely
-    -- nearby obstacle again, for as long as this walking_queue entry lives (which can be
-    -- indefinitely in follow_player mode). 6 tiles = a bit more than the widest radius
-    -- (4) either scan below can acquire a target from, so this only fires once the
-    -- companion has clearly moved on, not from ordinary approach jitter at the boundary.
-    if q.clearing_target and u.distance(e.position, q.clearing_target.position) > 6 then
-      q.clearing_target = nil
-      q.clearing_pending = nil -- (left standing: no progress, no grace)
-    end
-    if not q.clearing_target then
-      -- radius=2, not a literal 1 (2026-07-05, live-tested): collision keeps the
-      -- companion's CENTER measurably farther than 1 tile from a big/huge-rock's
-      -- CENTER (their collision box extends to ~1-1.5 tiles from center, confirmed via
-      -- prototypes.entity[...].collision_box) -- the companion stably parks at ~1.6
-      -- tiles away, which IS "right next to it" in any visual/practical sense, just not
-      -- within a literal radius=1 sample from center-to-center. radius=2 matches the
-      -- SAME threshold this function already uses elsewhere for "arrived" (dist<2), and
-      -- still only ever catches things genuinely adjacent (trees have a much smaller
-      -- ~0.4-tile collision box and stop even closer).
-      -- (only one in her way: a tree beside the path is passed -- Zdendys: she clears
-      -- what is in her way; stuck, the radius-4 scan below takes any near one)
-      local ahead = minable_ahead(
-        e,
-        q,
-        find_clearable_obstacles(e.surface, e.position, 2),
-        e.position,
-        walk_heading(q),
-        IN_WAY_R
-      )
-      if ahead then
-        q.clearing_target = ahead
-      end
-    end
-    if q.clearing_target then
-      -- (the time she mines an obstacle on the way is progress, not a stall: a pool
-      -- step's walk deadline is moved on by it once the obstacle is down -- an
-      -- obstacle that never comes down gives no grace; task_pool.lua; factorio-ai
-      -- smoke_full_1119i: a 130-tile walk through forest took 2763 ticks, past its
-      -- 25 ticks a tile)
-      q.clearing_pending = (q.clearing_pending or 0) + 5
-      if q.clearing_pending > CLEAR_TARGET_MAX_TICKS then
-        -- it does not come down: left for this walk, no grace for it (logged)
-        q.clear_skip = q.clear_skip or {}
-        q.clear_skip[queues_core.tile_key(q.clearing_target.position)] = true
-        u.log_error(
-          string.format(
-            "walk: %s at (%.1f,%.1f) not down after %d ticks of " .. "mining -- left, the walk goes on",
-            q.clearing_target.name,
-            q.clearing_target.position.x,
-            q.clearing_target.position.y,
-            q.clearing_pending
-          ),
-          "walk_clearing"
-        )
-        q.clearing_target, q.clearing_pending = nil, nil
-        e.mining_state = { mining = false }
-      end
-    end
-    if q.clearing_target then
-      if e.selected ~= q.clearing_target then
-        e.selected = q.clearing_target
-      end
-      if not e.mining_state.mining then
-        e.mining_state = { mining = true, position = q.clearing_target.position }
-      end
-    end
-
-    if dist < 2 then
-      e.walking_state = { walking = false }
-      if not q.follow_player then
-        -- Stash BEFORE nilling (2026-07-26, see init_storage's own comment on
-        -- storage.walk_last_arrived for the full race this closes) -- q.target
-        -- here is already the walkability-CORRECTED point (target_checked ran
-        -- earlier this same tick pass, at the top of this function), exactly
-        -- what a caller polling immediately after this clears needs to recover.
-        if q.giveup_enabled then
-          -- (the controller's own walk only: a pool step's arrival read as the
-          -- controller's let its wait accept "arrived" 50 tiles off -- factorio-ai
-          -- probe_service_walk_6)
-          storage.walk_last_arrived[cid] = { x = q.target.x, y = q.target.y, tick = game.tick }
-          -- (the controller walk's end as a job-end event: kind "walk", her id)
-          events.emit({ kind = "walk", id = cid, cid = cid, status = "arrived" })
-          if storage.controller_walk_open then
-            storage.controller_walk_open[cid] = nil
-          end
-          -- (made here too: a save loaded without a version change never ran init)
-          storage.controller_walk_end = storage.controller_walk_end or {}
-          storage.controller_walk_end[cid] = game.tick
-        end
-        storage.walking_queues[cid] = nil
-      end
-      q.stuck_ticks = 0
-      q.bypass_ticks = 0
-    else
-      -- Fast giveup (2026-07-16, Zdendys's directive): ONLY for fac_move_to()-driven
-      -- walks (q.giveup_enabled, set in commands/move.lua -- every OTHER caller of
-      -- this same walking-queue mechanism, e.g. queues.start_build's own approach
-      -- walk or task_pool.lua's step-driven movement, is completely untouched by
-      -- this block, byte-identical to before). Tracks NET WORLD-SPACE displacement
-      -- over rolling ~60-ACTIVE-tick windows (ACTIVE = excludes ticks spent waiting
-      -- on a pending pathfind request, per Zdendys's own explicit "nepocitat dobu
-      -- vypoctu trasy" requirement) rather than the EXISTING per-sample q.stuck_ticks
-      -- check just below (which resets on ANY physical movement, including a
-      -- perpendicular bypass step that doesn't actually unstick her at all -- an
-      -- oscillating companion that bypasses left-right-left forever would never trip
-      -- q.stuck_ticks, since each individual bypass tick genuinely moves her).
-      -- Deliberately NET POSITION, not distance-to-target (Zdendys's own correction):
-      -- distance-to-target would misfire on a legitimate pathfinder detour that goes
-      -- AWAY from the target first ("sometimes it's necessary to go back by 180
-      -- degrees"); net position change is immune to that -- see the check itself, below.
-      --
-      -- Threshold: 600 active ticks (Zdendys's own explicit number, 2026-07-16: "I'd
-      -- give it 600! In real speed that's 10s, that should get the companion closer
-      -- to the target on the starting map" -- 10 real seconds at game.speed=1, comfortably
-      -- above a single bypass cycle (50 ticks) and the now-capped 4 bypass attempts
-      -- (see q.bypass_attempts just below, also 2026-07-16) -- this must NOT
-      -- reintroduce the 2026-07-06 regression (an earlier, too-aggressive stuck
-      -- check gave up on a target that WAS reachable, confirmed live). Still a
-      -- MASSIVE improvement over companion.py's own current real-wall-clock-based
-      -- give-up (observed live: ~8640 ticks, i.e. up to 36 real seconds at typical
-      -- FACTORIO_GAME_SPEED), and measured in game ticks so it behaves identically
-      -- regardless of game.speed, unlike that Python-side mechanism. 10 windows of
-      -- 60 active ticks each = 600.
-      --
-      -- Outcome (Zdendys: "the mod tells Py that the target is unreachable", not a raw counter
-      -- -- and if <4 tiles from target, report 'approx_arrived' instead of a hard
-      -- failure, since that's "plenty sufficient" for most construction): stashed
-      -- in storage.walk_last_outcome[cid], consumed once by fac_companion_position's
-      -- handler (commands/companion.lua) the next time companion.py polls position
-      -- -- no new RCON round-trip needed on either side.
-      if q.giveup_enabled then
-        -- (no stall while she stands mining the obstacle in her way)
-        if
-          not q.path_pending
-          and not (
-            q.clearing_target
-            and q.clearing_target.valid
-            and e.mining_state.mining
-            and e.selected == q.clearing_target
-            and e.can_reach_entity(q.clearing_target)
-          )
-        then
-          q.active_ticks = (q.active_ticks or 0) + 5
-        end
-        if not q.checkpoint_active_ticks then
-          q.checkpoint_active_ticks = q.active_ticks or 0
-          q.checkpoint_pos = { x = e.position.x, y = e.position.y }
-        elseif (q.active_ticks or 0) - q.checkpoint_active_ticks >= 60 then
-          -- NET WORLD-SPACE displacement since the last checkpoint (2026-07-16,
-          -- Zdendys's own correction: comparing DISTANCE-TO-TARGET here instead, as
-          -- an earlier draft of this did, would misfire on a legitimate pathfinder
-          -- detour that goes AWAY from the target first -- "sometimes it's necessary
-          -- to go back (by 180 degrees) and try a different direction at a greater
-          -- distance" --
-          -- that raises distance-to-target even while making completely genuine
-          -- progress along a real route. Net position change is immune to this: a
-          -- companion actually walking a detour (even backward) covers REAL ground
-          -- every window; only genuine in-place stalling/oscillating (e.g. repeated
-          -- bypass attempts that cancel out) shows near-zero net displacement.
-          local net_moved = u.distance(q.checkpoint_pos, e.position)
-          if net_moved < 0.3 then
-            q.stall_windows = (q.stall_windows or 0) + 1
-          else
-            q.stall_windows = 0
-          end
-          q.checkpoint_active_ticks = q.active_ticks
-          q.checkpoint_pos = { x = e.position.x, y = e.position.y }
-          if q.stall_windows >= 10 then
-            storage.walk_last_outcome[cid] = {
-              result = (dist < 4) and "approx_arrived" or "unreachable",
-              tick = game.tick,
-            }
-            events.emit({
-              kind = "walk",
-              id = cid,
-              cid = cid,
-              status = storage.walk_last_outcome[cid].result,
-            })
-            if storage.controller_walk_open then
-              storage.controller_walk_open[cid] = nil
-            end
-            storage.controller_walk_end = storage.controller_walk_end or {}
-            storage.controller_walk_end[cid] = game.tick
-            storage.walking_queues[cid] = nil
-            e.walking_state = { walking = false }
-            goto skip
-          end
-        end
-      end
-
-      -- Pathfind around big obstacles (water/cliffs): request a route once per
-      -- target, then steer toward the current WAYPOINT instead of straight at the
-      -- final goal. Falls back to straight-line below while no route is available.
-      -- timeout a stuck pending request: if the finished-event never arrives (e.g. the
-      -- request id was lost across save/load), reset so pathfinding isn't disabled forever.
-      if q.path_pending and q.path_req_tick and (game.tick - q.path_req_tick) > 600 then
-        q.path_pending = false
-        q.path_failed_tick = game.tick
-      end
-      if not q.follow_player and not q.path and not q.path_pending then
-        local cooling = q.path_failed_tick and (game.tick - q.path_failed_tick) < 180
-        if not cooling then
-          request_walk_path(cid, q, e)
-        end
-      end
-      -- Wait for the FIRST pathfind result before moving at all (2026-07-16, Zdendys:
-      -- "mel by pockat na dorazeni trasy od pathfinderu" -- a small-peninsula/dead-end
-      -- scenario: straight-line steering toward q.target while the smarter route is
-      -- STILL being computed could walk the companion onto a dead-end peninsula
-      -- jutting into water BEFORE the real detour around it is even known, since
-      -- q.path is nil the whole time a request is pending -- goal would otherwise
-      -- fall through to the plain q.target below and steer straight at it). Only
-      -- gates the FIRST-ever pathfind for this target (path_pending true AND no path
-      -- decided EITHER way yet) -- once path_pending resolves (a real route, OR a
-      -- confirmed "no path found" -- see on_script_path_request_finished), normal
-      -- waypoint-following/straight-line-fallback logic below runs exactly as
-      -- before, unchanged. Applies to EVERY walk (task-pool steps, start_build's own
-      -- approach walk, follow_player is naturally excluded since it never sets
-      -- path_pending at all), not just fac_move_to's giveup_enabled ones -- this is
-      -- a general correctness fix, not scoped to the fast-giveup feature above.
-      -- (Zdendys separately asked whether the NEXT target's path could be
-      -- precomputed while still finishing the CURRENT one, hiding this wait
-      -- entirely -- not implemented here: this project's Python side has no
-      -- forward-looking queue of upcoming movement targets today, each go_to() is
-      -- issued one at a time and Python doesn't know/decide its next destination
-      -- until the current call returns, so there is no "next target" to precompute
-      -- against yet. A real architectural change, not part of this fix.)
-      if q.path_pending and not q.path then
-        e.walking_state = { walking = false }
-        goto skip
-      end
-      local goal = q.target
-      if q.path and q.path_idx then
-        -- a shifted start (walk_start: she overlaps a blocking tile) is walked ONTO
-        -- first, not skipped as "near": it is the free spot that leads her out. It is
-        -- done once her box is dry (or she stands on it): live 2026-11-06 (factorio-ai
-        -- live_verify_lab_pole_route) the start lay 0.47/0.48 from her, inside
-        -- get_direction's 0.5 dead zone -- no direction, no walking, no bypass, and
-        -- "within 0.3" never came; every walk from that shore spot stalled for good.
-        -- Also done when she no longer gets nearer within one step of it: a dry tile
-        -- between two wet ones is 0.6 wide for her box, one 5-tick update moves her
-        -- ~0.75, so she could bounce across it for good (independent review).
-        while q.path[q.path_idx] do
-          local wp = q.path[q.path_idx].position
-          if q.start_shifted and q.path_idx == 1 then
-            local sd = u.distance(e.position, wp)
-            local stalled = q.start_prev_dist and sd >= q.start_prev_dist and sd < 1
-            q.start_prev_dist = sd
-            if sd >= 0.3 and not stalled and u.char_spot_blocked(e.surface, e.position, 0.2) then
-              break
-            end
-          else
-            -- a tight waypoint (beside a cliff or a machine) is reached only close by:
-            -- from 2 tiles off she cut its corner into the obstacle (a cliff's end; a
-            -- drill's corner over a belt, which then carried her back). Computed once each.
-            local wpe = q.path[q.path_idx]
-            if wpe.tight == nil then
-              wpe.tight = waypoint_tight(e, wp)
-            end
-            if u.distance(e.position, wp) >= (wpe.tight and WAYPOINT_TIGHT_REACH or 2) then
-              break
-            end
-          end
-          q.path_idx = q.path_idx + 1
-        end
-        if q.path[q.path_idx] then
-          goal = q.path[q.path_idx].position
-          -- Proactively clear a FLAGGED waypoint's obstacle (task #49, 2026-07-09):
-          -- needs_destroy_to_reach was stored on q.path entries since this was written
-          -- but never consulted anywhere -- confirmed live (test_walk_stuck_diag.py)
-          -- that the pathfinder DOES set this flag in real play. The generic reach=2/4
-          -- stuck-clearing above only searches near the CHARACTER's current position,
-          -- which may never trigger if the flagged waypoint is still several tiles
-          -- ahead and the character isn't yet "stuck" by the moved<0.3 measure -- search
-          -- right at the WAYPOINT instead, so a mineable tree/rock blocking it gets
-          -- targeted before the character ever walks into it.
-          -- a spot found without a mineable blocker (a cliff) is searched and logged once
-          -- a walk: this runs every update while she heads for the waypoint, and a re-path
-          -- flags the same spot again (nil-safe: q.unclearable is made on first use)
-          local spot = q.path[q.path_idx].needs_destroy_to_reach
-            and string.format("%d,%d", math.floor(goal.x), math.floor(goal.y))
-          if spot and not q.clearing_target and not (q.unclearable and q.unclearable[spot]) then
-            local blocker = minable_ahead(e, q, find_clearable_obstacles(e.surface, goal, 2), goal, nil, nil)
-            if blocker then
-              q.clearing_target = blocker
-              e.selected = blocker
-              e.mining_state = { mining = true, position = blocker.position }
-              -- Positive-path diagnostic (task #49, 2026-07-09): without this, a run
-              -- where the flag fires AND gets successfully cleared looks IDENTICAL to a
-              -- run where it never fired at all (both show 0 walk_path_* log entries) --
-              -- logged so live verification can actually distinguish "never triggered"
-              -- from "triggered and this fix handled it".
-              u.log_error(
-                string.format(
-                  "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) -- "
-                    .. "found %s, clearing it now",
-                  cid,
-                  goal.x,
-                  goal.y,
-                  blocker.name
-                ),
-                "walk_path_clearing"
-              )
-            else
-              -- Flagged but no mineable tree/rock found there -- most likely a cliff,
-              -- which needs cliff-explosives (a separate mechanic, not handled here).
-              -- Logged distinctly so this stays a visible, trackable case instead of
-              -- silently stalling with no diagnostic trail.
-              q.unclearable = q.unclearable or {}
-              q.unclearable[spot] = true
-              -- when and where she stood at the first such spot: the task pool's walk
-              -- fails after WALK_BLOCKED_TICKS with no progress (task_pool.lua walk_blocked)
-              if not q.unclearable_since then
-                q.unclearable_since = game.tick
-                q.unclearable_pos = { x = e.position.x, y = e.position.y }
-              end
-              u.log_error(
-                string.format(
-                  "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) but "
-                    .. "no mineable tree/rock found there -- likely a cliff (needs explosives, "
-                    .. "not yet handled)",
-                  cid,
-                  goal.x,
-                  goal.y
-                ),
-                "walk_path_unclearable"
-              )
-            end
-          end
-        else
-          q.path = nil -- consumed all waypoints; head straight to final target
-        end
-      end
-
-      -- WAYPOINT-STALL TRACKING (2026-07-25, robust re-path trigger -- see the
-      -- if/elseif chain below's own comment for why this replaced an earlier
-      -- attempt keyed off q.bypass_attempts): ticks since q.path_idx last
-      -- genuinely ADVANCED to a new waypoint. A direct, tamper-proof measure of
-      -- "how long stuck on THIS SPECIFIC waypoint", independent of the bypass
-      -- sub-mechanism's own internal bookkeeping.
-      if q.path and q.path_idx then
-        if q.last_path_idx ~= q.path_idx then
-          q.last_path_idx = q.path_idx
-          q.waypoint_stall_ticks = 0
-        else
-          q.waypoint_stall_ticks = (q.waypoint_stall_ticks or 0) + 5
-        end
-      else
-        q.waypoint_stall_ticks = 0
-        q.last_path_idx = nil
-      end
-
-      -- Stuck detection: compare position to previous call
-      local prev = q.prev_pos
-      local moved = prev and u.distance(prev, e.position) or 1
-      q.prev_pos = { x = e.position.x, y = e.position.y }
-
-      -- Stuck AND nothing within reach=1 to sustained-mine (the block above already
-      -- covers the common case): the actual blocker may be slightly farther away than
-      -- reach=1 (a wider obstacle's collision edge, or simply not centered under the
-      -- reach=1 sample point) -- widen the search to radius=4 and target it via the SAME
-      -- q.clearing_target + mining_state mechanism (not a separate one-shot entity.mine{}
-      -- -- same reasoning as above: mining_time is real, one-shot calls fail silently).
-      if moved < 0.3 and not q.clearing_target then
-        local nearby = find_clearable_obstacles(e.surface, e.position, 4)
-        local near = minable_ahead(e, q, nearby, e.position, walk_heading(q), nil)
-        if near then
-          q.clearing_target = near
-          e.selected = near
-          e.mining_state = { mining = true, position = near.position }
-        end
-      end
-
-      if moved < 0.3 then
-        q.stuck_ticks = (q.stuck_ticks or 0) + 1
-      elseif (q.bypass_ticks or 0) == 0 and not q.bypass_just_ended then
-        -- Only clear stuck/bypass state on CONFIRMED genuine resumed movement --
-        -- NOT merely "moved at all this tick" (2026-07-17 live-caught: "Zaseknuti o
-        -- trubku, meni smer, leva prava asi 1000x, bez uspechu" -- a companion
-        -- trapped between two symmetric dead ends, e.g. a just-placed pipe row on
-        -- one side and water on the other). Root cause: this branch used to fire
-        -- UNCONDITIONALLY whenever moved>=0.3, including on every tick the bypass
-        -- ITSELF was actively walking her perpendicular (genuine displacement, but
-        -- not evidence she's actually unstuck) -- wiping bypass_ticks/bypass_side/
-        -- bypass_attempts before the bypass's own intended 10-tick duration ever
-        -- completed, AND before bypass_attempts could ever accumulate past 1 toward
-        -- its documented 4-attempt cap (see the elseif below: "2 rounds of
-        -- left+right"). The result: every stuck cycle restarted from scratch
-        -- (bypass_side always re-derives to the SAME first side from nil, never
-        -- truly alternating; bypass_attempts never reaches the cap), so the 4-cap
-        -- never engaged and she oscillated indefinitely within the outer
-        -- approach_deadline window instead of giving up on both directions after 4
-        -- tries. Two guards now gate the reset: (a) q.bypass_ticks==0 -- don't
-        -- interrupt an in-progress bypass sequence just because ITS OWN motion
-        -- counts as displacement; (b) q.bypass_just_ended (set for exactly one tick
-        -- right after a bypass sequence's last tick, below) -- the tick immediately
-        -- following bypass completion still reflects the bypass's OWN tail motion,
-        -- not yet a confirmed return to genuine forward progress; only a LATER tick
-        -- (a full cycle of the ordinary "walk toward target" branch actually
-        -- producing displacement) can honestly confirm she's moving again.
-        q.stuck_ticks = 0
-        q.bypass_side = nil
-        q.bypass_attempts = nil
-      end
-      q.bypass_just_ended = false
-
-      -- onto the shifted start: no 0.5 dead zone (it can lie closer than that)
-      local onto_start = q.start_shifted and q.path and q.path_idx == 1
-      -- onto a tight waypoint: squared up across her way (no 22.5-degree snap past it)
-      local tight = q.path and q.path_idx and q.path[q.path_idx] and q.path[q.path_idx].tight
-      local dir_to_target =
-        u.get_direction(e.position, goal, onto_start and 0.05 or nil, tight and WAYPOINT_TIGHT_LATERAL or nil)
-
-      if
-        q.clearing_target
-        and q.clearing_target.valid
-        and e.mining_state.mining
-        and e.selected == q.clearing_target
-        and e.can_reach_entity(q.clearing_target)
-      then
-        -- she mines the obstacle in her way, within her reach: she stands until it is
-        -- down (one out of reach: she walks on toward it -- a first try stood 3400
-        -- ticks by a tree she could not mine from there) (walking
-        -- cancels the mining; the bypass walked her off sideways and the re-path led her
-        -- along the forest's edge -- factorio-ai live_verify_forest_walk_2026_11_19:
-        -- 37 trees cut, one tile gained in 3600 ticks); a mined obstacle is no stall
-        e.walking_state = { walking = false }
-        q.stuck_ticks = 0
-        q.waypoint_stall_ticks = 0
-        -- (the cycle after it falls is no stuck one: the stuck scan would take a tree
-        -- beside her -- review: she cleared a ring round her at every stop)
-        q.prev_pos = nil
-      elseif (q.waypoint_stall_ticks or 0) >= WAYPOINT_STALL_REPATH_TICKS and q.path then
-        -- RE-PATH AFTER PROLONGED WAYPOINT STALL (2026-07-25, Zdendys: 2nd of 3
-        -- confirmed walking-obstacle gaps -- a NEW obstacle appearing mid-route,
-        -- after a path was already computed, was never re-routed around; only
-        -- the perpendicular bypass below ever reacted, and the OLD code had NO
-        -- escalation once bypass alone couldn't solve it -- blind straight-line
-        -- movement toward the SAME blocked waypoint, forever, repeating the
-        -- identical failed step every cycle with no further recovery until the
-        -- OUTER fast-giveup mechanism eventually gave up entirely (600 active
-        -- ticks of near-zero net displacement, further below).
-        --
-        -- FIRST ATTEMPT at this fix (kept as a reminder, same "verify live, not
-        -- statically" lesson as several other fixes this project has caught the
-        -- same way) keyed the trigger off `q.bypass_attempts >= 4` (the bypass
-        -- mechanism's own documented 4-attempt cap) -- live-caught via a
-        -- dedicated debug command (fac_debug_walk_state) that bypass_attempts
-        -- almost never actually reaches 4 against a wide, genuinely-blocking
-        -- obstacle: q.stuck_ticks resets to 0 the MOMENT each bypass round
-        -- starts (by that branch's own pre-existing design, so a fresh stuck
-        -- period can be measured post-bypass), and the bypass's own tail-end
-        -- residual motion can satisfy "moved>=0.3" for more than the single
-        -- sample q.bypass_just_ended suppresses -- letting the stuck-detection
-        -- block's own "assume genuinely unstuck" reset (above) wipe
-        -- bypass_attempts back to nil before it ever re-accumulates to 4, even
-        -- though no REAL progress (reaching a NEW waypoint) ever happened.
-        -- Replaced with waypoint_stall_ticks (tracked just above this chain):
-        -- directly measures the thing that actually matters -- how long has
-        -- q.path_idx failed to advance -- and cannot be reset by the bypass
-        -- sub-mechanism's own internal churn, regardless of how that behaves.
-        --
-        -- Clearing q.path/q.path_idx makes the request_walk_path gate above
-        -- (`not q.path and not q.path_pending`) fire again next cycle --
-        -- Factorio's own pathfinder always plans against CURRENT, live
-        -- collision state, so it naturally routes around whatever NEW obstacle
-        -- now blocks the old route; no explicit blacklist of the blocked
-        -- waypoint is needed. All stuck/bypass/stall state is reset for a
-        -- clean slate once the new route arrives. Deliberately no separate
-        -- retry-count cap added here: the EXISTING outer fast-giveup mechanism
-        -- already bounds the worst case if repeated stall/re-path cycles
-        -- genuinely never make progress (a persistent, unroutable obstacle
-        -- still correctly ends in "unreachable"/"approx_arrived" after 600
-        -- active ticks, same as before this fix -- just via more attempts at
-        -- ACTUALLY escaping first, not fewer).
-        u.log_error(
-          string.format(
-            "walking path for companion %d stalled on the same waypoint for %d "
-              .. "ticks -- requesting a fresh path around the current obstacle "
-              .. "instead of repeating the same blocked step",
-            cid,
-            q.waypoint_stall_ticks
-          ),
-          "walk_path_repath_after_stuck"
-        )
-        q.path = nil
-        q.path_idx = nil
-        q.last_path_idx = nil
-        q.waypoint_stall_ticks = 0
-        q.stuck_ticks = 0
-        q.bypass_attempts = nil
-        q.bypass_side = nil
-        q.bypass_ticks = 0
-        e.walking_state = { walking = false }
-      elseif (q.bypass_ticks or 0) > 0 then
-        -- Continue bypass: walk perpendicular to unblock
-        if q.bypass_dir then
-          e.walking_state = { walking = true, direction = q.bypass_dir }
-        end
-        q.bypass_ticks = q.bypass_ticks - 1
-        if q.bypass_ticks == 0 then
-          -- Flags the NEXT tick's stuck-check (above) to skip the reset once --
-          -- see that check's own comment for why (this bypass's own last tick of
-          -- perpendicular motion isn't yet confirmed genuine forward progress).
-          q.bypass_just_ended = true
-        end
-      elseif (q.stuck_ticks or 0) >= 4 and (q.bypass_attempts or 0) < 4 then
-        -- Stuck for ~0.3s: try perpendicular bypass, alternating left/right. Capped
-        -- at 4 attempts total (2026-07-16, Zdendys: "it's enough to try each
-        -- direction once, at most 2x, to find out it doesn't work" -- 2 rounds of left+right) -- once
-        -- neither direction has unstuck her after 2 full rounds, repeating the SAME
-        -- two directions indefinitely is pure wasted cycles; the pathfinder's own
-        -- separate periodic retry (request_walk_path's 180-tick cooldown, below)
-        -- is a genuinely DIFFERENT recovery strategy and keeps running regardless
-        -- of this cap. Reset to 0 (not nil) the moment real movement resumes
-        -- (the `else` branch just above), giving a fresh set of attempts for the
-        -- NEXT time she gets stuck, rather than a one-shot lifetime budget.
-        q.stuck_ticks = 0
-        q.bypass_attempts = (q.bypass_attempts or 0) + 1
-        q.bypass_side = ((q.bypass_side or 0) + 1) % 2
-        local perp_dirs = {
-          [defines.direction.north] = { defines.direction.west, defines.direction.east },
-          [defines.direction.south] = { defines.direction.east, defines.direction.west },
-          [defines.direction.east] = { defines.direction.north, defines.direction.south },
-          [defines.direction.west] = { defines.direction.south, defines.direction.north },
-          [defines.direction.northeast] = { defines.direction.northwest, defines.direction.southeast },
-          [defines.direction.southeast] = { defines.direction.northeast, defines.direction.southwest },
-          [defines.direction.southwest] = { defines.direction.southeast, defines.direction.northwest },
-          [defines.direction.northwest] = { defines.direction.southwest, defines.direction.northeast },
-        }
-        local choices = dir_to_target and perp_dirs[dir_to_target]
-        if choices then
-          q.bypass_dir = choices[(q.bypass_side % 2) + 1]
-          q.bypass_ticks = 10 -- bypass for 10 calls (~0.5s)
-          e.walking_state = { walking = true, direction = q.bypass_dir }
-        end
-      else
-        -- Normal movement toward target
-        if dir_to_target then
-          e.walking_state = { walking = true, direction = dir_to_target }
-        end
-      end
-    end
-    ::skip::
+    walk_one(cid, q)
   end
 end
 

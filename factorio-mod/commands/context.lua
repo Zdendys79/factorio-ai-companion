@@ -15,7 +15,7 @@ commands.add_command("fac_context_clear", nil, function(cmd)
       end
       u.json_response({ cleared = "all", messages = count, companions = cleared })
     else
-      local id, c = u.find_companion(param)
+      local id = u.find_companion(param)
       if not id then
         u.not_found()
         return
@@ -35,7 +35,7 @@ commands.add_command("fac_context_clear", nil, function(cmd)
   end)
 end)
 
-commands.add_command("fac_context_check", nil, function(cmd)
+commands.add_command("fac_context_check", nil, function(_cmd)
   u.safe_command(function()
     storage.context_clear_requests = storage.context_clear_requests or {}
     local pending = {}

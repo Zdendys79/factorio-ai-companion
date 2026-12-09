@@ -11,19 +11,16 @@ local Policy = require("commands.hand_craft_policy")
 
 local M = {}
 
--- The state: enabled, its open fuel-upkeep tasks, short (burners she had no free coal
--- for lately), blocked_by_coal_wait, fetch, feed and stock.
-function M.status(cid)
-  local up = storage.upkeep or {}
-  local recent = upkeep.SHORT_LOG_TICKS
-  local out = { enabled = (up.enabled and up.enabled[cid]) or false, tasks = {}, short = {} }
+-- Her open fuel-upkeep tasks: [{key, task_id, status, priority, fills, at}].
+local function open_tasks(up, cid)
+  local tasks = {}
   for key, task_id in pairs((up.tasks and up.tasks[cid]) or {}) do
     local t = storage.tasks[task_id]
     if t and t.status == "active" then
       -- fills: what the task fills -- the burner's slot ("fuel") or a fuel chest
       -- ("insert"), at "x,y"
       local s = t.steps and t.steps[1]
-      out.tasks[#out.tasks + 1] = {
+      tasks[#tasks + 1] = {
         key = key,
         task_id = task_id,
         status = t.status,
@@ -33,12 +30,35 @@ function M.status(cid)
       }
     end
   end
-  local logs = up.logs or {}
+  return tasks
+end
+
+-- The keys of the burners she had no free coal for within `recent` ticks.
+local function short_keys(logs, cid, recent)
+  local short = {}
   for key, tick in pairs((logs.short and logs.short[cid]) or {}) do
     if game.tick - tick < recent then
-      out.short[#out.short + 1] = key
+      short[#short + 1] = key
     end
   end
+  return short
+end
+
+-- Her force, or the player force while she has no valid entity.
+local function force_of(cid)
+  local comp = storage.companions and storage.companions[cid]
+  return comp and comp.entity and comp.entity.valid and comp.entity.force or game.forces["player"]
+end
+
+-- The state: enabled, its open fuel-upkeep tasks, short (burners she had no free coal
+-- for lately), blocked_by_coal_wait, fetch, feed and stock.
+function M.status(cid)
+  local up = storage.upkeep or {}
+  local recent = upkeep.SHORT_LOG_TICKS
+  local out = { enabled = (up.enabled and up.enabled[cid]) or false }
+  out.tasks = open_tasks(up, cid)
+  local logs = up.logs or {}
+  out.short = short_keys(logs, cid, recent)
   -- another task waited for coal lately (no new upkeep task then)
   local blocked = logs.blocked and logs.blocked[cid] and logs.blocked[cid].coal
   out.blocked_by_coal_wait = blocked ~= nil and game.tick - blocked < recent
@@ -64,8 +84,7 @@ function M.status(cid)
   -- her hand crafting after automation (commands/hand_craft_policy.lua): {limited,
   -- exempt_all, short = {[item] = {pieces, tick}} -- made by hand as no store held it,
   -- its production short or missing --, far = the same for pieces whose store lay far}
-  local comp = storage.companions and storage.companions[cid]
-  local force = comp and comp.entity and comp.entity.valid and comp.entity.force or game.forces["player"]
+  local force = force_of(cid)
   out.hand_policy = Policy.status(force)
   return out
 end

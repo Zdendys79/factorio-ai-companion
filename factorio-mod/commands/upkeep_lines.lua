@@ -79,6 +79,73 @@ local function mines(drill, item)
   return false
 end
 
+-- How a source dropping into the machine relates to `item`: its (a source for `item`),
+-- stocked (it has the item at hand -- in its hand or at its pickup), unknown (its pickup
+-- never seen holding anything), gone (a drill of another item with its resource gone).
+local function read_source(src, item, memory)
+  if src.type == "mining-drill" then
+    local its = mines(src, item)
+    return its, false, false, not its and F.drill_mined_out(src)
+  end
+  local held = src.held_stack
+  if held and held.valid_for_read then
+    local its = held.name == item
+    return its, its, false, false
+  end
+  local from = F.pickup_source(src)
+  local h = from and source_holds(from, item, memory)
+  return h == true or h == "empty" or h == "unknown", h == true, h == "unknown", false
+end
+
+-- A dropping source that is no source for `item` (see judge_source): "mined_out" (a
+-- drill of another item with its resource gone), "foreign" or nil; its reason added
+-- to `why`.
+local function other_source(src, item, gone, why)
+  if gone then
+    why[#why + 1] = src.name .. ":mined-out"
+    return "mined_out"
+  end
+  -- (foreign: a drill with a resource it mines whose product is no fuel -- a coal
+  -- drill dropping into a burner feeds its fuel slot, not its input; a drill with no
+  -- target read is no proof of another ore)
+  local foreign = false
+  if
+    src.type == "mining-drill"
+    and src.mining_target
+    and src.mining_target.valid
+    and not F.mines_fuel(src)
+  then
+    foreign = true
+  end
+  why[#why + 1] = src.name .. ":not-for-" .. item
+  return foreign and "foreign" or nil
+end
+
+-- One source of the machine judged for `item` (see M.input_line), its reason added to
+-- `why`: "line", "dry" (proven), "dry_unknown" (only "unknown"), "mined_out", "foreign"
+-- or nil (it drops elsewhere or is no source for `item`).
+local function judge_source(src, item, memory, box, why)
+  local into = src.valid and F.drops_into(src, box)
+  if src.valid and not into then
+    why[#why + 1] = src.name .. ":drops-elsewhere"
+  end
+  if not into then
+    return nil
+  end
+  -- its: a source for `item`; stocked: it has the item at hand (in its hand or at
+  -- its pickup) -- a line whatever its status says (live: an inserter from a chest
+  -- of 788 ore reported waiting_for_source_items at one scan)
+  local its, stocked, unknown, gone = read_source(src, item, memory)
+  if its then
+    if (stocked and not STOPPED[src.status]) or F.supplying(src) then
+      return "line"
+    end
+    why[#why + 1] = src.name .. ":" .. F.status_name(src)
+    return unknown and "dry_unknown" or "dry"
+  end
+  return other_source(src, item, gone, why)
+end
+
 -- What delivers `item` into `machine`: "line" (a source that has the item at hand and
 -- is not stopped for want of energy, or supplies it now -- working, or waiting for room
 -- in the machine), "dry" (a source for it delivering nothing: its pickup empty, a drill
@@ -101,60 +168,16 @@ function M.input_line(machine, item, memory)
   local found, why, mined_out, known_dry = nil, {}, false, false
   local foreign = false -- (a drill of another resource, still mining)
   for _, src in pairs(sources) do
-    local into = src.valid and F.drops_into(src, box)
-    if src.valid and not into then
-      why[#why + 1] = src.name .. ":drops-elsewhere"
-    end
-    if into then
-      -- its: a source for `item`; stocked: it has the item at hand (in its hand or at
-      -- its pickup) -- a line whatever its status says (live: an inserter from a chest
-      -- of 788 ore reported waiting_for_source_items at one scan)
-      local its, stocked, unknown = nil, false, false
-      local gone = false -- (a drill of another item with its resource gone)
-      if src.type == "mining-drill" then
-        its = mines(src, item)
-        gone = not its and F.drill_mined_out(src)
-        if gone then
-          mined_out = true
-        end
-      else
-        local held = src.held_stack
-        if held and held.valid_for_read then
-          its = held.name == item
-          stocked = its
-        else
-          local from = F.pickup_source(src)
-          local h = from and source_holds(from, item, memory)
-          its = h == true or h == "empty" or h == "unknown"
-          stocked = h == true
-          unknown = h == "unknown"
-        end
-      end
-      if its then
-        if (stocked and not STOPPED[src.status]) or F.supplying(src) then
-          return "line", { F.status_name(src) }
-        end
-        found = "dry"
-        if not unknown then
-          known_dry = true
-        end
-        why[#why + 1] = src.name .. ":" .. F.status_name(src)
-      elseif gone then
-        why[#why + 1] = src.name .. ":mined-out"
-      else
-        -- (foreign: a drill with a resource it mines whose product is no fuel -- a coal
-        -- drill dropping into a burner feeds its fuel slot, not its input; a drill with no
-        -- target read is no proof of another ore)
-        if
-          src.type == "mining-drill"
-          and src.mining_target
-          and src.mining_target.valid
-          and not F.mines_fuel(src)
-        then
-          foreign = true
-        end
-        why[#why + 1] = src.name .. ":not-for-" .. item
-      end
+    local kind = judge_source(src, item, memory, box, why)
+    if kind == "line" then
+      return "line", { F.status_name(src) }
+    elseif kind == "dry" or kind == "dry_unknown" then
+      found = "dry"
+      known_dry = known_dry or kind == "dry"
+    elseif kind == "mined_out" then
+      mined_out = true
+    elseif kind == "foreign" then
+      foreign = true
     end
   end
   if mined_out and not known_dry then

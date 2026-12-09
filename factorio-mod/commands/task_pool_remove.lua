@@ -13,7 +13,7 @@ local M = {}
 M.DEADLINE_TICKS = clearing.TARGET_TICKS
 
 -- Start the pick-up of `target` in the active step.
-function M.begin(c, active, target)
+function M.begin(_c, active, target)
   active.state = "removing"
   active.remove_target = target
   active.remove_st = {}

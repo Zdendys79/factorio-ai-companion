@@ -65,6 +65,71 @@ local function signal_id(name)
   return nil
 end
 
+-- The signal id of `signal`, after `comparator` and `signal` are checked; nil (the error
+-- replied) when either is unknown.
+local function checked_signal(signal, comparator)
+  if not COMPARATORS[comparator] then
+    u.error_response("Unknown comparator " .. comparator)
+    return nil
+  end
+  local sid = signal_id(signal)
+  if not sid then
+    u.error_response("Unknown signal " .. signal)
+    return nil
+  end
+  return sid
+end
+
+-- Whether the inserter or the target stands beyond her reach.
+local function out_of_reach(body, ins, target)
+  local reach = body.reach_distance or 10
+  return u.distance(body.position, ins.position) > reach or u.distance(body.position, target.position) > reach
+end
+
+-- Joins `ins` to `target` by a green wire and sets the inserter's enable condition `condition`
+-- (raises an error when the wire does not connect; run under pcall).
+local function wire_gate(ins, target, belt, condition)
+  -- (a belt as the target reads the contents of its WHOLE belt and holds them: the count of
+  -- an item on the sushi belt, factorio-ai docs/sushi_mall.md)
+  if belt then
+    local tb = target.get_or_create_control_behavior()
+    tb.read_contents = true
+    tb.read_contents_mode = defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
+  end
+  local a = ins.get_wire_connector(defines.wire_connector_id.circuit_green, true)
+  local b = target.get_wire_connector(defines.wire_connector_id.circuit_green, true)
+  if not (a and b) then
+    error("the wire did not connect")
+  end
+  -- (her earlier wire goes: two belts of one line on the same wire would count it twice)
+  a.disconnect_all()
+  if not a.connect_to(b, false, defines.wire_origin.player) then
+    error("the wire did not connect")
+  end
+  local cb = ins.get_or_create_control_behavior()
+  cb.circuit_enable_disable = true
+  cb.circuit_condition = condition
+end
+
+-- Read back: whether the condition stuck on the inserter, and a belt target reads its whole line.
+local function gate_stuck(ins, target, belt, comparator, constant)
+  local cb = ins.get_control_behavior()
+  local cond = cb and cb.circuit_condition
+  local stuck = cb ~= nil
+    and cb.circuit_enable_disable == true
+    and cond ~= nil
+    and (cond.comparator == comparator or cond.comparator == COMPARATORS[comparator])
+    and cond.constant == constant
+  if stuck and belt then
+    local tb = target.get_control_behavior()
+    stuck = tb ~= nil
+      and tb.read_contents == true
+      and tb.read_contents_mode
+        == defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
+  end
+  return stuck
+end
+
 commands.add_command("fac_inserter_wire", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args(
@@ -82,13 +147,8 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
       u.error_response("Invalid arguments")
       return
     end
-    if not COMPARATORS[comparator] then
-      u.error_response("Unknown comparator " .. comparator)
-      return
-    end
-    local sid = signal_id(signal)
+    local sid = checked_signal(signal, comparator)
     if not sid then
-      u.error_response("Unknown signal " .. signal)
       return
     end
     local surface = c.entity.surface
@@ -102,11 +162,7 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
       u.json_response({ id = id, error = "No target" })
       return
     end
-    local reach = c.entity.reach_distance or 10
-    if
-      u.distance(c.entity.position, ins.position) > reach
-      or u.distance(c.entity.position, target.position) > reach
-    then
+    if out_of_reach(c.entity, ins, target) then
       u.json_response({ id = id, error = "Too far" })
       return
     end
@@ -117,47 +173,18 @@ commands.add_command("fac_inserter_wire", nil, function(cmd)
       return
     end
     local belt = target.type == "transport-belt"
-    local ok, err = pcall(function()
-      -- (a belt as the target reads the contents of its WHOLE belt and holds them: the count of
-      -- an item on the sushi belt, factorio-ai docs/sushi_mall.md)
-      if belt then
-        local tb = target.get_or_create_control_behavior()
-        tb.read_contents = true
-        tb.read_contents_mode = defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
-      end
-      local a = ins.get_wire_connector(defines.wire_connector_id.circuit_green, true)
-      local b = target.get_wire_connector(defines.wire_connector_id.circuit_green, true)
-      if not (a and b) then
-        error("the wire did not connect")
-      end
-      -- (her earlier wire goes: two belts of one line on the same wire would count it twice)
-      a.disconnect_all()
-      if not a.connect_to(b, false, defines.wire_origin.player) then
-        error("the wire did not connect")
-      end
-      local cb = ins.get_or_create_control_behavior()
-      cb.circuit_enable_disable = true
-      cb.circuit_condition = { first_signal = sid, comparator = comparator, constant = constant }
-    end)
+    local ok, err = pcall(
+      wire_gate,
+      ins,
+      target,
+      belt,
+      { first_signal = sid, comparator = comparator, constant = constant }
+    )
     if not ok then
       u.json_response({ id = id, error = "wire failed: " .. tostring(err) })
       return
     end
-    -- read back: the condition must have stuck, and a belt must read its whole line
-    local cb = ins.get_control_behavior()
-    local cond = cb and cb.circuit_condition
-    local stuck = cb ~= nil
-      and cb.circuit_enable_disable == true
-      and cond ~= nil
-      and (cond.comparator == comparator or cond.comparator == COMPARATORS[comparator])
-      and cond.constant == constant
-    if stuck and belt then
-      local tb = target.get_control_behavior()
-      stuck = tb ~= nil
-        and tb.read_contents == true
-        and tb.read_contents_mode
-          == defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
-    end
+    local stuck = gate_stuck(ins, target, belt, comparator, constant)
     u.json_response({
       id = id,
       wired = stuck,

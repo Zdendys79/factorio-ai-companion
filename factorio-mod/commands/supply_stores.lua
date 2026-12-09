@@ -52,14 +52,12 @@ function M.can_be_had(cid, c, item)
   local yes = false
   local surface, force = c.entity.surface, c.entity.force
   for _, d in
-    pairs(
-      surface.find_entities_filtered {
-        type = "mining-drill",
-        position = pos,
-        radius = M.RADIUS,
-        force = force,
-      }
-    )
+    pairs(surface.find_entities_filtered {
+      type = "mining-drill",
+      position = pos,
+      radius = M.RADIUS,
+      force = force,
+    })
   do
     if d.valid and MINING[d.status] and F.mines_item(d, item) then
       for _, chest in

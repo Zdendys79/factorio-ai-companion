@@ -9,6 +9,27 @@ local M = {}
 -- neighbouring 1x1 belt's box is 0.5 away from this tile's centre, so it never qualifies
 local BOX_MARGIN = 0.25
 
+-- The forces whose entity `name` a step may mean: her own force; the neutral one too for the
+-- crash site's wrecks, which belong to it, and for a tree or a rock the step names at its own
+-- position (factorio-ai game rule 20: the base's passages kept free of them); never any other
+-- neutral thing.
+local function step_forces(name, force)
+  local proto = prototypes.entity[name]
+  local natural = proto and (proto.type == "tree" or proto.type == "simple-entity")
+  return (name:find("^crash%-site") or natural) and { force, "neutral" } or force
+end
+
+-- Whether `pos` lies on `e`'s selection box, widened by BOX_MARGIN.
+local function on_box(e, pos)
+  local bb, m = e.selection_box, BOX_MARGIN
+  return not (
+    pos.x < bb.left_top.x - m
+    or pos.x > bb.right_bottom.x + m
+    or pos.y < bb.left_top.y - m
+    or pos.y > bb.right_bottom.y + m
+  )
+end
+
 -- The entity `name` of `force` that `pos` means: the nearest one within 1 tile (not
 -- the first found -- radius 1 round a belt tile also matches its 4 neighbours, in no
 -- particular order), and only if `pos` lies on it (within BOX_MARGIN of its selection
@@ -18,33 +39,18 @@ local BOX_MARGIN = 0.25
 -- half-diagonal rail turned half round is the same rail -- rail_parts.same_direction).
 -- Returns the entity or nil.
 function M.find(surface, name, pos, force, direction)
-  -- (her own force; the neutral one for the crash site's wrecks, which belong to it, and
-  -- for a tree or a rock the step names at its own position -- factorio-ai game rule 20:
-  -- the base's passages kept free of them; never any other neutral thing)
-  local proto = prototypes.entity[name]
-  local natural = proto and (proto.type == "tree" or proto.type == "simple-entity")
-  local forces = (name:find("^crash%-site") or natural) and { force, "neutral" } or force
-  local es = surface.find_entities_filtered { name = name, position = pos, radius = 1, force = forces }
+  local forces = step_forces(name, force)
+  local es = surface.find_entities_filtered({ name = name, position = pos, radius = 1, force = forces })
   local t, td = nil, nil
   for _, e in ipairs(es) do
     local d = (e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2
     if
-      (not td or d < td)
-      and (direction == nil or rail_parts.same_direction(name, e.direction, direction))
+      (not td or d < td) and (direction == nil or rail_parts.same_direction(name, e.direction, direction))
     then
       t, td = e, d
     end
   end
-  if not t then
-    return nil
-  end
-  local bb, m = t.selection_box, BOX_MARGIN
-  if
-    pos.x < bb.left_top.x - m
-    or pos.x > bb.right_bottom.x + m
-    or pos.y < bb.left_top.y - m
-    or pos.y > bb.right_bottom.y + m
-  then
+  if not t or not on_box(t, pos) then
     return nil
   end
   return t

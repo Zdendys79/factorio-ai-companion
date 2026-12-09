@@ -65,6 +65,26 @@ local function full_furnace(c, furnaces, off, item)
   return best, best_n
 end
 
+-- An ended task `t` (or nil, gone) of furnace `key`: a failure holds the furnace off,
+-- doubled while it repeats (logged); a success lifts its hold.
+local function book_end(off, key, t)
+  if key and t and t.status == "failed" then
+    local n = ((off[key] and off[key][2]) or 0) + 1
+    local wait = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
+    off[key] = { game.tick + wait, n }
+    log(
+      string.format(
+        "[ai-companion] upkeep relief: emptying %s failed (%s) -- held off " .. "%d ticks",
+        key,
+        tostring(t.error),
+        wait
+      )
+    )
+  elseif key and t and t.status == "done" then
+    off[key] = nil
+  end
+end
+
 -- Ended tasks forgotten; a failed one holds its furnace off (logged).
 local function prune(cid, s)
   local task_id = s.tasks[cid]
@@ -74,21 +94,7 @@ local function prune(cid, s)
       local key = s.from[cid]
       local off = s.backoff[cid] or {}
       s.backoff[cid] = off
-      if key and t and t.status == "failed" then
-        local n = ((off[key] and off[key][2]) or 0) + 1
-        local wait = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-        off[key] = { game.tick + wait, n }
-        log(
-          string.format(
-            "[ai-companion] upkeep relief: emptying %s failed (%s) -- held off " .. "%d ticks",
-            key,
-            tostring(t.error),
-            wait
-          )
-        )
-      elseif key and t and t.status == "done" then
-        off[key] = nil
-      end
+      book_end(off, key, t)
       storage.tasks[task_id] = nil
       s.tasks[cid], s.from[cid] = nil, nil
     end

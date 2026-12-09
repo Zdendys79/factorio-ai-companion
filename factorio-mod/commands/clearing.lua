@@ -17,7 +17,9 @@ local rail_parts = require("commands.rail_parts")
 
 local M = {}
 
-M.REACH = 2.5 -- she mines / picks an obstacle from this near (the engine's own mining reach is ~2.7: a tree 3.3 off never came down)
+-- she mines / picks an obstacle from this near (the engine's own mining reach is ~2.7: a tree
+-- 3.3 off never came down)
+M.REACH = 2.5
 -- the walker stops within 2 tiles of its target (control.lua): aimed this near the
 -- obstacle she ends at most 2.3 tiles from it, inside REACH
 local AIM_NEAR = 0.3
@@ -25,9 +27,14 @@ M.STEER_FROM = 6.0 -- nearer than this she steers straight at the obstacle
 M.MINE_TICKS = 900 -- the longest she mines one obstacle before she leaves it
 M.WALK_TICKS = 1200 -- the longest she walks toward one obstacle
 M.STUCK_TICKS = 90 -- steering straight at it without moving this long: the pathfinder takes her
-M.STUCK_REACH = 3.1 -- a tree she cannot get nearer to is mined from this far (its selection box is ~0.4 round it)
-M.STUCK_MINE_TICKS = 150 -- the longest she mines from the stuck spot (a tree ~66 ticks): the ladder must end before the 600-tick backstop
-M.PATH_STUCK_TICKS = 200 -- a path walk that moves her less than STUCK_MOVE this long: she tries from here, then leaves the obstacle
+-- a tree she cannot get nearer to is mined from this far (its selection box is ~0.4 round it)
+M.STUCK_REACH = 3.1
+-- the longest she mines from the stuck spot (a tree ~66 ticks): the ladder must end before the
+-- 600-tick backstop
+M.STUCK_MINE_TICKS = 150
+-- a path walk that moves her less than STUCK_MOVE this long: she tries from here, then leaves
+-- the obstacle
+M.PATH_STUCK_TICKS = 200
 M.STUCK_MOVE = 0.3 -- (moved less than this many tiles in STUCK_TICKS = stuck)
 local OBSTACLE_TYPES = { "tree", "simple-entity" }
 
@@ -87,6 +94,27 @@ local function room_for(inv, o)
 end
 M.room_for = room_for
 
+-- Her walk toward a target (an obstacle, a chest) stops.
+local function stop_walk(cid, e, st)
+  if st.walking then
+    storage.walking_queues[cid] = nil
+    e.walking_state = { walking = false }
+    st.walking = false
+  end
+end
+
+-- The RELIEF_ITEMS item she holds most of, and how many (nil, 0 when she holds none).
+local function most_held(inv)
+  local best, best_n = nil, 0
+  for _, name in ipairs(RELIEF_ITEMS) do
+    local n = inv.get_item_count(name)
+    if n > best_n then
+      best, best_n = name, n
+    end
+  end
+  return best, best_n
+end
+
 -- Her inventory is full: she frees it herself, the mod's own business (Zdendys: Python
 -- is only told she has nowhere to put things). The item she holds most of (of
 -- RELIEF_ITEMS) goes, all but half a stack, into the nearest role chest of it
@@ -108,13 +136,7 @@ local function make_room(cid, c, st)
     )
     return "none"
   end
-  local best, best_n = nil, 0
-  for _, name in ipairs(RELIEF_ITEMS) do
-    local n = inv.get_item_count(name)
-    if n > best_n then
-      best, best_n = name, n
-    end
-  end
+  local best, best_n = most_held(inv)
   if not best then
     return "none"
   end
@@ -132,11 +154,7 @@ local function make_room(cid, c, st)
     st.walking = true
     return "busy"
   end
-  if st.walking then
-    storage.walking_queues[cid] = nil
-    e.walking_state = { walking = false }
-    st.walking = false
-  end
+  stop_walk(cid, e, st)
   local put = chest.insert { name = best, count = move }
   if put > 0 then
     e.remove_item { name = best, count = put }
@@ -164,11 +182,7 @@ local function stand_down(cid, c, st)
     c.entity.mining_state = { mining = false }
     st.mining = nil
   end
-  if st.walking then
-    storage.walking_queues[cid] = nil
-    c.entity.walking_state = { walking = false }
-    st.walking = false
-  end
+  stop_walk(cid, c.entity, st)
 end
 
 -- The relief and the came-down bookkeeping every cycle starts with.
@@ -220,134 +234,140 @@ local function reach_point(best, p)
   }
 end
 
--- One cycle of work on `best`: the walk to it, then its mining (or the pick-up of a loose
--- item).
--- @return string "busy"
-local function work(cid, c, st, best, best_d, kind)
-  local e = c.entity
+-- A new target: the work state of the one before is reset.
+local function take_target(st, best)
   if st.target ~= best then
     st.target, st.mining, st.mine_started = best, nil, nil
     st.steer_pos, st.steer_tick, st.path_mode = nil, nil, nil
     st.path_pos, st.path_tick, st.reach_ext = nil, nil, nil
     st.started = game.tick
   end
-  local waited = game.tick - (st.started or game.tick)
-  local reach = st.reach_ext and M.STUCK_REACH or M.REACH
-  local spot = reach_point(best, e.position)
-  best_d = u.distance(e.position, spot)
-  if best_d > reach then
-    -- walk closer: to a point AIM_NEAR from it, on her side
-    if waited >= M.WALK_TICKS then
-      st.skip[key(best)] = true
-      stand_down(cid, c, st)
-      u.log_error(
-        string.format(
-          "clearing: %s at (%.1f,%.1f) not reached in %d ticks -- left",
-          best.name,
-          best.position.x,
-          best.position.y,
-          waited
-        ),
-        "clearing"
-      )
+end
+
+-- The walker's pathfinding takes her toward `spot` (`d` tiles from `p`, her position): to a
+-- point AIM_NEAR from it, on her side -- unless a walk is queued already.
+local function path_to(cid, p, spot, d)
+  if not storage.walking_queues[cid] then
+    storage.walking_queues[cid] = {
+      target = {
+        x = spot.x + (p.x - spot.x) / d * AIM_NEAR,
+        y = spot.y + (p.y - spot.y) / d * AIM_NEAR,
+      },
+    }
+  end
+end
+
+-- The path walk round what stands between her and `best`, kept going while it moves her.
+-- @return string "busy" when this cycle is spent (the obstacle left, or tried from here), else nil
+local function path_walk(cid, c, st, best, spot, best_d, p)
+  -- (a path walk that gets her no nearer is left after PATH_STUCK_TICKS -- sooner than the
+  -- task pool's no-progress backstop (600 ticks), which would otherwise fail the whole
+  -- build: smoke 2026-11-21, a tree 2.7 tiles off, her reach 2.5, "state clearing, path=true")
+  if not st.path_pos or u.distance(st.path_pos, p) >= M.STUCK_MOVE then
+    st.path_pos, st.path_tick = { x = p.x, y = p.y }, game.tick
+  elseif game.tick - st.path_tick >= M.PATH_STUCK_TICKS then
+    st.path_pos, st.path_tick = nil, nil
+    stand_down(cid, c, st)
+    if best_d <= M.STUCK_REACH and not st.reach_ext then
+      -- (she cannot get nearer: the engine mines a tree from its selection box, a little
+      -- farther than REACH -- try from here before leaving it)
+      st.reach_ext = true
       return "busy"
     end
-    if best_d > M.STEER_FROM then
-      -- far: the walker's pathfinding brings her near
-      if not storage.walking_queues[cid] then
-        local p = e.position
-        storage.walking_queues[cid] = {
-          target = {
-            x = spot.x + (p.x - spot.x) / best_d * AIM_NEAR,
-            y = spot.y + (p.y - spot.y) / best_d * AIM_NEAR,
-          },
-        }
-      end
-    else
-      -- near: her last steps straight at it (the walker ends a walk within 2 tiles of its
-      -- target -- too coarse: she stood 3 tiles off a tree, out of mining reach)
-      local p = e.position
-      local function path_to()
-        if not storage.walking_queues[cid] then
-          storage.walking_queues[cid] = {
-            target = {
-              x = spot.x + (p.x - spot.x) / best_d * AIM_NEAR,
-              y = spot.y + (p.y - spot.y) / best_d * AIM_NEAR,
-            },
-          }
-        end
-      end
-      if st.path_mode then
-        -- (a path walk that gets her no nearer is left after PATH_STUCK_TICKS -- sooner than the
-        -- task pool's no-progress backstop (600 ticks), which would otherwise fail the whole
-        -- build: smoke 2026-11-21, a tree 2.7 tiles off, her reach 2.5, "state clearing, path=true")
-        if not st.path_pos or u.distance(st.path_pos, p) >= M.STUCK_MOVE then
-          st.path_pos, st.path_tick = { x = p.x, y = p.y }, game.tick
-        elseif game.tick - st.path_tick >= M.PATH_STUCK_TICKS then
-          st.path_pos, st.path_tick = nil, nil
-          stand_down(cid, c, st)
-          if best_d <= M.STUCK_REACH and not st.reach_ext then
-            -- (she cannot get nearer: the engine mines a tree from its selection box, a little
-            -- farther than REACH -- try from here before leaving it)
-            st.reach_ext = true
-            return "busy"
-          end
-          st.skip[key(best)] = true
-          u.log_error(
-            string.format(
-              "clearing: %s at (%.1f,%.1f) %.1f tiles off, the path walk "
-                .. "got her no nearer in %d ticks -- left",
-              best.name,
-              best.position.x,
-              best.position.y,
-              best_d,
-              M.PATH_STUCK_TICKS
-            ),
-            "clearing"
-          )
-          return "busy"
-        end
-        path_to() -- (kept going: the walker's pathfinding is taking her round)
-      elseif
-        st.steer_pos
-        and u.distance(st.steer_pos, p) < M.STUCK_MOVE
-        and game.tick - st.steer_tick >= M.STUCK_TICKS
-      then
-        -- straight at it she does not get nearer (a boiler, a belt, a chest in the way --
-        -- smoke: 605 ticks standing 4 tiles off a build): the walker's pathfinding takes
-        -- her round, aimed AIM_NEAR from the obstacle, until it is within reach
-        st.path_mode = true
-        path_to()
-      else
-        if not st.steer_pos or u.distance(st.steer_pos, p) >= M.STUCK_MOVE then
-          st.steer_pos, st.steer_tick = { x = p.x, y = p.y }, game.tick
-        end
-        storage.walking_queues[cid] = nil
-        e.walking_state = { walking = true, direction = u.get_direction(p, best.position) }
-      end
-    end
-    st.walking = true
+    st.skip[key(best)] = true
+    u.log_error(
+      string.format(
+        "clearing: %s at (%.1f,%.1f) %.1f tiles off, the path walk "
+          .. "got her no nearer in %d ticks -- left",
+        best.name,
+        best.position.x,
+        best.position.y,
+        best_d,
+        M.PATH_STUCK_TICKS
+      ),
+      "clearing"
+    )
     return "busy"
   end
-  if st.walking then
-    storage.walking_queues[cid] = nil
-    e.walking_state = { walking = false }
-    st.walking = false
+  path_to(cid, p, spot, best_d) -- (kept going: the walker's pathfinding is taking her round)
+end
+
+-- Near: her last steps straight at it (the walker ends a walk within 2 tiles of its
+-- target -- too coarse: she stood 3 tiles off a tree, out of mining reach).
+-- @return string "busy" when this cycle is spent (see path_walk), else nil
+local function steer_near(cid, c, st, best, spot, best_d)
+  local e = c.entity
+  local p = e.position
+  if st.path_mode then
+    return path_walk(cid, c, st, best, spot, best_d, p)
   end
-  if kind == "item" then
-    -- a loose item within reach: picked up (instant in the game too)
-    local moved = e.get_main_inventory().insert(best.stack)
-    if moved >= best.stack.count then
-      best.destroy()
-      inv_watch.gained(e)
-    else
-      if moved > 0 then
-        best.stack.count = best.stack.count - moved
-      end
-      st.skip[key(best)] = true -- (her inventory is full)
-    end
+  if
+    st.steer_pos
+    and u.distance(st.steer_pos, p) < M.STUCK_MOVE
+    and game.tick - st.steer_tick >= M.STUCK_TICKS
+  then
+    -- straight at it she does not get nearer (a boiler, a belt, a chest in the way --
+    -- smoke: 605 ticks standing 4 tiles off a build): the walker's pathfinding takes
+    -- her round, aimed AIM_NEAR from the obstacle, until it is within reach
+    st.path_mode = true
+    path_to(cid, p, spot, best_d)
+    return nil
+  end
+  if not st.steer_pos or u.distance(st.steer_pos, p) >= M.STUCK_MOVE then
+    st.steer_pos, st.steer_tick = { x = p.x, y = p.y }, game.tick
+  end
+  storage.walking_queues[cid] = nil
+  e.walking_state = { walking = true, direction = u.get_direction(p, best.position) }
+  return nil
+end
+
+-- She walks closer to `best`: to a point AIM_NEAR from it, on her side; left after WALK_TICKS.
+-- @return string "busy"
+local function walk_closer(cid, c, st, best, spot, best_d, waited)
+  if waited >= M.WALK_TICKS then
+    st.skip[key(best)] = true
+    stand_down(cid, c, st)
+    u.log_error(
+      string.format(
+        "clearing: %s at (%.1f,%.1f) not reached in %d ticks -- left",
+        best.name,
+        best.position.x,
+        best.position.y,
+        waited
+      ),
+      "clearing"
+    )
     return "busy"
   end
+  if best_d > M.STEER_FROM then
+    -- far: the walker's pathfinding brings her near
+    path_to(cid, c.entity.position, spot, best_d)
+  elseif steer_near(cid, c, st, best, spot, best_d) then
+    return "busy"
+  end
+  st.walking = true
+  return "busy"
+end
+
+-- A loose item within reach: picked up (instant in the game too).
+local function pick_up(e, st, best)
+  local moved = e.get_main_inventory().insert(best.stack)
+  if moved >= best.stack.count then
+    best.destroy()
+    inv_watch.gained(e)
+  else
+    if moved > 0 then
+      best.stack.count = best.stack.count - moved
+    end
+    st.skip[key(best)] = true -- (her inventory is full)
+  end
+end
+
+-- She mines `best` within reach, from `spot`; left after MINE_TICKS (STUCK_MINE_TICKS from
+-- the stuck spot).
+-- @return string "busy"
+local function mine(cid, c, st, best, spot)
+  local e = c.entity
   if not room_for(e.get_main_inventory(), best) then
     -- the inventory is full: she makes room (a relief chest) and goes on -- a build
     -- planned right does not fail for want of a slot (Zdendys)
@@ -386,6 +406,27 @@ local function work(cid, c, st, best, best_d, kind)
     e.mining_state = { mining = true, position = spot }
   end
   return "busy"
+end
+
+-- One cycle of work on `best`: the walk to it, then its mining (or the pick-up of a loose
+-- item).
+-- @return string "busy"
+local function work(cid, c, st, best, kind)
+  local e = c.entity
+  take_target(st, best)
+  local waited = game.tick - (st.started or game.tick)
+  local reach = st.reach_ext and M.STUCK_REACH or M.REACH
+  local spot = reach_point(best, e.position)
+  local best_d = u.distance(e.position, spot)
+  if best_d > reach then
+    return walk_closer(cid, c, st, best, spot, best_d, waited)
+  end
+  stop_walk(cid, e, st)
+  if kind == "item" then
+    pick_up(e, st, best)
+    return "busy"
+  end
+  return mine(cid, c, st, best, spot)
 end
 
 -- How many trees, rocks and loose items lie on the footprint of `entity_name` at
@@ -435,7 +476,7 @@ function M.step(cid, c, st, entity_name, position, direction)
     stand_down(cid, c, st)
     return "done"
   end
-  return work(cid, c, st, best, best_d, kind)
+  return work(cid, c, st, best, kind)
 end
 
 -- One cycle of felling the one tree `target`: she walks to it and mines it with the
@@ -451,7 +492,7 @@ function M.step_target(cid, c, st, target)
     stand_down(cid, c, st)
     return "done"
   end
-  return work(cid, c, st, target, u.distance(c.entity.position, target.position), "obstacle")
+  return work(cid, c, st, target, "obstacle")
 end
 
 -- Her mining and her walk stop at once (a task, a build or a lay that ends or is

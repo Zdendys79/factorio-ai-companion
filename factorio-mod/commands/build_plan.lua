@@ -53,19 +53,14 @@
 --   "fills": [{"entity": NAME, "x": X, "y": Y, "item": NAME, "count": N}, ...],
 --   "removals": [{"entity": NAME, "x": X, "y": Y}, ...] | nil}
 
-local splitter_settings = require("commands.splitter_settings")
-local inserter_filter = require("commands.inserter_filter")
 local belt_runs = require("commands.belt_runs")
-local chest_roles = require("commands.chest_roles")
-local replace_check = require("commands.replace_check")
-local build_area = require("commands.build_area")
+local build_plan_check = require("commands.build_plan_check")
 local landfill_tile = require("commands.landfill_tile")
 local rail_parts = require("commands.rail_parts")
-local u = require("commands.init")
 
 local M = {}
 
-local ROLES = { primary = true, secondary = true }
+local placing_item = build_plan_check.placing_item
 
 -- Whether entity prototype `proto` cannot stand on water (its collision mask holds the
 -- water tile layer -- an offshore pump's does not: it stands on the water by design).
@@ -99,14 +94,18 @@ local function footprint_tiles(p, proto)
   return out
 end
 
--- The tiles {x, y} (top-left corners) under the pieces of `plan` on `surface` that the
--- landfill must fill first (landfill_tile.fillable), each once -- under every piece that
--- cannot stand on water, an optional one left out (it is skipped if it cannot stand) --
--- from the shore outward (each tile after one beside it that is ground or filled
--- before it, so she always stands within reach of the next); the first piece (its
--- index) on water the landfill may not fill, or nil; and the first piece on ground the
--- map has not generated yet (no tile to read there), or nil.
-local function water_under(plan, surface)
+-- The tile at {x, y} `t` on `surface`, or nil where the map has not generated it yet.
+local function generated_tile(surface, t)
+  if surface.is_chunk_generated({ math.floor(t.x / 32), math.floor(t.y / 32) }) then
+    return surface.get_tile(t.x, t.y)
+  end
+  return nil
+end
+
+-- The water tiles under the pieces of `plan` (water_under), by "x,y" key, each once; the
+-- first piece on water the landfill may not fill, or nil; the first piece on ground not
+-- generated yet, or nil.
+local function water_tiles(plan, surface)
   local result = landfill_tile.result()
   local water, seen, bad, unseen = {}, {}, nil, nil
   for i, p in ipairs(plan.pieces) do
@@ -116,14 +115,9 @@ local function water_under(plan, surface)
         local key = t.x .. "," .. t.y
         if not seen[key] then
           seen[key] = true
-          local tile = nil
-          if surface.is_chunk_generated({ math.floor(t.x / 32), math.floor(t.y / 32) }) then
-            tile = surface.get_tile(t.x, t.y)
-          end
+          local tile = generated_tile(surface, t)
           if not (tile and tile.valid) then
-            if not unseen then
-              unseen = i
-            end
+            unseen = unseen or i
           elseif landfill_tile.fillable(tile, result) then
             water[key] = { x = t.x, y = t.y }
           elseif tile.collides_with("water_tile") and not bad then
@@ -133,8 +127,13 @@ local function water_under(plan, surface)
       end
     end
   end
+  return water, bad, unseen
+end
+
+-- The tiles of `water` (by "x,y" key) in their order from the shore outward (water_under).
+local function shore_outward(water, surface)
   -- (outward from the shore: breadth first from the tiles beside ground)
-  local out, done, ring = {}, {}, {}
+  local out, done = {}, {}
   local function beside_ground(t)
     for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
       local k = (t.x + d[1]) .. "," .. (t.y + d[2])
@@ -150,7 +149,7 @@ local function water_under(plan, surface)
     left[k] = t
   end
   while next(left) do
-    ring = {}
+    local ring = {}
     for k, t in pairs(left) do
       if beside_ground(t) then
         ring[#ring + 1] = { k = k, t = t }
@@ -169,261 +168,61 @@ local function water_under(plan, surface)
       done[r.k], left[r.k] = true, nil
     end
   end
-  return out, bad, unseen
+  return out
 end
 
--- The item that places entity `name` and how many of it one placement takes, or nil
--- plus the reason: any entity some item places, by its items_to_place_this
--- (rail_parts.item_of -- the same item the task's reservations, the place step and the
--- pick-up count).
-local function placing_item(name)
-  local proto = prototypes.entity[name]
-  if not proto then
-    return nil, "unknown entity " .. tostring(name)
-  end
-  local items = proto.items_to_place_this
-  if not items or not items[1] then
-    return nil, name .. " is placed by no item"
-  end
-  return rail_parts.item_of(name)
-end
-
--- A piece's recipe checked (0.16.174 review): the recipe known, the piece an assembling
--- machine (a furnace picks its recipe from its input, a silo's is fixed: set_recipe
--- exists only for assembling machines), a crafting category of the machine one of the
--- recipe's (2.1: recipe.categories, an array; crafting_categories, a dictionary), and
--- -- with her force -- unlocked. nil, or the reason and whether it is only locked (a
--- locked recipe is no fault of the plan's site: LOCKED_PREFIX).
-local function recipe_problem(p, force)
-  local r = prototypes.recipe[p.recipe]
-  if not r then
-    return "unknown recipe " .. tostring(p.recipe)
-  end
-  local e = prototypes.entity[p.entity]
-  if e.type ~= "assembling-machine" then
-    return p.entity .. " takes no recipe (not an assembling machine)"
-  end
-  local cats, fits = e.crafting_categories or {}, false
-  for _, cat in ipairs(r.categories or {}) do
-    if cats[cat] then
-      fits = true
-    end
-  end
-  if not fits then
-    return p.entity .. " cannot make " .. p.recipe
-  end
-  if force and not (force.recipes[p.recipe] and force.recipes[p.recipe].enabled) then
-    return p.recipe .. " not unlocked yet", true
-  end
-  return nil
+-- The tiles {x, y} (top-left corners) under the pieces of `plan` on `surface` that the
+-- landfill must fill first (landfill_tile.fillable), each once -- under every piece that
+-- cannot stand on water, an optional one left out (it is skipped if it cannot stand) --
+-- from the shore outward (each tile after one beside it that is ground or filled
+-- before it, so she always stands within reach of the next); the first piece (its
+-- index) on water the landfill may not fill, or nil; and the first piece on ground the
+-- map has not generated yet (no tile to read there), or nil.
+local function water_under(plan, surface)
+  local water, bad, unseen = water_tiles(plan, surface)
+  return shore_outward(water, surface), bad, unseen
 end
 
 -- the prefix of a plan refused for a recipe not unlocked yet -- not "build plan:" (a
 -- refusal the controller blames on the build's site: factorio-ai layout_plan_ops)
 M.LOCKED_PREFIX = "build plan recipe locked:"
 
--- The plan checked; nil or the reason it is refused, and whether it is only a locked
--- recipe. `force`: her force (recipes checked unlocked; nil: not checked).
-local function check(plan, force)
-  if type(plan.pieces) ~= "table" or #plan.pieces == 0 then
-    return "a plan needs pieces"
-  end
-  for i, p in ipairs(plan.pieces) do
-    if type(p) ~= "table" or type(p.x) ~= "number" or type(p.y) ~= "number" then
-      return "piece " .. i .. ": x / y missing"
-    end
-    if type(p.entity) ~= "string" then
-      return "piece " .. i .. ": entity missing"
-    end
-    local item, why = placing_item(p.entity)
-    if not item then
-      return "piece " .. i .. ": " .. why
-    end
-    if p.dir ~= nil and not (p.dir == 0 or p.dir == 1 or p.dir == 2 or p.dir == 3) then
-      return "piece " .. i .. ": dir must be 0-3"
-    end
-    local rail = rail_parts.is_rail(p.entity)
-    if p.direction16 ~= nil then
-      if not rail then
-        return "piece " .. i .. ": direction16 is for a rail, rail signal or train stop only"
-      end
-      if not rail_parts.valid_index(p.direction16) then
-        return "piece " .. i .. ": direction16 must be 0-15"
-      end
-      if p.dir ~= nil and p.dir ~= math.floor(p.direction16 / 4) then
-        return "piece " .. i .. ": dir must be direction16 // 4"
-      end
-    end
-    -- (the build area's bound holds the base and its mining, not the rails: they stand on
-    -- the +-750 lines and beyond -- factorio-ai game rules 105, 106)
-    local outside = not rail and build_area.refusal(p.entity, p, u.dir_map[p.dir or 0])
-    if outside then
-      return "piece " .. i .. ": " .. outside
-    end
-    if p.role ~= nil and not ROLES[p.role] then
-      return "piece " .. i .. ": role must be primary or secondary"
-    end
-    if p.mirror ~= nil and type(p.mirror) ~= "boolean" then
-      return "piece " .. i .. ": mirror must be true or false"
-    end
-    if p.optional ~= nil and type(p.optional) ~= "boolean" then
-      return "piece " .. i .. ": optional must be true or false"
-    end
-    if p.ug ~= nil then
-      if p.ug ~= "input" and p.ug ~= "output" then
-        return "piece " .. i .. ": ug must be input or output"
-      end
-      if prototypes.entity[p.entity].type ~= "underground-belt" then
-        return "piece " .. i .. ": " .. p.entity .. " is no underground belt (ug)"
-      end
-    end
-    if p.replaces ~= nil then
-      if type(p.replaces) ~= "string" then
-        return "piece " .. i .. ": replaces must be an entity name"
-      end
-      local why = replace_check.problem(p.entity, p.replaces)
-      if why then
-        return "piece " .. i .. ": " .. why
-      end
-      if p.role ~= nil or p.ug ~= nil or p.mirror ~= nil or p.splitter ~= nil then
-        return "piece " .. i .. ": a replaced piece takes no role, ug, mirror or splitter"
-      end
-    end
-    if p.filter ~= nil then
-      -- (one item, or several as "a|b": inserter_filter.items)
-      local names = type(p.filter) == "string" and inserter_filter.items(p.filter) or {}
-      if #names == 0 then
-        return "piece " .. i .. ": filter must name known items"
-      end
-      for _, name in ipairs(names) do
-        if not prototypes.item[name] then
-          return "piece " .. i .. ": filter must name known items (" .. name .. ")"
-        end
-      end
-      local e = prototypes.entity[p.entity]
-      if e.type ~= "inserter" or (e.filter_count or 0) < #names then
-        return "piece " .. i .. ": " .. p.entity .. " takes no filter of " .. #names .. " item(s)"
-      end
-    end
-    -- a splitter's priorities and filter, set as it is placed (commands/splitter_settings.lua)
-    if p.splitter ~= nil then
-      local why = splitter_settings.problem(p.entity, p.splitter)
-      if why then
-        return "piece " .. i .. ": " .. why
-      end
-    end
-    -- a chest's role, registered as it is placed (commands/chest_roles.lua); a replace
-    -- step carries none (review)
-    if p.chest_role ~= nil and p.replaces ~= nil then
-      return "piece " .. i .. ": a replaced piece takes no chest_role"
-    end
-    if p.chest_role ~= nil then
-      if not chest_roles.ROLES[p.chest_role] then
-        return "piece " .. i .. ": unknown chest_role " .. tostring(p.chest_role)
-      end
-      if type(p.chest_item) ~= "string" or not prototypes.item[p.chest_item] then
-        return "piece " .. i .. ": chest_role needs a known chest_item"
-      end
-      if p.chest_role == "surplus" and not chest_roles.AT[p.chest_at] then
-        return "piece " .. i .. ": a surplus chest needs chest_at consumer | belt | central"
-      end
-      local e = prototypes.entity[p.entity]
-      if e.type ~= "container" and e.type ~= "logistic-container" then
-        return "piece " .. i .. ": " .. p.entity .. " is no chest"
-      end
-    end
-    if p.recipe ~= nil then
-      if type(p.recipe) ~= "string" then
-        return "piece " .. i .. ": recipe must be a name"
-      end
-      local why, locked = recipe_problem(p, force)
-      if why then
-        return "piece " .. i .. ": " .. why, locked
-      end
-    end
-  end
-  for i, f in ipairs(plan.fills or {}) do
-    if
-      type(f) ~= "table"
-      or type(f.x) ~= "number"
-      or type(f.y) ~= "number"
-      or type(f.entity) ~= "string"
-      or not prototypes.item[f.item or ""]
-      or type(f.count) ~= "number"
-      or f.count < 1
-      or f.count ~= math.floor(f.count)
-    then
-      return "fill " .. i .. ": entity, x, y, a known item and a whole count >= 1 needed"
-    end
-  end
-  for i, r in ipairs(plan.removals or {}) do
-    if
-      type(r) ~= "table"
-      or type(r.x) ~= "number"
-      or type(r.y) ~= "number"
-      or type(r.entity) ~= "string"
-      or not prototypes.entity[r.entity]
-    then
-      return "removal " .. i .. ": a known entity, x and y needed"
-    end
-  end
-  if plan.resource ~= nil then
-    if type(plan.resource) ~= "string" or not prototypes.entity[plan.resource] then
-      return "unknown resource " .. tostring(plan.resource)
-    end
-    local has_primary = false
-    for _, p in ipairs(plan.pieces) do
-      if p.role == "primary" then
-        has_primary = true
-      end
-    end
-    if not has_primary then
-      return "a resource check needs a primary piece"
-    end
-  end
-  return nil
-end
+-- The steps of a plan (M.expand), one helper per stage of this file's header, in its order.
 
--- The task's steps of `plan` (this file's header), or nil plus the reason it is refused
--- ("build plan: ...", or LOCKED_PREFIX for a recipe not unlocked yet). `force`: her
--- force (a piece's recipe checked unlocked); `surface`: where the plan is built (the
--- water under it read there).
-function M.expand(plan, force, surface)
-  if type(plan) ~= "table" then
-    return nil, "a plan must be an object"
-  end
-  local err, locked = check(plan, force)
-  if err then
-    return nil, (locked and M.LOCKED_PREFIX or "build plan:") .. " " .. err
-  end
-  local water, bad, unseen = {}, nil, nil
-  if surface then
-    water, bad, unseen = water_under(plan, surface)
-  end
+-- Why the plan cannot be built for the ground under it (`water`, `bad`, `unseen`:
+-- water_under) or the landfill recipe (`force`), or nil.
+local function expand_refusal(plan, force, water, bad, unseen)
   if unseen then
-    return nil,
-      "build plan: piece "
-        .. unseen
-        .. " ("
-        .. plan.pieces[unseen].entity
-        .. ") on ground the map has not generated yet"
+    return "build plan: piece "
+      .. unseen
+      .. " ("
+      .. plan.pieces[unseen].entity
+      .. ") on ground the map has not generated yet"
   end
   if bad then
-    return nil,
-      "build plan: piece " .. bad .. " (" .. plan.pieces[bad].entity .. ") on water the landfill cannot fill"
+    return "build plan: piece "
+      .. bad
+      .. " ("
+      .. plan.pieces[bad].entity
+      .. ") on water the landfill cannot fill"
   end
   local LANDFILL = landfill_tile.ITEM
   if #water > 0 then
     local recipe = force and force.recipes[LANDFILL]
     if force and not (recipe and recipe.enabled) then
-      return nil,
-        "build plan: "
-          .. #water
-          .. " water tile(s) under the pieces and the "
-          .. LANDFILL
-          .. " recipe not unlocked yet"
+      return "build plan: "
+        .. #water
+        .. " water tile(s) under the pieces and the "
+        .. LANDFILL
+        .. " recipe not unlocked yet"
     end
   end
+  return nil
+end
+
+-- The plan's parts: their items in order, the count of each, and what the removals give.
+local function part_counts(plan, water)
+  local LANDFILL = landfill_tile.ITEM
   local order, counts = {}, {}
   if #water > 0 then
     order[1], counts[LANDFILL] = LANDFILL, #water
@@ -441,7 +240,11 @@ function M.expand(plan, force, surface)
     local item, n = rail_parts.item_of(r.entity)
     given[item] = (given[item] or 0) + n
   end
-  local steps = {}
+  return order, counts, given
+end
+
+-- Stage 1 and the resource check: the parts the removals will not give back, the new site.
+local function add_short_parts(steps, plan, order, counts, given)
   -- 1. the parts the removals will not give back (the old buildings stand meanwhile)
   for _, item in ipairs(order) do
     local short = counts[item] - (given[item] or 0)
@@ -459,6 +262,10 @@ function M.expand(plan, force, surface)
       end
     end
   end
+end
+
+-- Stages 2 and 3: the removals, then every part again.
+local function add_removals_and_parts(steps, plan, order, counts)
   -- 2. the removals (optional: one already gone only noted, the next pass makes up)
   for _, r in ipairs(plan.removals or {}) do
     steps[#steps + 1] = { type = "remove", entity = r.entity, x = r.x, y = r.y, optional = true }
@@ -467,6 +274,10 @@ function M.expand(plan, force, surface)
   for _, item in ipairs(order) do
     steps[#steps + 1] = { type = "ensure_item", item = item, count = counts[item] }
   end
+end
+
+-- Stage 4: the fill items, optional.
+local function add_fill_items(steps, plan)
   -- 4. the fill items
   local fill_order, fill_counts = {}, {}
   for _, f in ipairs(plan.fills or {}) do
@@ -480,6 +291,10 @@ function M.expand(plan, force, surface)
   for _, item in ipairs(fill_order) do
     steps[#steps + 1] = { type = "ensure_item", item = item, count = fill_counts[item], optional = true }
   end
+end
+
+-- Before stage 5: one lay step of landfill tiles over `water`.
+local function add_landfill(steps, water)
   -- the water under the pieces filled first (before 5, the header)
   if #water > 0 then
     local tiles = {}
@@ -488,50 +303,63 @@ function M.expand(plan, force, surface)
     end
     steps[#steps + 1] = { type = "lay", pieces = tiles }
   end
+end
+
+-- The set_recipe step after piece `p` stands, if it takes a recipe.
+local function add_recipe(steps, p)
+  if p.recipe then
+    steps[#steps + 1] = { type = "set_recipe", x = p.x, y = p.y, entity = p.entity, recipe = p.recipe }
+  end
+end
+
+-- Stage 5 for one group of belt_runs.group: a lay step, a replace step or a place step.
+local function add_group(steps, g)
+  if g.lay then
+    local pieces = {}
+    for i, p in ipairs(g.lay) do
+      pieces[i] = { entity = p.entity, x = p.x, y = p.y, dir = p.dir or 0, ug = p.ug }
+    end
+    steps[#steps + 1] = { type = "lay", pieces = pieces }
+    return
+  end
+  local p = g.piece
+  if p.replaces then
+    steps[#steps + 1] = { type = "replace", entity = p.entity, old = p.replaces, x = p.x, y = p.y }
+    add_recipe(steps, p)
+    return
+  end
+  -- (an optional piece that cannot be placed is skipped and the task goes on: a coal
+  -- line's units -- one blocked unit must not undo the whole line)
+  -- (dir16: a rail, signal or stop's sixteen-way direction -- rail_parts)
+  steps[#steps + 1] = {
+    type = "place",
+    entity = p.entity,
+    x = p.x,
+    y = p.y,
+    dir = p.dir or math.floor(dir16_of(p) / 4),
+    dir16 = rail_parts.is_rail(p.entity) and dir16_of(p) or nil,
+    which = p.role,
+    mirror = p.mirror or nil,
+    filter = p.filter,
+    ug = p.ug,
+    optional = p.optional or nil,
+    splitter = p.splitter,
+    chest = p.chest_role and {
+      role = p.chest_role,
+      item = p.chest_item,
+      at = p.chest_at,
+    },
+  }
+  -- (an assembler's recipe right after it stands -- 0.16.174)
+  add_recipe(steps, p)
+end
+
+-- Stage 5 and 6: the pieces in the plan's order, then the fills.
+local function add_pieces_and_fills(steps, plan)
   -- (a run of two or more belt pieces, each following the last, is one lay step: laid
   -- as she walks along, no build wait per piece -- belt_runs.lua, task_pool_lay.lua)
   for _, g in ipairs(belt_runs.group(plan.pieces)) do
-    if g.lay then
-      local pieces = {}
-      for i, p in ipairs(g.lay) do
-        pieces[i] = { entity = p.entity, x = p.x, y = p.y, dir = p.dir or 0, ug = p.ug }
-      end
-      steps[#steps + 1] = { type = "lay", pieces = pieces }
-    elseif g.piece.replaces then
-      local p = g.piece
-      steps[#steps + 1] = { type = "replace", entity = p.entity, old = p.replaces, x = p.x, y = p.y }
-      if p.recipe then
-        steps[#steps + 1] = { type = "set_recipe", x = p.x, y = p.y, entity = p.entity, recipe = p.recipe }
-      end
-    else
-      local p = g.piece
-      -- (an optional piece that cannot be placed is skipped and the task goes on: a coal
-      -- line's units -- one blocked unit must not undo the whole line)
-      -- (dir16: a rail, signal or stop's sixteen-way direction -- rail_parts)
-      steps[#steps + 1] = {
-        type = "place",
-        entity = p.entity,
-        x = p.x,
-        y = p.y,
-        dir = p.dir or math.floor(dir16_of(p) / 4),
-        dir16 = rail_parts.is_rail(p.entity) and dir16_of(p) or nil,
-        which = p.role,
-        mirror = p.mirror or nil,
-        filter = p.filter,
-        ug = p.ug,
-        optional = p.optional or nil,
-        splitter = p.splitter,
-        chest = p.chest_role and {
-          role = p.chest_role,
-          item = p.chest_item,
-          at = p.chest_at,
-        },
-      }
-      -- (an assembler's recipe right after it stands -- 0.16.174)
-      if p.recipe then
-        steps[#steps + 1] = { type = "set_recipe", x = p.x, y = p.y, entity = p.entity, recipe = p.recipe }
-      end
-    end
+    add_group(steps, g)
   end
   for _, f in ipairs(plan.fills or {}) do
     steps[#steps + 1] = {
@@ -544,6 +372,35 @@ function M.expand(plan, force, surface)
       optional = true,
     }
   end
+end
+
+-- The task's steps of `plan` (this file's header), or nil plus the reason it is refused
+-- ("build plan: ...", or LOCKED_PREFIX for a recipe not unlocked yet). `force`: her
+-- force (a piece's recipe checked unlocked); `surface`: where the plan is built (the
+-- water under it read there).
+function M.expand(plan, force, surface)
+  if type(plan) ~= "table" then
+    return nil, "a plan must be an object"
+  end
+  local err, locked = build_plan_check.check(plan, force)
+  if err then
+    return nil, (locked and M.LOCKED_PREFIX or "build plan:") .. " " .. err
+  end
+  local water, bad, unseen = {}, nil, nil
+  if surface then
+    water, bad, unseen = water_under(plan, surface)
+  end
+  local refusal = expand_refusal(plan, force, water, bad, unseen)
+  if refusal then
+    return nil, refusal
+  end
+  local order, counts, given = part_counts(plan, water)
+  local steps = {}
+  add_short_parts(steps, plan, order, counts, given)
+  add_removals_and_parts(steps, plan, order, counts)
+  add_fill_items(steps, plan)
+  add_landfill(steps, water)
+  add_pieces_and_fills(steps, plan)
   return steps
 end
 

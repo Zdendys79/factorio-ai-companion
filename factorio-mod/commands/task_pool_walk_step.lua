@@ -1,0 +1,155 @@
+-- The task pool's walking state (task_pool.lua tick): her walk to a step's target ends
+-- at the target or within the step's reach, fails at its deadline or when blocked for
+-- good, or gives way to a better step.
+local u = require("commands.init")
+local clearing = require("commands.clearing")
+local ledger = require("commands.task_pool_ledger")
+local targeting = require("commands.task_pool_targeting")
+local pick = require("commands.task_pool_pick")
+
+local M = {}
+
+local step_target_pos = targeting.step_target_pos
+
+-- A pool walk whose path needs a spot destroyed that holds nothing she can mine (a cliff:
+-- control.lua flags q.unclearable_since) fails after this many ticks without her getting
+-- WALK_BLOCKED_PROGRESS tiles away from where it began; the walk's own deadline can
+-- be pushed out for ever by obstacle-clearing time, a blocked walk must not wait on it.
+local WALK_BLOCKED_TICKS = 1800
+local WALK_BLOCKED_PROGRESS = 8
+-- No pool walk lasts longer than this whatever the clearing grace and the route added.
+local WALK_HARD_MAX_TICKS = 36000
+
+-- Why the pool walk of `cid` must end now although its deadline has not run out, or nil.
+-- Progress (she moved far enough from the first blocked spot) restarts the blocked clock.
+local function walk_blocked(cid, c, active)
+  local q = storage.walking_queues[cid]
+  if game.tick - (active.step_start_tick or game.tick) >= WALK_HARD_MAX_TICKS then
+    return string.format("walk exceeded %d ticks (hard bound)", WALK_HARD_MAX_TICKS)
+  end
+  if not (q and q.unclearable_since) then
+    return nil
+  end
+  -- (she is clearing something now -- a tree stand on the way: not blocked, the clock starts again)
+  if q.clearing_target or (q.clearing_ticks or 0) > (q.unclearable_clear_seen or 0) then
+    q.unclearable_clear_seen = q.clearing_ticks or 0
+    q.unclearable_since = game.tick
+    return nil
+  end
+  local pos = c.entity.position
+  if u.distance(pos, q.unclearable_pos) >= WALK_BLOCKED_PROGRESS then
+    q.unclearable_since, q.unclearable_pos = game.tick, { x = pos.x, y = pos.y }
+    return nil
+  end
+  if game.tick - q.unclearable_since >= WALK_BLOCKED_TICKS then
+    return string.format(
+      "walk blocked %d ticks by an obstacle that cannot be cleared " .. "(likely a cliff)",
+      game.tick - q.unclearable_since
+    )
+  end
+  return nil
+end
+
+-- The walker's stuck state for the give-up reason (control.lua's walking queue `q`).
+local function walker_text(q, active)
+  return string.format(
+    "stuck %d samples, bypass round %d left, %d tries, waypoint stall %d ticks, after %d ticks; ",
+    math.floor(q.stuck_ticks or 0),
+    math.floor(q.bypass_ticks or 0),
+    math.floor(q.bypass_attempts or 0),
+    math.floor(q.waypoint_stall_ticks or 0),
+    game.tick - (active.step_start_tick or game.tick)
+  )
+end
+
+-- Her mining, the obstacle she cleared and her free slots, for the give-up reason.
+local function clearing_text(q, c, obstacle, inv)
+  return string.format(
+    "mining %s, clearing %s, %d ticks cleared, %s free slots)",
+    tostring(c.entity.mining_state and c.entity.mining_state.mining or false),
+    (obstacle and obstacle.valid) and obstacle.name or "-",
+    math.floor(q.clearing_ticks or 0),
+    inv and tostring(inv.count_empty_stacks()) or "?"
+  )
+end
+
+-- Bounded give-up (2026-07-08/09, task-pool's OWN walking phase previously had
+-- NO deadline at all -- see the dispatch site's own comment for the live
+-- symptom this caused). Mirrors queues.lua's identical "cannot reach -> fail
+-- and let the caller retry/relocate" pattern instead of spinning forever.
+-- The reason keeps its start (the controller matches "could not reach") and
+-- tells where the walk stood (a smoke's power plant block failed with no
+-- detail -- STATUS 8 (q)): the tiles left, her position, the path's progress,
+-- the walker's stuck state (control.lua: stuck = 5-tick samples without moving,
+-- reset by each bypass round; bypass = the samples left in the current round;
+-- tries = the bypass rounds of this stuck spell), the ticks she has not reached
+-- the next waypoint, the walk's age.
+local function give_up(cid, c, active, walk_pos)
+  local q = storage.walking_queues[cid] or {}
+  local pos = c.entity.position
+  local left = walk_pos and string.format("%.1f", u.distance(pos, walk_pos)) or "?"
+  -- (what held her besides the path: an obstacle she was mining on the way -- a
+  -- tree or rock, the stuck count does not run meanwhile -- and her free slots:
+  -- a full inventory cannot take its wood; factorio-ai smoke_full_1119h, 9 walks
+  -- timed out that walk fine on the end save)
+  local inv = c.entity.get_main_inventory()
+  local obstacle = q.clearing_target
+  local why = string.format(
+    "could not reach step target (walking timed out: %s tiles left, she at %.1f,%.1f, path %s/%s%s, ",
+    left,
+    pos.x,
+    pos.y,
+    tostring(q.path_idx or "-"),
+    tostring(q.path and #q.path or "-"),
+    q.path_pending and " pending" or ""
+  ) .. walker_text(q, active) .. clearing_text(q, c, obstacle, inv)
+  local blocked = walk_blocked(cid, c, active)
+  if blocked then
+    why = why .. "; " .. blocked
+  end
+  u.log_error(why, "task_pool")
+  u.log_error(why, "task_pool")
+  clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
+  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
+  storage.active_step[cid] = nil
+end
+
+-- a better step takes over (walk_preempted): the walk dropped, the task keeps its
+-- cursor; the idle pick starts the better one this same tick
+local function preempt(cid, c)
+  clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
+  storage.active_step[cid] = nil
+  storage.walk_preempts = storage.walk_preempts or {}
+  storage.walk_preempts[cid] = (storage.walk_preempts[cid] or 0) + 1
+end
+
+-- One tick of the walking step `active` (task t, its step); true when she now acts on it
+-- (this same tick), false while she walks or once the walk ended.
+function M.tick(cid, c, active, t, step)
+  local walk_pos = step_target_pos(t, step)
+  if not storage.walking_queues[cid] then
+    -- Arrived (or walking_queue was never set for a non-walk step) -> act.
+    active.state = "acting"
+    return true
+  end
+  if walk_pos and u.distance(c.entity.position, walk_pos) <= targeting.step_reach(c.entity, step) then
+    -- within the step's reach (targeting.step_reach: a build, take, fill or empty
+    -- reaches 10 tiles): no need to come closer -- an enclosed burner's centre was
+    -- never reached, the walk timed out 2.5 tiles from it
+    clearing.release(cid, c) -- (an obstacle she was mining on the way stops too)
+    active.state = "acting"
+    return true
+  end
+  if
+    (active.approach_deadline and game.tick >= active.approach_deadline + u.clearing_grace(cid))
+    or walk_blocked(cid, c, active)
+  then
+    give_up(cid, c, active, walk_pos)
+  elseif game.tick % pick.PREEMPT_CHECK_TICKS == 0 and pick.walk_preempted(cid, c, active, t) then
+    preempt(cid, c)
+  end
+  -- (else still walking, check again next tick)
+  return false
+end
+
+return M

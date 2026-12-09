@@ -86,6 +86,27 @@ function M.is_far(deficit, dist)
   return deficit <= M.FAR_MAX and dist > M.FAR_DIST
 end
 
+-- Log a shortfall craft: one line per item per LOG_TICKS with the pieces since the last
+-- (each craft its own line flooded the log).
+-- @param item string the item
+-- @param e table its book entry (mutated: logged_tick, logged_pieces)
+local function log_short(item, e)
+  local last = e.logged_tick
+  if last == nil or game.tick - last >= M.LOG_TICKS then
+    log(
+      "[ai-companion] [HAND_SHORT] "
+        .. (e.pieces - (e.logged_pieces or 0))
+        .. " "
+        .. item
+        .. " made by hand: no store held it -- its production is short or "
+        .. "missing ("
+        .. e.pieces
+        .. " so far)"
+    )
+    e.logged_tick, e.logged_pieces = game.tick, e.pieces
+  end
+end
+
 -- A hand craft of `pieces` of `item` booked (module header): why nil -- a shortfall,
 -- "far" -- a far one, "noroom" -- one with no room; any other why ("far-part",
 -- "noroom-part": their ingredients; "exempt", "before", ...) books nothing.
@@ -100,22 +121,7 @@ function M.note(item, pieces, why)
   e.tick = game.tick
   shelf[item] = e
   if why == nil then
-    -- (one line per item per LOG_TICKS with the pieces since the last -- each craft its
-    -- own line flooded the log)
-    local last = e.logged_tick
-    if last == nil or game.tick - last >= M.LOG_TICKS then
-      log(
-        "[ai-companion] [HAND_SHORT] "
-          .. (e.pieces - (e.logged_pieces or 0))
-          .. " "
-          .. item
-          .. " made by hand: no store held it -- its production is short or "
-          .. "missing ("
-          .. e.pieces
-          .. " so far)"
-      )
-      e.logged_tick, e.logged_pieces = game.tick, e.pieces
-    end
+    log_short(item, e)
   end
 end
 

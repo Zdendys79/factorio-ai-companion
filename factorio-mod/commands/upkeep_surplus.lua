@@ -138,8 +138,13 @@ local function store_for(c, item, off, near)
     })
   do
     local inv = e.get_inventory(defines.inventory.chest)
-    local held = off[pos_key(e) .. "|" .. item]
-    if inv and inv.get_insertable_count(item) > 0 and not (held and game.tick < held) and not Regs.own(e) then
+    local held_off = off[pos_key(e) .. "|" .. item]
+    if
+      inv
+      and inv.get_insertable_count(item) > 0
+      and not (held_off and game.tick < held_off)
+      and not Regs.own(e)
+    then
       -- (only Zdendys's two kinds: a chest without a role is no target)
       local rank = roles.target_rank(e, item)
       if rank then
@@ -236,6 +241,124 @@ end
 
 -- The surplus scan of one companion (module header). `acting(task_id)`: whether that
 -- task is her current step; `log_once(book, cid, key, every, msg)`: the upkeep's books.
+-- What she holds of `item` above what tasks reserved (this part's own open task's unused
+-- reservation counted back) and what the controller holds.
+local function free_of(k, item)
+  -- (what OTHER open tasks reserved is theirs, not a surplus -- the ledger's
+  -- storage.reserved less this part's own open task's unused reservation (review:
+  -- counting its own, the next scan read no surplus and cancelled it);
+  -- docs/mod_upkeep_supply.md C)
+  local own = 0
+  local t = k.mine[item] and storage.tasks[k.mine[item]]
+  if t and t.reserved then
+    own = (t.reserved[item] or 0) - ((t.consumed and t.consumed[item]) or 0)
+  end
+  local inv, s, cid = k.inv, k.s, k.cid
+  local have = inv.get_item_count(item) - R.get(cid, item) + own - held(s, cid, item)
+  return have
+end
+
+-- The item's keep (in stacks) and its target after a deposit (in items).
+local function keep_of(item, stack)
+  local keep = prototypes.item[item].place_result and M.PLACEABLE_KEEP or M.KEEP_SHARE
+  if Stock.is_stock_item(item) then
+    keep = M.STOCK_KEEP
+  end
+  -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack, 1.7 for a
+  -- placeable item; a KEEP_NONE item all of it)
+  local target = math.floor((keep - M.KEEP_SHARE + M.TARGET_SHARE) * stack)
+  if M.KEEP_NONE[item] then
+    keep, target = 0, 0
+  end
+  return keep, target
+end
+
+-- No chest takes her surplus of `item`: the search held off, a chest asked of Python (the
+-- "surplus" event) and logged.
+local function ask_for_store(k, item, surplus, have)
+  local s, cid = k.s, k.cid
+  -- (the surface search not again before NOSTORE_RESEARCH_TICKS -- review);
+  -- the request for a chest to Python by the events file (kind "surplus":
+  -- it plans a surplus chest at the item's consumer, or one in the central
+  -- store for an item with no consumer)
+  s.search[cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
+  -- (one id per item: a reader keeps the last event of a kind and id -- review;
+  -- at most one a NOSTORE_LOG_TICKS an item: smoke_full_1118w sent 1552, one
+  -- each search back-off, crowding the events ring the job ends share)
+  local asked = per(s.asked, cid)
+  if not asked[item] or game.tick - asked[item] >= NOSTORE_LOG_TICKS then
+    asked[item] = game.tick
+    events.emit({
+      kind = "surplus",
+      id = cid .. ":" .. item,
+      cid = cid,
+      status = "nostore",
+      item = item,
+      count = surplus,
+    })
+  end
+  k.log_once(
+    "nostore",
+    cid,
+    item,
+    NOSTORE_LOG_TICKS,
+    string.format(
+      "upkeep surplus: %d %s on hand (above its keep) and no store or surplus "
+        .. "chest of it within %d tiles -- a surplus chest asked of the planner",
+      have,
+      item,
+      M.RADIUS
+    )
+  )
+end
+
+-- A task putting her surplus of `item` into the chest `box`.
+local function submit_deposit(k, item, surplus, box)
+  local count = math.min(surplus, box.get_inventory(defines.inventory.chest).get_insertable_count(item))
+  local r = ledger.submit_task(k.cid, {
+    {
+      type = "insert",
+      x = box.position.x,
+      y = box.position.y,
+      entity = box.name,
+      item = item,
+      count = count,
+    },
+  }, "upkeep", M.PRIORITY)
+  if r.task_id then
+    k.mine[item] = r.task_id
+    k.into[item] = pos_key(box)
+    k.open = k.open + 1
+  else
+    u.log_error("upkeep surplus: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
+  end
+end
+
+-- Her surplus of `item` (above its keep) is wanted out; a deposit task submitted when none
+-- is open, a task slot is free and its chest search is not held off.
+local function judge_item(k, item)
+  local stack = prototypes.item[item].stack_size
+  local have = free_of(k, item)
+  local keep, target = keep_of(item, stack)
+  if have <= keep * stack then
+    return
+  end
+  local surplus = have - target
+  k.wanted[item] = surplus
+  local next_search = per(k.s.search, k.cid)[item]
+  if k.mine[item] or k.open >= M.MAX_TASKS or (next_search and game.tick < next_search) then
+    return
+  end
+  local box = store_for(k.c, item, k.off)
+  if not box then
+    ask_for_store(k, item, surplus, have)
+  else
+    submit_deposit(k, item, surplus, box)
+  end
+end
+
+-- The surplus scan of one companion (module header): each item above its keep put into a
+-- store, the open tasks no longer wanted cancelled.
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
   local mine, into, off = per(s.tasks, cid), per(s.into, cid), per(s.backoff, cid)
@@ -248,96 +371,20 @@ function M.scan(cid, c, acting, log_once)
     for _ in pairs(mine) do
       open = open + 1
     end
+    local k = {
+      s = s,
+      cid = cid,
+      c = c,
+      inv = inv,
+      mine = mine,
+      into = into,
+      off = off,
+      open = open,
+      wanted = wanted,
+      log_once = log_once,
+    }
     for _, item in ipairs(surplus_items(inv)) do
-      local stack = prototypes.item[item].stack_size
-      -- (what OTHER open tasks reserved is theirs, not a surplus -- the ledger's
-      -- storage.reserved less this part's own open task's unused reservation (review:
-      -- counting its own, the next scan read no surplus and cancelled it);
-      -- docs/mod_upkeep_supply.md C)
-      local own = 0
-      local t = mine[item] and storage.tasks[mine[item]]
-      if t and t.reserved then
-        own = (t.reserved[item] or 0) - ((t.consumed and t.consumed[item]) or 0)
-      end
-      local have = inv.get_item_count(item) - R.get(cid, item) + own - held(s, cid, item)
-      local keep = prototypes.item[item].place_result and M.PLACEABLE_KEEP or M.KEEP_SHARE
-      if Stock.is_stock_item(item) then
-        keep = M.STOCK_KEEP
-      end
-      -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack, 1.7 for a
-      -- placeable item; a KEEP_NONE item all of it)
-      local target = math.floor((keep - M.KEEP_SHARE + M.TARGET_SHARE) * stack)
-      if M.KEEP_NONE[item] then
-        keep, target = 0, 0
-      end
-      if have > keep * stack then
-        local surplus = have - target
-        wanted[item] = surplus
-        local next_search = per(s.search, cid)[item]
-        if not mine[item] and open < M.MAX_TASKS and not (next_search and game.tick < next_search) then
-          local box = store_for(c, item, off)
-          if not box then
-            -- (the surface search not again before NOSTORE_RESEARCH_TICKS -- review);
-            -- the request for a chest to Python by the events file (kind "surplus":
-            -- it plans a surplus chest at the item's consumer, or one in the central
-            -- store for an item with no consumer)
-            s.search[cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
-            -- (one id per item: a reader keeps the last event of a kind and id -- review;
-            -- at most one a NOSTORE_LOG_TICKS an item: smoke_full_1118w sent 1552, one
-            -- each search back-off, crowding the events ring the job ends share)
-            local asked = per(s.asked, cid)
-            if not asked[item] or game.tick - asked[item] >= NOSTORE_LOG_TICKS then
-              asked[item] = game.tick
-              events.emit({
-                kind = "surplus",
-                id = cid .. ":" .. item,
-                cid = cid,
-                status = "nostore",
-                item = item,
-                count = surplus,
-              })
-            end
-            log_once(
-              "nostore",
-              cid,
-              item,
-              NOSTORE_LOG_TICKS,
-              string.format(
-                "upkeep surplus: %d %s on hand (above its keep) and no store or surplus "
-                  .. "chest of it within %d tiles -- a surplus chest asked of the planner",
-                have,
-                item,
-                M.RADIUS
-              )
-            )
-          else
-            local count =
-              math.min(surplus, box.get_inventory(defines.inventory.chest).get_insertable_count(item))
-            local r = ledger.submit_task(
-              cid,
-              {
-                {
-                  type = "insert",
-                  x = box.position.x,
-                  y = box.position.y,
-                  entity = box.name,
-                  item = item,
-                  count = count,
-                },
-              },
-              "upkeep",
-              M.PRIORITY
-            )
-            if r.task_id then
-              mine[item] = r.task_id
-              into[item] = pos_key(box)
-              open = open + 1
-            else
-              u.log_error("upkeep surplus: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
-            end
-          end
-        end
-      end
+      judge_item(k, item)
     end
   end
   -- open tasks no longer wanted (the surplus gone, or a build became ready) cancelled

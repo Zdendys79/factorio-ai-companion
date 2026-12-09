@@ -1,0 +1,210 @@
+-- AI Companion -- the state of one pole route search (commands/pole_route.lua): made from
+-- the parameters of /fac_pole_route_start (each checked, an error named), and ended with
+-- its reason. Also the tile key and the constants the search and its parameters share.
+local M = {}
+
+M.HOP_MARGIN = 0.1 -- a hop stays this far inside the wire reach
+M.DEADLINE_UNITS = 80000 -- budget units a search itself got at most ("deadline";
+-- a start seeded, a node expanded or a dead label popped)
+local STRIDE_BIG = 4 -- a 2x2 pole's spots: every STRIDE_BIG-th tile each way
+local MAX_POLES = 120 -- poles of a route at most unless the caller says
+local RESOURCE_COST = 0.5 -- added poles' worth for a spot on a resource tile
+local KB, KW = 1048576, 2097152 -- a tile's numeric key: (x + KB) * KW + (y + KB)
+
+function M.key(x, y)
+  return (x + KB) * KW + (y + KB)
+end
+local key = M.key
+
+-- A number of a parameter: nil when absent, false when not a number in [lo, inf).
+local function num_param(v, lo)
+  if v == nil then
+    return nil
+  end
+  local n = tonumber(v)
+  return n and n >= lo and n or false
+end
+
+-- A position {x, y} on the map (within the tile keys' range), or nil.
+local function xy(t)
+  if type(t) ~= "table" then
+    return nil
+  end
+  local x, y = tonumber(t[1]), tonumber(t[2])
+  if x and y and math.abs(x) < 1000000 and math.abs(y) < 1000000 then
+    return x, y
+  end
+end
+
+-- The goal's kind ("pole" or "supply") and point, or nil and an error.
+local function goal_of(p)
+  if type(p) ~= "table" or type(p.goal) ~= "table" then
+    return nil, "no goal"
+  end
+  local kind = p.goal.pole ~= nil and "pole" or "supply"
+  local gx, gy = xy(p.goal[kind])
+  if not gx then
+    return nil, "goal needs pole = {x, y} or supply = {x, y}"
+  end
+  return kind, gx, gy
+end
+
+-- The route's pole: its name, size (1 or 2 tiles) and wire reach, or nil and an error.
+local function pole_of(p)
+  local name = p.pole or "small-electric-pole"
+  local proto = type(name) == "string" and prototypes.entity[name]
+  if not proto or proto.type ~= "electric-pole" then
+    return nil, "not a pole: " .. tostring(name)
+  end
+  -- a route's spots: a 1x1 pole's tile, or a 2x2 pole's top-left tile (its centre on
+  -- the tile corner: +1) -- every tile of it checked (a big pole for long lines:
+  -- factorio-ai docs/iron_outpost.md, 32-tile wire)
+  local size = proto.tile_width
+  if proto.tile_height ~= size or (size ~= 1 and size ~= 2) then
+    return nil, "not a 1x1 or 2x2 pole: " .. name
+  end
+  return name, size, proto.get_max_wire_distance()
+end
+
+-- How near a route's last pole must come to the goal, or nil and an error.
+local function reach_of(p, kind, wire)
+  -- (a wire spans the shorter of its two poles' reaches: a big pole's last hop to a
+  -- small goal pole is the goal's reach -- review; goal.wire for a goal of another kind,
+  -- else a small pole's)
+  local goal_wire = tonumber(p.goal.wire) or prototypes.entity["small-electric-pole"].get_max_wire_distance()
+  local reach = math.min(wire, goal_wire) - M.HOP_MARGIN
+  if kind == "supply" then
+    reach = tonumber(p.goal.reach)
+    if not reach or reach <= 0 then
+      return nil, "a supply goal needs reach > 0"
+    end
+  end
+  return reach
+end
+
+-- The named start pole {x, y} (nil: the plant's poles), or false and an error.
+local function from_of(p)
+  if p.from == nil then
+    return nil
+  end
+  if type(p.from) ~= "table" then
+    return false, "from: {pole = {x, y}} or {plant = true}"
+  end
+  if p.from.pole ~= nil then
+    local fx, fy = xy(p.from.pole)
+    if not fx then
+      return false, "from.pole needs {x, y}"
+    end
+    return { fx, fy }
+  elseif p.from.plant ~= true then
+    return false, "from: {pole = {x, y}} or {plant = true}"
+  end
+  return nil
+end
+
+-- The search's limits max_poles, resource_cost, units_max (each nil when absent), or an
+-- error as the fourth value.
+local function limits_of(p)
+  local max_poles, rcost = num_param(p.max_poles, 1), num_param(p.resource_cost, 0)
+  if max_poles == false then
+    return nil, nil, nil, "max_poles must be a number >= 1"
+  end
+  if rcost == false then
+    return nil, nil, nil, "resource_cost must be a number >= 0"
+  end
+  local units_max = num_param(p.units_max, 1)
+  if units_max == false then
+    return nil, nil, nil, "units_max must be a number >= 1"
+  end
+  return max_poles, rcost, units_max
+end
+
+-- The avoided tiles of `p` booked in s.avoid; an error, or nil.
+local function avoid_into(s, p)
+  if p.avoid ~= nil and type(p.avoid) ~= "table" then
+    return "avoid: {{x, y}, ...}"
+  end
+  for _, t in pairs(p.avoid or {}) do
+    local ax, ay = xy(t)
+    if not ax then
+      return "avoid: {{x, y}, ...}, each on the map"
+    end
+    s.avoid[key(math.floor(ax), math.floor(ay))] = true
+  end
+  return nil
+end
+
+-- A new search's state from its parameters, or nil and an error.
+function M.new_search(p)
+  local kind, gx, gy = goal_of(p)
+  if not kind then
+    return nil, gx
+  end
+  local name, size, wire = pole_of(p)
+  if not name then
+    return nil, size
+  end
+  local reach, rerr = reach_of(p, kind, wire)
+  if not reach then
+    return nil, rerr
+  end
+  local from, ferr = from_of(p)
+  if from == false then
+    return nil, ferr
+  end
+  local max_poles, rcost, units_max, lerr = limits_of(p)
+  if lerr then
+    return nil, lerr
+  end
+  local s = {
+    goal = { gx, gy },
+    kind = kind,
+    name = name,
+    wire = wire,
+    hop = wire - M.HOP_MARGIN,
+    size = size,
+    off = size / 2,
+    -- (a big pole's spots on a lattice of STRIDE_BIG tiles: its 32-tile wire
+    -- needs no tile-exact spot, and the whole-tile search round a lake ran out
+    -- of nodes -- factorio-ai probe_pole_line_2026_11_18)
+    -- (a supply goal: whole tiles -- its point may lie between lattice centres,
+    -- review)
+    stride = (size == 2 and kind == "pole") and STRIDE_BIG or 1,
+    reach = reach,
+    from = from,
+    max_poles = math.floor(max_poles or MAX_POLES),
+    rcost = rcost or RESOURCE_COST,
+    avoid = {},
+    heap = {},
+    nodes = {},
+    labels = {},
+    dead = {},
+    free = {},
+    seeded = 0,
+    worked = 0,
+    units = 0,
+    expanded = 0,
+    units_max = units_max and math.min(math.floor(units_max), M.DEADLINE_UNITS),
+    status = "running",
+    seen_tick = game.tick,
+  }
+  local aerr = avoid_into(s, p)
+  if aerr then
+    return nil, aerr
+  end
+  -- the goal pole's own spot (a pole planned there) is never a route's
+  if kind == "pole" then
+    s.avoid[key(math.floor(gx), math.floor(gy))] = true
+  end
+  return s
+end
+
+-- The search ended: its reason, route and start kept, its working state dropped.
+function M.finish(s, reason, route, start)
+  s.status, s.reason, s.route, s.start = "done", reason, route or {}, start
+  s.heap, s.nodes, s.labels, s.dead, s.free = nil, nil, nil, nil, nil
+  s.avoid, s.starts = nil, nil
+  s.done_tick = game.tick
+end
+
+return M

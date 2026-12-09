@@ -180,10 +180,10 @@ end
 -- walk starts, walk targets and build approach / step-away spots.
 function M.char_spot_blocked(surf, p, half)
   local h = half or 0.3
-  return surf.count_tiles_filtered {
+  return surf.count_tiles_filtered({
     area = { { p.x - h, p.y - h }, { p.x + h, p.y + h } },
     collision_mask = "player",
-  } > 0
+  }) > 0
 end
 
 -- The nearest free spot for a character within `radius` of p that is a dry tile centre
@@ -224,9 +224,9 @@ end
 function M.char_spot_taken(surf, c, ignore)
   local mine = prototypes.entity["character"].collision_mask.layers
   for _, e in
-    pairs(surf.find_entities_filtered {
+    pairs(surf.find_entities_filtered({
       area = { { c.x - 0.3, c.y - 0.3 }, { c.x + 0.3, c.y + 0.3 } },
-    })
+    }))
   do
     if e ~= ignore then
       local mask = e.prototype.collision_mask
@@ -317,7 +317,7 @@ end
 function M.dump_context(surf, position, opts)
   opts = opts or {}
   local radius = opts.radius or 1.5
-  local near = surf.find_entities_filtered { position = position, radius = radius }
+  local near = surf.find_entities_filtered({ position = position, radius = radius })
   local nearby = {}
   for _, e in ipairs(near) do
     local mark = (opts.companion and e.unit_number == opts.companion.unit_number) and "(COMPANION)" or ""
@@ -404,6 +404,15 @@ function M.parse_args(pattern, args)
   return args and { args:match(pattern) } or {}
 end
 
+-- The words of a command parameter (nil: none).
+function M.words(param)
+  local w = {}
+  for x in (param or ""):gmatch("%S+") do
+    w[#w + 1] = x
+  end
+  return w
+end
+
 function M.distance(a, b)
   return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
 end
@@ -442,6 +451,43 @@ local DIR_BY_SIGNS = {
   ["1,-1"] = defines.direction.northeast,
 }
 
+-- The 8-way direction sectors by angle (degrees clockwise from east, y down): {from, to, dir}.
+local DIR_SECTORS = {
+  { 337.5, 22.5, defines.direction.east },
+  { 22.5, 67.5, defines.direction.southeast },
+  { 67.5, 112.5, defines.direction.south },
+  { 112.5, 157.5, defines.direction.southwest },
+  { 157.5, 202.5, defines.direction.west },
+  { 202.5, 247.5, defines.direction.northwest },
+  { 247.5, 292.5, defines.direction.north },
+  { 292.5, 337.5, defines.direction.northeast },
+}
+
+-- The direction by the axes on which the offset exceeds `lateral` (nil when on neither).
+local function lateral_direction(dx, dy, lateral)
+  local sx = math.abs(dx) > lateral and (dx > 0 and 1 or -1) or 0
+  local sy = math.abs(dy) > lateral and (dy > 0 and 1 or -1) or 0
+  return DIR_BY_SIGNS[sx .. "," .. sy]
+end
+
+-- The 8-way direction of the offset's angle.
+local function angle_direction(dx, dy)
+  local deg = math.atan2(dy, dx) * 180 / math.pi
+  if deg < 0 then
+    deg = deg + 360
+  end
+  for _, d in ipairs(DIR_SECTORS) do
+    if d[1] > d[2] then
+      if deg >= d[1] or deg < d[2] then
+        return d[3]
+      end
+    elseif deg >= d[1] and deg < d[2] then
+      return d[3]
+    end
+  end
+  return defines.direction.east
+end
+
 -- The 8-way walking direction from `from` toward `to`, or nil when `to` lies within
 -- `dead` (default 0.5) on both axes. A walker steering onto a precise spot passes a
 -- smaller `dead` (control.lua: the shifted walk start, which can lie under 0.5 away).
@@ -455,44 +501,19 @@ function M.get_direction(from, to, dead, lateral)
     return nil
   end
   if lateral then
-    local sx = math.abs(dx) > lateral and (dx > 0 and 1 or -1) or 0
-    local sy = math.abs(dy) > lateral and (dy > 0 and 1 or -1) or 0
-    local d = DIR_BY_SIGNS[sx .. "," .. sy]
+    local d = lateral_direction(dx, dy, lateral)
     if d then
       return d
     end
   end
-  local deg = math.atan2(dy, dx) * 180 / math.pi
-  if deg < 0 then
-    deg = deg + 360
-  end
-  local dirs = {
-    { 337.5, 22.5, defines.direction.east },
-    { 22.5, 67.5, defines.direction.southeast },
-    { 67.5, 112.5, defines.direction.south },
-    { 112.5, 157.5, defines.direction.southwest },
-    { 157.5, 202.5, defines.direction.west },
-    { 202.5, 247.5, defines.direction.northwest },
-    { 247.5, 292.5, defines.direction.north },
-    { 292.5, 337.5, defines.direction.northeast },
-  }
-  for _, d in ipairs(dirs) do
-    if d[1] > d[2] then
-      if deg >= d[1] or deg < d[2] then
-        return d[3]
-      end
-    elseif deg >= d[1] and deg < d[2] then
-      return d[3]
-    end
-  end
-  return defines.direction.east
+  return angle_direction(dx, dy)
 end
 
 function M.render_label(entity, text, color)
   if not rendering then
     return nil
   end
-  return rendering.draw_text {
+  return rendering.draw_text({
     text = text,
     surface = entity.surface,
     target = entity,
@@ -501,7 +522,7 @@ function M.render_label(entity, text, color)
     scale = 1.5,
     alignment = "center",
     use_rich_text = false,
-  }
+  })
 end
 
 -- Count a companion's hand crafts per recipe (docs/production_for_every_item.md, factorio-ai:
@@ -515,6 +536,23 @@ function M.note_hand_craft(cid, recipe, crafted)
   storage.hand_crafts[cid] = storage.hand_crafts[cid] or {}
   local book = storage.hand_crafts[cid]
   book[recipe] = (book[recipe] or 0) + crafted
+end
+
+-- The "craft-item" research trigger of a tech still open (enabled, not researched), or nil.
+local function open_craft_trigger(tech)
+  if not tech.enabled or tech.researched then
+    return nil
+  end
+  local rt = tech.prototype.research_trigger
+  if rt and rt.type == "craft-item" then
+    return rt
+  end
+  return nil
+end
+
+-- The item name a craft-item trigger names (an item id table or a plain name).
+local function craft_trigger_item(rt)
+  return type(rt.item) == "table" and (rt.item.name or rt.item[1]) or rt.item
 end
 
 -- Factorio 2.0 "craft-item" research triggers fire only when a PLAYER completes a
@@ -531,24 +569,19 @@ function M.fire_craft_triggers(force, item_name, crafted)
     return
   end
   for _, tech in pairs(force.technologies) do
-    if tech.enabled and not tech.researched then
-      local rt = tech.prototype.research_trigger
-      if rt and rt.type == "craft-item" then
-        local rname = type(rt.item) == "table" and (rt.item.name or rt.item[1]) or rt.item
-        if rname == item_name then
-          -- Only THIS hand-craft counts. Do NOT read item_production_statistics: that is CUMULATIVE
-          -- MACHINE output (plates from furnaces, etc.) and would complete a craft-item trigger from
-          -- production the player never hand-crafted = a cheat. Machine-produced trigger items already
-          -- fire their triggers via the engine; this path only replicates the on_player_crafted_item
-          -- trigger the engine skips for a SCRIPTED companion craft.
-          if (crafted or 0) >= (rt.count or 1) then
-            tech.researched = true
-            game.print(
-              "[companion] crafted " .. item_name .. " -> trigger tech researched: " .. tech.name,
-              M.print_color(M.COLORS.system)
-            )
-          end
-        end
+    local rt = open_craft_trigger(tech)
+    if rt and craft_trigger_item(rt) == item_name then
+      -- Only THIS hand-craft counts. Do NOT read item_production_statistics: that is CUMULATIVE
+      -- MACHINE output (plates from furnaces, etc.) and would complete a craft-item trigger from
+      -- production the player never hand-crafted = a cheat. Machine-produced trigger items already
+      -- fire their triggers via the engine; this path only replicates the on_player_crafted_item
+      -- trigger the engine skips for a SCRIPTED companion craft.
+      if (crafted or 0) >= (rt.count or 1) then
+        tech.researched = true
+        game.print(
+          "[companion] crafted " .. item_name .. " -> trigger tech researched: " .. tech.name,
+          M.print_color(M.COLORS.system)
+        )
       end
     end
   end

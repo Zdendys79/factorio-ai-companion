@@ -97,6 +97,31 @@ local function slots_needed(machine, main)
   return n
 end
 
+-- Whether her inventory lacks the room for what a switch to `recipe_name` gives back
+-- (no check when the machine already has that recipe); logs the refusal.
+-- @return string|nil the reason, nil when the switch may go on
+local function no_room(c, machine, recipe_name, tag)
+  local cur = machine.get_recipe()
+  if not (cur and cur.name == recipe_name) then
+    local main = c.entity.get_main_inventory()
+    local need = main and slots_needed(machine, main) or math.huge
+    local free = main and main.count_empty_stacks() or 0
+    if need > free then
+      local why = string.format(
+        "set_recipe: the %s gives back what needs %d free slot(s), "
+          .. "her inventory has %d -- not switched (no spill; tried "
+          .. "again once she has room)",
+        machine.name,
+        need,
+        free
+      )
+      u.log_error(why, tag)
+      return why
+    end
+  end
+  return nil
+end
+
 -- Set the recipe of the machine at pos.
 -- @param c table companion record (c.entity her character)
 -- @param pos table {x, y}
@@ -120,23 +145,9 @@ function M.set(c, pos, recipe_name, entity_name, tag)
     return false,
       "set_recipe: no " .. tostring(entity_name or "machine") .. " (an assembling machine) at the target"
   end
-  local cur = machine.get_recipe()
-  if not (cur and cur.name == recipe_name) then
-    local main = c.entity.get_main_inventory()
-    local need = main and slots_needed(machine, main) or math.huge
-    local free = main and main.count_empty_stacks() or 0
-    if need > free then
-      local why = string.format(
-        "set_recipe: the %s gives back what needs %d free slot(s), "
-          .. "her inventory has %d -- not switched (no spill; tried "
-          .. "again once she has room)",
-        machine.name,
-        need,
-        free
-      )
-      u.log_error(why, tag)
-      return false, why
-    end
+  local why = no_room(c, machine, recipe_name, tag)
+  if why then
+    return false, why
   end
   local ok, removed = pcall(machine.set_recipe, recipe_name)
   if not ok then

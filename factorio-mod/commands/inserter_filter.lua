@@ -1,7 +1,7 @@
 -- An inserter's item filter set as it is placed -- one item or several, "a|b|..."
 -- (factorio-ai line mining: a line's fuel inserter takes only fuel -- unfiltered, an empty
--- furnace takes iron plates for steel; game rule 110: every fuel). Used by queues_build.lua right after create_entity, before the
--- inserter's first swing (a later tick).
+-- furnace takes iron plates for steel; game rule 110: every fuel). Used by queues_build.lua
+-- right after create_entity, before the inserter's first swing (a later tick).
 
 local u = require("commands.init")
 
@@ -53,14 +53,14 @@ function M.apply(placed, item, char)
   local name, surf = placed.name, placed.surface
   local at = { x = placed.position.x, y = placed.position.y }
   placed.destroy()
-  local back = char.insert { name = name, count = 1 }
+  local back = char.insert({ name = name, count = 1 })
   if back < 1 then
-    surf.spill_item_stack {
+    surf.spill_item_stack({
       position = at,
       stack = { name = name, count = 1 },
       allow_belts = false,
       use_start_position_on_failure = true,
-    }
+    })
   end
   u.log_error(
     "build queue: filter "

@@ -4,7 +4,7 @@ local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local carry = require("commands.inventory_carry")
 
-commands.add_command("fac_companion_list", nil, function(cmd)
+commands.add_command("fac_companion_list", nil, function(_cmd)
   u.safe_command(function()
     local list = {}
     for id, c in pairs(storage.companions) do
@@ -42,47 +42,71 @@ local STARTING_ITEMS = {
   ["stone-furnace"] = 1,
 }
 
+-- Whether the companion `req_id` (nil: none asked) already stands in the world.
+local function spawned_already(req_id)
+  if req_id and storage.companions[req_id] then
+    local c = storage.companions[req_id]
+    if c.entity and c.entity.valid then
+      return true
+    end
+  end
+  return false
+end
+
+-- The id a spawn takes (the asked one, else the next free), the id counter moved past it.
+local function take_spawn_id(req_id)
+  local id = req_id or storage.companion_next_id
+  if not req_id then
+    storage.companion_next_id = storage.companion_next_id + 1
+  elseif req_id >= storage.companion_next_id then
+    storage.companion_next_id = req_id + 1
+  end
+  return id
+end
+
+-- Where companion `id` spawns: surface, force and position.
+local function spawn_place(id)
+  -- Spawn near a player if one exists, else at the map spawn / origin so the
+  -- companion works on a HEADLESS server with no connected player.
+  local p = game.players[1]
+  local surface = (p and p.valid) and p.surface or game.surfaces[1]
+  local force = (p and p.valid) and p.force or game.forces.player
+  -- headless (no player): use the force's actual spawn position, not a hardcoded origin
+  local base = (p and p.valid) and p.position or force.get_spawn_position(surface)
+  local want = { x = base.x + id * 2, y = base.y }
+  local pos = surface.find_non_colliding_position("character", want, 64, 0.5) or want
+  return surface, force, pos
+end
+
+-- Standard new-player starting kit (real, not a cheat -- exactly what a fresh
+-- freeplay game grants any player character; this companion just never went
+-- through that normal on_player_created flow to receive it automatically).
+local function give_starting_kit(e)
+  local inv = e.get_inventory(defines.inventory.character_main)
+  if inv then
+    for item, count in pairs(STARTING_ITEMS) do
+      inv.insert({ name = item, count = count })
+    end
+  end
+end
+
 commands.add_command("fac_companion_spawn", nil, function(cmd)
   u.safe_command(function()
     local param = cmd.parameter or ""
     local req_id = tonumber(param:match("id=(%d+)"))
     local req_name = param:match("name=(%S+)")
-    if req_id and storage.companions[req_id] then
-      local c = storage.companions[req_id]
-      if c.entity and c.entity.valid then
-        u.json_response({ status = "exists", id = req_id })
-        return
-      end
+    if spawned_already(req_id) then
+      u.json_response({ status = "exists", id = req_id })
+      return
     end
-    local id = req_id or storage.companion_next_id
-    if not req_id then
-      storage.companion_next_id = storage.companion_next_id + 1
-    elseif req_id >= storage.companion_next_id then
-      storage.companion_next_id = req_id + 1
-    end
-    -- Spawn near a player if one exists, else at the map spawn / origin so the
-    -- companion works on a HEADLESS server with no connected player.
-    local p = game.players[1]
-    local surface = (p and p.valid) and p.surface or game.surfaces[1]
-    local force = (p and p.valid) and p.force or game.forces.player
-    -- headless (no player): use the force's actual spawn position, not a hardcoded origin
-    local base = (p and p.valid) and p.position or force.get_spawn_position(surface)
-    local want = { x = base.x + id * 2, y = base.y }
-    local pos = surface.find_non_colliding_position("character", want, 64, 0.5) or want
-    local e = surface.create_entity { name = "character", position = pos, force = force }
+    local id = take_spawn_id(req_id)
+    local surface, force, pos = spawn_place(id)
+    local e = surface.create_entity({ name = "character", position = pos, force = force })
     if e then
       local color = u.get_companion_color(id)
       e.color = color
       local name = req_name or ("#" .. id)
-      -- Standard new-player starting kit (real, not a cheat -- exactly what a fresh
-      -- freeplay game grants any player character; this companion just never went
-      -- through that normal on_player_created flow to receive it automatically).
-      local inv = e.get_inventory(defines.inventory.character_main)
-      if inv then
-        for item, count in pairs(STARTING_ITEMS) do
-          inv.insert { name = item, count = count }
-        end
-      end
+      give_starting_kit(e)
       storage.companions[id] = {
         entity = e,
         color = color,
@@ -115,6 +139,23 @@ commands.add_command("fac_companion_spawn", nil, function(cmd)
   end)
 end)
 
+-- Her map marker destroyed and forgotten (when she has one).
+local function destroy_marker(id)
+  if storage.companion_markers and storage.companion_markers[id] then
+    if storage.companion_markers[id].valid then
+      storage.companion_markers[id].destroy()
+    end
+    storage.companion_markers[id] = nil
+  end
+end
+
+-- Her entry of the storage table `name` dropped (when the table exists).
+local function forget_book(name, id)
+  if storage[name] then
+    storage[name][id] = nil
+  end
+end
+
 commands.add_command("fac_companion_disappear", nil, function(cmd)
   u.safe_command(function()
     local id, c = u.find_companion(cmd.parameter)
@@ -127,37 +168,20 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     if c.label and c.label.valid then
       c.label.destroy()
     end
-    if storage.companion_markers and storage.companion_markers[id] then
-      if storage.companion_markers[id].valid then
-        storage.companion_markers[id].destroy()
-      end
-      storage.companion_markers[id] = nil
-    end
+    destroy_marker(id)
     c.entity.destroy()
     storage.context_clear_requests[id] = game.tick
     storage.companions[id] = nil
     storage.walking_queues[id] = nil
-    if storage.controller_walk_open then
-      storage.controller_walk_open[id] = nil
-    end
+    forget_book("controller_walk_open", id)
     -- (her hand-craft count goes with her: a new companion under the id starts at 0)
-    if storage.hand_crafts then
-      storage.hand_crafts[id] = nil
-    end
+    forget_book("hand_crafts", id)
     -- (her walk's books too: a new companion under the id inherits no hold, no arrival)
-    if storage.controller_walk_end then
-      storage.controller_walk_end[id] = nil
-    end
-    if storage.controller_hold_since then
-      storage.controller_hold_since[id] = nil
-    end
-    if storage.walk_last_arrived then
-      storage.walk_last_arrived[id] = nil
-    end
+    forget_book("controller_walk_end", id)
+    forget_book("controller_hold_since", id)
+    forget_book("walk_last_arrived", id)
     -- (her spiral too: a new companion under the id is no scout on her way)
-    if storage.scout_spiral then
-      storage.scout_spiral[id] = nil
-    end
+    forget_book("scout_spiral", id)
     requests.cancel(id) -- and her queued controller command
     game.print("[#" .. id .. " gone]", u.print_color(u.COLORS.system))
     u.json_response({ id = id, disappeared = true, dropped = dropped })
@@ -209,6 +233,28 @@ commands.add_command("fac_debug_rare_symptom_save", nil, function(cmd)
   end)
 end)
 
+-- The state of her walking queue `q` as fac_debug_walk_state replies it.
+local function active_walk_state(id, q)
+  return {
+    id = id,
+    active = true,
+    target = q.target,
+    has_path = q.path ~= nil,
+    path_idx = q.path_idx,
+    path_len = q.path and #q.path or nil,
+    path_pending = q.path_pending or false,
+    stuck_ticks = q.stuck_ticks or 0,
+    bypass_ticks = q.bypass_ticks or 0,
+    bypass_attempts = q.bypass_attempts or 0,
+    bypass_side = q.bypass_side,
+    waypoint_stall_ticks = q.waypoint_stall_ticks or 0,
+    active_ticks = q.active_ticks,
+    -- the current and the next waypoint (a stall's diagnosis)
+    waypoint = q.path and q.path_idx and q.path[q.path_idx] and q.path[q.path_idx].position,
+    next_waypoint = q.path and q.path_idx and q.path[q.path_idx + 1] and q.path[q.path_idx + 1].position,
+  }
+end
+
 -- fac_debug_walk_state (2026-07-25, walking-obstacle re-path fix, live verification):
 -- storage.walking_queues[id] is NOT readable from a bare RCON /c command (that runs
 -- in the LEVEL's own separate script context, not this mod's real per-mod storage --
@@ -239,24 +285,7 @@ commands.add_command("fac_debug_walk_state", nil, function(cmd)
       })
       return
     end
-    u.json_response({
-      id = id,
-      active = true,
-      target = q.target,
-      has_path = q.path ~= nil,
-      path_idx = q.path_idx,
-      path_len = q.path and #q.path or nil,
-      path_pending = q.path_pending or false,
-      stuck_ticks = q.stuck_ticks or 0,
-      bypass_ticks = q.bypass_ticks or 0,
-      bypass_attempts = q.bypass_attempts or 0,
-      bypass_side = q.bypass_side,
-      waypoint_stall_ticks = q.waypoint_stall_ticks or 0,
-      active_ticks = q.active_ticks,
-      -- the current and the next waypoint (a stall's diagnosis)
-      waypoint = q.path and q.path_idx and q.path[q.path_idx] and q.path[q.path_idx].position,
-      next_waypoint = q.path and q.path_idx and q.path[q.path_idx + 1] and q.path[q.path_idx + 1].position,
-    })
+    u.json_response(active_walk_state(id, q))
   end)
 end)
 
@@ -273,6 +302,32 @@ commands.add_command("fac_companion_activity", nil, function(cmd)
   end)
 end)
 
+-- The count per entity name of up to 30 entities within 20 tiles of `pos`, `self` left out.
+local function nearby_summary(self, surf, pos)
+  local nearby = surf.find_entities_filtered({ position = pos, radius = 20, limit = 30 })
+  local summary = {}
+  for _, e in ipairs(nearby) do
+    if e.valid and e ~= self then
+      summary[e.name] = (summary[e.name] or 0) + 1
+    end
+  end
+  return summary
+end
+
+-- The players on `surf` within 100 tiles of `pos`: a list of {name, distance}.
+local function nearby_players(surf, pos)
+  local players = {}
+  for _, p in pairs(game.players) do
+    if p.valid and p.surface == surf then
+      local d = u.distance(p.position, pos)
+      if d < 100 then
+        players[#players + 1] = { name = p.name, distance = math.floor(d) }
+      end
+    end
+  end
+  return players
+end
+
 commands.add_command("fac_companion_position", nil, function(cmd)
   u.safe_command(function()
     local id, c = u.find_companion(cmd.parameter)
@@ -281,22 +336,8 @@ commands.add_command("fac_companion_position", nil, function(cmd)
       return
     end
     local pos, surf = c.entity.position, c.entity.surface
-    local nearby = surf.find_entities_filtered { position = pos, radius = 20, limit = 30 }
-    local summary = {}
-    for _, e in ipairs(nearby) do
-      if e.valid and e ~= c.entity then
-        summary[e.name] = (summary[e.name] or 0) + 1
-      end
-    end
-    local players = {}
-    for _, p in pairs(game.players) do
-      if p.valid and p.surface == surf then
-        local d = u.distance(p.position, pos)
-        if d < 100 then
-          players[#players + 1] = { name = p.name, distance = math.floor(d) }
-        end
-      end
-    end
+    local summary = nearby_summary(c.entity, surf, pos)
+    local players = nearby_players(surf, pos)
     -- `id` passed as 2nd arg (2026-07-05): the companion's OWN position poll -- which
     -- Python's wait_arrive() already calls every ~1-2s while blocking on movement -- now
     -- also surfaces whatever OTHER async jobs (mine/build/craft/...) are still in flight
@@ -347,17 +388,14 @@ commands.add_command("fac_companion_position", nil, function(cmd)
     if walk_queued then
       walk_target = nil
     end
-    u.json_response(
-      {
-        id = id,
-        position = { x = math.floor(pos.x * 10) / 10, y = math.floor(pos.y * 10) / 10 },
-        nearby = summary,
-        players = players,
-        walk_target = walk_target,
-        walk_queued = walk_queued,
-      },
-      id
-    )
+    u.json_response({
+      id = id,
+      position = { x = math.floor(pos.x * 10) / 10, y = math.floor(pos.y * 10) / 10 },
+      nearby = summary,
+      players = players,
+      walk_target = walk_target,
+      walk_queued = walk_queued,
+    }, id)
   end)
 end)
 
@@ -416,7 +454,7 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
     end
     local x, y = tonumber(args[2]), tonumber(args[3])
     if x and y then
-      local es = c.entity.surface.find_entities_filtered { position = { x = x, y = y }, radius = 2 }
+      local es = c.entity.surface.find_entities_filtered({ position = { x = x, y = y }, radius = 2 })
       local t
       for _, e in ipairs(es) do
         if e.valid and e ~= c.entity then

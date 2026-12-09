@@ -73,21 +73,30 @@ local function works_near(cid, c, anchor, anchors)
   return false
 end
 
--- The helper for a new task anchored at `anchor` (or nil): its id and record, or nil when no
--- companion stands.
-function M.pick(anchor, surface, primary)
+-- Whether companion `c` may take a team task on `surface` (nil = any): her body stands there
+-- and she is no scout (a scout takes no team task: commands/scout.lua).
+local function eligible(c, surface)
+  return c.entity
+    and c.entity.valid
+    and (not surface or c.entity.surface.name == surface)
+    and c.role ~= "scout"
+end
+
+-- The open tasks of companion `cid` (`open`: open_tasks()), her active step counted.
+local function load_of(cid, open)
+  return (open[cid] or 0) + ((storage.active_step and storage.active_step[cid]) and 1 or 0)
+end
+
+-- Scan the helpers for a task anchored at `anchor`: the nearest one already working in that
+-- area, and the one with the fewest open tasks (then the nearest, then the lowest id).
+-- @return number|nil, table|nil, number|nil, table|nil near_id, near_c, best_id, best
+local function scan(anchor, surface)
   local open, anchors = open_tasks()
   local best, best_id, best_key = nil, nil, nil
   local near_id, near_c, near_d = nil, nil, math.huge
   for cid, c in pairs(storage.companions or {}) do
-    -- (a scout takes no team task: commands/scout.lua)
-    if
-      c.entity
-      and c.entity.valid
-      and (not surface or c.entity.surface.name == surface)
-      and c.role ~= "scout"
-    then
-      local n = (open[cid] or 0) + ((storage.active_step and storage.active_step[cid]) and 1 or 0)
+    if eligible(c, surface) then
+      local n = load_of(cid, open)
       local d = anchor and u.distance(c.entity.position, anchor) or 0
       -- 1. already working in that area (with something open): it keeps the area
       if anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
@@ -100,24 +109,31 @@ function M.pick(anchor, surface, primary)
       end
     end
   end
+  return near_id, near_c, best_id, best
+end
+
+-- The primary body: the lowest id that stands on `surface` (nil = any), no scout.
+-- @return number|nil, table|nil its id and record
+local function primary_body(surface)
+  local low, low_c = nil, nil
+  for cid, c in pairs(storage.companions or {}) do
+    if eligible(c, surface) and (low == nil or cid < low) then
+      low, low_c = cid, c
+    end
+  end
+  return low, low_c
+end
+
+-- The helper for a new task anchored at `anchor` (or nil): its id and record, or nil when no
+-- companion stands.
+function M.pick(anchor, surface, primary)
+  local near_id, near_c, best_id, best = scan(anchor, surface)
   if primary then
     -- a task whose result the controller uses with its own direct commands (items fetched or
     -- crafted for it): it stays with the PRIMARY body -- the lowest id that stands on the
     -- surface -- until the controller's direct sequences are tasks of their own
     -- (docs/second_helper_serine.md, S2b)
-    local low, low_c = nil, nil
-    for cid, c in pairs(storage.companions or {}) do
-      if
-        c.entity
-        and c.entity.valid
-        and (not surface or c.entity.surface.name == surface)
-        and c.role ~= "scout"
-        and (low == nil or cid < low)
-      then
-        low, low_c = cid, c
-      end
-    end
-    return low, low_c
+    return primary_body(surface)
   end
   if near_id then
     return near_id, near_c
