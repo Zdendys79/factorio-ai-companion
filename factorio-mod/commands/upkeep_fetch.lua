@@ -30,12 +30,18 @@
 --   first -- and raw -- the target counts all the coal she holds, so reservations made
 --   while she mines do not move it). A walk of 150 tiles takes ~20 s, mining 100 coal
 --   by hand ~200 s. Belts are left alone: they carry coal to the production.
--- - She fetches up to STOCK coal (the fuel range: two stacks), at least S, capped by her
---   inventory room -- from a store; mining, at most max(min(the most urgent need's
---   coal, MINE_CHUNK) + what keeps her coal floor, MINE_CHUNK) at a time (the burners'
---   tasks wait while she mines). No new fetch while one of her open upkeep tasks holds
---   coal reserved and the scheduler would pick it before the fetch (its effective
---   priority from where she stands at least the fetch's p): that delivery comes first.
+-- - She fetches, from the stores, as much coal as she can carry (Zdendys 2026-12-10: "dokud
+--   je pomocnice v rezimu rucni doplneni ma nosit tolik, co unese ... treba 3/4 inventare";
+--   "teprve kdyz ji uhli v inventari dojde mela by jit znovu vycistit truhly"): her coal up
+--   to CARRY_SHARE of her inventory's slots, not into the last FREE_SHARE of her slots
+--   (room for the builds) -- yet always the need's S, a starving burner first; a fetch is
+--   made only for burners and fuel chests she serves by hand, so its load is that mode's;
+--   from up to MAX_STORES stores in one trip, walked nearest first, each emptied of its
+--   store share; mining, at most max(min(the most urgent need's coal, MINE_CHUNK) + what
+--   keeps her coal floor, MINE_CHUNK) at a time (the burners' tasks wait while she mines).
+--   No new fetch while one of her open upkeep tasks holds coal reserved and the scheduler
+--   would pick it before the fetch (its effective priority from where she stands at least
+--   the fetch's p): that delivery comes first.
 -- - One fetch task per companion (kind "upkeep"); its priority kept up to date while
 --   she is short; withdrawn (unless being acted on) once she is not. A failed take
 --   leaves its store out BAD_STORE_TICKS (the next fetch goes to another store); a
@@ -48,7 +54,12 @@ local Stores = require("commands.supply_stores")
 
 local M = {}
 
-M.STOCK = 100 -- coal she fetches up to (the fuel range's two stacks)
+-- what her coal may fill of her inventory's slots while she serves burners by hand, and the
+-- share of her slots a fetch always leaves free (her builds' room)
+M.CARRY_SHARE = 0.75
+M.FREE_SHARE = 0.25
+-- stores emptied in one fetch at most (one take step each)
+M.MAX_STORES = 4
 -- coal she mines by hand in one fetch at most (unless more is short): ~50 s of hand
 -- mining -- the burners' tasks wait while she mines (a smoke: 80-100 coal, ~200 s, the
 -- tasks waiting); a next fetch follows while she is still short
@@ -92,8 +103,9 @@ end
 -- fuel chests the upkeep fills, `bad`: stores a take failed at -- never a source): the
 -- nearest whose store share covers `full`, else the one with the largest share of at
 -- least `least` (review: the nearest with a few coal its drill had just refilled made
--- a trip every few seconds); the chest and its share, or nil and whether a chest
--- holding enough is only left out now (a failed take -- no shortage then: review).
+-- a trip every few seconds); the chest, its share and the candidates nearest first (the
+-- trip's further stores), or nil and whether a chest holding enough is only left out now
+-- (a failed take -- no shortage then: review).
 local function nearest_store(c, item, least, full, fills, bad)
   local pos = c.entity.position
   local cands, left_out = {}, false
@@ -123,16 +135,46 @@ local function nearest_store(c, item, least, full, fills, bad)
   for _, cand in ipairs(cands) do
     local share = F.store_share(cand.chest, item)
     if share >= full then
-      return cand.chest, share
+      return cand.chest, share, false, cands
     end
     if share > best_share then
       best, best_share = cand.chest, share
     end
   end
   if best then
-    return best, best_share
+    return best, best_share, false, cands
   end
   return nil, nil, left_out
+end
+
+-- More take steps after the first store's (`first`, whose share `got` is): the other
+-- candidates `cands`, nearest first, each with at least CALM_TAKE (no stop for a few
+-- coal), until `amount` is reached or MAX_STORES stores are in the trip; optional steps (a
+-- store emptied meanwhile does not fail the coal already taken). Returns the steps added
+-- and the amount they take.
+local function more_takes(first, cands, item, amount, got)
+  local steps = {}
+  for _, cand in ipairs(cands) do
+    if got >= amount or #steps + 1 >= M.MAX_STORES then
+      break
+    end
+    local share = cand.chest ~= first and F.store_share(cand.chest, item) or 0
+    if share >= M.CALM_TAKE then
+      local n = math.min(amount - got, share)
+      steps[#steps + 1] = {
+        type = "take",
+        x = cand.chest.position.x,
+        y = cand.chest.position.y,
+        store = true,
+        entity = cand.chest.name,
+        item = item,
+        count = n,
+        optional = true,
+      }
+      got = got + n
+    end
+  end
+  return steps, got
 end
 
 -- The fetch task's steps for `amount` of `item` (she holds `have`): a take at the
@@ -143,10 +185,10 @@ end
 -- fetched; nil when there is no store and no mining ("left out" second when a store
 -- holding enough is only left out now).
 local function fetch_steps(c, item, amount, least_mined, least, need, have, fills, bad, mine_ok)
-  local store, share, left_out = nearest_store(c, item, least, need, fills, bad)
+  local store, share, left_out, cands = nearest_store(c, item, least, need, fills, bad)
   if store then
     local n = math.min(amount, share)
-    return {
+    local steps = {
       {
         type = "take",
         x = store.position.x,
@@ -156,9 +198,17 @@ local function fetch_steps(c, item, amount, least_mined, least, need, have, fill
         item = item,
         count = n,
       },
-    },
-      "take at " .. key_of(store),
-      n
+    }
+    local more, got = more_takes(store, cands, item, amount, n)
+    for _, s in ipairs(more) do
+      steps[#steps + 1] = s
+    end
+    -- (the stores walked nearest first: the largest share may lie beyond the others)
+    local pos = c.entity.position
+    table.sort(steps, function(a, b2)
+      return u.distance(pos, a) < u.distance(pos, b2)
+    end)
+    return steps, "take at " .. key_of(store) .. (#more > 0 and (" +" .. #more) or ""), got
   end
   if not mine_ok then
     return nil, left_out and "left out" or nil
@@ -167,6 +217,18 @@ local function fetch_steps(c, item, amount, least_mined, least, need, have, fill
   return { { type = "ensure_item", item = item, count = have + mined, no_pull = true, raw = true } },
     "mine",
     mined
+end
+
+-- The coal a fetch may still bring (the module header): her coal up to CARRY_SHARE of her
+-- slots, never into the last FREE_SHARE of them -- what a partly filled stack of it takes
+-- counted; 0 when she holds that much already.
+local function carry_room(inv, item, have)
+  local stack = prototypes.item[item].stack_size
+  local slots = #inv
+  local cap = math.floor(slots * M.CARRY_SHARE) * stack - have
+  local partial = (stack - have % stack) % stack
+  local free = (inv.count_empty_stacks() - math.ceil(slots * M.FREE_SHARE)) * stack + partial
+  return math.max(0, math.min(cap, free))
 end
 
 -- The scheduler's effective priority of task `t` (step `s`) from `pos`.
@@ -206,6 +268,31 @@ local function delivers_first(cid, c, item, p)
   return false
 end
 
+-- A take step `s` that failed with `err` leaves its store out; true when it did. A take
+-- that failed for want of room in her inventory says nothing of the store (held off like
+-- a failed mining -- review); one holding only its keep now -- its partner's inserter or
+-- another task came first -- is left out SHORT_HOLD_TICKS only: its drill refills it
+-- (review: a drill's chest, the only store, was left out 5 minutes).
+local function leave_out(b, item, s, err)
+  local why = tostring(err)
+  if not (s and s.type == "take") or why:find("no room", 1, true) then
+    return false
+  end
+  local ticks = why:find("is no store", 1, true) and M.SHORT_HOLD_TICKS or BAD_STORE_TICKS
+  b.bad[string.format("%.1f,%.1f", s.x, s.y)] = game.tick + ticks
+  log(
+    string.format(
+      "[ai-companion] upkeep: taking %s at %.1f,%.1f failed (%s) -- that store is left out %d ticks",
+      item,
+      s.x,
+      s.y,
+      why,
+      ticks
+    )
+  )
+  return true
+end
+
 -- The expired left-out stores dropped; the ended fetch task forgotten -- a failed take
 -- leaves its store out, a failed mining (its gather attempts ran out) or a take that
 -- found no room in her inventory holds fetching off.
@@ -219,27 +306,12 @@ local function forget_ended(b, item)
   if not b.task_id or (t and t.status == "active") then
     return
   end
+  for _, err in ipairs(t and t.step_errors or {}) do
+    leave_out(b, item, t.steps[err.step], err.error)
+  end
   if t and t.status == "failed" then
-    local s = t.steps and t.steps[1]
-    -- (a take that failed for want of room in her inventory says nothing of the store:
-    -- held off like a failed mining -- review)
-    if s and s.type == "take" and not tostring(t.error):find("no room", 1, true) then
-      -- (one holding only its keep now -- its partner's inserter or another task came
-      -- first -- is left out SHORT_HOLD_TICKS only: its drill refills it -- review: a
-      -- drill's chest, the only store, was left out 5 minutes)
-      local ticks = tostring(t.error):find("is no store", 1, true) and M.SHORT_HOLD_TICKS or BAD_STORE_TICKS
-      b.bad[string.format("%.1f,%.1f", s.x, s.y)] = game.tick + ticks
-      log(
-        string.format(
-          "[ai-companion] upkeep: taking %s at %.1f,%.1f failed (%s) -- that store is left out %d ticks",
-          item,
-          s.x,
-          s.y,
-          tostring(t.error),
-          ticks
-        )
-      )
-    else
+    local s = t.steps and t.steps[t.cursor or 1]
+    if not leave_out(b, item, s, t.error) then
       b.off_until = game.tick + FAIL_BACKOFF_TICKS
       log(
         "[ai-companion] upkeep: fetching "
@@ -256,9 +328,10 @@ local function forget_ended(b, item)
   b.task_id = nil
 end
 
--- No need short any more: the open fetch task withdrawn, unless it is being acted on.
+-- No need short any more: the open fetch task withdrawn, unless it is being acted on or
+-- under way (past its first step: the trip's further stores are its load -- P4).
 local function withdraw(b, t, item, acting)
-  if t and not acting(b.task_id) then -- not short any more
+  if t and not acting(b.task_id) and (t.cursor or 1) <= 1 then -- not short any more
     ledger.cancel_task(b.task_id, "upkeep: no longer short of " .. item)
     storage.tasks[b.task_id] = nil
     b.task_id = nil
@@ -393,7 +466,7 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   end
   local inv = c.entity.get_main_inventory()
   local have = inv.get_item_count(item)
-  local amount = math.min(math.max(S, M.STOCK - have), inv.get_insertable_count(item))
+  local amount = math.min(math.max(S, carry_room(inv, item, have)), inv.get_insertable_count(item))
   if amount < 1 then
     log_once(
       "noroom",

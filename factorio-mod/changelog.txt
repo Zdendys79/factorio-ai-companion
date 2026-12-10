@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.300
+  Changes:
+    - While she feeds burners by hand she fetches coal up to three quarters of her inventory (a quarter of her
+      slots kept free), from up to four stores in one trip walked nearest first, and goes back only when her
+      coal runs out (P4); the two-stack fetch is gone. A take that fails at a further store leaves that store
+      out and the trip goes on.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.299
   Changes:
     - A hand-fed furnace is no longer fed with hand-mined ore once a drill of that ore works within 300 tiles (P4):
