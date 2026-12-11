@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.302
+  Changes:
+    - A walk's route starts from the nearest free tile centre also when the centre of her tile is taken by an entity
+      (squeezed between a furnace and an inserter her box fits, yet the pathfinder found NO PATH from there for every
+      gather: a whole run stood still); before only a blocking tile (water) shifted the start. She walks onto that
+      start first (until her tile centre is free, or she gets no nearer); a taken centre with no free one near is no
+      fault (the route is asked from where she stands).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.301
   Changes:
     - A step needing an item her inventory has no room for no longer crafts it (a hand craft stands still while

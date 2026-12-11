@@ -23,37 +23,46 @@ local PATH_WIDE_RADIUS = 6
 -- into a shore tile), the pathfinder's is not, so the shifted start is a TILE CENTRE
 -- (force_to_tile_center): her box then lies inside one land tile, checked dry before it
 -- is used (independent review: a transition-aware free spot can still be "wet").
--- Returns: the start position, and true when it was shifted.
+-- The same when the centre of her tile is taken by an entity (u.own_tile_taken): squeezed
+-- into a gap between two entities her box fits, yet the pathfinder answered NO PATH from
+-- there for every walk.
+-- Returns: the start position, and why it was shifted ("wet" / "taken"), or nil.
 local function walk_start(e)
   local p = e.position
   -- her own box exactly (half 0.2): a margin would shift starts that are merely near water
-  if not u.char_spot_blocked(e.surface, p, 0.2) then
-    return p, false
+  local reason = u.char_spot_blocked(e.surface, p, 0.2) and "wet" or (u.own_tile_taken(e) and "taken")
+  if not reason then
+    return p, nil
   end
   local free = u.dry_char_spot(e.surface, p, 2, e)
   if not free then
-    u.log_error(
-      string.format(
-        "walk start (%.2f,%.2f) overlaps a blocking tile and no dry "
-          .. "tile centre within 2 -- path from her position",
-        p.x,
-        p.y
-      ),
-      "walk_start_wet"
-    )
-    return p, false
+    -- (a taken centre with no free one near: the pathfinder may still find her way -- only
+    -- a wet start with no dry one is a fault)
+    if reason == "wet" then
+      u.log_error(
+        string.format(
+          "walk start (%.2f,%.2f) overlaps a blocking tile and no dry "
+            .. "tile centre within 2 -- path from her position",
+          p.x,
+          p.y
+        ),
+        "walk_start_wet"
+      )
+    end
+    return p, nil
   end
   u.log_error(
     string.format(
-      "walk start (%.2f,%.2f) overlaps a blocking tile -- path from " .. "the dry tile centre (%.1f,%.1f)",
+      "walk start (%.2f,%.2f) %s -- path from the free tile centre (%.1f,%.1f)",
       p.x,
       p.y,
+      reason == "wet" and "overlaps a blocking tile" or "stands on a taken tile centre",
       free.x,
       free.y
     ),
     "walk_start_shifted"
   )
-  return free, true
+  return free, reason
 end
 
 -- Ask the game pathfinder for a route to q.target that goes AROUND large obstacles

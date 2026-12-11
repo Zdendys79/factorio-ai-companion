@@ -240,6 +240,14 @@ function M.char_spot_taken(surf, c, ignore)
   return false
 end
 
+-- Whether the centre of the tile a character `e` stands on is taken by an entity she collides
+-- with (char_spot_taken, herself left out): squeezed into a gap between two entities her box
+-- fits, yet the pathfinder answers NO PATH from there (walk_path.walk_start).
+function M.own_tile_taken(e)
+  local p = e.position
+  return M.char_spot_taken(e.surface, { x = math.floor(p.x) + 0.5, y = math.floor(p.y) + 0.5 }, e)
+end
+
 -- Contexts that report what the mod does as usual, not a fault: they are only counted
 -- (storage.info_counts), never put in the error ring or the error counts.
 local INFO_CONTEXTS = { walk_target_retargeted = true, walk_start_shifted = true, walk_inventory_full = true }

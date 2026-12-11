@@ -43,12 +43,21 @@ local function waypoint_tight(e, wp)
   return false
 end
 
--- Whether she is done with the shifted start `wp` (path index 1).
+-- Whether she is done with the shifted start `wp` (path index 1): on it, out of what shifted
+-- it (a wet box; a taken tile centre -- walk_path.walk_start), or no nearer within one step
+-- (for a taken centre at any distance: the free centre may lie past the entity)
 local function start_done(q, e, wp)
   local sd = u.distance(e.position, wp)
-  local stalled = q.start_prev_dist and sd >= q.start_prev_dist and sd < 1
+  local taken = q.start_shifted == "taken"
+  local stalled = q.start_prev_dist and sd >= q.start_prev_dist and (sd < 1 or taken)
   q.start_prev_dist = sd
-  return not (sd >= 0.3 and not stalled and u.char_spot_blocked(e.surface, e.position, 0.2))
+  local still
+  if taken then
+    still = u.own_tile_taken(e)
+  else
+    still = u.char_spot_blocked(e.surface, e.position, 0.2)
+  end
+  return not (sd >= 0.3 and not stalled and still)
 end
 
 -- Whether she reached the current waypoint `wp`.
@@ -65,7 +74,8 @@ end
 
 -- q.path_idx moved past every waypoint she reached.
 local function advance(q, e)
-  -- a shifted start (walk_start: she overlaps a blocking tile) is walked ONTO
+  -- a shifted start (walk_start: she overlaps a blocking tile or stands on a taken
+  -- tile centre) is walked ONTO
   -- first, not skipped as "near": it is the free spot that leads her out. It is
   -- done once her box is dry (or she stands on it): live 2026-11-06 (factorio-ai
   -- live_verify_lab_pole_route) the start lay 0.47/0.48 from her, inside
