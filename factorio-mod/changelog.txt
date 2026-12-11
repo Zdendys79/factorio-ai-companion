@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.301
+  Changes:
+    - A step needing an item her inventory has no room for no longer crafts it (a hand craft stands still while
+      its result does not fit, and held her for the whole step): it waits, yielding her to other tasks' steps that
+      can free room, and fails after 14400 ticks. A craft is capped to the room she has; /fac_item_craft answers
+      "No room" instead of beginning a craft. The "noroom" book of the hand craft policy is gone.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.300
   Changes:
     - While she feeds burners by hand she fetches coal up to three quarters of her inventory (a quarter of her

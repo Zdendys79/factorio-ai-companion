@@ -46,6 +46,9 @@ local ENSURE_ITEM_GATHER_MAX_ATTEMPTS = 5
 -- when no store holds it but a drill of it stands (no hand mining -- Zdendys
 -- 2026-11-09); as the smelt wait below
 local RAW_WAIT_TICKS = 14400
+-- ROOM_WAIT_TICKS: how long a step whose item her inventory has no room for waits for room
+-- (another task's step -- a put-away, the overflow -- frees it); as the raw wait
+local ROOM_WAIT_TICKS = RAW_WAIT_TICKS
 -- the start of a no_mine step's failure when it would have to mine (the controller's
 -- cue to mine itself -- CompanionAPI.ensure_raw; with no_mine "never" nobody mines)
 local NO_MINE_REASON = "would mine "
@@ -437,13 +440,30 @@ local function craft_from_places(c, t, need, held, recipe, why)
 end
 
 -- The booking of a craft's ingredients (need.quiet) from the craft's own booking `why`.
--- (a far piece's ingredients: crafted on the spot too, booked with no shelf; so a no-room
--- craft's: her full inventory made the root's craft, not a production)
+-- (a far piece's ingredients: crafted on the spot too, booked with no shelf)
 local function quiet_of(why)
-  return (why == "far" or why == "far-part") and "far-part"
-    or ((why == "noroom" or why == "noroom-part") and "noroom-part")
-    or (why == "exempt" and "exempt")
-    or nil
+  return (why == "far" or why == "far-part") and "far-part" or (why == "exempt" and "exempt") or nil
+end
+
+-- An item her inventory has no room for: no craft (a hand craft stands still while its
+-- result does not fit -- the Factorio wiki, Crafting -- and the step held her for its whole
+-- ENSURE_STEP_MAX_TICKS, so no other task's step that frees room could run: 1211lL4) and
+-- no fetch, but "wait" -- a wait yields her to another ready step (task_pool_ensure_step
+-- wait_preempted: a pour's insert, a fuel step) -- until ROOM_WAIT_TICKS have passed,
+-- then the failure.
+-- @return string|nil kind, string|nil err
+local function room_wait(t, need)
+  t.ctx.room_wait_deadline = t.ctx.room_wait_deadline or {}
+  local deadline = t.ctx.room_wait_deadline[need.item]
+  if not deadline then
+    deadline = game.tick + ROOM_WAIT_TICKS
+    t.ctx.room_wait_deadline[need.item] = deadline
+    log("[ai-companion] ensure_item: no room in her inventory for " .. need.item .. " -- waiting")
+  end
+  if game.tick < deadline then
+    return "wait"
+  end
+  return nil, "no room in her inventory for " .. need.item .. " within " .. ROOM_WAIT_TICKS .. " ticks"
 end
 
 -- A hand-craftable item: from the places holding it first, else crafted (a short
@@ -459,8 +479,14 @@ end
 -- no_pull: the step takes nothing from places.
 -- @return string|nil kind, string|nil err
 local function ensure_crafted(c, cid, t, need, held, inv, recipe)
+  if inv.get_insertable_count(need.item) <= 0 then
+    return room_wait(t, need)
+  end
+  if t.ctx.room_wait_deadline then
+    t.ctx.room_wait_deadline[need.item] = nil
+  end
   local stack = t.ctx.ensure_stack
-  -- (need.quiet holds only "exempt" / "far-part" / "noroom-part": "before" and "exempt_all"
+  -- (need.quiet holds only "exempt" / "far-part": "before" and "exempt_all"
   -- are judged afresh -- automation may finish, the mall row come up, during a long step)
   local why = need.quiet or Policy.reason(c.entity.force, need.item)
   if not need.no_pull and not need.far then
@@ -472,11 +498,6 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   if need.far and why == nil then
     why = "far"
   end
-  -- (no room for the item in her inventory: no place was searched -- the craft is booked
-  -- "noroom", not as a production's shortfall)
-  if why == nil and not need.no_pull and inv.get_insertable_count(need.item) <= 0 then
-    why = "noroom"
-  end
   local quiet = quiet_of(why)
   -- (a recipe her force has not unlocked cannot be crafted -- get_craftable_count counts
   -- only the ingredients, begin_crafting then makes nothing and the step would ask again
@@ -486,8 +507,11 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
     return nil, "ensure_item: the " .. need.item .. " recipe is not unlocked yet and no " .. "place holds it"
   end
   -- (crafts for the shortfall only, not the whole count -- live: holding 4 of 5 gears
-  -- she crafted 5 more, her plates fetched for them)
+  -- she crafted 5 more, her plates fetched for them; and no more than her room takes: a
+  -- craft whose result does not fit stands still in her queue)
   local craft_count = math.ceil((need.count - held(need.item)) / recipe.yield)
+  local fits = math.floor(inv.get_insertable_count(need.item) / recipe.yield)
+  craft_count = math.min(craft_count, math.max(1, fits))
   for _, ing in ipairs(recipe.ingredients) do
     local needed_amount = craft_count * ing.amount
     if held(ing.name) < needed_amount then
@@ -533,6 +557,9 @@ function M.start_ensure_item_action(c, cid, t)
     -- own wait first, so that it does not count as one still waiting)
     if t.ctx.raw_wait_deadline then
       t.ctx.raw_wait_deadline[need.item] = nil
+    end
+    if t.ctx.room_wait_deadline then
+      t.ctx.room_wait_deadline[need.item] = nil
     end
     Stores.clear(cid, need.item)
     return "satisfied"

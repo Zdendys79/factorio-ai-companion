@@ -13,12 +13,10 @@
 --   (everything while Python says the first productions do not stand yet:
 --   /fac_craft_exempt) -- or nil: the craft makes up a production's shortfall;
 -- - note(item, pieces, why): a hand craft booked -- a shortfall (why nil, logged
---   [HAND_SHORT], at most once per LOG_TICKS per item), a far one ("far": the store
+--   [HAND_SHORT], at most once per LOG_TICKS per item) or a far one ("far": the store
 --   holding it lay beyond FAR_DIST and she needed at most FAR_MAX pieces -- the walk
---   costs more than the craft) or one with no room ("noroom": her inventory had no room
---   for the item, so no place was searched -- a full inventory, not a production, made
---   her craft); kept per item as the pieces so far and the tick of the last (and of the
---   last log line), for /fac_upkeep's status (status());
+--   costs more than the craft); kept per item as the pieces so far and the tick of the
+--   last (and of the last log line), for /fac_upkeep's status (status());
 -- - is_far(deficit, dist): whether a shortfall that small is crafted rather than
 --   fetched from a place that far.
 local u = require("commands.init")
@@ -34,15 +32,15 @@ local FASTER_FURNACES = "advanced-material-processing"
 local ALWAYS_EXEMPT = { lab = true }
 
 -- storage.hand_policy = {exempt_all = bool, short = {[item] = {pieces, tick,
---   logged_tick, logged_pieces}}, far = {[item] = {pieces, tick}}, noroom = (as far)};
---   created on first use (older saves have none, or no noroom book; an entry without the
---   logged fields logs at its next craft)
+--   logged_tick, logged_pieces}}, far = {[item] = {pieces, tick}}}; created on first use
+--   (older saves have none; an entry without the logged fields logs at its next craft;
+--   an older save's book of crafts with no room is dropped: none is crafted any more)
 local function book()
   storage.hand_policy = storage.hand_policy or {}
   local b = storage.hand_policy
   b.short = b.short or {}
   b.far = b.far or {}
-  b.noroom = b.noroom or {}
+  b.noroom = nil
   return b
 end
 
@@ -108,14 +106,14 @@ local function log_short(item, e)
 end
 
 -- A hand craft of `pieces` of `item` booked (module header): why nil -- a shortfall,
--- "far" -- a far one, "noroom" -- one with no room; any other why ("far-part",
--- "noroom-part": their ingredients; "exempt", "before", ...) books nothing.
+-- "far" -- a far one; any other why ("far-part": its ingredients; "exempt", "before",
+-- ...) books nothing.
 function M.note(item, pieces, why)
-  if not item or (pieces or 0) < 1 or (why ~= nil and why ~= "far" and why ~= "noroom") then
+  if not item or (pieces or 0) < 1 or (why ~= nil and why ~= "far") then
     return
   end
   local b = book()
-  local shelf = (why == "far" and b.far) or (why == "noroom" and b.noroom) or b.short
+  local shelf = (why == "far" and b.far) or b.short
   local e = shelf[item] or { pieces = 0 }
   e.pieces = e.pieces + pieces
   e.tick = game.tick
@@ -125,7 +123,7 @@ function M.note(item, pieces, why)
   end
 end
 
--- The policy for the /fac_upkeep status: {limited, exempt_all, short, far, noroom} (the
+-- The policy for the /fac_upkeep status: {limited, exempt_all, short, far} (the
 -- books as in book(): the pieces so far per item and the tick of the last).
 function M.status(force)
   local b = book()
@@ -134,7 +132,6 @@ function M.status(force)
     exempt_all = b.exempt_all or false,
     short = b.short,
     far = b.far,
-    noroom = b.noroom,
   }
 end
 

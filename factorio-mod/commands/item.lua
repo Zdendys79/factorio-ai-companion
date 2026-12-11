@@ -45,7 +45,8 @@ end
 -- makes up a production's shortfall is booked for Python (`under`: the root item of the
 -- craft chain, e.g. the assembler a gear is crafted for -- an exempt root exempts it; or
 -- "far" / "far-part": a few pieces crafted as their store lay far, and their ingredients).
--- Replies {id, crafted, taken, item} or {id, error[, missing]}.
+-- Replies {id, crafted, taken, item} or {id, error[, missing][, taken]} ("No room": her
+-- inventory has no room for the item -- no craft is begun).
 commands.add_command("fac_item_craft", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)%s*([%w%-_]*)$", cmd.parameter)
@@ -82,13 +83,15 @@ commands.add_command("fac_item_craft", nil, function(cmd)
         u.json_response({ id = id, crafted = 0, taken = taken, item = item })
         return
       end
-      -- (no room left for the item in her inventory -- none at all, or filled by the take:
-      -- the places at hand could not give the rest; booked "noroom", not as a production's
-      -- shortfall)
-      if why == nil and c.entity.get_main_inventory().get_insertable_count(item) <= 0 then
-        why = "noroom"
-      end
     end
+    -- (no room left for the item in her inventory -- none at all, or filled by the take: a
+    -- hand craft stands still while its result does not fit, so none is begun)
+    local room = c.entity.get_main_inventory().get_insertable_count(item)
+    if room <= 0 then
+      u.json_response({ id = id, error = "No room", taken = taken })
+      return
+    end
+    count = math.min(count, math.max(1, math.floor(room / yield)))
     if c.entity.get_craftable_count(recipe) < count then
       local missing = missing_ingredients(c.entity, recipe, count)
       u.json_response({ id = id, error = "Missing", missing = missing, taken = taken })
