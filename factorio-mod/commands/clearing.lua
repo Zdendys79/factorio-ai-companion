@@ -29,8 +29,8 @@ M.WALK_TICKS = 1200 -- the longest she walks toward one obstacle
 M.STUCK_TICKS = 90 -- steering straight at it without moving this long: the pathfinder takes her
 -- a tree she cannot get nearer to is mined from this far (its selection box is ~0.4 round it)
 M.STUCK_REACH = 3.1
--- the longest she mines from the stuck spot (a tree ~66 ticks): the ladder must end before the
--- 600-tick backstop
+-- the longest she mines from the stuck spot (a tree ~66 ticks; a build's no-progress
+-- backstop pauses while she mines -- queues_core.update_stale)
 M.STUCK_MINE_TICKS = 150
 -- a path walk that moves her less than STUCK_MOVE this long: she tries from here, then leaves
 -- the obstacle

@@ -163,7 +163,13 @@ local function update_stale(queue_name, q, total, pos)
   -- stepping_away->approaching transition, and this state's OWN bounded deadline
   -- (mirrored above, capped at MAX_SELF_COLLISION_STEP_AWAY cycles) is what actually
   -- bounds total time spent here, exactly as intended.
-  if queue_name == "build_queues" and (q.state == "stepping_away" or q.state == "escaping") then
+  -- A build's clearing pauses it too while she mines an obstacle she reached (its
+  -- "clearing" state or a collision retry's): a huge rock takes 360 ticks of mining after
+  -- her walk to it; the clearing's own MINE_TICKS bounds each obstacle (clearing.lua).
+  local paused = q.state == "stepping_away"
+    or q.state == "escaping"
+    or (q.clear ~= nil and q.clear.mining == true)
+  if queue_name == "build_queues" and paused then
     q._stale_total, q._stale_pos, q._stale_ticks = total, { x = pos.x, y = pos.y }, 0
   elseif q._stale_total == total and q._stale_pos and not moved then
     q._stale_ticks = (q._stale_ticks or 0) + M.TICK_INTERVAL
