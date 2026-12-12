@@ -267,6 +267,13 @@ local function raw_from_stores(c, cid, t, need, held, inv, deficit)
     return nil, "no room in her inventory for " .. need.item
   end
   t.ctx.raw_wait_deadline = t.ctx.raw_wait_deadline or {}
+  -- (her walks to the stores missed, no path: given up now, not by trying store after store
+  -- until the task's deadline -- task_pool_fetch.no_path)
+  local no_path = fetch.no_path(t)
+  if no_path then
+    log("[ai-companion] ensure_item: " .. no_path .. " -- the fetch is given up")
+    return nil, no_path
+  end
   local fetched, got = fetch.start(c, t, need.item, deficit)
   -- (only a take starts the wait anew -- here, or a fetch walk's, task_pool_fetch.poll:
   -- review, a walk to an unreachable chest that reset it kept the wait for ever)

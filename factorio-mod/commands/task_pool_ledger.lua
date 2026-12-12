@@ -339,6 +339,7 @@ local function clear_ensure_ctx(t)
   t.ctx.smelt_wait_deadline, t.ctx.raw_wait_deadline = nil, nil
   t.ctx.room_wait_deadline = nil
   t.ctx.fetch, t.ctx.fetch_tried, t.ctx.fetch_next_scan = nil, nil, nil
+  t.ctx.fetch_misses, t.ctx.fetch_missed, t.ctx.fetch_walled_in = nil, nil, nil
   t.ctx.fetch_noroom_logged = nil
 end
 

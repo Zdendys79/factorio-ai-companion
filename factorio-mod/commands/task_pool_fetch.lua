@@ -14,7 +14,11 @@
 -- not tried again by that step for that item for TRIED_TICKS (t.ctx.fetch_tried,
 -- cleared with the other
 -- fetch books when the step ends -- task_pool_ledger.clear_ensure_ctx, done or a failed
--- optional step). Never more than fits her inventory (a full one fetches nothing -- review: she
+-- optional step); a place whose walks ran past their deadline STORE_MISSES times is left out
+-- of every step's fetch for UNREACHABLE_TICKS (storage.fetch_unreachable; a walk stopped from
+-- outside counts nothing), and GIVE_UP_WALKS such walks in a row -- or fewer once every place
+-- holding the item is left out -- tell the step it has no path (no_path: a raw material's
+-- fetch gives up). Never more than fits her inventory (a full one fetches nothing -- review: she
 -- walked to every holder taking 0), never from a furnace output a stock task of the
 -- upkeep is about to take from (upkeep_stock.claimed). While no place holds it, the
 -- places are searched again every RESCAN_TICKS only (the step's smelt wait calls this
@@ -32,6 +36,9 @@ M.FETCH_REACH = 8 -- tiles: within her reach (10) without a walk
 M.MIN_TAKE = 10 -- a place holding less (unless the whole shortfall) is no source
 M.RESCAN_TICKS = 60 -- no place held it: searched again after this
 M.TRIED_TICKS = 3600 -- a place the step gave up on is tried again after this
+M.GIVE_UP_WALKS = 3 -- walks in a row past their deadline: the step has no path (no_path)
+M.STORE_MISSES = 2 -- a place's walks past their deadline before it is left out (UNREACHABLE_TICKS)
+M.UNREACHABLE_TICKS = 18000 -- a place left out of every step's fetch this long
 local SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
 local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
 
@@ -79,11 +86,49 @@ local function given_up(tried, key)
   return type(v) == "number" and game.tick < v
 end
 
+-- The places no walk reached lately (storage.fetch_unreachable: place -> the tick it may be
+-- walked to again, kept across steps -- the next step does not walk there first again), every
+-- entry past its time dropped; made on first use.
+local function unreachable_book()
+  storage.fetch_unreachable = storage.fetch_unreachable or {}
+  local book = storage.fetch_unreachable
+  for place, until_tick in pairs(book) do
+    if game.tick >= until_tick then
+      book[place] = nil
+    end
+  end
+  return book
+end
+
+-- Whether the place `e` may be picked for `item`: valid, not given up by this step, not in
+-- the book of places no walk reached (`out`).
+local function open_place(e, item, tried, out)
+  return e.valid and not given_up(tried, tried_key(e, item)) and not out[pos_key(e)]
+end
+
+-- Whether a place holding at least `least` of `item` stands in the book of places no walk
+-- reached (`out`): the step's walks are then walled in short of GIVE_UP_WALKS (no_path).
+local function holder_left_out(c, item, least, out)
+  for _, e in
+    pairs(c.entity.surface.find_entities_filtered {
+      type = SOURCE_TYPES,
+      force = c.entity.force,
+    })
+  do
+    local inv = e.valid and out[pos_key(e)] and source_inv(e)
+    if inv and inv.get_item_count(item) >= least then
+      return true
+    end
+  end
+  return false
+end
+
 -- The place to take `want` of `item` from: the nearest holding the whole of it, else
 -- the nearest holding MIN_TAKE (or the whole shortfall, when less); `tried`: the places
 -- this step gave up on. Returns the entity or nil, and the nearest place holding
 -- MIN_TAKE (or the whole shortfall) with its distance.
 local function pick(c, item, want, tried)
+  local out = unreachable_book()
   local pos = c.entity.position
   local least = math.min(M.MIN_TAKE, want)
   local whole, whole_d, some, some_d = nil, math.huge, nil, math.huge
@@ -93,7 +138,7 @@ local function pick(c, item, want, tried)
       force = c.entity.force,
     })
   do
-    local inv = e.valid and not given_up(tried, tried_key(e, item)) and source_inv(e)
+    local inv = open_place(e, item, tried, out) and source_inv(e)
     local n = inv and inv.get_item_count(item) or 0
     if n >= least then
       local d = u.distance(pos, e.position)
@@ -112,6 +157,33 @@ local function pick(c, item, want, tried)
     end
   end
   return whole or some, some, some_d
+end
+
+-- A take from the place `place`: the step's walks in a row past their deadline forgotten, and
+-- the place's own.
+local function note_take(t, place)
+  t.ctx.fetch_misses, t.ctx.fetch_missed, t.ctx.fetch_walled_in = nil, nil, nil
+  if storage.fetch_place_misses then
+    storage.fetch_place_misses[place] = nil
+  end
+end
+
+-- A walk to the fetch `f` past its deadline: counted for the step (no_path, with its item) and
+-- for the place -- STORE_MISSES of them and it is left out of every step's fetch for
+-- UNREACHABLE_TICKS. Returns whether it was left out now.
+local function note_miss(t, f)
+  t.ctx.fetch_misses = (t.ctx.fetch_misses or 0) + 1
+  t.ctx.fetch_missed = t.ctx.fetch_missed or {}
+  t.ctx.fetch_missed[f.item] = true
+  storage.fetch_place_misses = storage.fetch_place_misses or {}
+  local n = (storage.fetch_place_misses[f.place] or 0) + 1
+  if n < M.STORE_MISSES then
+    storage.fetch_place_misses[f.place] = n
+    return false
+  end
+  storage.fetch_place_misses[f.place] = nil
+  unreachable_book()[f.place] = game.tick + M.UNREACHABLE_TICKS
+  return true
 end
 
 -- Take up to `want` of `item` out of the place `e` into her inventory (what does not
@@ -151,6 +223,15 @@ local function take(c, e, item, want)
   return put
 end
 
+-- No place open for `item`: searched again after RESCAN_TICKS; after a walk that missed, whether
+-- a place holding it is left out (no_path: walled in short of GIVE_UP_WALKS).
+local function none_open(c, t, item, want)
+  t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS }
+  if (t.ctx.fetch_misses or 0) > 0 then
+    t.ctx.fetch_walled_in = holder_left_out(c, item, math.min(M.MIN_TAKE, want), unreachable_book())
+  end
+end
+
 -- The step's shortfall of `item` (`want`): taken from a place within reach ("taken",
 -- with the count), or a walk to a farther one set up in t.ctx.fetch ("fetch"), or nil
 -- (no place holds it). far_ok: a shortfall small enough whose nearest place lies far
@@ -175,7 +256,7 @@ function M.start(c, t, item, want, far_ok)
   end
   local e, some, some_d = pick(c, item, want, t.ctx.fetch_tried)
   if not e then
-    t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS }
+    none_open(c, t, item, want)
     return nil
   end
   t.ctx.fetch_next_scan = nil
@@ -204,9 +285,17 @@ function M.start(c, t, item, want, far_ok)
       )
       return nil
     end
+    note_take(t, pos_key(e))
     return "taken", got
   end
-  t.ctx.fetch = { x = e.position.x, y = e.position.y, key = tried_key(e, item), item = item, want = want }
+  t.ctx.fetch = {
+    x = e.position.x,
+    y = e.position.y,
+    key = tried_key(e, item),
+    place = pos_key(e),
+    item = item,
+    want = want,
+  }
   return "fetch"
 end
 
@@ -271,10 +360,43 @@ local function take_at(c, f)
   return take(c, best, f.item, f.want)
 end
 
--- The walk's tick: true while she is still on her way; else the take is done (or the
--- walk given up -- that place not tried again for TRIED_TICKS, logged) and the step
--- goes back to "acting", which judges her stock afresh; a take starts a raw material's
--- wait for its drills anew (t.ctx.raw_wait_deadline, task_pool_ensure_item.lua).
+-- Why a fetch walk ended with nothing taken, for the log: past its deadline (left out now
+-- or not), nothing to take there, or her walk ended short of it (stopped or cancelled: no
+-- miss counted).
+local function miss_text(near, timed_out, left_out)
+  if near then
+    return "nothing to take there -- this step tries it again after " .. M.TRIED_TICKS .. " ticks"
+  end
+  local text = " -- this step tries it again after " .. M.TRIED_TICKS .. " ticks"
+  if not timed_out then
+    return "her walk ended short of it, no miss counted" .. text
+  end
+  text = "not reached by its walk's deadline" .. text
+  if left_out then
+    text = text
+      .. "; "
+      .. M.STORE_MISSES
+      .. " walks to it missed: left out of every fetch for "
+      .. M.UNREACHABLE_TICKS
+      .. " ticks"
+  end
+  return text
+end
+
+-- A fetch walk's take: the misses forgotten (note_take) and a raw material's wait for its
+-- drills started anew (task_pool_ensure_item).
+local function took(t, f)
+  note_take(t, f.place)
+  if t.ctx.raw_wait_deadline then
+    t.ctx.raw_wait_deadline[f.item] = nil
+  end
+end
+
+-- The walk's tick: true while she is still on her way; else the take is done (or the walk
+-- ended with nothing taken -- that place not tried again by the step for TRIED_TICKS; only a
+-- walk past its deadline counted as a miss, note_miss -- never a stop or cancel; logged) and
+-- the step goes back to "acting", which judges her stock afresh; a take starts a raw
+-- material's wait for its drills anew (t.ctx.raw_wait_deadline, task_pool_ensure_item.lua).
 function M.poll(c, cid, active, t)
   local f = t.ctx.fetch
   local near = f and u.distance(c.entity.position, f) <= M.FETCH_REACH
@@ -291,30 +413,53 @@ function M.poll(c, cid, active, t)
   if not f then
     return false
   end
-  local got = 0
-  if near then
-    got = take_at(c, f)
+  -- (a fetch a save of an older mod began has no place key: its position's)
+  f.place = f.place or pos_key({ position = f })
+  local got = near and take_at(c, f) or 0
+  if got > 0 then
+    took(t, f)
+    return false
   end
-  if got <= 0 then
-    t.ctx.fetch_tried = t.ctx.fetch_tried or {}
-    t.ctx.fetch_tried[f.key] = game.tick + M.TRIED_TICKS
-    log(
-      "[ai-companion] ensure_item: "
-        .. f.item
-        .. " not fetched from "
-        .. f.key
-        .. " ("
-        .. (near and "nothing to take there" or "not reached")
-        .. ") -- not tried again "
-        .. "for "
-        .. M.TRIED_TICKS
-        .. " ticks"
-    )
-  elseif t.ctx.raw_wait_deadline then
-    -- (a take: a raw material's wait for its drills starts anew -- task_pool_ensure_item)
-    t.ctx.raw_wait_deadline[f.item] = nil
-  end
+  t.ctx.fetch_tried = t.ctx.fetch_tried or {}
+  t.ctx.fetch_tried[f.key] = game.tick + M.TRIED_TICKS
+  local left_out = timed_out and not near and note_miss(t, f)
+  log(
+    "[ai-companion] ensure_item: "
+      .. f.item
+      .. " not fetched from "
+      .. f.key
+      .. " ("
+      .. miss_text(near, timed_out, left_out)
+      .. ")"
+  )
   return false
+end
+
+-- Why the step has no path to a store, or nil: its last GIVE_UP_WALKS fetch walks in a row
+-- ran past their deadline, or fewer once every place holding the item is left out (fewer
+-- places than that -- walled in, or they lie beyond what she can walk round): its raw
+-- material's fetch gives up at once instead of trying the next store until its task's
+-- deadline (task_pool_ensure_item.raw_from_stores); the reason names every item whose walk
+-- missed. A take clears the count.
+function M.no_path(t)
+  local misses = t.ctx.fetch_misses or 0
+  if misses < M.GIVE_UP_WALKS and not (misses > 0 and t.ctx.fetch_walled_in) then
+    return nil
+  end
+  local items = {}
+  for item in pairs(t.ctx.fetch_missed or {}) do
+    items[#items + 1] = item
+  end
+  table.sort(items)
+  return "no path to a store of "
+    .. table.concat(items, ", ")
+    .. ": "
+    .. misses
+    .. " walk(s) in a row missed their deadline (a place "
+    .. M.STORE_MISSES
+    .. " walks missed is left out of every fetch for "
+    .. M.UNREACHABLE_TICKS
+    .. " ticks)"
 end
 
 return M
