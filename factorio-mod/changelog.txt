@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.305
+  Changes:
+    - The ensure_item step takes a new option no_wait: a raw material only from what the stores hold now. Where the
+      step would wait for the drills of it (no store holds it, a drill with a chest stands), it fails at once with
+      "no store of ..." and the shortage reported. The controller's coal rescue uses it: collecting coal is a pick
+      from the coal pairs, never a wait for their drills while the upkeep burns the same coal.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.302
   Changes:
     - A walk's route starts from the nearest free tile centre also when the centre of her tile is taken by an entity

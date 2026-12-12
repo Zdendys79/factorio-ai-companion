@@ -91,7 +91,9 @@
 --     more=M (N is what she holds of NAME when the step starts plus M); no_mine=true
 --     (a raw material only from the stores / the drills' wait -- where it would have
 --     to mine, the step fails "would mine NAME ...": the controller mines itself;
---     no_mine="never": the same, and nobody mines it -- the furnace feed's)
+--     no_mine="never": the same, and nobody mines it -- the furnace feed's); no_wait=true
+--     (a raw material only from what the stores hold now: where it would wait for the
+--     drills, the step fails "no store of NAME ..." at once -- the controller's coal rescue)
 -- Any step: optional=true -- when it fails, its error goes into the task's step_errors
 -- and the task goes on with the next step (task_pool_ledger.step_failed). An optional
 -- fuel / insert step does not hold its task back for its items (task_ready: it runs

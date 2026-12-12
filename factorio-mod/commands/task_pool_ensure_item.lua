@@ -12,6 +12,7 @@ local queues = require("commands.queues")
 local fetch = require("commands.task_pool_fetch")
 local Stores = require("commands.supply_stores")
 local Policy = require("commands.hand_craft_policy")
+local Waits = require("commands.task_pool_ensure_waits")
 
 local M = {}
 
@@ -42,21 +43,13 @@ local WOOD_CHOP_MAX_TREES = 10 -- mirrors _chop_wood's own max_trees bound (spat
 -- shape, applied to the gather path too instead of leaving it as the one
 -- ensure_item sub-path with no give-up condition.
 local ENSURE_ITEM_GATHER_MAX_ATTEMPTS = 5
--- RAW_WAIT_TICKS: how long a step short of a raw material waits for its drills' chests
--- when no store holds it but a drill of it stands (no hand mining -- Zdendys
--- 2026-11-09); as the smelt wait below
-local RAW_WAIT_TICKS = 14400
--- ROOM_WAIT_TICKS: how long a step whose item her inventory has no room for waits for room
--- (another task's step -- a put-away, the overflow -- frees it); as the raw wait
-local ROOM_WAIT_TICKS = RAW_WAIT_TICKS
 -- the start of a no_mine step's failure when it would have to mine (the controller's
 -- cue to mine itself -- CompanionAPI.ensure_raw; with no_mine "never" nobody mines)
 local NO_MINE_REASON = "would mine "
 M.NO_MINE_REASON = NO_MINE_REASON
--- the start of a step's failure after the drills' wait ran out (a drill of it with a
--- chest stands -- no hand mining: the controller does not mine either)
-local DRILL_WAIT_REASON = "no store of "
-M.DRILL_WAIT_REASON = DRILL_WAIT_REASON
+-- the start of a step's failure where it found no store and a drill of it stands
+-- (task_pool_ensure_waits)
+M.DRILL_WAIT_REASON = Waits.DRILL_WAIT_REASON
 -- SMELT_WAIT_TICKS (2026-07-27, Zdendys's own direct correction: "Companion neumi
 -- tavit za pochodu -- od toho jsou pece! Z materialu umi companion vyrabet dily a
 -- jednodussi budovy (vrtacky, pece, pasy, podavace atd.)" -- "The companion isn't
@@ -227,36 +220,6 @@ local function ensure_wood(c, t, need, held)
   return "chop"
 end
 
--- A raw material's wait for its drills (a drill of it can be had, no store holds it):
--- the shortage reported, "wait" until the step's deadline, then the failure.
--- @return string|nil kind, string|nil err
-local function raw_drill_wait(cid, t, need, deficit)
-  Stores.report(cid, need.item, deficit)
-  local deadline = t.ctx.raw_wait_deadline[need.item]
-  if not deadline then
-    deadline = game.tick + RAW_WAIT_TICKS
-    t.ctx.raw_wait_deadline[need.item] = deadline
-    log(
-      "[ai-companion] [SUPPLY_SHORT] ensure_item: short of "
-        .. deficit
-        .. " "
-        .. need.item
-        .. ", no store holds it and a drill of it stands -- no hand "
-        .. "mining: waiting for its drills (more drills with chests are needed)"
-    )
-  end
-  if game.tick < deadline then
-    return "wait"
-  end
-  return nil,
-    DRILL_WAIT_REASON
-      .. need.item
-      .. " within "
-      .. RAW_WAIT_TICKS
-      .. " ticks while a drill of it stands (no hand mining -- more drills with "
-      .. "chests are needed)"
-end
-
 -- A raw material from the stores (see ensure_raw): what to return, or nil, nil when she
 -- is to mine it by hand.
 -- @return string|nil kind, string|nil err
@@ -288,7 +251,15 @@ local function raw_from_stores(c, cid, t, need, held, inv, deficit)
     return "push" -- (the rest from the next place: judged again next tick)
   end
   if Stores.can_be_had(cid, c, need.item) then
-    return raw_drill_wait(cid, t, need, deficit)
+    -- (no_wait: a pick from what the stores hold now, never a wait for the drills -- the
+    -- controller's coal rescue: its upkeep burns the coal the drills bring meanwhile, and
+    -- the controller builds more drills instead)
+    if need.no_wait then
+      Stores.report(cid, need.item, deficit)
+      return nil,
+        Waits.DRILL_WAIT_REASON .. need.item .. " holds it now; no_wait: a pick only, the drills not awaited"
+    end
+    return Waits.raw_drill_wait(cid, t, need, deficit)
   end
   -- (no_mine: the controller mines itself while no drill of it can be had -- its
   -- own patch choice, e.g. away from its drills' ore; the step only fetches; "never":
@@ -327,7 +298,7 @@ local function ensure_raw(c, cid, t, need, held, inv)
   -- (task_pool_fetch: within her reach at once, farther by a walk; the old 5-tile pull
   -- watched her hand-mine stone beside a full 800-stone chest farther off); with none
   -- and a drill of it to be had (commands/supply_stores.lua) she mines nothing: the
-  -- shortage is reported for the controller and she waits RAW_WAIT_TICKS for its
+  -- shortage is reported for the controller and she waits (task_pool_ensure_waits) for its
   -- drills, then the step fails. Only while no drill of it can be had she mines it by
   -- hand (that shortage is reported too). no_pull (the step's option -- the upkeep's
   -- getting material, which chose mining after its own store search) skips both.
@@ -452,27 +423,6 @@ local function quiet_of(why)
   return (why == "far" or why == "far-part") and "far-part" or (why == "exempt" and "exempt") or nil
 end
 
--- An item her inventory has no room for: no craft (a hand craft stands still while its
--- result does not fit -- the Factorio wiki, Crafting -- and the step held her for its whole
--- ENSURE_STEP_MAX_TICKS, so no other task's step that frees room could run: 1211lL4) and
--- no fetch, but "wait" -- a wait yields her to another ready step (task_pool_ensure_step
--- wait_preempted: a pour's insert, a fuel step) -- until ROOM_WAIT_TICKS have passed,
--- then the failure.
--- @return string|nil kind, string|nil err
-local function room_wait(t, need)
-  t.ctx.room_wait_deadline = t.ctx.room_wait_deadline or {}
-  local deadline = t.ctx.room_wait_deadline[need.item]
-  if not deadline then
-    deadline = game.tick + ROOM_WAIT_TICKS
-    t.ctx.room_wait_deadline[need.item] = deadline
-    log("[ai-companion] ensure_item: no room in her inventory for " .. need.item .. " -- waiting")
-  end
-  if game.tick < deadline then
-    return "wait"
-  end
-  return nil, "no room in her inventory for " .. need.item .. " within " .. ROOM_WAIT_TICKS .. " ticks"
-end
-
 -- A hand-craftable item: from the places holding it first, else crafted (a short
 -- ingredient pushed as a deeper need first).
 -- A hand-craftable item is taken from the places holding it first -- a production's
@@ -487,7 +437,7 @@ end
 -- @return string|nil kind, string|nil err
 local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   if inv.get_insertable_count(need.item) <= 0 then
-    return room_wait(t, need)
+    return Waits.room_wait(t, need)
   end
   if t.ctx.room_wait_deadline then
     t.ctx.room_wait_deadline[need.item] = nil
