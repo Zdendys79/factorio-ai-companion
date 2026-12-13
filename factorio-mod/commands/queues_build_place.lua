@@ -225,11 +225,12 @@ local function fail_collision(cid, c, q, surf)
     q,
     "Cannot place (collision)"
       .. string.format(
-        " %s at (%.1f,%.1f) tile=%s nearby: %s",
+        " %s at (%.1f,%.1f) tile=%s body=%s nearby: %s",
         q.entity,
         q.position.x,
         q.position.y,
         diag.tile,
+        tostring(on_her),
         table.concat(diag.nearby, ","):sub(1, 200)
       )
   )
