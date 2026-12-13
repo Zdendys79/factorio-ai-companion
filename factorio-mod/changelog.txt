@@ -1,4 +1,23 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.308
+  Changes:
+    - A chest is full whether it is in her reach or not: the put-away looks for a store or surplus chest with room
+      within 300 tiles first, then anywhere on her surface, and asks the planner for a further surplus chest only
+      when none with room stands anywhere (before, a chest with room farther than 300 tiles made it ask for a new
+      one). The search walks the chest role book (only a chest with a role is a target) instead of an area search.
+      A plain surplus with only a far chest waits until she comes near (logged once, no trip) or her inventory is
+      tight (inventory_watch.FLOOR empty slots or fewer); a room request and a full furnace's relief walk her to the
+      far chest (a task's walk deadline, scaled by the distance, bounds the trip; its low priority keeps it behind
+      near work).
+    - Clearing: her walk to a chest for room has its own deadline scaled by the distance (25 ticks a tile), up to
+      RELIEF_WALK_TICKS (a chest within 300 tiles always fits; TARGET_TICKS grows by it); a farther chest is never
+      walked to from the clearing -- a room request is filed for her upkeep and the obstacle left. A relief given
+      up stops her walk (before, the walk went on after the clearing gave up).
+    - An ore she holds with no store or surplus chest and no furnace smelting it with room waits for one -- a
+      plain wait, logged once, no chest asked of the planner (no chain of an ore stands); the clearing's relief of
+      her full inventory puts an ore into the nearest furnace smelting it before it leaves an obstacle. A surplus
+      search looks over the whole surface once a scan (before, twice while her inventory was tight).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.306
   Changes:
     - Room on request (upkeep_room.lua, new command /fac_make_room <id> <slots> <ticks> [<x> <y>]): a job that

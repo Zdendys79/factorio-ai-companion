@@ -81,6 +81,19 @@ function M.get(chest)
   return r
 end
 
+-- The chests of `force` on `surface` with a role for `item`, from the role book itself (no
+-- area search: only a chest with a role is a target of her put-away).
+function M.chests_of(surface, force, item)
+  local out = {}
+  for _, r in pairs(book()) do
+    local chest = r.entity
+    if r.item == item and chest and chest.valid and chest.surface == surface and chest.force == force then
+      out[#out + 1] = chest
+    end
+  end
+  return out
+end
+
 -- Whether a role entry gives what it holds (a store, a central surplus chest).
 local function giving(r)
   return r.role == "store" or (r.role == "surplus" and r.at == "central")

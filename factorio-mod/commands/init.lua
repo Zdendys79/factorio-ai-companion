@@ -434,8 +434,10 @@ end
 -- just do `q.approach_deadline = u.approach_deadline(c.entity.position, target_pos)`
 -- (or assign the return value to whatever deadline field they use, e.g.
 -- step_away_deadline) instead of repeating the math.max/math.floor expression.
+M.APPROACH_TICKS_PER_TILE = 25
 function M.approach_deadline(from_pos, to_pos)
-  return game.tick + math.max(1800, math.floor(M.distance(from_pos, to_pos) * 25))
+  local walk = math.floor(M.distance(from_pos, to_pos) * M.APPROACH_TICKS_PER_TILE)
+  return game.tick + math.max(1800, walk)
 end
 
 -- The ticks a walk's approach deadline moves on by: the time she spent mining obstacles

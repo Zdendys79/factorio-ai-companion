@@ -11,8 +11,12 @@
 -- into the item's store while it has room; only with every store of it full (or none)
 -- into a surplus chest of it at a consumer or a belt's start, else a central one; the
 -- nearest within RADIUS in each rank; never a chest without a role, nor one marked the
--- controller's own. With none of them a job-end event {kind "surplus", id "<cid>:<item>"}
--- asks Python for a surplus chest (logged once per NOSTORE_LOG_TICKS). One "insert"
+-- controller's own. A chest of it with room only beyond RADIUS: no trip for a surplus (it
+-- waits until she is near, her inventory is tight -- inventory_watch.FLOOR empty slots or
+-- fewer -- or room is asked of her; then she walks there). With
+-- none with room anywhere on the surface a job-end event {kind "surplus", id
+-- "<cid>:<item>"} asks Python for a surplus chest (logged once per NOSTORE_LOG_TICKS; a
+-- chest is full whether in her reach or not: P8, P9). One "insert"
 -- task per item (MAX_TASKS in all), priority PRIORITY (below every need of the upkeep).
 -- Smoke (factorio-ai data/reports/smoke_no_give_up6.log): a stone drill's relocation
 -- picked its old chest up with ~480 stone and she carried 610-658 stone for the rest of
@@ -23,10 +27,13 @@
 -- own (controller_hold.lua, /fac_upkeep_hold: parts it made ahead for a build of several
 -- steps, a build's stock fetched for it) is no surplus until the hold's deadline.
 -- An ore (KEEP_NONE) with no store or surplus chest within RADIUS goes into the nearest
--- furnace smelting it (ore_furnace.lua; P16) before Python is asked for a chest.
+-- furnace smelting it (ore_furnace.lua; P16); with no such furnace, or every one full, it
+-- waits for one -- a plain wait, logged, no chest asked of Python (no chain of an ore
+-- stands: factorio-ai src/rl/surplus_further_ops.py); her inventory, if it turns tight
+-- meanwhile, is relieved by Python's emergency surplus chest.
 -- A room request (upkeep_room.lua: an ensure_item step, a walk or the controller waiting
 -- for empty slots) puts away the item she holds most stacks of, also while a build of
--- hers is ready.
+-- hers is ready -- into a chest anywhere on the surface when none within RADIUS has room.
 local u = require("commands.init")
 local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
@@ -37,6 +44,7 @@ local events = require("commands.events")
 local Hold = require("commands.controller_hold")
 local OreFurnace = require("commands.ore_furnace")
 local Room = require("commands.upkeep_room")
+local InvWatch = require("commands.inventory_watch")
 
 local M = {}
 
@@ -58,17 +66,22 @@ M.PLACEABLE_KEEP = 2
 M.STOCK_KEEP = 2
 M.KEEP_SHARE = 1.0 -- above this share of a stack: a surplus
 M.TARGET_SHARE = 0.7 -- what she keeps after a deposit
-M.RADIUS = 300 -- the stores looked for within this many tiles of her
+M.RADIUS = 300 -- the stores looked for first within this many tiles of her (then anywhere)
 M.PRIORITY = 0.5 -- below every upkeep need (their MIN_P and up)
 M.MAX_TASKS = 1
 local NOSTORE_LOG_TICKS = 18000
 -- a search that found no store is not repeated sooner than this
 local NOSTORE_RESEARCH_TICKS = 1800
 local FAIL_BACKOFF_TICKS = 3600
--- a room request tries this many of her most held items a scan (each a surface search)
+-- a room request tries this many of her most held items a scan (each a search)
 local ROOM_TRIES = 3
 -- its log books (pruned by the upkeep with its own: commands/upkeep.lua LOG_BOOKS)
-M.LOG_BOOKS = { nostore = NOSTORE_LOG_TICKS, noroom = NOSTORE_LOG_TICKS }
+M.LOG_BOOKS = {
+  nostore = NOSTORE_LOG_TICKS,
+  noroom = NOSTORE_LOG_TICKS,
+  far_chest = NOSTORE_LOG_TICKS,
+  ore_wait = NOSTORE_LOG_TICKS,
+}
 
 function M.init()
   -- storage.upkeep.surplus = {tasks = {[cid] = {[item] = task_id}}, into = {[cid] =
@@ -93,24 +106,27 @@ local function pos_key(e)
   return string.format("%.1f,%.1f", e.position.x, e.position.y)
 end
 
--- The chest for her surplus of `item`: a store or a surplus chest of it by role
--- (chest_roles.target_rank) within RADIUS with room for some, not the controller's own
--- and not held off; the best rank, the nearest within it -- or nil. `near`: the point the
--- radius and the distances are taken from (the furnace being emptied), default her.
-local function store_for(c, item, off, near)
+-- The chests with a role for `item` (chest_roles.chests_of: the role book, cheap enough for
+-- every call) on her surface, within `radius` tiles of `pos` or anywhere (radius nil).
+local function role_chests(c, item, pos, radius)
+  local out = {}
+  for _, e in ipairs(roles.chests_of(c.entity.surface, c.entity.force, item)) do
+    if not radius or u.distance(pos, e.position) <= radius then
+      out[#out + 1] = e
+    end
+  end
+  return out
+end
+
+-- The best of `chests` for her surplus of `item`: a store or a surplus chest of it by role
+-- (chest_roles.target_rank) with room for some, not the controller's own and not held off
+-- (`off`); the best rank, the nearest to `pos` within it -- or nil.
+local function best_chest(chests, item, off, pos)
   -- (by role, docs/stores_and_buffers.md stage 2: the item's store, else a surplus chest
-  -- of it at a consumer or a belt's start, else a central one; the nearest of the first
-  -- kind found -- a chest without a role is none of Zdendys's two kinds: no target)
-  local pos = near or c.entity.position -- (`near`: a point to search round, else her)
+  -- of it at a consumer or a belt's start, else a central one -- a chest without a role is
+  -- none of Zdendys's two kinds: no target)
   local best, best_d, best_rank = nil, math.huge, math.huge
-  for _, e in
-    pairs(c.entity.surface.find_entities_filtered {
-      type = { "container", "logistic-container" },
-      force = c.entity.force,
-      position = pos,
-      radius = M.RADIUS,
-    })
-  do
+  for _, e in pairs(chests) do
     local inv = e.get_inventory(defines.inventory.chest)
     local held_off = off[pos_key(e) .. "|" .. item]
     if
@@ -119,7 +135,6 @@ local function store_for(c, item, off, near)
       and not (held_off and game.tick < held_off)
       and not Regs.own(e)
     then
-      -- (only Zdendys's two kinds: a chest without a role is no target)
       local rank = roles.target_rank(e, item)
       if rank then
         local d = u.distance(pos, e.position)
@@ -132,30 +147,67 @@ local function store_for(c, item, off, near)
   return best
 end
 
-M.store_for = store_for
+-- The chest for her surplus of `item` within RADIUS (best_chest) -- or nil. `near`: the
+-- point the radius and the distances are taken from (the furnace being emptied), default her.
+local function store_for(c, item, off, near)
+  local pos = near or c.entity.position
+  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos)
+end
 
--- The store for `item` (store_for, no back-offs) -- for commands/clearing.lua: her
--- inventory is full mid-clearing, she relieves it into the nearest role chest of the item;
--- with none within M.RADIUS Python is asked for a surplus chest (the "surplus" event, at
--- most one an item every NOSTORE_LOG_TICKS) and nil returned.
-function M.relief_chest(cid, c, item, count)
-  local chest = store_for(c, item, {})
-  if chest then
-    return chest
-  end
+-- The same on the whole surface: whether a chest has room does not depend on where she
+-- stands (factorio-ai docs/game_principles.md P8, P9) -- Python is asked for a further
+-- chest only when none anywhere has room.
+local function store_anywhere(c, item, off, near)
+  local pos = near or c.entity.position
+  return best_chest(role_chests(c, item, pos, nil), item, off, pos)
+end
+
+-- A surplus chest of `item` asked of Python (the "surplus" job-end event, one id an item: a
+-- reader keeps the last event of a kind and id) -- at most one an item every
+-- NOSTORE_LOG_TICKS, so the asks do not crowd the events ring the job ends share. Python
+-- plans one at the item's chain start, or in the central store for an item with no consumer.
+local function ask_planner(cid, item, count)
   local asked = per(M.init().asked, cid)
-  if not asked[item] or game.tick - asked[item] >= NOSTORE_LOG_TICKS then
-    asked[item] = game.tick
-    events.emit({
-      kind = "surplus",
-      id = cid .. ":" .. item,
-      cid = cid,
-      status = "nostore",
-      item = item,
-      count = count,
-    })
+  if asked[item] and game.tick - asked[item] < NOSTORE_LOG_TICKS then
+    return
   end
-  return nil
+  asked[item] = game.tick
+  events.emit({
+    kind = "surplus",
+    id = cid .. ":" .. item,
+    cid = cid,
+    status = "nostore",
+    item = item,
+    count = count,
+  })
+end
+
+-- The nearest furnace within RADIUS of `near` (default her) smelting the ore `item` with
+-- room in its input (ore_furnace.lua, P16) -- nil for an item that is no ore, or none.
+local function ore_furnace(c, item, near)
+  if not M.KEEP_NONE[item] then
+    return nil
+  end
+  return OreFurnace.nearest(c, item, near or c.entity.position, M.RADIUS, function()
+    return false
+  end)
+end
+
+-- The chest that relieves her of `item` now (no back-offs): the nearest role chest of it
+-- within RADIUS of `near` (default her), else the nearest anywhere on the surface -- she
+-- walks there --, else for an ore the nearest furnace smelting it (ore_furnace); with none
+-- that has room Python is asked for a surplus chest (ask_planner; an ore waits for a
+-- furnace instead -- module header) and nil returned. For commands/clearing.lua (her
+-- inventory full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output,
+-- `near` the furnace).
+function M.relief_chest(cid, c, item, count, near)
+  local chest = store_for(c, item, {}, near)
+    or store_anywhere(c, item, {}, near)
+    or ore_furnace(c, item, near)
+  if not chest and not M.KEEP_NONE[item] then
+    ask_planner(cid, item, count)
+  end
+  return chest
 end
 
 -- The items above a stack she may put away: M.ITEMS and every other kind she holds but
@@ -246,41 +298,63 @@ local function keep_of(item, stack)
   return keep, target
 end
 
--- No chest takes her surplus of `item`: the search held off, a chest asked of Python (the
--- "surplus" event) and logged.
+-- No chest anywhere takes her surplus of `item`: the search held off, a chest asked of
+-- Python (ask_planner) and logged.
 local function ask_for_store(k, item, surplus, have)
-  local s, cid = k.s, k.cid
-  -- (the surface search not again before NOSTORE_RESEARCH_TICKS -- review);
-  -- the request for a chest to Python by the events file (kind "surplus":
-  -- it plans a surplus chest at the item's consumer, or one in the central
-  -- store for an item with no consumer)
-  s.search[cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
-  -- (one id per item: a reader keeps the last event of a kind and id -- review;
-  -- at most one a NOSTORE_LOG_TICKS an item: smoke_full_1118w sent 1552, one
-  -- each search back-off, crowding the events ring the job ends share)
-  local asked = per(s.asked, cid)
-  if not asked[item] or game.tick - asked[item] >= NOSTORE_LOG_TICKS then
-    asked[item] = game.tick
-    events.emit({
-      kind = "surplus",
-      id = cid .. ":" .. item,
-      cid = cid,
-      status = "nostore",
-      item = item,
-      count = surplus,
-    })
-  end
+  k.s.search[k.cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
+  ask_planner(k.cid, item, surplus)
   k.log_once(
     "nostore",
-    cid,
+    k.cid,
     item,
     NOSTORE_LOG_TICKS,
     string.format(
-      "upkeep surplus: %d %s on hand (above its keep) and no store or surplus "
-        .. "chest of it within %d tiles -- a surplus chest asked of the planner",
+      "upkeep surplus: %d %s on hand (above its keep) and no store or surplus chest of it "
+        .. "with room anywhere -- a surplus chest asked of the planner",
+      have,
+      item
+    )
+  )
+end
+
+-- An ore with no chest and no furnace smelting it with room (module header): it waits for
+-- one -- the search held off, logged once; no chest asked of Python.
+local function wait_for_furnace(k, item, have)
+  k.s.search[k.cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
+  k.log_once(
+    "ore_wait",
+    k.cid,
+    item,
+    NOSTORE_LOG_TICKS,
+    string.format(
+      "upkeep surplus: %d %s on hand and no furnace within %d tiles smelting it has room -- "
+        .. "it waits for one",
       have,
       item,
       M.RADIUS
+    )
+  )
+end
+
+-- Her surplus of `item` has a chest with room only beyond RADIUS (`far`): no trip for a
+-- surplus that is no need -- she puts it away once she comes within RADIUS of a chest, when
+-- her inventory turns tight (judge_item) or when room is asked of her (judge_room makes
+-- the trip); the search held off, logged.
+local function wait_until_near(k, item, far, have)
+  k.s.search[k.cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
+  k.log_once(
+    "far_chest",
+    k.cid,
+    item,
+    NOSTORE_LOG_TICKS,
+    string.format(
+      "upkeep surplus: %d %s on hand (above its keep); its chest with room at (%.1f,%.1f) "
+        .. "lies %d tiles away -- put away when she is near or room is asked",
+      have,
+      item,
+      far.position.x,
+      far.position.y,
+      math.floor(u.distance(k.c.entity.position, far.position))
     )
   )
 end
@@ -340,15 +414,30 @@ local function judge_item(k, item)
   end
   local surplus = have - target
   k.wanted[item] = surplus
+  -- (her inventory tight -- inventory_watch.FLOOR empty slots or fewer: the surplus is a
+  -- need now, a far chest is walked to and its search not held off)
+  local tight = k.inv.count_empty_stacks() <= InvWatch.FLOOR
   local next_search = per(k.s.search, k.cid)[item]
-  if k.mine[item] or k.open >= M.MAX_TASKS or (next_search and game.tick < next_search) then
+  local held = next_search and game.tick < next_search and not tight
+  if k.mine[item] or k.open >= M.MAX_TASKS or held then
     return
   end
+  -- (the surface searched once: a far chest is walked to only while she is tight)
   local box = target_for(k, item)
-  if not box then
-    ask_for_store(k, item, surplus, have)
-  else
+  local far = not box and store_anywhere(k.c, item, k.off)
+  if tight and far then
+    box, far = far, nil
+  end
+  if box then
     submit_deposit(k, item, surplus, box)
+    return
+  end
+  if far then
+    wait_until_near(k, item, far, have)
+  elseif M.KEEP_NONE[item] then
+    wait_for_furnace(k, item, have)
+  else
+    ask_for_store(k, item, surplus, have)
   end
 end
 
@@ -384,7 +473,7 @@ local function judge_room(k)
   end
   for i = 1, math.min(#cands, ROOM_TRIES) do
     local cand = cands[i]
-    local box = target_for(k, cand.item)
+    local box = target_for(k, cand.item) or store_anywhere(k.c, cand.item, k.off)
     if box then
       local n = Room.amount(cand, r, k.inv)
       k.wanted[cand.item] = n
@@ -399,8 +488,8 @@ local function judge_room(k)
     "room",
     NOSTORE_LOG_TICKS,
     string.format(
-      "upkeep surplus: room asked (%s), but no store, surplus chest or furnace within %d "
-        .. "tiles takes any of her %d most held item(s) -- tried again in %d ticks",
+      "upkeep surplus: room asked (%s), but no store or surplus chest anywhere, nor a furnace "
+        .. "within %d tiles, takes any of her %d most held item(s) -- tried again in %d ticks",
       tostring(r.why),
       M.RADIUS,
       math.min(#cands, ROOM_TRIES),

@@ -5,10 +5,11 @@
 -- stock is above half a stack. So, on the upkeep's scan: for each stock item the nearest
 -- such furnace -- not one an inserter picks from (it feeds a line), not a controller-owned
 -- one -- is emptied: one task of two steps, "take_out" there and "insert" into the
--- nearest store or surplus chest of the item by role (upkeep_surplus.store_for: the
--- item's store, else a surplus chest at a consumer or a belt's start, else a central one).
--- With no such chest within upkeep_surplus.RADIUS Python is asked for a surplus chest
--- (the "surplus" job-end event) and nothing is taken -- never plates she cannot put away.
+-- nearest store or surplus chest of the item by role (upkeep_surplus.relief_chest: the
+-- item's store, else a surplus chest at a consumer or a belt's start, else a central one;
+-- within upkeep_surplus.RADIUS of the furnace first, else anywhere on the surface). With
+-- no such chest with room anywhere Python is asked for a surplus chest (the "surplus"
+-- job-end event) and nothing is taken -- never plates she cannot put away.
 -- Not while a build / relocate / dismantle task of hers is ready (upkeep_stock.building);
 -- one open task at a time; a failed one holds its furnace off FAIL_BACKOFF_TICKS, doubled
 -- while it repeats (at most x16), logged.
@@ -130,10 +131,9 @@ function M.scan(cid, c, acting, _log_once)
   for _, item in ipairs(Stock.STOCK_ITEMS) do
     local src, n = full_furnace(c, furnaces, off, item)
     if src then
-      local box = Surplus.store_for(c, item, {}, src.position)
-      if not box then
-        Surplus.relief_chest(cid, c, item, n) -- (asks Python for a surplus chest)
-      else
+      -- (none with room anywhere: Python is asked for a surplus chest)
+      local box = Surplus.relief_chest(cid, c, item, n, src.position)
+      if box then
         -- (what the chest takes and what fits her inventory beyond her own stock: the take
         -- may bring less, the insert step is optional and puts in what she holds)
         local count = math.min(

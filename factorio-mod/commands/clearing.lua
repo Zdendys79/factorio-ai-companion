@@ -13,6 +13,7 @@
 local u = require("commands.init")
 local inv_watch = require("commands.inventory_watch")
 local Surplus = require("commands.upkeep_surplus")
+local Room = require("commands.upkeep_room")
 local rail_parts = require("commands.rail_parts")
 
 local M = {}
@@ -69,9 +70,12 @@ end
 -- Items she may put away to make room (never what a build or a craft needs: plates,
 -- parts, tools stay) -- raw material and surplus only.
 local RELIEF_ITEMS = { "wood", "stone", "iron-ore", "copper-ore", "coal", "stone-brick" }
-M.ROOM_TICKS = 3600 -- the longest she waits for a chest or a walk to one
+M.ROOM_TICKS = 3600 -- the longest she waits for a chest (the planner asked for one)
+-- the longest walk to a chest (a deadline scaled by its distance, u.approach_deadline): one
+-- within upkeep_surplus.RADIUS always fits; a farther one is left to her upkeep
+M.RELIEF_WALK_TICKS = Surplus.RADIUS * u.APPROACH_TICKS_PER_TILE
 -- the longest the work on one target lasts in all: its walk, its mining, a relief
-M.TARGET_TICKS = M.WALK_TICKS + M.MINE_TICKS + M.ROOM_TICKS
+M.TARGET_TICKS = M.WALK_TICKS + M.MINE_TICKS + M.ROOM_TICKS + M.RELIEF_WALK_TICKS
 
 -- Whether her inventory takes what mining `o` yields (also the walk's clearing, control.lua):
 -- each item product's amount (its most) fits -- the room left in its part stacks first,
@@ -103,6 +107,47 @@ local function stop_walk(cid, e, st)
   end
 end
 
+-- Her walk to the relief chest `chest`: started with a deadline scaled by its distance
+-- (u.approach_deadline) when that fits RELIEF_WALK_TICKS -- the walker ends within 2 tiles
+-- of its target --, given up past it; a chest farther off is never walked to from here (the
+-- clearing's own bounds would end it half-way): her upkeep is asked for the room (a room
+-- request: its put-away walks her there as a task of its own) and the obstacle is left.
+-- @return string "busy" (walking) or "none" (gave up)
+local function walk_to_chest(cid, e, st, chest)
+  local at = chest.position
+  if not st.room_walk_until then
+    local deadline = u.approach_deadline(e.position, at)
+    local tiles = math.floor(u.distance(e.position, at))
+    if deadline - game.tick > M.RELIEF_WALK_TICKS then
+      Room.request(cid, 1, deadline - game.tick, "clearing: her inventory full, its chest far")
+      u.log_error(
+        string.format(
+          "clearing: her inventory is full and the chest with room lies %d tiles off -- "
+            .. "left to her upkeep, the obstacle is left",
+          tiles
+        ),
+        "clearing"
+      )
+      return "none"
+    end
+    storage.walking_queues[cid] = { target = { x = at.x, y = at.y + 1.5 } }
+    st.walking, st.room_walk_until = true, deadline
+    return "busy"
+  end
+  if game.tick < st.room_walk_until then
+    return "busy"
+  end
+  u.log_error(
+    string.format(
+      "clearing: the walk to the chest at (%.1f,%.1f) ran past its deadline -- the obstacle is left",
+      at.x,
+      at.y
+    ),
+    "clearing"
+  )
+  return "none"
+end
+
 -- The RELIEF_ITEMS item she holds most of, and how many (nil, 0 when she holds none).
 local function most_held(inv)
   local best, best_n = nil, 0
@@ -118,16 +163,17 @@ end
 -- Her inventory is full: she frees it herself, the mod's own business (Zdendys: Python
 -- is only told she has nowhere to put things). The item she holds most of (of
 -- RELIEF_ITEMS) goes, all but half a stack, into the nearest role chest of it
--- (upkeep_surplus: the item's store, else a surplus chest) -- inserted from where she
--- stands within her reach, else she walks to it; with no such chest within
--- upkeep_surplus.RADIUS Python is asked for a surplus chest (the "surplus" event) and she
--- waits, bounded by ROOM_TICKS.
+-- (upkeep_surplus: the item's store, else a surplus chest; for an ore, else the nearest
+-- furnace smelting it) -- inserted from where she stands within her reach, else she walks to
+-- it (walk_to_chest); with no such chest with room anywhere Python is asked for a surplus
+-- chest (the "surplus" event; an ore waits for a furnace) and she waits, bounded by
+-- ROOM_TICKS.
 -- @return string "done" (room made), "busy" (walking / waiting), "none" (gave up)
 local function make_room(cid, c, st)
   local e = c.entity
   local inv = e.get_main_inventory()
   st.room_since = st.room_since or game.tick
-  if game.tick - st.room_since >= M.ROOM_TICKS then
+  if not st.room_walk_until and game.tick - st.room_since >= M.ROOM_TICKS then
     u.log_error(
       "clearing: her inventory is full and nothing took her surplus in "
         .. M.ROOM_TICKS
@@ -145,16 +191,17 @@ local function make_room(cid, c, st)
   local move = best_n > half and best_n - half or best_n
   local chest = Surplus.relief_chest(cid, c, best, move)
   if not chest then
-    return "busy"
-  end -- (Python asked: she waits)
-  if u.distance(e.position, chest.position) > 8 then
-    -- walks to it (the walker ends within 2 tiles of the target)
-    storage.walking_queues[cid] = storage.walking_queues[cid]
-      or { target = { x = chest.position.x, y = chest.position.y + 1.5 } }
-    st.walking = true
+    -- (Python asked: she waits, bounded by ROOM_TICKS again -- a walk to a chest that
+    -- filled meanwhile stops)
+    stop_walk(cid, e, st)
+    st.room_walk_until = nil
     return "busy"
   end
+  if u.distance(e.position, chest.position) > 8 then
+    return walk_to_chest(cid, e, st, chest)
+  end
   stop_walk(cid, e, st)
+  st.room_walk_until = nil
   local put = chest.insert { name = best, count = move }
   if put > 0 then
     e.remove_item { name = best, count = put }
@@ -199,8 +246,9 @@ local function prelude(cid, c, st)
     if r == "none" then
       st.skip[st.relief] = true
       st.room_failed = true -- (no room could be made: a pick-up reads "inventory full")
+      stop_walk(cid, c.entity, st) -- (a walk to a chest given up stops with it)
     end
-    st.relief, st.room_since = nil, nil
+    st.relief, st.room_since, st.room_walk_until = nil, nil, nil
     return true
   end
   if st.target and not st.target.valid then
