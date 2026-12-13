@@ -260,6 +260,9 @@ commands.add_command("fac_chests", nil, function(_cmd)
     for unit, r in pairs(book()) do
       if r.entity and r.entity.valid then
         upgrade(r)
+        -- (slots: what the chest may hold under its bar -- a store barred to BUFFER_SLOTS
+        -- holds 2 stacks, however many slots its kind has; store_bar)
+        local inv = r.entity.get_inventory(defines.inventory.chest)
         out[#out + 1] = {
           x = r.entity.position.x,
           y = r.entity.position.y,
@@ -268,6 +271,7 @@ commands.add_command("fac_chests", nil, function(_cmd)
           at = r.at,
           name = r.entity.name,
           count = r.entity.get_item_count(r.item),
+          slots = inv and inv.get_bar() - 1,
         }
       else
         storage.chest_roles[unit] = nil

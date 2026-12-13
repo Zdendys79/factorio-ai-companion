@@ -17,6 +17,8 @@ Version: 0.16.308
       plain wait, logged once, no chest asked of the planner (no chain of an ore stands); the clearing's relief of
       her full inventory puts an ore into the nearest furnace smelting it before it leaves an obstacle. A surplus
       search looks over the whole surface once a scan (before, twice while her inventory was tight).
+    - /fac_chests gives each chest's slots under its bar ("slots": a store barred to BUFFER_SLOTS holds 2
+      stacks), so the planner's room estimate of a store matches what it takes.
 ---------------------------------------------------------------------------------------------------
 Version: 0.16.306
   Changes:
