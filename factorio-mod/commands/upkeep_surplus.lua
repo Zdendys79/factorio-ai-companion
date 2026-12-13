@@ -20,8 +20,13 @@
 -- (upkeep_stock.building: its parts may be what she holds); an open task not being
 -- acted on is cancelled then, or when no longer wanted. A failed task holds its chest
 -- off FAIL_BACKOFF_TICKS for that item. What the controller holds for a build of its
--- own (M.hold, /fac_upkeep_hold: parts it made ahead for a build of several steps, which
--- may lie above the keep between its steps) is no surplus until the hold's deadline.
+-- own (controller_hold.lua, /fac_upkeep_hold: parts it made ahead for a build of several
+-- steps, a build's stock fetched for it) is no surplus until the hold's deadline.
+-- An ore (KEEP_NONE) with no store or surplus chest within RADIUS goes into the nearest
+-- furnace smelting it (ore_furnace.lua; P16) before Python is asked for a chest.
+-- A room request (upkeep_room.lua: an ensure_item step, a walk or the controller waiting
+-- for empty slots) puts away the item she holds most stacks of, also while a build of
+-- hers is ready.
 local u = require("commands.init")
 local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
@@ -29,6 +34,9 @@ local Regs = require("commands.upkeep_feed_regs")
 local Stock = require("commands.upkeep_stock")
 local roles = require("commands.chest_roles")
 local events = require("commands.events")
+local Hold = require("commands.controller_hold")
+local OreFurnace = require("commands.ore_furnace")
+local Room = require("commands.upkeep_room")
 
 local M = {}
 
@@ -57,14 +65,16 @@ local NOSTORE_LOG_TICKS = 18000
 -- a search that found no store is not repeated sooner than this
 local NOSTORE_RESEARCH_TICKS = 1800
 local FAIL_BACKOFF_TICKS = 3600
+-- a room request tries this many of her most held items a scan (each a surface search)
+local ROOM_TRIES = 3
 -- its log books (pruned by the upkeep with its own: commands/upkeep.lua LOG_BOOKS)
-M.LOG_BOOKS = { nostore = NOSTORE_LOG_TICKS }
+M.LOG_BOOKS = { nostore = NOSTORE_LOG_TICKS, noroom = NOSTORE_LOG_TICKS }
 
 function M.init()
   -- storage.upkeep.surplus = {tasks = {[cid] = {[item] = task_id}}, into = {[cid] =
   --   {[item] = "x,y"}}, backoff = {[cid] = {["x,y|item"] = until_tick}}, search =
   --   {[cid] = {[item] = the tick the next store search may run}}, hold = {[cid] =
-  --   {[item] = {count, until}}} (M.hold)}
+  --   {[item] = {count, until}}} (controller_hold.lua)}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.surplus or {}
   for _, k in ipairs({ "tasks", "into", "backoff", "search", "asked", "hold" }) do
@@ -77,42 +87,6 @@ end
 local function per(t, cid)
   t[cid] = t[cid] or {}
   return t[cid]
-end
-
--- What the controller holds of `item` for her now (M.hold): 0 once its deadline passed
--- (the hold dropped then).
-local function held(s, cid, item)
-  local h = s.hold[cid] and s.hold[cid][item]
-  if not h then
-    return 0
-  end
-  if game.tick >= h["until"] then
-    s.hold[cid][item] = nil
-    log(
-      string.format(
-        "[ai-companion] upkeep surplus: the hold of %d %s for companion %s " .. "ended at its deadline",
-        h.count,
-        item,
-        tostring(cid)
-      )
-    )
-    return 0
-  end
-  return h.count
-end
-
--- The controller holds `count` of `item` in her inventory for a build of its own for
--- `ticks` ticks (its deadline): no surplus deposit takes them meanwhile. A count of 0
--- drops the hold. Returns the hold {item, count, until} (until nil when dropped).
-function M.hold(cid, item, count, ticks)
-  local s = M.init()
-  local mine = per(s.hold, cid)
-  if count <= 0 then
-    mine[item] = nil
-    return { item = item, count = 0 }
-  end
-  mine[item] = { count = count, ["until"] = game.tick + ticks }
-  return { item = item, count = count, ["until"] = mine[item]["until"] }
 end
 
 local function pos_key(e)
@@ -253,9 +227,8 @@ local function free_of(k, item)
   if t and t.reserved then
     own = (t.reserved[item] or 0) - ((t.consumed and t.consumed[item]) or 0)
   end
-  local inv, s, cid = k.inv, k.s, k.cid
-  local have = inv.get_item_count(item) - R.get(cid, item) + own - held(s, cid, item)
-  return have
+  local cid = k.cid
+  return k.inv.get_item_count(item) - R.get(cid, item) + own - Hold.held(cid, item)
 end
 
 -- The item's keep (in stacks) and its target after a deposit (in items).
@@ -312,9 +285,31 @@ local function ask_for_store(k, item, surplus, have)
   )
 end
 
--- A task putting her surplus of `item` into the chest `box`.
+-- Where her surplus of `item` goes: its store or surplus chest (store_for), else, for an
+-- ore she keeps none of, the nearest furnace smelting it (ore_furnace.lua, P16) -- not
+-- held off; nil when none.
+local function target_for(k, item)
+  local box = store_for(k.c, item, k.off)
+  if box or not M.KEEP_NONE[item] then
+    return box
+  end
+  return OreFurnace.nearest(k.c, item, k.c.entity.position, M.RADIUS, function(e)
+    local until_tick = k.off[pos_key(e) .. "|" .. item]
+    return until_tick ~= nil and game.tick < until_tick
+  end)
+end
+
+-- How many of `item` the target `box` takes now (a chest, or a furnace's input).
+local function room_in(box, item)
+  if box.type == "furnace" then
+    return OreFurnace.room(box, item)
+  end
+  return box.get_inventory(defines.inventory.chest).get_insertable_count(item)
+end
+
+-- A task putting her surplus of `item` into the chest (or furnace) `box`.
 local function submit_deposit(k, item, surplus, box)
-  local count = math.min(surplus, box.get_inventory(defines.inventory.chest).get_insertable_count(item))
+  local count = math.min(surplus, room_in(box, item))
   local r = ledger.submit_task(k.cid, {
     {
       type = "insert",
@@ -349,7 +344,7 @@ local function judge_item(k, item)
   if k.mine[item] or k.open >= M.MAX_TASKS or (next_search and game.tick < next_search) then
     return
   end
-  local box = store_for(k.c, item, k.off)
+  local box = target_for(k, item)
   if not box then
     ask_for_store(k, item, surplus, have)
   else
@@ -357,36 +352,94 @@ local function judge_item(k, item)
   end
 end
 
+-- What a room put-away leaves of `item`: a stock item its keep (STOCK_KEEP stacks -- below
+-- it the stock band fetches it back), any other none.
+local function room_floor(item)
+  if Stock.is_stock_item(item) then
+    return M.STOCK_KEEP * prototypes.item[item].stack_size
+  end
+  return 0
+end
+
+-- An open room request (upkeep_room.lua): one deposit at a time -- a deposit under way
+-- frees room too, else the item she holds most stacks of that a target takes (at most
+-- ROOM_TRIES items a scan; none taking any: not tried again for NOSTORE_RESEARCH_TICKS,
+-- logged).
+local function judge_room(k)
+  local r = Room.open(k.cid, k.inv)
+  if not r or game.tick < (r.next_try or 0) then
+    return
+  end
+  local under_way = next(k.mine)
+  if under_way then
+    k.wanted[under_way] = k.wanted[under_way] or 0
+    return
+  end
+  local cands = Room.candidates(k.inv, Room.protected(k.cid), function(item)
+    return free_of(k, item)
+  end, room_floor)
+  if #cands == 0 then
+    Room.drop(k.cid, "nothing she holds may go (fuels, a waiting task's items, stock at its keep)")
+    return
+  end
+  for i = 1, math.min(#cands, ROOM_TRIES) do
+    local cand = cands[i]
+    local box = target_for(k, cand.item)
+    if box then
+      local n = Room.amount(cand, r, k.inv)
+      k.wanted[cand.item] = n
+      submit_deposit(k, cand.item, n, box)
+      return
+    end
+  end
+  r.next_try = game.tick + NOSTORE_RESEARCH_TICKS
+  k.log_once(
+    "noroom",
+    k.cid,
+    "room",
+    NOSTORE_LOG_TICKS,
+    string.format(
+      "upkeep surplus: room asked (%s), but no store, surplus chest or furnace within %d "
+        .. "tiles takes any of her %d most held item(s) -- tried again in %d ticks",
+      tostring(r.why),
+      M.RADIUS,
+      math.min(#cands, ROOM_TRIES),
+      NOSTORE_RESEARCH_TICKS
+    )
+  )
+end
+
 -- The surplus scan of one companion (module header): each item above its keep put into a
--- store, the open tasks no longer wanted cancelled.
+-- store (not while a build of hers is ready), a room request served, the open tasks no
+-- longer wanted cancelled.
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
   local mine, into, off = per(s.tasks, cid), per(s.into, cid), per(s.backoff, cid)
   prune(cid, s, mine)
   local building = Stock.building(cid)
-  local inv = c.entity.get_main_inventory()
   local wanted = {}
+  local open = 0
+  for _ in pairs(mine) do
+    open = open + 1
+  end
+  local k = {
+    s = s,
+    cid = cid,
+    c = c,
+    inv = c.entity.get_main_inventory(),
+    mine = mine,
+    into = into,
+    off = off,
+    open = open,
+    wanted = wanted,
+    log_once = log_once,
+  }
   if not building then
-    local open = 0
-    for _ in pairs(mine) do
-      open = open + 1
-    end
-    local k = {
-      s = s,
-      cid = cid,
-      c = c,
-      inv = inv,
-      mine = mine,
-      into = into,
-      off = off,
-      open = open,
-      wanted = wanted,
-      log_once = log_once,
-    }
-    for _, item in ipairs(surplus_items(inv)) do
+    for _, item in ipairs(surplus_items(k.inv)) do
       judge_item(k, item)
     end
   end
+  judge_room(k)
   -- open tasks no longer wanted (the surplus gone, or a build became ready) cancelled
   -- unless being acted on
   for item, task_id in pairs(mine) do

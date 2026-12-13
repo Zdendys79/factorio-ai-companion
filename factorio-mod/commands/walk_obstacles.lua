@@ -4,6 +4,7 @@
 local u = require("commands.init")
 local queues_core = require("commands.queues_core")
 local clearing = require("commands.clearing")
+local Room = require("commands.upkeep_room")
 
 local M = {}
 
@@ -20,6 +21,8 @@ local M = {}
 -- dead-tree-desert, dead-dry-hairy-tree, dry-hairy-tree), so no equivalent name list is
 -- needed for trees.
 local CLEARABLE_ROCK_NAMES = { "big-rock", "big-sand-rock", "huge-rock" }
+-- an obstacle passed for her full inventory asks for a slot by this deadline
+local WALK_ROOM_TICKS = 3600
 
 -- Trees matched by the generic type='tree' prototype category (covers every variant,
 -- confirmed live 2026-07-05 -- see CLEARABLE_ROCK_NAMES comment above for why rocks are
@@ -69,7 +72,8 @@ end
 -- obstacle_ahead for her walk's clearing (q.clear_skip passed over), but only an obstacle
 -- whose yield her inventory takes: with it full one never comes down (the engine keeps
 -- mining it, CLEAR_TARGET_MAX_TICKS lost) -- such an obstacle is skipped for this walk at
--- once (logged) and the walk goes round it.
+-- once (logged), the walk goes round it, and a slot is asked for (upkeep_room.lua: her
+-- surplus scan puts away what she holds most of) so the next walk clears its way.
 function M.minable_ahead(e, q, list, from, toward, within)
   local inv = e.get_main_inventory()
   for _ = 1, #list do
@@ -79,6 +83,7 @@ function M.minable_ahead(e, q, list, from, toward, within)
     end
     q.clear_skip = q.clear_skip or {}
     q.clear_skip[queues_core.tile_key(o.position)] = true
+    Room.request_of(e, 1, WALK_ROOM_TICKS, "a walk's obstacle")
     u.log_error(
       string.format(
         "walk: %s at (%.1f,%.1f) not mined -- her inventory takes " .. "nothing of it; passed",

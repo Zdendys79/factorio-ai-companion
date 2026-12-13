@@ -1,4 +1,22 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.306
+  Changes:
+    - Room on request (upkeep_room.lua, new command /fac_make_room <id> <slots> <ticks> [<x> <y>]): a job that
+      cannot go on with her inventory full asks for empty slots by a deadline -- an ensure_item step waiting for
+      room for its item, a walk passing an obstacle whose yield finds no slot, the controller before a fetch or
+      a store chest's lift (the chest's used slots added; an x without a y refused; a chest gone files
+      nothing, chest_found false). The surplus scan puts away, one deposit at a time, the item she holds most
+      stacks of beyond reservations, holds and a stock item's keep -- never coal or wood, nor what a task in an
+      ensure_item step still needs (its ensure stack, its ensure_item steps ahead and their recipe trees) --
+      also while a build of hers is ready, which before kept the put-away off while that build waited for room.
+      With nothing that may go the request ends at once (logged).
+    - An ore she keeps none of, with no store or surplus chest within 300 tiles, goes into the nearest furnace
+      smelting it now (ore_furnace.lua) before the planner is asked for a chest.
+    - The controller's hold (/fac_upkeep_hold <id> <item> <count> <ticks> [<owner>]) moved into
+      controller_hold.lua and is kept per owner (default "controller"; an older entry converted in place): an
+      owner's hold or drop touches only its own share. The room put-away leaves held items alone as the
+      surplus put-away does.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.305
   Changes:
     - The ensure_item step takes a new option no_wait: a raw material only from what the stores hold now. Where the

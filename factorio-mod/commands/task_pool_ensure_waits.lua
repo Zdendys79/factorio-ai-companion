@@ -3,6 +3,7 @@
 -- answers "wait" until its deadline (kept in the task's ctx per item), then the failure.
 
 local Stores = require("commands.supply_stores")
+local Room = require("commands.upkeep_room")
 
 local M = {}
 
@@ -53,7 +54,8 @@ end
 -- ENSURE_STEP_MAX_TICKS, so no other task's step that frees room could run: 1211lL4) and
 -- no fetch, but "wait" -- a wait yields her to another ready step (task_pool_ensure_step
 -- wait_preempted: a pour's insert, a fuel step) -- until ROOM_WAIT_TICKS have passed,
--- then the failure.
+-- then the failure. The wait asks for a slot (upkeep_room.lua: the surplus scan puts away
+-- what she holds most of, also while this build is ready: the surplus band waits then).
 -- @return string|nil kind, string|nil err
 function M.room_wait(t, need)
   t.ctx.room_wait_deadline = t.ctx.room_wait_deadline or {}
@@ -62,6 +64,9 @@ function M.room_wait(t, need)
     deadline = game.tick + ROOM_WAIT_TICKS
     t.ctx.room_wait_deadline[need.item] = deadline
     log("[ai-companion] ensure_item: no room in her inventory for " .. need.item .. " -- waiting")
+    if t.cid then
+      Room.request(t.cid, 1, ROOM_WAIT_TICKS, "room for " .. need.item)
+    end
   end
   if game.tick < deadline then
     return "wait"

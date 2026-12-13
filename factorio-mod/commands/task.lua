@@ -5,7 +5,8 @@ local priority = require("commands.priority")
 local build_plan = require("commands.build_plan")
 local upkeep = require("commands.upkeep")
 local feed_regs = require("commands.upkeep_feed_regs")
-local surplus = require("commands.upkeep_surplus")
+local hold = require("commands.controller_hold")
+local room = require("commands.upkeep_room")
 local upkeep_status = require("commands.upkeep_status")
 local team = require("commands.team")
 
@@ -66,14 +67,15 @@ commands.add_command("fac_upkeep_feed", nil, function(cmd)
   end)
 end)
 
--- Usage: /fac_upkeep_hold <id> <item> <count> <ticks> -- the controller holds `count` of
--- `item` in her inventory for a build of its own, for `ticks` ticks (the hold's deadline):
--- the surplus upkeep (commands/upkeep_surplus.lua) puts none of it away meanwhile; a count
--- of 0 drops the hold.
-local HOLD_USAGE = "Usage: fac_upkeep_hold <id> <item> <count> <ticks>"
+-- Usage: /fac_upkeep_hold <id> <item> <count> <ticks> [<owner>] -- the controller's job
+-- `owner` (default controller_hold.DEFAULT_OWNER) holds `count` of `item` in her inventory
+-- for a build of its own, for `ticks` ticks (the hold's deadline): the surplus and room
+-- put-away (commands/controller_hold.lua, upkeep_surplus.lua) leave it alone meanwhile; a
+-- count of 0 drops that owner's hold (other owners' holds of the item stay).
+local HOLD_USAGE = "Usage: fac_upkeep_hold <id> <item> <count> <ticks> [<owner>]"
 commands.add_command("fac_upkeep_hold", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)$", cmd.parameter)
+    local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)%s*(%S*)$", cmd.parameter)
     if not args[1] then
       u.error_response(HOLD_USAGE)
       return
@@ -92,8 +94,55 @@ commands.add_command("fac_upkeep_hold", nil, function(cmd)
       u.error_response("fac_upkeep_hold: a hold needs a deadline (ticks > 0)")
       return
     end
-    local out = surplus.hold(id, args[2], count, ticks)
+    local owner = args[5] ~= "" and args[5] or hold.DEFAULT_OWNER
+    local out = hold.hold(id, args[2], count, ticks, owner)
     out.id = id
+    u.json_response(out, id)
+  end)
+end)
+
+-- Usage: /fac_make_room <id> <slots> <ticks> [<x> <y>] -- the controller asks for `slots`
+-- empty slots in her inventory within `ticks` ticks (commands/upkeep_room.lua: her
+-- surplus scan puts away what she holds most of until then); with a chest at (x, y)
+-- (one to be lifted) its used slots are added to the request; none is filed while her
+-- empty slots reach it already. Reply {slots, until (absent: no request), empty (her empty
+-- slots now), chest_slots, chest_found (with x, y: whether a chest stands there -- none:
+-- nothing filed)} or {error}; an x without a y is refused (logged).
+local ROOM_USAGE = "Usage: fac_make_room <id> <slots> <ticks> [<x> <y>]"
+commands.add_command("fac_make_room", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%S+)%s+(%d+)%s+(%d+)%s*(%-?[%d%.]*)%s*(%-?[%d%.]*)$", cmd.parameter)
+    if not args[1] then
+      u.error_response(ROOM_USAGE)
+      return
+    end
+    local id, c = u.find_companion(args[1])
+    if not id then
+      u.not_found()
+      return
+    end
+    local slots, ticks = tonumber(args[2]), tonumber(args[3])
+    if ticks <= 0 then
+      u.error_response("fac_make_room: a request needs a deadline (ticks > 0)")
+      return
+    end
+    local x, y = tonumber(args[4]), tonumber(args[5])
+    if (args[4] ~= "") ~= (args[5] ~= "") or (args[4] ~= "" and not (x and y)) then
+      u.log_error("fac_make_room: a chest position needs both x and y: " .. tostring(cmd.parameter), "task")
+      u.error_response(ROOM_USAGE)
+      return
+    end
+    local chest_slots, chest_found = 0, nil
+    if x then
+      chest_slots, chest_found = room.chest_slots(c.entity.surface, x, y)
+    end
+    -- (no request while she has the room already, nor for a chest that is gone)
+    local want, empty = slots + chest_slots, c.entity.get_main_inventory().count_empty_stacks()
+    local out = { slots = want }
+    if empty < want and chest_found ~= false then
+      out = room.request(id, want, ticks, "the controller")
+    end
+    out.empty, out.chest_slots, out.chest_found, out.id = empty, chest_slots, chest_found, id
     u.json_response(out, id)
   end)
 end)
