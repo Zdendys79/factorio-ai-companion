@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.310
+  Changes:
+    - An ore she holds goes into an idle furnace that smelted it last (ore_furnace.lua: the recipe it runs, else
+      its previous recipe, upkeep_feed_need.recipe_of; before, a furnace with no recipe running -- one starving for
+      that very ore -- was never a target, and she carried her ore with "no furnace has room"). A furnace that
+      never ran is still none.
+    - A surplus no chest, furnace or planner's chest takes while her inventory is at its floor
+      (inventory_watch.FLOOR empty slots or fewer) is reported tight at once (inventory_watch.report, the
+      "inventory tight" event): the planner's emergency surplus chest takes it and gets the item's role, so her
+      next put-away finds it. This covers an ore with no furnace room, an item whose chain-start chest has no
+      site, a room request nothing takes and the clearing's relief. Nothing is discarded.
+    - The walk's "not mined -- ... takes nothing of it; passed" log (walk_inventory_full) names the companion.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.308
   Changes:
     - A chest is full whether it is in her reach or not: the put-away looks for a store or surplus chest with room

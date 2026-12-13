@@ -44,8 +44,8 @@ end
 
 -- The recipe a furnace smelts: get_recipe(), else previous_recipe (live 2.1: a furnace
 -- that ran keeps it -- {name, quality}), else the controller's registration; nil when
--- unknown; the registration OWN: false.
-local function recipe_of(e)
+-- unknown; the registration OWN: false. (Also ore_furnace.lua: what a furnace smelts.)
+function M.recipe_of(e)
   local reg = Regs.get(e)
   if reg == Regs.OWN then
     return false
@@ -295,7 +295,7 @@ end
 -- furnace in `unknown` when it cannot tell what it smelts, in `owned` when the
 -- controller loads it itself. `inv`: her main inventory.
 function M.need_of(e, b, seen, c, inv, unknown, owned)
-  local recipe = recipe_of(e)
+  local recipe = M.recipe_of(e)
   if recipe == nil then
     unknown[pos_key(e)] = game.tick
     return nil

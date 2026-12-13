@@ -29,8 +29,10 @@
 -- An ore (KEEP_NONE) with no store or surplus chest within RADIUS goes into the nearest
 -- furnace smelting it (ore_furnace.lua; P16); with no such furnace, or every one full, it
 -- waits for one -- a plain wait, logged, no chest asked of Python (no chain of an ore
--- stands: factorio-ai src/rl/surplus_further_ops.py); her inventory, if it turns tight
--- meanwhile, is relieved by Python's emergency surplus chest.
+-- stands: factorio-ai src/rl/surplus_further_ops.py). Any surplus no target takes while her
+-- inventory is at its floor (inventory_watch.FLOOR) is reported tight (inventory_watch.report):
+-- Python's emergency surplus chest takes it, its role set for the item, so the next put-away
+-- finds it. Nothing is discarded.
 -- A room request (upkeep_room.lua: an ensure_item step, a walk or the controller waiting
 -- for empty slots) puts away the item she holds most stacks of, also while a build of
 -- hers is ready -- into a chest anywhere on the surface when none within RADIUS has room.
@@ -197,17 +199,26 @@ end
 -- within RADIUS of `near` (default her), else the nearest anywhere on the surface -- she
 -- walks there --, else for an ore the nearest furnace smelting it (ore_furnace); with none
 -- that has room Python is asked for a surplus chest (ask_planner; an ore waits for a
--- furnace instead -- module header) and nil returned. For commands/clearing.lua (her
+-- furnace instead -- module header), her inventory reported when at its floor, and nil
+-- returned. For commands/clearing.lua (her
 -- inventory full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output,
 -- `near` the furnace).
 function M.relief_chest(cid, c, item, count, near)
   local chest = store_for(c, item, {}, near)
     or store_anywhere(c, item, {}, near)
     or ore_furnace(c, item, near)
-  if not chest and not M.KEEP_NONE[item] then
+  if chest then
+    return chest
+  end
+  if not M.KEEP_NONE[item] then
     ask_planner(cid, item, count)
   end
-  return chest
+  -- (a character with no main inventory has none to report)
+  local inv = c.entity.get_main_inventory()
+  if inv then
+    InvWatch.report(cid, inv)
+  end
+  return nil
 end
 
 -- The items above a stack she may put away: M.ITEMS and every other kind she holds but
@@ -328,7 +339,7 @@ local function wait_for_furnace(k, item, have)
     NOSTORE_LOG_TICKS,
     string.format(
       "upkeep surplus: %d %s on hand and no furnace within %d tiles smelting it has room -- "
-        .. "it waits for one",
+        .. "it waits for one (at her inventory's floor the emergency surplus chest takes it)",
       have,
       item,
       M.RADIUS
@@ -434,11 +445,14 @@ local function judge_item(k, item)
   end
   if far then
     wait_until_near(k, item, far, have)
-  elseif M.KEEP_NONE[item] then
+    return
+  end
+  if M.KEEP_NONE[item] then
     wait_for_furnace(k, item, have)
   else
     ask_for_store(k, item, surplus, have)
   end
+  InvWatch.report(k.cid, k.inv)
 end
 
 -- What a room put-away leaves of `item`: a stock item its keep (STOCK_KEEP stacks -- below
@@ -453,7 +467,7 @@ end
 -- An open room request (upkeep_room.lua): one deposit at a time -- a deposit under way
 -- frees room too, else the item she holds most stacks of that a target takes (at most
 -- ROOM_TRIES items a scan; none taking any: not tried again for NOSTORE_RESEARCH_TICKS,
--- logged).
+-- logged, her inventory reported when at its floor).
 local function judge_room(k)
   local r = Room.open(k.cid, k.inv)
   if not r or game.tick < (r.next_try or 0) then
@@ -482,6 +496,7 @@ local function judge_room(k)
     end
   end
   r.next_try = game.tick + NOSTORE_RESEARCH_TICKS
+  InvWatch.report(k.cid, k.inv)
   k.log_once(
     "noroom",
     k.cid,

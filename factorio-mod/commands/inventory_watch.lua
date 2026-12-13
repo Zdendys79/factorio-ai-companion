@@ -8,22 +8,32 @@
 -- relief reacts to it before its next action. At most one per REPORT_GAP ticks a
 -- companion while she stays tight (in storage, made lazily here: whether an event is
 -- emitted changes storage.events, so a module local would desync a joining client --
--- review).
+-- review). The surplus put-away (upkeep_surplus.lua) reports her the same way (M.report)
+-- when a surplus of hers finds no target while she is at FLOOR: factorio-ai's emergency
+-- surplus chest takes it then (nothing is discarded).
 local events = require("commands.events")
+local R = require("commands.reservations")
 
 local M = {}
 
 M.FLOOR = 3 -- factorio-ai INVENTORY_OVERFLOW_EMPTY_STACKS_FLOOR
 M.REPORT_GAP = 600 -- ticks between two reports of one companion
 
--- The companion id of character `char`, or nil.
-local function cid_of(char)
-  for id, c in pairs(storage.companions or {}) do
-    if c.entity == char then
-      return id
-    end
+-- Companion `cid`'s inventory `inv` reported when it is at FLOOR empty slots or fewer (the
+-- "tight" event, at most one per REPORT_GAP ticks). Returns whether she is tight.
+function M.report(cid, inv)
+  local empty = inv.count_empty_stacks()
+  if empty > M.FLOOR then
+    return false
   end
-  return nil
+  storage.inventory_watch_last = storage.inventory_watch_last or {}
+  local t = storage.inventory_watch_last[cid]
+  if t and game.tick - t < M.REPORT_GAP then
+    return true
+  end
+  storage.inventory_watch_last[cid] = game.tick
+  events.emit({ kind = "inventory", id = cid, cid = cid, status = "tight", empty = empty })
+  return true
 end
 
 -- After items went into character `char`'s inventory: report her slots when tight.
@@ -32,24 +42,10 @@ function M.gained(char)
     return
   end
   local inv = char.get_main_inventory()
-  if not inv then
-    return
+  local cid = inv and R.cid_of(char)
+  if cid then
+    M.report(cid, inv)
   end
-  local empty = inv.count_empty_stacks()
-  if empty > M.FLOOR then
-    return
-  end
-  local cid = cid_of(char)
-  if not cid then
-    return
-  end
-  storage.inventory_watch_last = storage.inventory_watch_last or {}
-  local t = storage.inventory_watch_last[cid]
-  if t and game.tick - t < M.REPORT_GAP then
-    return
-  end
-  storage.inventory_watch_last[cid] = game.tick
-  events.emit({ kind = "inventory", id = cid, cid = cid, status = "tight", empty = empty })
 end
 
 return M

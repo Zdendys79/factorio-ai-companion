@@ -2,21 +2,25 @@
 -- holds as surplus goes where that ore is smelted"). The surplus put-away
 -- (upkeep_surplus.lua) puts an ore she keeps none of into its store or surplus chest; with
 -- neither within reach it goes into the nearest furnace that smelts that ore now -- its
--- recipe takes the ore, or its input already holds it -- and whose input takes some more
--- (never an idle furnace: the other ore in a drill-fed furnace standing empty a moment
--- would stop its drill), not a controller-owned one and not held off.
+-- recipe (the one it runs, else the one it ran last) takes the ore, or its input already
+-- holds it -- and whose input takes some more (never a furnace that never ran: the other
+-- ore in a drill-fed furnace standing empty would stop its drill), not a controller-owned
+-- one and not held off.
 local u = require("commands.init")
 local Regs = require("commands.upkeep_feed_regs")
+local Need = require("commands.upkeep_feed_need")
 
 local M = {}
 
--- Whether furnace `e` smelts `item` now: its recipe takes it, or its input holds it.
+-- Whether furnace `e` smelts `item`: its input holds it, or its recipe takes it -- the one
+-- it runs, else the one it ran last (upkeep_feed_need.recipe_of: an idle furnace starving
+-- for this ore is its best target, a furnace that never ran is none).
 local function smelts(e, item)
   local input = e.get_inventory(defines.inventory.crafter_input)
   if input and input.get_item_count(item) > 0 then
     return true
   end
-  local recipe = e.get_recipe()
+  local recipe = Need.recipe_of(e)
   if not recipe then
     return false
   end

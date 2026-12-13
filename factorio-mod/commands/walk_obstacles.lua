@@ -5,6 +5,7 @@ local u = require("commands.init")
 local queues_core = require("commands.queues_core")
 local clearing = require("commands.clearing")
 local Room = require("commands.upkeep_room")
+local R = require("commands.reservations")
 
 local M = {}
 
@@ -86,10 +87,11 @@ function M.minable_ahead(e, q, list, from, toward, within)
     Room.request_of(e, 1, WALK_ROOM_TICKS, "a walk's obstacle")
     u.log_error(
       string.format(
-        "walk: %s at (%.1f,%.1f) not mined -- her inventory takes " .. "nothing of it; passed",
+        "walk: %s at (%.1f,%.1f) not mined -- the inventory of companion %s takes nothing of it; passed",
         o.name,
         o.position.x,
-        o.position.y
+        o.position.y,
+        tostring(R.cid_of(e))
       ),
       "walk_inventory_full"
     )
