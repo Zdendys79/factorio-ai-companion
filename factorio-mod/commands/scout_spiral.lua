@@ -5,7 +5,8 @@
 -- zakladny).").
 --
 -- Why: a waypoint given by the controller came only at a look of its cycle, so the scout stood
--- at every reached waypoint. What: a companion with the role "scout" and her spiral on gets her
+-- at every reached waypoint. What: a companion with the role "scout" (or "rover" with no task of
+-- the pool open: commands/scout.lua) and her spiral on gets her
 -- next waypoint from this tick the moment her walk ends -- an Archimedean spiral round the centre
 -- (r = START + GAP * turns, a waypoint every STEP tiles of arc, never more than MAX_LEAD tiles
 -- ahead of her). A waypoint on water, a cliff's tile or beside an enemy base is moved OUTWARD
@@ -38,6 +39,9 @@ M.ARRIVED = 6 -- tiles from a waypoint that count as there
 M.DANGER = 16 -- tiles from an enemy spawner she never walks to
 M.EVERY = 15 -- ticks between two looks
 M.WAIT_LOOKS = 40 -- looks a waypoint waits for its ground to be generated, then it is skipped
+-- the roles whose spiral walks: the scout always, the rover (commands/scout.lua) while she has no
+-- task
+local SPIRAL_ROLES = { scout = true, rover = true }
 
 local function state(cid)
   storage.scout_spiral = storage.scout_spiral or {}
@@ -201,14 +205,37 @@ local function step(cid, c, s)
   next_waypoint(cid, e, s)
 end
 
+-- Whether companion `cid` has a task of the pool still open (a rover's spiral yields to it).
+local function has_task(cid)
+  for _, t in pairs(storage.tasks or {}) do
+    if t.cid == cid and t.status == "active" then
+      return true
+    end
+  end
+  return false
+end
+
+-- A rover with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
+local function yield_walk(cid, c, s)
+  if s.queue and storage.walking_queues[cid] == s.queue then
+    storage.walking_queues[cid] = nil
+    c.entity.walking_state = { walking = false }
+  end
+  s.target, s.queue = nil, nil
+end
+
 function M.tick()
   if game.tick % M.EVERY ~= 0 or not storage.scout_spiral then
     return
   end
   for cid, s in pairs(storage.scout_spiral) do
     local c = storage.companions and storage.companions[cid]
-    if s.on and c and c.role == "scout" and c.entity and c.entity.valid then
-      step(cid, c, s)
+    if s.on and c and SPIRAL_ROLES[c.role] and c.entity and c.entity.valid then
+      if c.role == "rover" and has_task(cid) then
+        yield_walk(cid, c, s)
+      else
+        step(cid, c, s)
+      end
     end
   end
 end
@@ -233,7 +260,7 @@ end
 
 -- /fac_scout_spiral <cid> on [cx cy]: her spiral on (made with its centre the first time).
 local function spiral_on(id, c, s, w)
-  if c.role ~= "scout" then
+  if not SPIRAL_ROLES[c.role] then
     u.json_response({ error = "not a scout" })
     return
   end

@@ -1,7 +1,7 @@
 -- AI Companion -- CRAFT queue (2026-07-19 size-refactor split out of queues.lua).
 -- Fully self-contained: owns storage.craft_queues exclusively, no cross-section calls.
 
-local u = require("commands.init")
+local HandCrafts = require("commands.hand_crafts")
 local core = require("commands.queues_core")
 
 local M = {}
@@ -33,8 +33,8 @@ local function finish(cid, q, c)
   local made = q.target - math.min(q.target, queued_of(c, q.recipe))
   if made > 0 then
     -- headless: fire craft-item research triggers the scripted craft would otherwise miss
-    u.fire_craft_triggers(c.entity.force, q.recipe, made)
-    u.note_hand_craft(cid, q.recipe, made)
+    HandCrafts.fire_triggers(c.entity.force, q.recipe, made)
+    HandCrafts.note(cid, q.recipe, made)
   end
   q.crafted = made
   q.run_end_tick = game.tick

@@ -11,6 +11,7 @@ local clearing = require("commands.clearing")
 local body_collision = require("commands.body_collision")
 local escape = require("commands.escape")
 local spots = require("commands.queues_build_spots")
+local base_map = require("commands.base_map")
 
 local M = {}
 
@@ -292,6 +293,7 @@ local function create(c, q, surf, item, item_count)
     placed.destroy()
     return nil, "item consumed before placement could complete"
   end
+  base_map.add(placed)
   return placed
 end
 

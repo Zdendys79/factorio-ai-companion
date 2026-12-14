@@ -14,6 +14,7 @@
 -- companion (review: an "own" made through one companion did not hold for another's
 -- upkeep). Dropped with the furnace (its surface's feed scan).
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 
 local M = {}
 
@@ -89,7 +90,8 @@ local WORDS = { [M.OWN] = true, [M.LOADING] = true, [M.RELEASE] = true }
 local function furnace_at(c, x, y)
   local best, bd = nil, math.huge
   for _, e in
-    pairs(c.entity.surface.find_entities_filtered {
+    pairs(base_map.find {
+      surface = c.entity.surface,
       type = "furnace",
       position = { x, y },
       radius = 1,

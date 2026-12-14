@@ -4,6 +4,7 @@
 -- upkeep makes its tasks from. Kept apart from upkeep.lua so each file has one job; the
 -- upkeep's settings come in as `cfg` (the upkeep module itself).
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
 local Chests = require("commands.upkeep_chests")
@@ -18,15 +19,13 @@ local BURNER_TYPES = { "furnace", "mining-drill", "boiler", "inserter" }
 -- a filling mark older than this is dropped (its burner gone or left alone)
 local FILLING_KEEP_TICKS = 36000
 
--- Whether the burner `e` keeps the hand rescue of a dry supply line: a boiler (the
--- plant's power -- electric drills cannot restart a dead plant) or, until the electric
+-- Whether the burner `e` keeps the hand rescue of a dry supply line: until the electric
 -- mining drill is researched, a drill mining its own fuel (a burner coal line whose belt
 -- ran dry restarts only by hand). Once it is researched such a line is replaced by an
--- electric one (factorio-ai game rule 104), not restarted.
+-- electric one (factorio-ai P4, old rule 104), not restarted. Every other burner a belt
+-- leads to -- a boiler too -- is never fed by hand again (P4: hand feeding ends for good
+-- where a belt arrives; its line's supply is repaired).
 local function restarts_supply(e)
-  if e.type == "boiler" then
-    return true
-  end
   if e.type ~= "mining-drill" then
     return false
   end
@@ -192,7 +191,11 @@ local function line_fed(s, e, f, own_t)
     s.down[key_of(e)] = nil
   elseif not is_off(s, e) and not restarts_supply(e) and down_twice(s, key_of(e), "line") then
     -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
-    -- line's supply is what is repaired)
+    -- line's supply is what is repaired; a boiler's side fuel chest is what she fills
+    -- meanwhile, P15: coal brought to the chest, never into the boiler)
+    if e.type == "boiler" and f.chests[1] then
+      Chests.remember(s.chests, f.chests[1])
+    end
     log_once(
       "underfed",
       s.cid,
@@ -372,7 +375,8 @@ function M.collect(cfg, cid, c, off)
     fills = pending_fuel_fills(cid),
   }
   for _, e in
-    pairs(c.entity.surface.find_entities_filtered {
+    pairs(base_map.find {
+      surface = c.entity.surface,
       position = pos,
       radius = cfg.SCAN_RADIUS,
       force = c.entity.force,

@@ -10,6 +10,7 @@ local pole_route = require("commands.pole_route")
 local ground_pick = require("commands.ground_pick")
 local inv_watch = require("commands.inventory_watch")
 local chest_roles = require("commands.chest_roles")
+local base_map = require("commands.base_map")
 local carry = require("commands.inventory_carry")
 require("commands.scout")
 require("commands.companion_remote")
@@ -91,6 +92,8 @@ local function init_storage()
   task_pool.init()
   activity.init()
   upkeep.init()
+  -- the base map: its first full read queued (a new game, or the map added to an older save)
+  base_map.start_fill()
 end
 
 local function cleanup_messages()
@@ -294,6 +297,7 @@ require("commands.inserter_circuit")
 require("commands.splitter_set")
 require("commands.combat")
 require("commands.help")
+require("commands.base_map_query")
 
 -- Update companion map markers
 local function update_companion_markers()
@@ -351,9 +355,11 @@ local function guard_tick(name, fn, tick)
   end
 end
 
--- a chest with a role gone: its role goes with it (commands/chest_roles.lua)
+-- a chest with a role gone: its role goes with it (commands/chest_roles.lua); a building
+-- gone leaves the base map (commands/base_map.lua)
 script.on_event(defines.events.on_object_destroyed, function(ev)
   chest_roles.on_destroyed(ev)
+  base_map.on_destroyed(ev)
 end)
 
 script.on_event(defines.events.on_script_path_request_finished, walk_path.on_path_finished)
@@ -502,7 +508,6 @@ script.on_nth_tick(5, function(ev)
   guard_tick("fuel", queues.tick_fuel_queues, ev.tick)
   guard_tick("craft", queues.tick_craft_queues, ev.tick)
   guard_tick("build", queues.tick_build_queues, ev.tick)
-  guard_tick("belt", queues.tick_belt_queues, ev.tick)
   guard_tick("combat", queues.tick_combat_queues, ev.tick)
   guard_tick("walking", process_walking_queues, ev.tick)
   guard_tick("spectate", spectate.tick_spectators, ev.tick)
@@ -513,6 +518,8 @@ script.on_nth_tick(5, function(ev)
   -- the mod's own fuel upkeep (upkeep.lua): after the pool's tick, so its reservations
   -- of newly mined coal come first; its tasks enter the pool for the next tick
   guard_tick("upkeep", upkeep.tick, ev.tick)
+  -- the base map's rolling sweep (commands/base_map.lua)
+  guard_tick("base_map", base_map.tick, ev.tick)
   -- the map the companions and the radars saw (commands/seen_map.lua)
   guard_tick("seen_map", seen_map.tick, ev.tick)
   -- the scout's spiral, walked by the mod itself (commands/scout_spiral.lua)

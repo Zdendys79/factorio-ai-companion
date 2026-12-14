@@ -200,6 +200,59 @@ local function complete_task(task_id)
   events.emit({ kind = "task", id = task_id, cid = t.cid, status = "done" })
 end
 
+-- What companion `cid` (record `c`) can reserve of `needs` (item -> count) from her
+-- inventory, reserved now: (reserved item -> count, still needed item -> count). Only what is
+-- genuinely UNCLAIMED by another active task can be reserved (Zdendys: "it calculates what
+-- it needs... it must not count amounts already reserved").
+local function reserve_needs(cid, c, needs)
+  local inv = c.entity.get_main_inventory()
+  local reserved, remaining = {}, {}
+  for item, count in pairs(needs) do
+    local available = math.max(0, inv.get_item_count(item) - R.get(cid, item))
+    local take = math.min(available, count)
+    if take > 0 then
+      R.add(cid, item, take)
+      reserved[item] = take
+    end
+    if take < count then
+      remaining[item] = count - take
+    end
+  end
+  return reserved, remaining
+end
+
+-- Whether task `t` may pass to another helper (P2, P25: an idle helper gets the next build):
+-- a team task given to no body in particular (t.shared), not started (its first step never
+-- ran, nothing placed) and holding no reservation -- nothing of it lies in its helper's hands.
+function M.movable(task_id, t)
+  if not (t.status == "active" and t.shared and t.cursor == 1) then
+    return false
+  end
+  if next(t.reserved or {}) or next(t.placed or {}) or next(t.step_ticks or {}) then
+    return false
+  end
+  local active = storage.active_step and storage.active_step[t.cid]
+  return not (active and active.task_id == task_id)
+end
+
+-- Task `task_id` passed to companion `cid` (M.movable checked by the caller): its needs
+-- reserved anew from her inventory. Returns whether it moved.
+function M.move_task(task_id, cid)
+  local t = storage.tasks[task_id]
+  local c = u.get_companion(cid)
+  if not (t and c) then
+    return false
+  end
+  release_reservations(t)
+  t.cid = cid
+  t.reserved, t.needs = reserve_needs(cid, c, derive_needs(t.steps))
+  t.consumed = {}
+  -- (no event: the mod's events end a job on the Python side, and the task goes on)
+  t.moves = (t.moves or 0) + 1
+  u.log_error(string.format("task %d passed to helper #%d (an idle helper)", task_id, cid), "task_moved")
+  return true
+end
+
 -- Submit a new task_list under a fresh task_id (2026-07-07 design). `steps` is a
 -- plain Lua array (already decoded from the caller's JSON via helpers.json_to_table).
 -- `kind` (commands/priority.lua: build / relocate / dismantle, default build) gives
@@ -229,26 +282,7 @@ function M.submit_task(cid, steps, kind, p)
     return { error = "Unknown task kind: " .. tostring(kind) }
   end
 
-  local needs = derive_needs(steps)
-  local inv = c.entity.get_main_inventory()
-  local task_reserved = {}
-  local remaining_needs = {}
-  for item, count in pairs(needs) do
-    local have = inv.get_item_count(item)
-    local already_reserved = R.get(cid, item)
-    -- Only what's genuinely UNCLAIMED by another active task can be reserved here
-    -- (Zdendys: "it calculates what it needs... it must not count amounts already
-    -- reserved").
-    local available = math.max(0, have - already_reserved)
-    local take = math.min(available, count)
-    if take > 0 then
-      R.add(cid, item, take)
-      task_reserved[item] = take
-    end
-    if take < count then
-      remaining_needs[item] = count - take
-    end
-  end
+  local task_reserved, remaining_needs = reserve_needs(cid, c, derive_needs(steps))
 
   local task_id = storage.next_task_id
   storage.next_task_id = task_id + 1

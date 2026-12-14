@@ -6,6 +6,7 @@ local nearest = require("commands.nearest")
 local machine_recipe = require("commands.machine_recipe")
 local body_collision = require("commands.body_collision")
 local build_area = require("commands.build_area")
+local base_map = require("commands.base_map")
 -- (fuel, empty, clear a wrong output, fill, a chest's bar)
 require("commands.building_machine")
 
@@ -110,6 +111,7 @@ commands.add_command("fac_building_place", nil, function(cmd)
       c.entity.surface.create_entity { name = name, position = pos, direction = dir, force = c.entity.force }
     if e then
       c.entity.get_inventory(defines.inventory.character_main).remove { name = name, count = 1 }
+      base_map.add(e)
       u.json_response({ id = id, placed = true, entity = name })
     else
       u.json_response({ id = id, error = "Failed" })
@@ -362,62 +364,5 @@ commands.add_command("fac_inserter_set_filter", nil, function(cmd)
       return
     end
     u.json_response(filter_reply(id, t, item))
-  end)
-end)
-
--- fac_belt_connect_start/<...>_status <cid> <from_x> <from_y> <to_x> <to_y> pipe [plan] --
--- the mod's route queue (queues_belt.lua): a fluid pipeline of pipes and pipe-to-ground
--- pairs (pathfind.lua pipe mode), laid as she walks it; "plan" only plans: the reply is
--- {planned, tiles, need_belt, need_underground, expansions, extent} or {error = "no path",
--- reason, expansions}, nothing started. Belt routes are no longer routed here (0.16.193,
--- factorio-ai docs/belt_planning.md step 5): Python plans them and lays them as a build
--- plan's "lay" step -- the former belt options ("pure", "underground", "partial") are
--- refused, and a route without "pipe" is answered with an error.
-commands.add_command("fac_belt_connect_start", nil, function(cmd)
-  u.safe_command(function()
-    local five = "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)"
-    local args = u.parse_args(five .. "%s+(%S.*)$", cmd.parameter)
-    if not args[1] then
-      args = u.parse_args(five .. "$", cmd.parameter)
-    end
-    local id = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    local fx, fy, tx, ty = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
-    if not (fx and fy and tx and ty) then
-      u.error_response("Invalid coordinates")
-      return
-    end
-    -- option words: "pipe" (required -- belts are Python's) and "plan" (only the
-    -- route's need, nothing started)
-    local opts = {}
-    local known = { pipe = true, plan = true }
-    for word in string.gmatch(args[6] or "", "%S+") do
-      if not known[word] then
-        u.error_response("Unknown option '" .. word .. "' (only 'pipe', 'plan')")
-        return
-      end
-      opts[word] = true
-    end
-    local result = queues.start_belt_connect(id, { x = fx, y = fy }, { x = tx, y = ty }, opts)
-    result.id = id
-    u.json_response(result)
-  end)
-end)
-
-commands.add_command("fac_belt_connect_status", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    local status = requests.status(id, "belt") or queues.get_belt_connect_status(id)
-    status.id = id
-    -- id passed as 2nd arg (2026-07-05): free queue-status attachment, see init.lua.
-    u.json_response(status, id)
   end)
 end)

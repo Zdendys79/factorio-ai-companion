@@ -38,7 +38,6 @@ local function holds_part(cid)
     gather = dispatch.holds_pool(storage.gather_queues and storage.gather_queues[cid], true),
     fuel = dispatch.holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false),
     build = dispatch.holds_pool(storage.build_queues and storage.build_queues[cid], true),
-    belt = dispatch.holds_pool(storage.belt_queues and storage.belt_queues[cid], false),
     -- the controller's walk just ended (controller_walk_held)
     controller_walk = dispatch.controller_walk_held(cid),
   }
@@ -110,7 +109,6 @@ function M.get_diag(cid)
     busy_gather = has_entry("gather_queues", cid),
     busy_fuel = has_entry("fuel_queues", cid),
     busy_build = has_entry("build_queues", cid),
-    busy_belt = has_entry("belt_queues", cid),
     -- 3 queue types added 2026-07-09 (task #46, "faster error diagnosis"): get_diag
     -- otherwise silently omitted these 3 of the 7 async queue types that
     -- companion_queue_status (init.lua) already knows about, so a companion stuck

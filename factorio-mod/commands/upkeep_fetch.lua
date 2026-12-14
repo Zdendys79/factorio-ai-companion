@@ -47,6 +47,7 @@
 --   leaves its store out BAD_STORE_TICKS (the next fetch goes to another store); a
 --   failed mining holds fetching off FAIL_BACKOFF_TICKS.
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
 local priority = require("commands.priority")
 local F = require("commands.upkeep_feeds")
@@ -110,7 +111,8 @@ local function nearest_store(c, item, least, full, fills, bad)
   local pos = c.entity.position
   local cands, left_out = {}, false
   for _, chest in
-    pairs(c.entity.surface.find_entities_filtered {
+    pairs(base_map.find {
+      surface = c.entity.surface,
       position = pos,
       radius = M.SOURCE_RADIUS,
       type = STORE_TYPES,

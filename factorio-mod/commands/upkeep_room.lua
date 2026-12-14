@@ -16,12 +16,13 @@
 -- storage.upkeep.room = {[cid] = {slots, until, why, next_try}}: one request a companion;
 -- a second one keeps the larger slot count and the later deadline.
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 
 local M = {}
 
 M.MAX_TICKS = 36000 -- the longest deadline a request may carry (10 game minutes)
--- not put away for room: the upkeep's own fuels (their own rules: upkeep_surplus
--- NOT_SURPLUS) -- coal she carries for hand fuelling, wood for the fuel belts
+-- not put away for room: the upkeep's own fuels (their own keeps: upkeep_fuel_keep) --
+-- coal she carries for hand fuelling, wood for the fuel belts
 M.NOT_FOR_ROOM = { coal = true, wood = true }
 
 local function book()
@@ -141,19 +142,7 @@ end
 -- The used slots of the chest nearest (x, y) within half a tile on `surface` -- what its
 -- lift puts into her inventory -- and whether a chest stands there.
 function M.chest_slots(surface, x, y)
-  local best, best_d = nil, math.huge
-  for _, e in
-    pairs(surface.find_entities_filtered {
-      position = { x, y },
-      radius = 0.5,
-      type = { "container", "logistic-container" },
-    })
-  do
-    local d = u.distance(e.position, { x = x, y = y })
-    if d < best_d then
-      best, best_d = e, d
-    end
-  end
+  local best = base_map.nearest(surface, { x = x, y = y }, 0.5, { "container", "logistic-container" })
   local inv = best and best.get_inventory(defines.inventory.chest)
   return inv and (#inv - inv.count_empty_stacks()) or 0, best ~= nil
 end

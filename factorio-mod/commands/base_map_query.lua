@@ -1,0 +1,268 @@
+-- The base map's query channel (factorio-ai P1, docs/mod_base_map.md): Python's picture of the
+-- base -- the count, position and state of every building, and the contents of the ones it
+-- asks for -- read from the map (commands/base_map.lua) instead of RCON scans and inline Lua.
+-- Every answer is compact (rows as arrays) and paged, so an RCON reply stays bounded.
+--
+-- /fac_map_changes <since_seq>          the changes after since_seq, oldest first
+-- /fac_map_list <after_unit> [types]    the buildings with a unit number above after_unit
+-- /fac_map_counts [types]               the count of each building by name and state
+-- /fac_map_contents <x> <y> <radius> <types|all> [after_unit]
+--                                       what the buildings round (x, y) hold
+-- /fac_map_entity <unit> | <x> <y>      one building in full
+-- (types: a comma list of entity types; the reply shapes are in docs/mod_base_map.md)
+local u = require("commands.init")
+local base_map = require("commands.base_map")
+local roles = require("commands.chest_roles")
+
+local M = {}
+
+M.CHANGES_PAGE = 500
+M.LIST_PAGE = 300
+M.CONTENTS_PAGE = 100
+
+-- defines.entity_status number -> its name
+local STATUS_NAMES = {}
+for name, value in pairs(defines.entity_status) do
+  STATUS_NAMES[value] = name
+end
+
+-- The inventories a contents row reads, by building type: {short name, inventory index}.
+local CRAFTER = {
+  { "fuel", defines.inventory.fuel },
+  { "in", defines.inventory.crafter_input },
+  { "out", defines.inventory.crafter_output },
+}
+local CHEST = { { "chest", defines.inventory.chest } }
+local BURNER = { { "fuel", defines.inventory.fuel } }
+local INVENTORIES = {
+  container = CHEST,
+  ["logistic-container"] = CHEST,
+  furnace = CRAFTER,
+  ["assembling-machine"] = CRAFTER,
+  ["mining-drill"] = BURNER,
+  boiler = BURNER,
+  inserter = BURNER,
+  lab = { { "in", defines.inventory.lab_input } },
+}
+
+-- The entity's state's name, or nil for a building that has none (a belt, a pole).
+function M.status_of(e)
+  local s = e.status
+  return s and STATUS_NAMES[s]
+end
+
+-- A comma list of types as a list, or nil for "" / "all".
+local function types_of(text)
+  if text == nil or text == "" or text == "all" then
+    return nil
+  end
+  local out = {}
+  for t in text:gmatch("[^,]+") do
+    out[#out + 1] = t
+  end
+  return out
+end
+
+-- {item = count} of one inventory, or nil when it is empty.
+local function counts(inv)
+  if not inv or inv.is_empty() then
+    return nil
+  end
+  local out = {}
+  for _, it in pairs(inv.get_contents()) do
+    out[it.name] = (out[it.name] or 0) + it.count
+  end
+  return out
+end
+
+-- {short name = {item = count}} of the entity's non-empty inventories, or nil (an electric
+-- machine has no fuel inventory: get_inventory gives nil).
+local function contents_of(e)
+  local out
+  for _, pair in ipairs(INVENTORIES[e.type] or {}) do
+    local held = counts(e.get_inventory(pair[2]))
+    if held then
+      out = out or {}
+      out[pair[1]] = held
+    end
+  end
+  return out
+end
+
+-- The entities sorted by unit number, those at or under `after` left out, cut to `page`:
+-- the page and the unit to ask after for the next one (nil: none left).
+local function page_after(entities, after, page)
+  local rows = {}
+  for _, e in ipairs(entities) do
+    if e.unit_number > after then
+      rows[#rows + 1] = e
+    end
+  end
+  table.sort(rows, function(a, b)
+    return a.unit_number < b.unit_number
+  end)
+  local out = {}
+  for i = 1, math.min(#rows, page) do
+    out[i] = rows[i]
+  end
+  local next_unit = #rows > page and out[#out].unit_number or nil
+  return out, next_unit
+end
+
+-- The surface Python's queries are about: the first companion's, else the first surface.
+local function query_surface()
+  for _, c in pairs(storage.companions or {}) do
+    if c.entity and c.entity.valid then
+      return c.entity.surface
+    end
+  end
+  return game.surfaces[1]
+end
+
+-- {seq, changes = [[seq, op, unit, name, x, y, surface]], more, lost, filled}: lost when
+-- changes after since_seq have left the ring already, or since_seq lies past seq (Python
+-- lists the map again then); filled false while the first full read goes on (its buildings
+-- come with no change: Python lists the map again once it is filled).
+function M.changes(since)
+  local b = base_map.book()
+  local ring, out = b.ring, {}
+  local oldest = ring[1] and ring[1][1] or (b.seq + 1)
+  for _, ch in ipairs(ring) do
+    if ch[1] > since and #out < M.CHANGES_PAGE then
+      out[#out + 1] = ch
+    end
+  end
+  local last = out[#out] and out[#out][1] or since
+  -- (since past seq: a reader of another save or session -- it lists the map again)
+  local lost = since > b.seq or (since + 1 < oldest and since < b.seq)
+  return { seq = b.seq, changes = out, more = last < b.seq, lost = lost, filled = b.filled == true }
+end
+
+-- {seq, rows = [[unit, name, x, y, direction, status]], next, filled}: a page of the map.
+function M.list(after, types)
+  local b = base_map.book()
+  local entities = base_map.find { surface = query_surface(), type = types }
+  local page, next_unit = page_after(entities, after, M.LIST_PAGE)
+  local rows = {}
+  for i, e in ipairs(page) do
+    rows[i] = { e.unit_number, e.name, e.position.x, e.position.y, e.direction, M.status_of(e) or "" }
+  end
+  return { seq = b.seq, rows = rows, next = next_unit, count = #rows, filled = b.filled == true }
+end
+
+-- {total, names = {name = {count, states = {state = n}}}}: the buildings by name and state.
+function M.counts(types)
+  local names, total = {}, 0
+  for _, e in ipairs(base_map.find { surface = query_surface(), type = types }) do
+    local row = names[e.name] or { count = 0, states = {} }
+    names[e.name] = row
+    row.count = row.count + 1
+    local s = M.status_of(e)
+    if s then
+      row.states[s] = (row.states[s] or 0) + 1
+    end
+    total = total + 1
+  end
+  return { total = total, names = names }
+end
+
+-- {rows = [{u, n, x, y, inv}], next}: what the buildings within radius of (x, y) hold (a
+-- building that holds nothing has no row).
+function M.contents(x, y, radius, types, after)
+  local at = { x = x, y = y }
+  local entities = base_map.find { surface = query_surface(), position = at, radius = radius, type = types }
+  local held, inv_of = {}, {}
+  for _, e in ipairs(entities) do
+    local inv = contents_of(e)
+    if inv then
+      held[#held + 1] = e
+      inv_of[e.unit_number] = inv
+    end
+  end
+  local page, next_unit = page_after(held, after, M.CONTENTS_PAGE)
+  local rows = {}
+  for i, e in ipairs(page) do
+    local unit = e.unit_number
+    rows[i] = { u = unit, n = e.name, x = e.position.x, y = e.position.y, inv = inv_of[unit] }
+  end
+  return { rows = rows, next = next_unit, count = #rows }
+end
+
+-- One building in full: its place, state, recipe, contents and chest role, or nil.
+function M.entity(e)
+  local out = {
+    unit = e.unit_number,
+    name = e.name,
+    type = e.type,
+    x = e.position.x,
+    y = e.position.y,
+    direction = e.direction,
+    status = M.status_of(e),
+    inv = contents_of(e),
+  }
+  if e.type == "assembling-machine" or e.type == "furnace" then
+    local recipe = e.get_recipe() or (e.type == "furnace" and e.previous_recipe)
+    out.recipe = recipe and recipe.name
+  end
+  local r = roles.get(e)
+  if r then
+    out.role, out.kind, out.item, out.at = r.role, roles.kind_of(r), r.item, r.at
+  end
+  return out
+end
+
+-- The map's building with `unit`, or the nearest within a tile of (x, y), or nil.
+local function building_of(args)
+  if args[2] == "" then
+    local entry = base_map.book().entries[tonumber(args[1])]
+    return entry and entry.entity.valid and entry.entity or nil
+  end
+  local x, y = tonumber(args[1]), tonumber(args[2])
+  return x and y and base_map.nearest(query_surface(), { x = x, y = y }, 1) or nil
+end
+
+commands.add_command("fac_map_changes", nil, function(cmd)
+  u.safe_command(function()
+    u.json_response(M.changes(tonumber(cmd.parameter) or 0))
+  end)
+end)
+
+commands.add_command("fac_map_list", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%d*)%s*(%S*)$", cmd.parameter or "")
+    u.json_response(M.list(tonumber(args[1]) or 0, types_of(args[2])))
+  end)
+end)
+
+commands.add_command("fac_map_counts", nil, function(cmd)
+  u.safe_command(function()
+    u.json_response(M.counts(types_of(cmd.parameter)))
+  end)
+end)
+
+local CONTENTS_USAGE = "Usage: fac_map_contents <x> <y> <radius> <types|all> [after_unit]"
+commands.add_command("fac_map_contents", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%-?[%d.]+)%s+(%-?[%d.]+)%s+([%d.]+)%s+(%S+)%s*(%d*)$", cmd.parameter or "")
+    local x, y, radius = tonumber(args[1]), tonumber(args[2]), tonumber(args[3])
+    if not (x and y and radius) then
+      u.error_response(CONTENTS_USAGE)
+      return
+    end
+    u.json_response(M.contents(x, y, radius, types_of(args[4]), tonumber(args[5]) or 0))
+  end)
+end)
+
+commands.add_command("fac_map_entity", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%-?[%d.]+)%s*(%-?[%d.]*)$", cmd.parameter or "")
+    local e = args[1] and building_of(args)
+    if not e then
+      u.json_response({ error = "no building at " .. tostring(cmd.parameter) })
+      return
+    end
+    u.json_response(M.entity(e))
+  end)
+end)
+
+return M

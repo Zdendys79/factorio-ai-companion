@@ -15,7 +15,6 @@ local gather = require("commands.queues_gather")
 local build = require("commands.queues_build")
 local fuel = require("commands.queues_fuel")
 local harvest = require("commands.queues_harvest")
-local belt = require("commands.queues_belt")
 local craft = require("commands.queues_craft")
 local combat = require("commands.queues_combat")
 
@@ -45,13 +44,6 @@ M.get_harvest_status = harvest.get_harvest_status
 M.stop_harvest = harvest.stop_harvest
 M.tick_orphan_mining_cleanup = harvest.tick_orphan_mining_cleanup
 
--- BELT CONNECT (see queues_belt.lua)
-M.start_belt_connect = belt.start_belt_connect
-M.tick_belt_queues = belt.tick_belt_queues
-M.get_belt_connect_status = belt.get_belt_connect_status
--- (stop_build / stop_belt_connect / the start_mining_next re-export were removed
--- 2026-10-23: never called from anywhere -- mod, Python or the TS MCP server.)
-
 -- CRAFT (see queues_craft.lua)
 M.start_craft = craft.start_craft
 M.tick_craft_queues = craft.tick_craft_queues
@@ -71,7 +63,7 @@ function M.init()
   storage.craft_queues = storage.craft_queues or {}
   storage.build_queues = storage.build_queues or {}
   storage.combat_queues = storage.combat_queues or {}
-  storage.belt_queues = storage.belt_queues or {}
+  storage.belt_queues = nil -- (the pipe route queue is gone: Python plans and lays pipes)
   storage.mine_diag = storage.mine_diag or {} -- diagnostic, see queues_gather.lua's own MINE_DIAG_CAP comment
 end
 

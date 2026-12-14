@@ -1,10 +1,11 @@
--- A full furnace emptied by the mod (factorio-ai docs/furnace_output_relief.md; Zdendys:
--- Python is the designer and site manager -- when, from where, to where, never how). A
--- furnace whose output holds RELIEF_SHARE of a stack of a stock item (plates, steel,
--- bricks) is about to stop, and its drill with it; the stock band does not help while her
--- stock is above half a stack. So, on the upkeep's scan: for each stock item the nearest
--- such furnace -- not one an inserter picks from (it feeds a line), not a controller-owned
--- one -- is emptied: one task of two steps, "take_out" there and "insert" into the
+-- A full output emptied by the mod (factorio-ai docs/furnace_output_relief.md, P4: collecting
+-- outputs is her upkeep; Zdendys: Python is the designer and site manager -- when, from
+-- where, to where, never how). A furnace or an assembler whose output holds RELIEF_SHARE of a
+-- stack of its product is about to stop (a furnace's drill with it); the stock band does not
+-- help while her stock is above half a stack. So, on the upkeep's scan, from the base map
+-- (commands/base_map.lua): the nearest such machine -- not one an inserter picks from (it
+-- feeds a line), not a controller-owned one -- is emptied: one task of two steps, "take_out"
+-- there and "insert" into the
 -- nearest store or surplus chest of the item by role (upkeep_surplus.relief_chest: the
 -- item's store, else a surplus chest at a consumer or a belt's start, else a central one;
 -- within upkeep_surplus.RADIUS of the furnace first, else anywhere on the surface). With
@@ -18,12 +19,14 @@ local ledger = require("commands.task_pool_ledger")
 local F = require("commands.upkeep_feeds")
 local Regs = require("commands.upkeep_feed_regs")
 local Stock = require("commands.upkeep_stock")
+local base_map = require("commands.base_map")
 local Surplus = require("commands.upkeep_surplus")
 
 local M = {}
 
 M.RELIEF_SHARE = 0.8 -- an output at or above this share of a stack is full enough
 M.MIN_TAKE = 10 -- not worth a walk below this many plates (her room or the chest's)
+M.MAX_TRIES = 3 -- full outputs tried a scan (each a search for a chest)
 M.PRIORITY = 0.6 -- above the surplus band (0.5), below every need of the upkeep
 local FAIL_BACKOFF_TICKS = 3600
 M.LOG_BOOKS = {}
@@ -44,26 +47,52 @@ local function key_of(e, item)
   return string.format("%.1f,%.1f|%s", e.position.x, e.position.y, item)
 end
 
--- The nearest furnace holding RELIEF_SHARE of a stack of `item` in its output (module
--- header), not held off; nil when none. Returns the furnace and the plates in it.
-local function full_furnace(c, furnaces, off, item)
-  local share = math.ceil(M.RELIEF_SHARE * prototypes.item[item].stack_size)
-  local pos = c.entity.position
-  local best, best_d, best_n = nil, math.huge, 0
-  for _, e in pairs(furnaces) do
-    local inv = e.valid and e.get_inventory(defines.inventory.crafter_output)
-    local n = inv and inv.get_item_count(item) or 0
-    if n >= share and not Regs.own(e) and not F.picked_from(e) then
-      local held = off[key_of(e, item)]
-      if not (held and game.tick < held[1]) then
-        local d = u.distance(pos, e.position)
-        if d < best_d then
-          best, best_d, best_n = e, d, n
-        end
-      end
+local MACHINES = { "furnace", "assembling-machine" }
+
+-- The item of `inv` that fills RELIEF_SHARE of its stack (the largest share), and its count.
+local function full_item(inv)
+  local best, best_share, best_n = nil, 0, 0
+  for _, it in pairs(inv.get_contents()) do
+    local share = it.count / prototypes.item[it.name].stack_size
+    if share >= M.RELIEF_SHARE and share > best_share then
+      best, best_share, best_n = it.name, share, it.count
     end
   end
   return best, best_n
+end
+
+-- The full output of `e` she may empty (module header): its item and count, or nil.
+local function output_to_empty(e, off)
+  local inv = e.valid and e.get_inventory(defines.inventory.crafter_output)
+  if not inv or inv.is_empty() then
+    return nil
+  end
+  local item, n = full_item(inv)
+  if not item or Regs.own(e) or F.picked_from(e) then
+    return nil
+  end
+  local held = off[key_of(e, item)]
+  if held and game.tick < held[1] then
+    return nil
+  end
+  return item, n
+end
+
+-- The machines with a full output (module header), not held off, nearest first:
+-- [{e, item, n, d}].
+local function full_outputs(c, machines, off)
+  local pos = c.entity.position
+  local out = {}
+  for _, e in ipairs(machines) do
+    local item, n = output_to_empty(e, off)
+    if item then
+      out[#out + 1] = { e = e, item = item, n = n, d = u.distance(pos, e.position) }
+    end
+  end
+  table.sort(out, function(a, b)
+    return a.d < b.d
+  end)
+  return out
 end
 
 -- An ended task `t` (or nil, gone) of furnace `key`: a failure holds the furnace off,
@@ -107,6 +136,45 @@ local function prune(cid, s)
   end
 end
 
+-- The two-step task emptying a full output (`full`: {e, item, n}) into a chest that takes it
+-- (none with room anywhere: Python is asked for a surplus chest, upkeep_surplus.relief_chest);
+-- whether it was submitted.
+local function submit_relief(cid, c, s, full)
+  local src, item, n = full.e, full.item, full.n
+  local box = Surplus.relief_chest(cid, c, item, n, src.position)
+  if not box then
+    return false
+  end
+  -- (what the chest takes and what fits her inventory beyond her own stock: the take may
+  -- bring less, the insert step is optional and puts in what she holds)
+  local count = math.min(
+    n,
+    box.get_inventory(defines.inventory.chest).get_insertable_count(item),
+    c.entity.get_main_inventory().get_insertable_count(item)
+  )
+  if count < M.MIN_TAKE then
+    return false
+  end
+  local r = ledger.submit_task(cid, {
+    { type = "take_out", x = src.position.x, y = src.position.y, item = item, count = count },
+    {
+      type = "insert",
+      x = box.position.x,
+      y = box.position.y,
+      entity = box.name,
+      item = item,
+      count = count,
+      optional = true,
+    },
+  }, "upkeep", M.PRIORITY)
+  if r.task_id then
+    s.tasks[cid], s.from[cid] = r.task_id, key_of(src, item)
+    return true
+  end
+  u.log_error("upkeep relief: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
+  return false
+end
+
 -- The relief scan of one companion (module header). `acting(task_id)`: whether that task
 -- is her current step; `log_once` is the upkeep's log books (unused: nothing here repeats).
 function M.scan(cid, c, acting, _log_once)
@@ -127,46 +195,12 @@ function M.scan(cid, c, acting, _log_once)
   end
   local off = s.backoff[cid] or {}
   s.backoff[cid] = off
-  local furnaces = c.entity.surface.find_entities_filtered { type = "furnace", force = c.entity.force }
-  for _, item in ipairs(Stock.STOCK_ITEMS) do
-    local src, n = full_furnace(c, furnaces, off, item)
-    if src then
-      -- (none with room anywhere: Python is asked for a surplus chest)
-      local box = Surplus.relief_chest(cid, c, item, n, src.position)
-      if box then
-        -- (what the chest takes and what fits her inventory beyond her own stock: the take
-        -- may bring less, the insert step is optional and puts in what she holds)
-        local count = math.min(
-          n,
-          box.get_inventory(defines.inventory.chest).get_insertable_count(item),
-          c.entity.get_main_inventory().get_insertable_count(item)
-        )
-        if count >= M.MIN_TAKE then
-          local r = ledger.submit_task(cid, {
-            {
-              type = "take_out",
-              x = src.position.x,
-              y = src.position.y,
-              item = item,
-              count = count,
-            },
-            {
-              type = "insert",
-              x = box.position.x,
-              y = box.position.y,
-              entity = box.name,
-              item = item,
-              count = count,
-              optional = true,
-            },
-          }, "upkeep", M.PRIORITY)
-          if r.task_id then
-            s.tasks[cid], s.from[cid] = r.task_id, key_of(src, item)
-            return
-          end
-          u.log_error("upkeep relief: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
-        end
-      end
+  local machines = base_map.find { surface = c.entity.surface, force = c.entity.force, type = MACHINES }
+  -- (the nearest first; one whose item no chest takes is passed for the next, MAX_TRIES at
+  -- most: each try searches the chests)
+  for i, full in ipairs(full_outputs(c, machines, off)) do
+    if i > M.MAX_TRIES or submit_relief(cid, c, s, full) then
+      return
     end
   end
 end

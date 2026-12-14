@@ -7,6 +7,7 @@
 -- ore in a drill-fed furnace standing empty would stop its drill), not a controller-owned
 -- one and not held off.
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local Regs = require("commands.upkeep_feed_regs")
 local Need = require("commands.upkeep_feed_need")
 
@@ -44,7 +45,8 @@ end
 function M.nearest(c, item, pos, radius, skip)
   local best, best_d = nil, math.huge
   for _, e in
-    pairs(c.entity.surface.find_entities_filtered {
+    pairs(base_map.find {
+      surface = c.entity.surface,
       type = "furnace",
       force = c.entity.force,
       position = pos,

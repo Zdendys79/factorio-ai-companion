@@ -216,6 +216,18 @@ local function keep_stock_owners(result, raw)
   storage.tasks[result.task_id].stock_owners = owners
 end
 
+-- A team task no body is named for (no primary, no stock of one helper's) is kept so: an idle
+-- helper on its `surface` may take it while it has not started (team.hand_over).
+-- @param result table the submit_task reply
+-- @param shared boolean whether any helper may run it
+-- @param surface string|nil the planet it is for
+local function keep_team_task(result, shared, surface)
+  local t = result.task_id and storage.tasks[result.task_id]
+  if t and shared then
+    t.shared, t.surface = true, surface
+  end
+end
+
 -- Name and anchor kept on the task the submit made.
 -- @param result table the submit_task reply (mutated: name)
 -- @param name string|nil the plan's name
@@ -297,6 +309,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     local result = task_pool.submit_task(id, steps, kind, build_p)
     keep_name_anchor(result, name, anchor)
     keep_stock_owners(result, raw)
+    keep_team_task(result, args[1] == team.WORD and not primary and not raw.stock_owners, surface)
     result.id = id
     u.json_response(result)
   end)

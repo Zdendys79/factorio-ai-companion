@@ -12,9 +12,46 @@
 -- per event and survives a save (storage.event_seq), so a reader tells
 -- new lines from old ones. The last RING events are also kept in storage.events and read
 -- by /fac_events <since_seq> -- the fallback when the file cannot be read.
+--
+-- The game's build and removal events feed the base map (commands/base_map.lua): every
+-- building of the players' forces, whoever built or removed it. on_object_destroyed is
+-- control.lua's (one handler per event): it calls base_map.on_destroyed too.
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 
 local M = {}
+
+local BUILT_EVENTS = {
+  "on_built_entity",
+  "on_robot_built_entity",
+  "on_space_platform_built_entity",
+  "script_raised_built",
+  "script_raised_revive",
+  "on_entity_cloned",
+}
+local REMOVED_EVENTS = {
+  "on_player_mined_entity",
+  "on_robot_mined_entity",
+  "on_space_platform_mined_entity",
+  "on_entity_died",
+  "script_raised_destroy",
+}
+
+-- Each named event that this game version defines registered to `handler`; one it does not
+-- define is logged (a version without space platforms).
+local function register(names, handler)
+  for _, name in ipairs(names) do
+    local id = defines.events[name]
+    if id then
+      script.on_event(id, handler)
+    else
+      log("[ai-companion] events: no event " .. name .. " in this game version -- not registered")
+    end
+  end
+end
+
+register(BUILT_EVENTS, base_map.on_built)
+register(REMOVED_EVENTS, base_map.on_removed)
 
 M.FILE = "ai-companion/events.jsonl"
 local RING = 200

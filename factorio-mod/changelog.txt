@@ -1,4 +1,58 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.315
+  Changes:
+    - The base map (commands/base_map.lua; factorio-ai P1, docs/mod_base_map.md): every building of the
+      players' forces kept from the build and removal events (events.lua), on_object_destroyed, the mod's own
+      placements (task_pool_lay, queues_build_place, fac_building_place) and a rolling sweep of 4 cells every
+      60 ticks over the base's box; the first full read on init or when the map comes to an older save, queued
+      by chunk (16 every 5 ticks) with no changes noted (the replies carry "filled"). No vehicles; a building's
+      force read live. base_map.add is the hook for a step that creates a building (task_pool_replace).
+    - Its query channel (commands/base_map_query.lua), paged and compact: /fac_map_changes, /fac_map_list,
+      /fac_map_counts, /fac_map_contents, /fac_map_entity; /fac_map_changes reports "lost" too when since_seq
+      lies past seq.
+    - The upkeep's searches read the map: burners (upkeep_scan_burners), furnaces (upkeep_feed, upkeep_stock,
+      ore_furnace, upkeep_feed_regs), coal stores (upkeep_fetch), belts (upkeep_stock), drills (supply_stores),
+      the chest of a room request (upkeep_room), the chest of /fac_chest_role.
+    - Outputs (upkeep_relief): any full output of a furnace or an assembler (80 % of a stack of any item),
+      nearest first, up to 3 tried a scan -- not only the stock items of furnaces (P4).
+    - Three kinds of chest (P9): roles buffer and supply beside surplus; the older store read as supply when an
+      inserter fills it from a belt, else buffer; /fac_chests and /fac_chest_role tell the kind.
+    - P4: a steel furnace is never fed by hand; a boiler a belt leads to is no longer fed by hand while its line
+      is down (only a burner coal drill keeps the rescue until the electric mining drill); instead its side fuel
+      chest is filled (P15: coal to the chest, never into the boiler), and her coal put-away ranks a surplus coal
+      chest that feeds a boiler first.
+    - P8, P14 (upkeep_fuel_keep.lua): placeables and stock items are surplus above 1 stack; coal is put away above 2
+      stacks once no burner is fed by hand, none while she feeds by hand; wood above 200 until assemblers make
+      wooden chests and small poles, then all of it, and her wood burns first above the same keep.
+    - P3, P10: hand gathering takes the nearest edge tile of a deposit (up to 32 tiles beyond the nearest usable
+      tile; the cheap edge test first), a tile under any building's box (from the map) or an enemy worm or
+      spawner excluded.
+    - Two files split by their jobs (no change of behaviour): her hand crafts' book and their research
+      triggers out of init.lua into hand_crafts.lua (note, fire_triggers); the surplus put-away's chest search
+      out of upkeep_surplus.lua into surplus_target.lua (store_for, store_anywhere, ore_furnace, pos_key).
+    - Not verified in a live run yet. API relied on: LuaBootstrap.on_event, register_on_object_destroyed,
+      LuaSurface.find_entities_filtered (area, force list), get_chunks, count_entities_filtered, LuaEntity.unit_number, bounding_box, status,
+      pickup_target, drop_target, get_inventory, get_recipe, previous_recipe, LuaInventory.get_contents,
+      is_empty.
+---------------------------------------------------------------------------------------------------
+Version: 0.16.314
+  Changes:
+    - The pipe route queue is gone: /fac_belt_connect_start and /fac_belt_connect_status, their queue
+      (queues_belt.lua, storage.belt_queues cleared on load) and its route search (pathfind.lua,
+      pathfind_fluid.lua, pathfind_heap.lua). factorio-ai plans every pipe route in Python off every other
+      fluid's boxes (pipe_route.py, P24) and lays it as build plan pieces; nothing called the queue any more.
+      The busy checks, the activity sampling and the queue status no longer read a belt queue.
+    - An idle helper gets the next build (P2, P25): a helper with no ready task takes another helper's team
+      task that has not started and holds nothing of hers, from a helper with two or more open
+      (team.hand_over, task_pool_ledger.movable / move_task; a team task keeps t.shared and t.surface).
+    - The role "rover" (/fac_companion_role <cid> rover): the scout past her due radius takes team tasks and
+      her spiral walks on only while she has no task open (scout_spiral.lua).
+    - The replace step keeps a chest's role (chest_roles: a wooden chest upgraded to an iron or steel one keeps
+      its job) and is done when the new kind stands there already (a plan made again after a partial upgrade
+      goes on). A step that names a building finds the kind that replaced it in place (entity_at.find: the
+      same fast-replaceable group and footprint), so a take-down after an upgrade leaves nothing over
+      (factorio-ai P5, the upgrade pipeline upgrade_ops.py).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.313
   Changes:
     - /fac_store_target <item> <count>: every store of an item is sized to hold the next growth's need of it

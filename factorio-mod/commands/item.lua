@@ -1,5 +1,6 @@
 -- AI Companion v0.9.0 - Item commands
 local u = require("commands.init")
+local HandCrafts = require("commands.hand_crafts")
 local queues = require("commands.queues")
 local inv_watch = require("commands.inventory_watch")
 local fetch = require("commands.task_pool_fetch")
@@ -100,14 +101,14 @@ commands.add_command("fac_item_craft", nil, function(cmd)
     local crafted = c.entity.begin_crafting({ recipe = item, count = count })
     -- headless: the companion's craft does not fire craft-item research triggers ->
     -- compensate (e.g. crafting a lab unlocks the automation-science-pack recipe).
-    u.fire_craft_triggers(force, item, crafted)
-    u.note_hand_craft(id, item, crafted)
+    HandCrafts.fire_triggers(force, item, crafted)
+    HandCrafts.note(id, item, crafted)
     Policy.note(item, crafted * yield, why)
     u.json_response({ id = id, crafted = crafted, taken = taken, item = item })
   end)
 end)
 
--- fac_item_hand_crafts <cid>: her hand crafts so far per recipe (u.note_hand_craft) --
+-- fac_item_hand_crafts <cid>: her hand crafts so far per recipe (hand_crafts.note) --
 -- {id, crafts = {[recipe] = n}, total}. Read-only.
 commands.add_command("fac_item_hand_crafts", nil, function(cmd)
   u.safe_command(function()

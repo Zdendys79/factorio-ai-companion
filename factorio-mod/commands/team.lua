@@ -22,6 +22,11 @@ local M = {}
 
 M.WORD = "team"
 M.AREA_R = 14 -- tiles: the same area (their reach, a build's footprint and routes)
+M.HAND_OVER_EVERY = 60 -- ticks between two looks of an idle helper at the others' tasks
+-- tiles: the farthest task an idle helper takes from another (two of the build queue's group
+-- radii, Python's build_queue.GROUP_RADIUS 32 -- a few seconds' run; a farther task stays with
+-- the helper it was given to, who works near it)
+M.HAND_OVER_R = 64
 
 -- The first place a step list works at ({x, y}), or nil: the first step with a position, the
 -- first piece of an expanded plan.
@@ -74,7 +79,7 @@ local function works_near(cid, c, anchor, anchors)
 end
 
 -- Whether companion `c` may take a team task on `surface` (nil = any): her body stands there
--- and she is no scout (a scout takes no team task: commands/scout.lua).
+-- and she is no scout (a scout takes no team task: commands/scout.lua; a rover does).
 local function eligible(c, surface)
   return c.entity
     and c.entity.valid
@@ -139,6 +144,64 @@ function M.pick(anchor, surface, primary)
     return near_id, near_c
   end
   return best_id, best
+end
+
+-- Whether task `t` (id `task_id`) of another helper may pass to idle companion `cid` on
+-- `surface`: its helper has more to do (load 2 or more) and ledger.movable holds.
+local function may_take(cid, surface, task_id, t, open, ledger)
+  return t.cid ~= cid
+    and load_of(t.cid, open) >= 2
+    and (not t.surface or t.surface == surface)
+    and ledger.movable(task_id, t)
+end
+
+-- The distance from companion `c` to where task `t` works first (its anchor), or nil when it has
+-- none (a task with no place is not handed over: its distance is not known).
+local function task_distance(c, t)
+  local anchor = t.anchor or M.anchor_of(t.steps)
+  if not anchor then
+    return nil
+  end
+  return u.distance(c.entity.position, anchor)
+end
+
+-- Whether candidate (`id`, distance `d`, `t`) beats the best so far: the nearer, then the higher
+-- priority, then the older task.
+local function better(id, d, t, best_id, best_d, best)
+  if best == nil then
+    return true
+  end
+  if d ~= best_d then
+    return d < best_d
+  end
+  local p, bp = t.priority or 0, best.priority or 0
+  return p > bp or (p == bp and id < best_id)
+end
+
+-- An idle helper gets the next build (P2, P25: a helper standing idle is a bug): companion
+-- `cid` (record `c`, no ready task of her own) takes the nearest task not started of another
+-- helper who has more to do (her load at least 2) -- a team task on her surface with nothing of
+-- it in that helper's hands (ledger.movable), anchored within HAND_OVER_R tiles of her; among
+-- equally near ones the highest priority, then the oldest. A scout takes none. Returns the task
+-- id moved, or nil.
+function M.hand_over(cid, c, ledger)
+  if game.tick % M.HAND_OVER_EVERY ~= 0 or not eligible(c) then
+    return nil
+  end
+  local open = open_tasks()
+  local surface = c.entity.surface.name
+  local best_id, best, best_d = nil, nil, nil
+  for task_id, t in pairs(storage.tasks or {}) do
+    local d = may_take(cid, surface, task_id, t, open, ledger) and task_distance(c, t)
+    if d and d <= M.HAND_OVER_R and better(task_id, d, t, best_id, best_d, best) then
+      best_id, best, best_d = task_id, t, d
+    end
+  end
+  if best_id and ledger.move_task(best_id, cid) then
+    best.anchor = best.anchor or M.anchor_of(best.steps)
+    return best_id
+  end
+  return nil
 end
 
 -- u.find_companion that also understands "team" (anchor: where the task works first, or nil;

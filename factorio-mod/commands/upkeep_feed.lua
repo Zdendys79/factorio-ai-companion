@@ -58,6 +58,7 @@
 -- TARGET_S, FEED_SKIP_SHARE, MIN_P, LINE_RECHECK_TICKS, OUTPUT_STOP_SHARE -- is
 -- upkeep_feed_need.lua)
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
 local task_pool = require("commands.task_pool")
 local lines = require("commands.upkeep_lines")
@@ -264,7 +265,8 @@ end
 local function collect(k)
   local needs, by_key, present, seen_pos = {}, {}, {}, {}
   for _, e in
-    pairs(k.surface.find_entities_filtered {
+    pairs(base_map.find {
+      surface = k.surface,
       type = "furnace",
       force = k.c.entity.force,
     })

@@ -12,6 +12,7 @@
 --   mined by hand for want of one), kept KEEP_TICKS, read by shorts(cid) for
 --   /fac_upkeep's status (build_short).
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
 
 local M = {}
@@ -42,7 +43,8 @@ end
 -- `into_store` only one dropping into a plain chest that is a store of it.
 local function drill_mining(surface, force, pos, item, into_store)
   for _, d in
-    pairs(surface.find_entities_filtered {
+    pairs(base_map.find {
+      surface = surface,
       type = "mining-drill",
       position = pos,
       radius = M.RADIUS,

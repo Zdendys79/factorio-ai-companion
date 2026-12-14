@@ -3,7 +3,7 @@
 -- huge stocks). Called by the upkeep's scan (commands/upkeep.lua) every SCAN_TICKS for a
 -- companion with upkeep on.
 --
--- Every item she holds but coal and wood (the upkeep's own fuels; ore: none kept) -- her
+-- Every item she holds (ore: none kept; coal and wood above their keeps, upkeep_fuel_keep) -- her
 -- stock items (upkeep_stock: plates, steel, bricks) only above STOCK_KEEP stacks, their own band lies
 -- below -- : above KEEP_SHARE of a stack (a placeable item: PLACEABLE_KEEP stacks)
 -- in her inventory, less what open tasks reserved, the surplus down to TARGET_SHARE of a
@@ -39,36 +39,36 @@
 local u = require("commands.init")
 local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
-local Regs = require("commands.upkeep_feed_regs")
 local Stock = require("commands.upkeep_stock")
-local roles = require("commands.chest_roles")
 local events = require("commands.events")
 local Hold = require("commands.controller_hold")
+local FuelKeep = require("commands.upkeep_fuel_keep")
 local OreFurnace = require("commands.ore_furnace")
 local Room = require("commands.upkeep_room")
 local InvWatch = require("commands.inventory_watch")
+local Target = require("commands.surplus_target")
 
 local M = {}
 
 M.ITEMS = { "stone", "iron-ore", "copper-ore" }
 -- every other item she holds is a surplus above a stack too (factorio-ai
--- docs/stores_and_buffers.md stage 2; Zdendys: hand crafting needs no huge stocks) --
--- but not the fuels the upkeep itself keeps and feeds (coal, wood: their own rules; the
--- controller deposits her wood surplus)
-M.NOT_SURPLUS = { coal = true, wood = true }
+-- docs/stores_and_buffers.md stage 2; Zdendys: hand crafting needs no huge stocks) -- the
+-- fuels above their own keeps (commands/upkeep_fuel_keep.lua: coal none while she feeds
+-- burners by hand, two stacks after; wood none once productions make the chests and poles)
+local FUELS = { coal = true, wood = true }
 -- items she keeps none of beyond what tasks reserved and the controller holds (game
 -- rule 11: ore only for a feed she does by hand)
 M.KEEP_NONE = { ["iron-ore"] = true, ["copper-ore"] = true }
 -- a placeable item (belts, poles, pipes...) Python crafts ahead for its builds: a
 -- surplus only above this many stacks (its next routes take it from her hand)
-M.PLACEABLE_KEEP = 2
+M.PLACEABLE_KEEP = 1
 -- her stock items (plates, steel, bricks: upkeep_stock keeps them between half a stack and
--- 70 %) are a surplus too only above this many stacks -- what Python collected beyond (smoke:
--- 596 iron plates while the mod's stock band wants 50-70) goes into the store of the item
-M.STOCK_KEEP = 2
+-- 70 %) are a surplus above this many stacks (P8: half a stack to one stack of each material
+-- she works with) -- what she holds beyond goes into the store of the item
+M.STOCK_KEEP = 1
 M.KEEP_SHARE = 1.0 -- above this share of a stack: a surplus
 M.TARGET_SHARE = 0.7 -- what she keeps after a deposit
-M.RADIUS = 300 -- the stores looked for first within this many tiles of her (then anywhere)
+M.RADIUS = Target.RADIUS -- (clearing.lua times her walk to a relief chest by it)
 M.PRIORITY = 0.5 -- below every upkeep need (their MIN_P and up)
 M.MAX_TASKS = 1
 local NOSTORE_LOG_TICKS = 18000
@@ -104,66 +104,6 @@ local function per(t, cid)
   return t[cid]
 end
 
-local function pos_key(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
-end
-
--- The chests with a role for `item` (chest_roles.chests_of: the role book, cheap enough for
--- every call) on her surface, within `radius` tiles of `pos` or anywhere (radius nil).
-local function role_chests(c, item, pos, radius)
-  local out = {}
-  for _, e in ipairs(roles.chests_of(c.entity.surface, c.entity.force, item)) do
-    if not radius or u.distance(pos, e.position) <= radius then
-      out[#out + 1] = e
-    end
-  end
-  return out
-end
-
--- The best of `chests` for her surplus of `item`: a store or a surplus chest of it by role
--- (chest_roles.target_rank) with room for some, not the controller's own and not held off
--- (`off`); the best rank, the nearest to `pos` within it -- or nil.
-local function best_chest(chests, item, off, pos)
-  -- (by role, docs/stores_and_buffers.md stage 2: the item's store, else a surplus chest
-  -- of it at a consumer or a belt's start, else a central one -- a chest without a role is
-  -- none of Zdendys's two kinds: no target)
-  local best, best_d, best_rank = nil, math.huge, math.huge
-  for _, e in pairs(chests) do
-    local inv = e.get_inventory(defines.inventory.chest)
-    local held_off = off[pos_key(e) .. "|" .. item]
-    if
-      inv
-      and inv.get_insertable_count(item) > 0
-      and not (held_off and game.tick < held_off)
-      and not Regs.own(e)
-    then
-      local rank = roles.target_rank(e, item)
-      if rank then
-        local d = u.distance(pos, e.position)
-        if rank < best_rank or (rank == best_rank and d < best_d) then
-          best, best_d, best_rank = e, d, rank
-        end
-      end
-    end
-  end
-  return best
-end
-
--- The chest for her surplus of `item` within RADIUS (best_chest) -- or nil. `near`: the
--- point the radius and the distances are taken from (the furnace being emptied), default her.
-local function store_for(c, item, off, near)
-  local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos)
-end
-
--- The same on the whole surface: whether a chest has room does not depend on where she
--- stands (factorio-ai docs/game_principles.md P8, P9) -- Python is asked for a further
--- chest only when none anywhere has room.
-local function store_anywhere(c, item, off, near)
-  local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, nil), item, off, pos)
-end
-
 -- A surplus chest of `item` asked of Python (the "surplus" job-end event, one id an item: a
 -- reader keeps the last event of a kind and id) -- at most one an item every
 -- NOSTORE_LOG_TICKS, so the asks do not crowd the events ring the job ends share. Python
@@ -184,17 +124,6 @@ local function ask_planner(cid, item, count)
   })
 end
 
--- The nearest furnace within RADIUS of `near` (default her) smelting the ore `item` with
--- room in its input (ore_furnace.lua, P16) -- nil for an item that is no ore, or none.
-local function ore_furnace(c, item, near)
-  if not M.KEEP_NONE[item] then
-    return nil
-  end
-  return OreFurnace.nearest(c, item, near or c.entity.position, M.RADIUS, function()
-    return false
-  end)
-end
-
 -- The chest that relieves her of `item` now (no back-offs): the nearest role chest of it
 -- within RADIUS of `near` (default her), else the nearest anywhere on the surface -- she
 -- walks there --, else for an ore the nearest furnace smelting it (ore_furnace); with none
@@ -204,9 +133,9 @@ end
 -- inventory full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output,
 -- `near` the furnace).
 function M.relief_chest(cid, c, item, count, near)
-  local chest = store_for(c, item, {}, near)
-    or store_anywhere(c, item, {}, near)
-    or ore_furnace(c, item, near)
+  local chest = Target.store_for(c, item, {}, near)
+    or Target.store_anywhere(c, item, {}, near)
+    or (M.KEEP_NONE[item] and Target.ore_furnace(c, item, near))
   if chest then
     return chest
   end
@@ -221,8 +150,8 @@ function M.relief_chest(cid, c, item, count, near)
   return nil
 end
 
--- The items above a stack she may put away: M.ITEMS and every other kind she holds but
--- the upkeep's own fuels.
+-- The items she may put away: M.ITEMS and every other kind she holds (a fuel judged by its
+-- own keep: keep_of).
 local function surplus_items(inv)
   local out, seen = {}, {}
   for _, item in ipairs(M.ITEMS) do
@@ -235,7 +164,6 @@ local function surplus_items(inv)
     -- fetched, then put away before it ran)
     if
       not seen[it.name]
-      and not M.NOT_SURPLUS[it.name]
       and prototypes.item[it.name]
       and (not Stock.is_stock_item(it.name) or it.count > M.STOCK_KEEP * prototypes.item[it.name].stack_size)
     then
@@ -294,14 +222,25 @@ local function free_of(k, item)
   return k.inv.get_item_count(item) - R.get(cid, item) + own - Hold.held(cid, item)
 end
 
--- The item's keep (in stacks) and its target after a deposit (in items).
-local function keep_of(item, stack)
+-- A fuel's keep (in stacks; nil: none of it put away now) and its target (in items).
+local function fuel_keep_of(k, item, stack)
+  local keep = FuelKeep.keep(k.cid, k.c, item)
+  local below = (M.KEEP_SHARE - M.TARGET_SHARE) * stack
+  return keep and keep / stack, keep and math.max(0, math.floor(keep - below))
+end
+
+-- The item's keep (in stacks; nil: not put away now) and its target after a deposit (in
+-- items).
+local function keep_of(k, item, stack)
+  if FUELS[item] then
+    return fuel_keep_of(k, item, stack)
+  end
   local keep = prototypes.item[item].place_result and M.PLACEABLE_KEEP or M.KEEP_SHARE
   if Stock.is_stock_item(item) then
     keep = M.STOCK_KEEP
   end
-  -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack, 1.7 for a
-  -- placeable item; a KEEP_NONE item all of it)
+  -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack; a KEEP_NONE item all
+  -- of it)
   local target = math.floor((keep - M.KEEP_SHARE + M.TARGET_SHARE) * stack)
   if M.KEEP_NONE[item] then
     keep, target = 0, 0
@@ -374,12 +313,12 @@ end
 -- ore she keeps none of, the nearest furnace smelting it (ore_furnace.lua, P16) -- not
 -- held off; nil when none.
 local function target_for(k, item)
-  local box = store_for(k.c, item, k.off)
+  local box = Target.store_for(k.c, item, k.off)
   if box or not M.KEEP_NONE[item] then
     return box
   end
-  return OreFurnace.nearest(k.c, item, k.c.entity.position, M.RADIUS, function(e)
-    local until_tick = k.off[pos_key(e) .. "|" .. item]
+  return OreFurnace.nearest(k.c, item, k.c.entity.position, Target.RADIUS, function(e)
+    local until_tick = k.off[Target.pos_key(e) .. "|" .. item]
     return until_tick ~= nil and game.tick < until_tick
   end)
 end
@@ -407,7 +346,7 @@ local function submit_deposit(k, item, surplus, box)
   }, "upkeep", M.PRIORITY)
   if r.task_id then
     k.mine[item] = r.task_id
-    k.into[item] = pos_key(box)
+    k.into[item] = Target.pos_key(box)
     k.open = k.open + 1
   else
     u.log_error("upkeep surplus: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
@@ -419,8 +358,8 @@ end
 local function judge_item(k, item)
   local stack = prototypes.item[item].stack_size
   local have = free_of(k, item)
-  local keep, target = keep_of(item, stack)
-  if have <= keep * stack then
+  local keep, target = keep_of(k, item, stack)
+  if not keep or have <= keep * stack then
     return
   end
   local surplus = have - target
@@ -435,7 +374,7 @@ local function judge_item(k, item)
   end
   -- (the surface searched once: a far chest is walked to only while she is tight)
   local box = target_for(k, item)
-  local far = not box and store_anywhere(k.c, item, k.off)
+  local far = not box and Target.store_anywhere(k.c, item, k.off)
   if tight and far then
     box, far = far, nil
   end
@@ -487,7 +426,7 @@ local function judge_room(k)
   end
   for i = 1, math.min(#cands, ROOM_TRIES) do
     local cand = cands[i]
-    local box = target_for(k, cand.item) or store_anywhere(k.c, cand.item, k.off)
+    local box = target_for(k, cand.item) or Target.store_anywhere(k.c, cand.item, k.off)
     if box then
       local n = Room.amount(cand, r, k.inv)
       k.wanted[cand.item] = n

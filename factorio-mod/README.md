@@ -51,6 +51,21 @@ cp -r factorio-mod ~/Library/Application\ Support/factorio/mods/ai-companion
 /companion_cleanup
 ```
 
+### The base map (factorio-ai P1)
+
+Every building of the players' forces, kept from the build and removal events
+(commands/base_map.lua); paged queries (commands/base_map_query.lua):
+
+```
+/fac_map_changes <since_seq>
+/fac_map_list <after_unit> [types]
+/fac_map_counts [types]
+/fac_map_contents <x> <y> <radius> <types|all> [after_unit]
+/fac_map_entity <unit> | <x> <y>
+```
+
+The reply shapes: factorio-ai docs/mod_base_map.md.
+
 ## Features
 
 - ✅ Chat message capture with `/companion` prefix

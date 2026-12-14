@@ -70,8 +70,8 @@ function M.valid_companion(id)
 end
 
 -- Generic queue processor - eliminates repetition across all tick functions
--- the queues whose job ends are job-end events (commands/events.lua; the pipe routes
--- emit their own, queues_belt.lua), by their event kind -- id: the companion's
+-- the queues whose job ends are job-end events (commands/events.lua), by their event
+-- kind -- id: the companion's
 local EVENT_KINDS = { gather_queues = "gather", fuel_queues = "fuel", build_queues = "build" }
 
 -- A queue job's end as its job-end event, once (q.event_sent); `why` when the
@@ -88,23 +88,6 @@ function M.emit_end(queue_name, cid, q, why)
     cid = cid,
     status = q.state,
     error = why or (q.failed and tostring(q.failed)) or nil,
-  })
-end
-
--- A pipe route's end as its job-end event, once (q.event_sent; commands/events.lua: kind
--- "pipe", the companion's id -- one route at a time each).
-function M.emit_pipe_end(cid, q)
-  if q.event_sent then
-    return
-  end
-  q.event_sent = true
-  events.emit({
-    kind = "pipe",
-    id = cid,
-    cid = cid,
-    status = q.state,
-    error = q.failed,
-    tiles = q.tiles_placed,
   })
 end
 
@@ -394,30 +377,6 @@ local function recover(queue_name, cid, c, q)
   return false
 end
 
--- A pipeline route stopped by the backstop: failed with the reason, its end event sent.
-local function stop_belt(cid, q, pos)
-  -- a pipeline route ends FAILED with the reason, its status poll reads it
-  -- (factorio-ai live: a leg past a cliff was deleted here and its caller
-  -- only learned "dropped without a result"); its walk stops with it
-  -- (only its own walk: a piece's approach or its step-off -- review)
-  if q.walking or q.step_off_deadline then
-    storage.walking_queues[cid] = nil
-  end
-  q.failed = string.format(
-    "no progress for %d ticks: she stands at (%.1f,%.1f), " .. "%d of %d pieces laid",
-    q._stale_ticks,
-    pos.x,
-    pos.y,
-    q.tiles_placed or 0,
-    q.path and #q.path or 0
-  )
-  u.log_error(q.failed .. " (the queues' backstop)", "belt_queue")
-  q.state = "failed"
-  -- (its processor no longer runs for it: the end event here --
-  -- commands/events.lua)
-  M.emit_pipe_end(cid, q)
-end
-
 -- (clearing: what she was after -- the stall's diagnosis, smoke 2026-11-20: she
 -- stood 605 ticks at the same spot, "state clearing", nothing said which obstacle)
 local function clearing_what(q, pos)
@@ -484,8 +443,8 @@ local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
   q.run_end_tick = game.tick
   -- TERMINAL (2026-07-12): freeze gather_queues/fuel_queues in q.state="done" for
   -- one more poll cycle instead of deleting the entry immediately here -- mirrors
-  -- the IDENTICAL pattern tick_gather_queues/tick_fuel_queues/tick_build_queues/
-  -- tick_belt_queues already use for their OWN normal-completion/failure paths
+  -- the IDENTICAL pattern tick_gather_queues/tick_fuel_queues/tick_build_queues
+  -- already use for their OWN normal-completion/failure paths
   -- (see each one's own "TERMINAL" comment). Closes the follow-up flagged (not
   -- fixed) in 6d00d54: without this, get_gather_status/get_fuel_status never got
   -- a chance to read the blacklist this SAME backstop just populated above,
@@ -501,8 +460,6 @@ local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
     end
     q.state = "done"
     M.emit_end(queue_name, cid, q, "the queues' no-progress backstop")
-  elseif queue_name == "belt_queues" then
-    stop_belt(cid, q, pos)
   elseif queue_name == "build_queues" then
     stop_build(cid, q, pos)
   else
@@ -520,14 +477,9 @@ local function process_one(queue_name, processor, cid, q, c, to_remove)
     q._stale_ticks > UNIVERSAL_STALE_TICKS
     and (
       q.state == "done"
-      or (q.state == "failed" and (queue_name == "belt_queues" or queue_name == "build_queues"))
+      or (q.state == "failed" and queue_name == "build_queues")
     )
   then
-    -- (a route its processor ended while she stood still: its end event here, the
-    -- processor no longer runs for it -- review)
-    if queue_name == "belt_queues" then
-      M.emit_pipe_end(cid, q)
-    end
     -- TERMINAL re-entry guard (2026-07-12, closing the follow-up flagged in
     -- 6d00d54): gather_queues/fuel_queues can now sit HERE, frozen in q.state=
     -- "done", waiting for get_gather_status/get_fuel_status to consume+clear them

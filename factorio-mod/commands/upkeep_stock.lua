@@ -21,6 +21,7 @@
 -- submitted ahead, waiting for its parts, is no building); an open one not being acted
 -- on is cancelled when one becomes ready. At most MAX_TASKS stock tasks per companion.
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 local F = require("commands.upkeep_feeds")
@@ -158,7 +159,8 @@ local function belt_source(c, item, least, limit)
   local pos = c.entity.position
   local best, best_d, best_n = nil, math.min(limit, BELT_SEARCH_R), 0
   for _, b in
-    pairs(c.entity.surface.find_entities_filtered {
+    pairs(base_map.find {
+      surface = c.entity.surface,
       type = "transport-belt",
       position = pos,
       radius = best_d,
@@ -224,7 +226,8 @@ end
 
 -- The furnaces and the chests with a role on her surface: where her stock is taken from.
 local function stock_places(c)
-  local furnaces = c.entity.surface.find_entities_filtered {
+  local furnaces = base_map.find {
+    surface = c.entity.surface,
     type = "furnace",
     force = c.entity.force,
   }

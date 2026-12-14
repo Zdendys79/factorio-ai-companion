@@ -30,17 +30,8 @@ local function on_box(e, pos)
   )
 end
 
--- The entity `name` of `force` that `pos` means: the nearest one within 1 tile (not
--- the first found -- radius 1 round a belt tile also matches its 4 neighbours, in no
--- particular order), and only if `pos` lies on it (within BOX_MARGIN of its selection
--- box): when nothing of that name is there, the nearest match is a neighbour, which a
--- pick-up must not mine. `direction` (a defines.direction, optional): only one facing it
--- counts (a rail crossing holds two straight rails at one centre; a straight or
--- half-diagonal rail turned half round is the same rail -- rail_parts.same_direction).
--- Returns the entity or nil.
-function M.find(surface, name, pos, force, direction)
-  local forces = step_forces(name, force)
-  local es = surface.find_entities_filtered({ name = name, position = pos, radius = 1, force = forces })
+-- The nearest of `es` to `pos` facing `direction` (nil: any; rail_parts.same_direction), or nil.
+local function nearest(es, name, pos, direction)
   local t, td = nil, nil
   for _, e in ipairs(es) do
     local d = (e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2
@@ -49,6 +40,47 @@ function M.find(surface, name, pos, force, direction)
     then
       t, td = e, d
     end
+  end
+  return t
+end
+
+-- The names that may stand where a `name` was built: its own, and every kind of its
+-- fast-replaceable group with the same footprint -- a building upgraded in place (factorio-ai
+-- principle P5: a better kind replaces the old one; the records that name the old kind still
+-- mean the building that stands there, so its take-down leaves nothing over).
+local function kinds_of(name)
+  local proto = prototypes.entity[name]
+  local group = proto and proto.fast_replaceable_group
+  if not group or group == "" then
+    return { name }
+  end
+  local width, height = proto.tile_width, proto.tile_height
+  local out = { name }
+  for other, p in pairs(prototypes.get_entity_filtered({ { filter = "type", type = proto.type } })) do
+    local same_size = p.tile_width == width and p.tile_height == height
+    if other ~= name and p.fast_replaceable_group == group and same_size then
+      out[#out + 1] = other
+    end
+  end
+  return out
+end
+
+-- The entity `name` of `force` that `pos` means: the nearest one within 1 tile (not
+-- the first found -- radius 1 round a belt tile also matches its 4 neighbours, in no
+-- particular order), and only if `pos` lies on it (within BOX_MARGIN of its selection
+-- box): when nothing of that name is there, the nearest match is a neighbour, which a
+-- pick-up must not mine. `direction` (a defines.direction, optional): only one facing it
+-- counts (a rail crossing holds two straight rails at one centre; a straight or
+-- half-diagonal rail turned half round is the same rail -- rail_parts.same_direction).
+-- With no `name` there, a kind that replaced it in place (kinds_of) is the one meant.
+-- Returns the entity or nil.
+function M.find(surface, name, pos, force, direction)
+  local forces = step_forces(name, force)
+  local query = { name = name, position = pos, radius = 1, force = forces }
+  local t = nearest(surface.find_entities_filtered(query), name, pos, direction)
+  if not (t and on_box(t, pos)) then
+    query.name = kinds_of(name)
+    t = nearest(surface.find_entities_filtered(query), name, pos, direction)
   end
   if not t or not on_box(t, pos) then
     return nil

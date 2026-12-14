@@ -4,6 +4,8 @@
 -- {e = the burner, into = its fuel chest or nil, t, target, usage, full = true for a
 -- burner filled to full, missing_j = the joules a fuel chest lacks} (upkeep_need).
 local R = require("commands.reservations")
+local u = require("commands.init")
+local FuelKeep = require("commands.upkeep_fuel_keep")
 local M = {}
 
 -- The inventory an upkeep task fills: the fuel chest (need.into) or the burner's slot.
@@ -182,12 +184,14 @@ function M.short_entry(cfg, n)
 end
 
 -- What she may give of a fuel other than coal (`inv` her main inventory): wood above
--- cfg.WOOD_KEEP (`keep` false: the keep too), any other all she holds unreserved;
+-- her wood keep (upkeep_fuel_keep.wood_keep: none once productions make the chests and small
+-- poles; `keep` false: the keep too), any other all she holds unreserved;
 -- `extra` as in choose.
 local function free_other(cfg, inv, item, extra, keep, cid)
   local free = inv.get_item_count(item) - R.get(cid, item) + (extra[item] or 0)
   if item == cfg.WOOD and keep then
-    free = free - cfg.WOOD_KEEP
+    local c = u.get_companion(cid)
+    free = free - (c and c.entity and c.entity.valid and FuelKeep.wood_keep(c) or cfg.WOOD_KEEP)
   end
   return free
 end

@@ -5,61 +5,35 @@ local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 local core = require("commands.queues_core")
 local mine_diag = require("commands.queues_gather_diag")
+local base_map = require("commands.base_map")
 
 local _tile_key = core.tile_key
 
 local M = {}
 
--- 4-state resource-tile model (2026-07-21, Zdendys's own explicit design; WIDENED
--- 2026-07-24 per his own direct instruction "netezit suroviny pod postavenymi
--- budovami" -- don't mine resources under built buildings): a resource-bearing
--- tile is always in exactly one of: (a) available, (b) a building already
--- covers it -- ORIGINALLY checked only mining-drill (2026-07-21), now ANY
--- built building (furnace, chest, belt, inserter, assembler, pole, ... -- see
--- building_covers_tile below), (c) it carries a different resource than its
--- neighboring field (only relevant to a DRILL's own 2x2+ footprint, not to
--- hand-mining a single 1x1 entity -- the drill's anchor is chosen by Python, not
--- here), (d)
--- already mined out. (a)/(d) were already correctly handled here (amount>0);
--- state (b) closes two related gaps: the companion must not hand-mine a tile
--- an automated drill is ALREADY covering (competing with its own automation
--- for no reason), and must not attempt to hand-mine a tile ANY OTHER building
--- (chest, furnace, belt, ...) happens to sit on/over either.
---
--- Resource entities coexist at the same position as normal buildings in
--- Factorio (confirmed elsewhere in this codebase, e.g. building.lua's
--- fac_building_empty, which must explicitly exclude type=="resource" from an
--- unfiltered find_entities_filtered for the identical reason) -- so this check
--- must explicitly exclude "resource" itself, plus natural/non-built entities
--- (trees, rocks, cliffs, characters, dropped items, biters) that are NOT
--- "built buildings" and must never block hand-mining just for existing nearby.
-local NON_BUILDING_TYPES = {
-  resource = true,
-  character = true,
-  tree = true,
-  ["simple-entity"] = true,
-  cliff = true,
-  ["item-entity"] = true,
-  ["item-request-proxy"] = true,
-  unit = true,
-  ["unit-spawner"] = true,
-}
--- (the tile's own square: an area search meets every building whose box covers part of
--- it -- a position+radius search meets an entity only by its centre, so a 3x3 drill whose
--- centre lies 1.4 tiles off still covers the tile it misses)
+-- A resource tile is in exactly one of four states (Zdendys: "netezit suroviny pod
+-- postavenymi budovami" -- no hand mining under built buildings): (a) available, (b) a
+-- building covers it (any building of the base, not only a drill: she neither competes with
+-- a drill nor mines under a chest, a furnace or a belt), (c) it carries another resource than
+-- its field (only a drill's footprint, chosen by Python), (d) mined out. (b) is read from the
+-- base map (commands/base_map.lua: a building's box over the tile, not only its centre); an
+-- enemy's worm or spawner on the tile (no building of the base) blocks it too.
 function M.building_covers_tile(surf, position)
-  local x, y = position.x, position.y
-  for _, e in
-    ipairs(surf.find_entities_filtered {
-      area = { { x - 0.45, y - 0.45 }, { x + 0.45, y + 0.45 } },
-    })
-  do
-    if e.valid and not NON_BUILDING_TYPES[e.type] then
-      return true
-    end
+  if base_map.covers_tile(surf, position) then
+    return true
   end
-  return false
+  local x, y = position.x, position.y
+  return surf.count_entities_filtered {
+    area = { { x - 0.45, y - 0.45 }, { x + 0.45, y + 0.45 } },
+    force = "enemy",
+    type = { "turret", "unit-spawner" },
+  } > 0
 end
+
+-- the resource search's reach, and how much farther than the nearest usable tile an edge
+-- tile is looked for
+local SEARCH_RADIUS = 400
+local EDGE_DETOUR = 32
 
 -- ticks between two looks of a search that found nothing (within its retry of 300 ticks:
 -- find_retry_deadline in the "find" state)
@@ -100,16 +74,56 @@ local function rejections(surf, ores, blacklist)
   return n
 end
 
--- The nearest usable `resource` entity within 400 tiles, or nil and why none is usable.
+-- The tile keys of `ores` (the edge test's neighbours).
+local function tile_set(ores)
+  local set = {}
+  for _, e in ipairs(ores) do
+    set[_tile_key(e.position)] = true
+  end
+  return set
+end
+
+local NEIGHBOURS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+
+-- Whether the ore `e` lies on its deposit's edge: a side neighbour carries none of its
+-- resource (P3, P10: by hand she takes the edge tiles and leaves the dense ones to the
+-- drills). A neighbour beyond the search's radius counts as ore (no false edge at its rim).
+local function on_edge(e, tiles, from)
+  for _, d in ipairs(NEIGHBOURS) do
+    local p = { x = e.position.x + d[1], y = e.position.y + d[2] }
+    if not tiles[_tile_key(p)] and u.distance(p, from) < SEARCH_RADIUS - 1 then
+      return true
+    end
+  end
+  return false
+end
+
+-- The usable `resource` entity within SEARCH_RADIUS to take: the nearest edge tile, else
+-- the nearest usable one -- an edge tile is looked for no farther than EDGE_DETOUR beyond the
+-- nearest usable tile -- or nil and why none is usable.
 local function find_reachable_resource(surf, from, resource, blacklist)
-  local ores = surf.find_entities_filtered { name = resource, position = from, radius = 400 }
+  local ores = surf.find_entities_filtered { name = resource, position = from, radius = SEARCH_RADIUS }
   table.sort(ores, function(a, b)
     return u.distance(a.position, from) < u.distance(b.position, from)
   end)
+  local tiles = tile_set(ores)
+  local nearest_usable, bound = nil, math.huge
   for _, e in ipairs(ores) do
-    if usable(surf, e, blacklist) then
-      return e
+    local d = u.distance(e.position, from)
+    if d > bound then
+      break
     end
+    -- (the cheap edge test first: a dense tile is judged only while no usable one is known)
+    local edge = on_edge(e, tiles, from)
+    if (edge or not nearest_usable) and usable(surf, e, blacklist) then
+      if edge then
+        return e
+      end
+      nearest_usable, bound = e, d + EDGE_DETOUR
+    end
+  end
+  if nearest_usable then
+    return nearest_usable
   end
   -- Diagnostic (2026-07-08, live-caught: gather("coal",5) stalled ~42 real seconds with
   -- 0 gathered on one live run, despite an isolated repro of the identical call

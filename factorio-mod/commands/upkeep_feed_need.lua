@@ -291,6 +291,10 @@ local function feed_need(e, recipe, b, seen, c)
   }
 end
 
+-- the recipes whose furnace is fed by its belt only (P4: a steel furnace is never fed by
+-- hand -- its plates come by belt, P17)
+local NEVER_BY_HAND = { ["steel-plate"] = true }
+
 -- The furnace `e`'s need: a clear of a wrong output item, a feed, or nil. Registers the
 -- furnace in `unknown` when it cannot tell what it smelts, in `owned` when the
 -- controller loads it itself. `inv`: her main inventory.
@@ -321,6 +325,9 @@ function M.need_of(e, b, seen, c, inv, unknown, owned)
       return nil
     end
     return { key = key, e = e, item = bad, p = math.log(target, 2), want = n, clear = true }
+  end
+  if NEVER_BY_HAND[recipe.name] then
+    return nil
   end
   return feed_need(e, recipe, b, seen, c)
 end

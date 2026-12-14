@@ -34,7 +34,6 @@ local QUEUE_TABLES = {
   "gather_queues",
   "fuel_queues",
   "build_queues",
-  "belt_queues",
   "combat_queues",
 }
 

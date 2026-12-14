@@ -1,7 +1,10 @@
--- Chest roles (factorio-ai docs/stores_and_buffers.md). Zdendys knows only TWO chest
--- kinds:
---   store   -- the "vyrovnavaci bedna": ONE per material, at its production (its machine
---              outputs into it); everyone may take from it;
+-- Chest roles (factorio-ai docs/stores_and_buffers.md, P9: three kinds of chest):
+--   buffer  -- the "vyrovnavaci bedna" at a production: its machine outputs into it until
+--              the product goes straight onto a belt; everyone may take from it;
+--   supply  -- a store the helpers take from: one per material at the end of the main belt;
+--   store   -- the older name of a giving chest, set by builds of before the three kinds: its
+--              kind is read from what fills it (kind_of: an inserter from a belt -- supply,
+--              anything else -- buffer);
 --   surplus -- the "prebytkova bedna": the helpers put their surplus into it; several,
 --              placed where its consumption is assured -- `at`:
 --                "consumer" -- joined by an inserter into a consumer (a fuel chest, the
@@ -20,18 +23,23 @@
 -- (script.register_on_object_destroyed -> M.on_destroyed); a read of an entry whose
 -- entity is gone drops it too.
 --
--- /fac_chest_role <x> <y> <store|surplus|none> [item] [at] -- set (or clear) the role of
---   the chest at (x, y) -> {role, item, at, unit} or {error}
--- /fac_chests -- {count, chests = [{x, y, role, item, at, name, count, slots, stack}]}
+-- /fac_chest_role <x> <y> <buffer|supply|store|surplus|none> [item] [at] -- set (or clear)
+--   the role of the chest at (x, y) -> {role, kind, item, at, unit} or {error}
+-- /fac_chests -- {count, chests = [{x, y, role, kind, item, at, name, count, slots, stack}]}
 -- /fac_store_target <item> <count> -- every store of `item` sized to hold `count` pieces (the
 --   next growth's need, factorio-ai store_size_ops; game rule 74, P9: "every building the next
 --   growth needs gets a store sized to that growth"), 0 back to BUFFER_SLOTS
 --   -> {item, count, slots, stores} or {error}
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 
 local M = {}
 
-M.ROLES = { store = true, surplus = true }
+local CHEST_TYPES = { "container", "logistic-container" }
+
+M.ROLES = { store = true, buffer = true, supply = true, surplus = true }
+-- the roles whose chest gives what it holds and is barred to its slots (store_slots)
+local GIVING = { store = true, buffer = true, supply = true }
 M.BUFFER_SLOTS = 2 -- the slots of a store (buffer) chest: 2 stacks (game rule 74)
 -- The materials building takes in quantity, and coal: their stores are not limited (game
 -- rule 74, Zdendys: plates, gears, cables -- "all materials needed in quantity when
@@ -72,7 +80,7 @@ end
 local function store_count(item)
   local n = 0
   for _, r in pairs(book()) do
-    if r.role == "store" and r.item == item and r.entity and r.entity.valid then
+    if GIVING[r.role] and r.item == item and r.entity and r.entity.valid then
       n = n + 1
     end
   end
@@ -135,9 +143,47 @@ function M.chests_of(surface, force, item)
   return out
 end
 
+local BELT_TYPES = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
+
+-- Whether an inserter of the map beside `chest` passes `test(inserter)`.
+local function any_inserter(chest, test)
+  local near = { surface = chest.surface, position = chest.position, radius = 3, type = "inserter" }
+  for _, ins in ipairs(base_map.find(near)) do
+    if test(ins) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether an inserter of the map drops into `chest` what it picks from a belt.
+local function filled_from_belt(chest)
+  return any_inserter(chest, function(ins)
+    local from = ins.pickup_target
+    return ins.drop_target == chest and from ~= nil and BELT_TYPES[from.type] == true
+  end)
+end
+
+-- Whether an inserter takes from `chest` into a boiler: the plant's side fuel chest (P15).
+function M.feeds_boiler(chest)
+  return any_inserter(chest, function(ins)
+    local into = ins.drop_target
+    return ins.pickup_target == chest and into ~= nil and into.type == "boiler"
+  end)
+end
+
+-- The kind of chest of a role entry (P9's three kinds): buffer, supply or surplus; an
+-- entry of the older "store" role by what fills it.
+function M.kind_of(r)
+  if r.role ~= "store" then
+    return r.role
+  end
+  return (r.entity and r.entity.valid and filled_from_belt(r.entity)) and "supply" or "buffer"
+end
+
 -- Whether a role entry gives what it holds (a store, a central surplus chest).
 local function giving(r)
-  return r.role == "store" or (r.role == "surplus" and r.at == "central")
+  return GIVING[r.role] or (r.role == "surplus" and r.at == "central")
 end
 
 -- The bar of a store chest of `item`: a store is a BUFFER between a production and its
@@ -177,7 +223,7 @@ end
 -- number of its stores).
 function M.rebar(item)
   for _, r in pairs(book()) do
-    if r.role == "store" and r.item == item and r.entity and r.entity.valid then
+    if GIVING[r.role] and r.item == item and r.entity and r.entity.valid then
       M.store_bar(r.entity, item)
     end
   end
@@ -188,7 +234,7 @@ end
 function M.reapply_store_bars()
   for unit, r in pairs(storage.chest_roles or {}) do
     if r.entity and r.entity.valid then
-      if r.role == "store" then
+      if GIVING[r.role] then
         M.store_bar(r.entity, r.item)
       end
     else
@@ -226,7 +272,7 @@ function M.set(chest, role, item, at)
     item = item,
     at = role == "surplus" and at or nil,
   }
-  if role == "store" then
+  if GIVING[role] then
     M.rebar(item)
   end
   script.register_on_object_destroyed(chest)
@@ -241,7 +287,7 @@ function M.on_destroyed(ev)
     local r = storage.chest_roles[ev.useful_id]
     storage.chest_roles[ev.useful_id] = nil
     -- (a store gone: the others of its item take its share of the target)
-    if r and r.role == "store" and storage.store_targets and storage.store_targets[r.item] then
+    if r and GIVING[r.role] and storage.store_targets and storage.store_targets[r.item] then
       M.rebar(r.item)
     end
   end
@@ -268,37 +314,27 @@ function M.store(chest, item)
   return giving(r)
 end
 
--- The rank of `chest` as a target for her surplus of `item` (1 its store, 2 a
--- consumer's or a belt's surplus chest of it, 3 a central one), or nil: no role for it.
+-- The rank of `chest` as a target for her surplus of `item` (0 the plant's side fuel chest,
+-- 1 its store, 2 a consumer's or a belt's surplus chest of it, 3 a central one), or nil: no
+-- role for it.
 function M.target_rank(chest, item)
   local r = M.get(chest)
   if not r or r.item ~= item then
     return nil
   end
-  if r.role == "store" then
+  if GIVING[r.role] then
     return 1
+  end
+  -- (the plant's side fuel chest first: the boilers have no hand rescue, P4, P15)
+  if r.at == "consumer" and M.feeds_boiler(chest) then
+    return 0
   end
   return r.at == "central" and 3 or 2
 end
 
--- The chest nearest to (x, y) within half a tile, or nil.
+-- The chest nearest to (x, y) within half a tile, or nil (the base map's).
 local function nearest_chest(x, y)
-  local chest
-  for _, e in
-    pairs(game.surfaces[1].find_entities_filtered {
-      position = { x, y },
-      radius = 0.5,
-      type = { "container", "logistic-container" },
-    })
-  do
-    if
-      not chest
-      or u.distance(e.position, { x = x, y = y }) < u.distance(chest.position, { x = x, y = y })
-    then
-      chest = e
-    end
-  end
-  return chest
+  return base_map.nearest(game.surfaces[1], { x = x, y = y }, 0.5, CHEST_TYPES)
 end
 
 commands.add_command("fac_chest_role", nil, function(cmd)
@@ -319,6 +355,7 @@ commands.add_command("fac_chest_role", nil, function(cmd)
     end
     u.json_response({
       role = r and r.role or "none",
+      kind = r and M.kind_of(r) or "none",
       item = r and r.item,
       at = r and r.at,
       unit = chest.unit_number,
@@ -347,6 +384,7 @@ commands.add_command("fac_chests", nil, function(_cmd)
           x = r.entity.position.x,
           y = r.entity.position.y,
           role = r.role,
+          kind = M.kind_of(r),
           item = r.item,
           at = r.at,
           name = r.entity.name,

@@ -6,6 +6,8 @@ local targeting = require("commands.task_pool_targeting")
 local requests = require("commands.controller_requests")
 local activity = require("commands.activity")
 local pick = require("commands.task_pool_pick")
+local team = require("commands.team")
+local ledger = require("commands.task_pool_ledger")
 
 local M = {}
 
@@ -71,15 +73,14 @@ local function note_controller_hold(cid, picked)
   end
 end
 
--- 2026-07-08, task #42: true if cid is busy in gather/fuel/build/belt_queues (see the
+-- 2026-07-08, task #42: true if cid is busy in gather/fuel/build_queues (see the
 -- "Extended" comment at this function's call site below for the full rationale) --
 -- holds_pool: a running entry; a gather / build one also within its read window (the
--- pool starts gathers and builds itself, never fuel or belt jobs).
+-- pool starts gathers and builds itself, never fuel jobs).
 local function busy_elsewhere(cid)
   return holds_pool(storage.gather_queues and storage.gather_queues[cid], true)
     or holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false)
     or holds_pool(storage.build_queues and storage.build_queues[cid], true)
-    or holds_pool(storage.belt_queues and storage.belt_queues[cid], false)
     -- (an attack the controller's queued request started -- controller_requests.lua)
     or (storage.combat_queues and storage.combat_queues[cid]) ~= nil
     or controller_walk_held(cid)
@@ -100,7 +101,7 @@ local function start_step(cid, c, task_id)
     -- repeatedly, live, meaning this "walking" state genuinely never resolves
     -- on its own sometimes). Root cause: unlike EVERY OTHER queue type in this
     -- codebase (queues.lua's tick_gather_queues/tick_fuel_queues/
-    -- tick_build_queues, pathfind.lua's belt_connect walk), this generic
+    -- tick_build_queues), this generic
     -- task-pool "walking" state (tick()'s own handler right above) had NO
     -- deadline at all -- if storage.walking_queues[cid] never clears (a
     -- persistently blocked approach, or some other queue silently claiming the
@@ -147,6 +148,9 @@ local function dispatch(cid, c)
     requests.run(cid)
   elseif task_id then
     start_step(cid, c, task_id)
+  elseif team.hand_over(cid, c, ledger) then
+    -- (an idle helper took another's task not started: its step on the next dispatch)
+    return
   end
 end
 
@@ -167,8 +171,8 @@ end
 -- task-pool build was active in the SAME window as a failed "could not reach furnace"
 -- iron_drill-upgrade go_to(), at a distance (12-18 tiles) trivially walkable otherwise.
 -- Extended (2026-07-08, task #42, same session as the walking_queues fix above):
--- walking_queues[cid] alone only protects the WALKING phase of gather/fuel/build/
--- belt_queues -- once one of those arrives and moves on to its own "acting" phase
+-- walking_queues[cid] alone only protects the WALKING phase of gather/fuel/build
+-- -- once one of those arrives and moves on to its own "acting" phase
 -- (mining, fueling, placing), walking_queues[cid] clears (arrival) while the
 -- companion is STILL busy for that subsystem's purposes. Without also checking
 -- these, the task pool could grab a companion mid-mine/mid-fuel/mid-build from a

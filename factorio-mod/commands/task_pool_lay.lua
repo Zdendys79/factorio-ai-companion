@@ -21,6 +21,7 @@ local build_area = require("commands.build_area")
 local landfill_tile = require("commands.landfill_tile")
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
+local base_map = require("commands.base_map")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
 local CLEARING = {}
@@ -216,6 +217,7 @@ local function place(cid, c, t, p, done, total, st)
     return "item vanished before consuming"
   end
   ledger.consume(t, p.entity, 1)
+  base_map.add(placed)
   t.placed = t.placed or {}
   t.placed[#t.placed + 1] = { entity = p.entity, x = placed.position.x, y = placed.position.y }
   return nil
