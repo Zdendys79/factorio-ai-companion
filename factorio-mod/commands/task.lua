@@ -198,6 +198,24 @@ local function requested_priority(kind, requested, id)
   return true, build_p
 end
 
+-- The fetched stocks a submit takes over (its "stock_owners": the owner names of the holds
+-- factorio-ai hands over to this task), kept on the task: its own ensure_item may use them
+-- (controller_hold.held_stock).
+-- @param result table the submit_task reply
+-- @param raw any the parsed JSON
+local function keep_stock_owners(result, raw)
+  if not (result.task_id and type(raw) == "table" and type(raw.stock_owners) == "table") then
+    return
+  end
+  local owners = {}
+  for _, owner in ipairs(raw.stock_owners) do
+    if type(owner) == "string" then
+      owners[#owners + 1] = owner
+    end
+  end
+  storage.tasks[result.task_id].stock_owners = owners
+end
+
 -- Name and anchor kept on the task the submit made.
 -- @param result table the submit_task reply (mutated: name)
 -- @param name string|nil the plan's name
@@ -252,6 +270,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     -- (commands/build_plan.lua); the plan's name names the task.
     local anchor = nil
     local requested, surface, primary = submit_options(steps)
+    local raw = steps
     local kind, name
     steps, kind, name = unwrap_steps(steps, c, id)
     if not steps then
@@ -277,6 +296,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     end
     local result = task_pool.submit_task(id, steps, kind, build_p)
     keep_name_anchor(result, name, anchor)
+    keep_stock_owners(result, raw)
     result.id = id
     u.json_response(result)
   end)

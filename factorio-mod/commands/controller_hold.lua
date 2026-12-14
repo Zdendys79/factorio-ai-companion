@@ -3,8 +3,10 @@
 -- is done). /fac_upkeep_hold sets it: parts made ahead for a build of several steps, or a
 -- build's stock fetched from the stores just before the build (factorio-ai
 -- build_stock_ops). The surplus put-away and the room put-away (upkeep_surplus.lua) count
--- her items less the hold until its deadline. (The upkeep's feed tasks do not: a hold of
--- ore made for the hand-fed furnace is what its feed inserts.)
+-- her items less the hold until its deadline (the upkeep's feed tasks do not: a hold of
+-- ore made for the hand-fed furnace is what its feed inserts); another task's ensure_item
+-- counts her items less a build's fetched stock (held_stock,
+-- task_pool_ensure_item.held_counter).
 --
 -- A hold is kept per owner (the controller's job that made it): what she holds for the
 -- builds is the sum of the owners' counts, and an owner's new hold or its drop touches
@@ -56,6 +58,28 @@ function M.held(cid, item)
         )
       )
     else
+      total = total + h.count
+    end
+  end
+  return total
+end
+
+-- The owners of a build's fetched stock (factorio-ai build_stock_ops.stock_owner): what
+-- they hold is that build's plates, no other task's to craft from (held_stock).
+M.STOCK_PREFIX = "stock:"
+
+-- What the builds' fetched stocks hold of `item` for companion `cid` now (the owners named
+-- STOCK_PREFIX..., a hold past its deadline dropped by M.held), less the stocks of `own`
+-- (an array of owner names or nil: the asking task's own build's, task.stock_owners).
+function M.held_stock(cid, item, own)
+  M.held(cid, item)
+  local mine = {}
+  for _, owner in ipairs(own or {}) do
+    mine[owner] = true
+  end
+  local total = 0
+  for owner, h in pairs(owners_of(cid, item)) do
+    if not mine[owner] and string.sub(owner, 1, #M.STOCK_PREFIX) == M.STOCK_PREFIX then
       total = total + h.count
     end
   end

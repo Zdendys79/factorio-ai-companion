@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.312
+  Changes:
+    - Another task's ensure_item counts her items less what a build's fetched stock holds (controller_hold.held_stock:
+      the holds of the owners named "stock:...", task_pool_ensure_item.held_counter). A build short after its fetch
+      keeps what it gathered for its next try (factorio-ai build_stock_ops), and other tasks' hand crafts spent it
+      in between (the oil block's 410 iron was never held at once in about 50 fetches).
+    - /fac_task_submit keeps the submit's "stock_owners" (the fetched stocks Python hands over to this task) on the
+      task: its own ensure_item still uses that stock (task.lua keep_stock_owners).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.311
   Changes:
     - The fuel upkeep leaves a burner alone while an active task of hers still has a fuel fill of it to do
