@@ -192,15 +192,23 @@ end
 -- somehow can't even reach the nearby step-away point doesn't hang here forever --
 -- either way (arrived or timed out) falls through to "approaching" and from there a
 -- normal build attempt, since ANY distance away from where she was already helps.
+-- The walker stops her up to 2 tiles short of its target and drops its queue -- for a
+-- large footprint still on its edge: she walks the rest herself (as escaping does) until
+-- her body is off the footprint or she stands on the spot.
 local function stepping_away(cid, q, c, surf, reach)
-  -- arrived: the walker stops her up to 2 tiles short of a target and drops its
-  -- queue, so <= 1 never held and every step-away waited out its deadline (review)
-  local arrived = storage.walking_queues[cid] == nil or u.distance(c.entity.position, q.step_away_target) <= 2
-  if arrived or game.tick >= q.step_away_deadline then
-    storage.walking_queues[cid] = nil
-    c.entity.walking_state = { walking = false }
-    spots.reapproach(cid, c, q, surf, reach)
+  local walking = storage.walking_queues[cid] ~= nil and u.distance(c.entity.position, q.step_away_target) > 2
+  local timed_out = game.tick >= q.step_away_deadline
+  if walking and not timed_out then
+    return
   end
+  storage.walking_queues[cid] = nil
+  local dir = u.get_direction(c.entity.position, q.step_away_target)
+  if dir ~= nil and not timed_out and body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
+    c.entity.walking_state = { walking = true, direction = dir }
+    return
+  end
+  c.entity.walking_state = { walking = false }
+  spots.reapproach(cid, c, q, surf, reach)
 end
 
 -- in reach off a belt (as always), or on a belt once she is as far inside her

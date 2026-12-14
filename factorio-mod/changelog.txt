@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.311
+  Changes:
+    - The fuel upkeep leaves a burner alone while an active task of hers still has a fuel fill of it to do
+      (upkeep_scan_burners.pending_fuel_fills: a build plan's fills come after all its pieces). A furnace placed
+      by a plan and fed ore before its fill was served by hand with her surplus wood, and the plan's start coal
+      then found its fuel slot full of wood ("took no coal").
+    - A build's step-away walks on until her body is off the footprint (queues_build.stepping_away, bounded by
+      its deadline); it counted her away up to 2 tiles short, and the placement collided with her.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.310
   Changes:
     - An ore she holds goes into an idle furnace that smelted it last (ore_furnace.lua: the recipe it runs, else

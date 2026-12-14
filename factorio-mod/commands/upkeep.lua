@@ -22,6 +22,8 @@
 -- - its output's fill lowers the part above 1: p' = 1 + (p - 1) x (1 - 0.9 x fill)
 --   (products piling up need the supply less; a full output still leaves a little);
 -- - a mined-out drill or a furnace with nothing to smelt needs no fuel now -- skipped;
+-- - a burner an active task of hers still has a fuel fill of to do (a build plan's
+--   fills come after all its pieces) is that task's -- skipped (upkeep_scan_burners);
 -- - what feeds it (commands/upkeep_feeds.lua): a supply line of its own (an inserter
 --   from a belt or a chest a fuel line fills, a fuel-mining drill -- a coal pair's
 --   drills feed each other; an inserter from an ore belt or a plate buffer is none)

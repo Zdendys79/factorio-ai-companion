@@ -92,6 +92,36 @@ local function add(s, need, e)
   end
 end
 
+-- The fuel fills an active task of hers still has to do ([{entity, x, y}]): a build
+-- plan's fills come after all its pieces, so a burner it placed already stands, burner
+-- and maybe fed with ore, before its fill -- the plan fuels it; served by hand first, its
+-- slot would hold her wood and take none of the plan's coal.
+local function pending_fuel_fills(cid)
+  local fills = {}
+  for _, t in pairs(storage.tasks or {}) do
+    if t.cid == cid and t.status == "active" then
+      for i = t.cursor or 1, #(t.steps or {}) do
+        local step = t.steps[i]
+        local item = step.type == "insert" and step.x and prototypes.item[step.item or ""]
+        if item and (item.fuel_value or 0) > 0 then
+          fills[#fills + 1] = { entity = step.entity, x = step.x, y = step.y }
+        end
+      end
+    end
+  end
+  return fills
+end
+
+-- Whether a fill of `fills` (pending_fuel_fills) is the burner's own: its entity at its place.
+local function fill_pending(fills, e)
+  for _, f in ipairs(fills) do
+    if f.entity == e.name and u.distance(f, e.position) < 1 then
+      return true
+    end
+  end
+  return false
+end
+
 -- Whether the burner is held off after its task failed (upkeep.lua prune).
 local function is_off(s, e)
   return s.off[key_of(e)] ~= nil and game.tick < s.off[key_of(e)].until_tick
@@ -297,10 +327,11 @@ local function fuel_state(s, e)
   return own_t, k, low
 end
 
--- One burner of the scan judged: its fuel low, then its feeds (kept or read afresh).
+-- One burner of the scan judged: its fuel low and no task's fill of it pending, then its
+-- feeds (kept or read afresh).
 local function judge_burner(s, e)
   local own_t, k, low = fuel_state(s, e)
-  if not low then
+  if not low or fill_pending(s.fills, e) then
     return
   end
   local calm = own_t >= s.cfg.TARGET_S / 2
@@ -338,6 +369,7 @@ function M.collect(cfg, cid, c, off)
     fill = fill,
     seen_feeds = seen_feeds,
     chests = chests,
+    fills = pending_fuel_fills(cid),
   }
   for _, e in
     pairs(c.entity.surface.find_entities_filtered {
