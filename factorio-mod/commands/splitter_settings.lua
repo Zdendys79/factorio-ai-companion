@@ -33,39 +33,80 @@ function M.problem(entity_name, s)
   return nil
 end
 
--- Set `s` on the placed splitter and read it back. nil when it holds; else the splitter is
--- taken back -- its item returned to `char` (spilled beside it when her inventory is full,
--- never lost), logged -- and the reason returned, prefixed "splitter not set: ".
-function M.apply(placed, s, char)
+-- The name of the splitter's filter item, or nil.
+function M.filter_name(splitter)
+  local f = splitter.splitter_filter
+  local n = f and f.name
+  return (type(n) == "string" and n) or (n and n.name) or nil
+end
+
+-- Set `s` on the splitter and read it back (s.filter false clears the filter). nil when it
+-- holds, else the error (the splitter left as the game took it).
+function M.set(splitter, s)
   local ok, err = pcall(function()
+    if s.filter == false then
+      splitter.splitter_filter = nil
+    elseif s.filter then
+      splitter.splitter_filter = { name = s.filter }
+    end
     if s.input then
-      placed.splitter_input_priority = s.input
+      splitter.splitter_input_priority = s.input
     end
     if s.output then
-      placed.splitter_output_priority = s.output
+      splitter.splitter_output_priority = s.output
     end
-    if s.filter then
-      placed.splitter_filter = { name = s.filter }
-    end
-    local f = placed.splitter_filter
-    local n = f and f.name
-    n = (type(n) == "string" and n) or (n and n.name)
+    local n = M.filter_name(splitter)
     if
-      (s.input and placed.splitter_input_priority ~= s.input)
-      or (s.output and placed.splitter_output_priority ~= s.output)
+      (s.input and splitter.splitter_input_priority ~= s.input)
+      or (s.output and splitter.splitter_output_priority ~= s.output)
       or (s.filter and n ~= s.filter)
+      or (s.filter == false and n ~= nil)
     then
       error(
         "read back input="
-          .. tostring(placed.splitter_input_priority)
+          .. tostring(splitter.splitter_input_priority)
           .. " output="
-          .. tostring(placed.splitter_output_priority)
+          .. tostring(splitter.splitter_output_priority)
           .. " filter="
           .. tostring(n)
       )
     end
   end)
   if ok then
+    return nil
+  end
+  return tostring(err)
+end
+
+-- The splitters whose settings a build set on purpose (a sorter's filter, a priority), by unit
+-- number (storage.splitters_on_purpose; made on first use, so an older save has none): no later
+-- command changes them (commands/splitter_set.lua).
+local function on_purpose()
+  storage.splitters_on_purpose = storage.splitters_on_purpose or {}
+  return storage.splitters_on_purpose
+end
+
+-- Note `splitter` as set on purpose when `s` sets a filter or a priority (a gone splitter's
+-- record stays: unit numbers are never used again).
+function M.note_on_purpose(splitter, s)
+  local set = s.filter or (s.input and s.input ~= "none") or (s.output and s.output ~= "none")
+  if set and splitter.unit_number then
+    on_purpose()[splitter.unit_number] = true
+  end
+end
+
+-- Whether a build set `splitter`'s settings on purpose.
+function M.set_on_purpose(splitter)
+  return splitter.unit_number ~= nil and on_purpose()[splitter.unit_number] == true
+end
+
+-- Set `s` on the placed splitter and read it back. nil when it holds; else the splitter is
+-- taken back -- its item returned to `char` (spilled beside it when her inventory is full,
+-- never lost), logged -- and the reason returned, prefixed "splitter not set: ".
+function M.apply(placed, s, char)
+  local err = M.set(placed, s)
+  if err == nil then
+    M.note_on_purpose(placed, s)
     return nil
   end
   local name, surf = placed.name, placed.surface

@@ -1,4 +1,22 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.313
+  Changes:
+    - /fac_store_target <item> <count>: every store of an item is sized to hold the next growth's need of it
+      (chest_roles.set_target, storage.store_targets; factorio-ai store_size_ops, P9: "every building the next
+      growth needs gets a store sized to that growth"). Its bar is the target's slots at the item's stack size,
+      never under BUFFER_SLOTS (2 stacks); 0 clears the target. The target is split across the item's stores
+      (each holds its share), the stores barred again when one is added or gone. Every store bar is set by
+      store_slots.
+    - The reserves made ahead in thousands -- rails, substations, solar panels, accumulators -- are bulk: their
+      stores are not barred (P27, P17: the takers of the surplus steel).
+    - /fac_chests rows carry the item's stack size ("stack").
+    - /fac_splitter_set <cid> <x> <y> <output> <filter>: a standing splitter's output side and filter set (its
+      input priority left as it is), read back (commands/splitter_set.lua; splitter_settings.set, shared with the
+      placement). A side only with a filter (factorio-ai P20: no priority in any design; the filter splitter
+      parts one item from a mixed belt); within her reach, of her force; never a splitter a build set on
+      purpose (splitter_settings records them as it applies them: storage.splitters_on_purpose) nor one a
+      player placed. Not verified in a live run yet.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.312
   Changes:
     - Another task's ensure_item counts her items less what a build's fetched stock holds (controller_hold.held_stock:

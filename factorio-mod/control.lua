@@ -291,6 +291,7 @@ require("commands.world")
 require("commands.tile_info")
 require("commands.reserved_tiles")
 require("commands.inserter_circuit")
+require("commands.splitter_set")
 require("commands.combat")
 require("commands.help")
 

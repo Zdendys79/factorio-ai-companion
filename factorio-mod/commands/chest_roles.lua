@@ -22,7 +22,11 @@
 --
 -- /fac_chest_role <x> <y> <store|surplus|none> [item] [at] -- set (or clear) the role of
 --   the chest at (x, y) -> {role, item, at, unit} or {error}
--- /fac_chests -- {count, chests = [{x, y, role, item, at, name, count}]}
+-- /fac_chests -- {count, chests = [{x, y, role, item, at, name, count, slots, stack}]}
+-- /fac_store_target <item> <count> -- every store of `item` sized to hold `count` pieces (the
+--   next growth's need, factorio-ai store_size_ops; game rule 74, P9: "every building the next
+--   growth needs gets a store sized to that growth"), 0 back to BUFFER_SLOTS
+--   -> {item, count, slots, stores} or {error}
 local u = require("commands.init")
 
 local M = {}
@@ -44,12 +48,49 @@ M.BULK = {
   ["coal"] = true,
   ["landfill"] = true,
   ["transport-belt"] = true,
+  -- the reserves made ahead in thousands (P27, game rule 122): rails, substations, solar panels
+  -- and accumulators, the takers of the surplus steel
+  ["rail"] = true,
+  ["substation"] = true,
+  ["solar-panel"] = true,
+  ["accumulator"] = true,
 }
 M.AT = { consumer = true, belt = true, central = true }
 
 local function book()
   storage.chest_roles = storage.chest_roles or {} -- (lazily: no init without a version change)
   return storage.chest_roles
+end
+
+-- item -> the pieces its stores are to hold (the next growth's need; /fac_store_target)
+local function targets()
+  storage.store_targets = storage.store_targets or {} -- (lazily, as book)
+  return storage.store_targets
+end
+
+-- The stores of `item` that stand (their entries in the role book).
+local function store_count(item)
+  local n = 0
+  for _, r in pairs(book()) do
+    if r.role == "store" and r.item == item and r.entity and r.entity.valid then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+-- The slots a store of `item` may fill: its share of the target (the target split across the
+-- item's stores) at the item's stack size, never fewer than BUFFER_SLOTS; nil for a bulk
+-- material (no bar).
+function M.store_slots(item)
+  if M.BULK[item] then
+    return nil
+  end
+  local want = targets()[item] or 0
+  local proto = prototypes.item[item]
+  local stack = proto and proto.stack_size or 1
+  local share = want / math.max(store_count(item), 1)
+  return math.max(M.BUFFER_SLOTS, math.ceil(share / stack))
 end
 
 -- An entry saved by 0.16.214/0.16.215 (roles buffer, central, surplus without a place)
@@ -101,18 +142,44 @@ end
 
 -- The bar of a store chest of `item`: a store is a BUFFER between a production and its
 -- consumption (Zdendys: furnace > chest > belt, where she takes what her production needs),
--- not a warehouse -- its slots limited (BUFFER_SLOTS), so a surplus nobody consumes backs the
--- production up (a signal) instead of piling up tons; a bulk material's store (BULK) has no
--- limit (a bar an earlier rule left is lifted).
+-- not a warehouse -- its slots limited (store_slots: BUFFER_SLOTS, or what the next growth
+-- takes), so a surplus nobody consumes backs the production up (a signal) instead of piling up
+-- tons; a bulk material's store (BULK) has no limit (a bar an earlier rule left is lifted), nor
+-- has a store whose target is the whole chest or more.
 function M.store_bar(chest, item)
   local inv = chest.get_inventory(defines.inventory.chest)
   if not inv then
     return
   end
-  if M.BULK[item] then
+  local slots = M.store_slots(item)
+  if slots and #inv > slots then
+    inv.set_bar(slots + 1)
+  else
     inv.set_bar()
-  elseif #inv > M.BUFFER_SLOTS then
-    inv.set_bar(M.BUFFER_SLOTS + 1)
+  end
+end
+
+-- Set the target of `item`'s stores to `count` pieces (0 clears it) and bar every store of it
+-- again. Returns the reply table or nil, error.
+function M.set_target(item, count)
+  if not (item and prototypes.item[item]) then
+    return nil, "unknown item: " .. tostring(item)
+  end
+  if not count or count < 0 or count ~= math.floor(count) then
+    return nil, "a target is a whole count >= 0, not " .. tostring(count)
+  end
+  targets()[item] = count > 0 and count or nil
+  M.rebar(item)
+  return { item = item, count = count, slots = M.store_slots(item) or "unbarred", stores = store_count(item) }
+end
+
+-- Every store of `item` barred again (its target's share changes with its target and with the
+-- number of its stores).
+function M.rebar(item)
+  for _, r in pairs(book()) do
+    if r.role == "store" and r.item == item and r.entity and r.entity.valid then
+      M.store_bar(r.entity, item)
+    end
   end
 end
 
@@ -160,7 +227,7 @@ function M.set(chest, role, item, at)
     at = role == "surplus" and at or nil,
   }
   if role == "store" then
-    M.store_bar(chest, item)
+    M.rebar(item)
   end
   script.register_on_object_destroyed(chest)
   return roles[chest.unit_number]
@@ -171,7 +238,12 @@ function M.on_destroyed(ev)
   -- (registrations are global across mods and useful_id is per object type: only an
   -- entity's is a unit number -- review)
   if storage.chest_roles and ev.useful_id and ev.type == defines.target_type.entity then
+    local r = storage.chest_roles[ev.useful_id]
     storage.chest_roles[ev.useful_id] = nil
+    -- (a store gone: the others of its item take its share of the target)
+    if r and r.role == "store" and storage.store_targets and storage.store_targets[r.item] then
+      M.rebar(r.item)
+    end
   end
 end
 
@@ -254,6 +326,14 @@ commands.add_command("fac_chest_role", nil, function(cmd)
   end)
 end)
 
+commands.add_command("fac_store_target", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%S+)%s+(%d+)$", cmd.parameter)
+    local r, err = M.set_target(args[1], tonumber(args[2]))
+    u.json_response(r or { error = err })
+  end)
+end)
+
 commands.add_command("fac_chests", nil, function(_cmd)
   u.safe_command(function()
     local out = {}
@@ -272,6 +352,7 @@ commands.add_command("fac_chests", nil, function(_cmd)
           name = r.entity.name,
           count = r.entity.get_item_count(r.item),
           slots = inv and inv.get_bar() - 1,
+          stack = prototypes.item[r.item] and prototypes.item[r.item].stack_size,
         }
       else
         storage.chest_roles[unit] = nil
