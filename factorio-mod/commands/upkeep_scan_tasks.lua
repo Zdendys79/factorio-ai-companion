@@ -57,6 +57,23 @@ local function open_count(mine)
   return k
 end
 
+-- Whether need n is a plant top-up (not dark) while PLANT_MAX_TASKS of her open tasks
+-- already serve the plant's top-ups (upkeep_need.plant_first): it waits for a slot of
+-- its own kind.
+local function plant_capped(cfg, s, n)
+  if not n.plant or n.dark then
+    return false
+  end
+  local held = 0
+  for key in pairs(s.mine) do
+    local open = s.by_key[key]
+    if open and open.plant and not open.dark then
+      held = held + 1
+    end
+  end
+  return held >= cfg.PLANT_MAX_TASKS
+end
+
 -- The weakest open task that may be replaced (not being acted on): key, its p.
 local function weakest(s)
   local wk, wp = nil, math.huge
@@ -205,11 +222,12 @@ function M.run(cfg, s)
   -- the needs in rank order: a free slot takes the next one; with all MAX_TASKS slots
   -- open, a need replaces the weakest open task only when it is REPLACE_MARGIN higher
   -- AND can be submitted (its fuel, counting what the replaced task releases) --
-  -- decided before anything is cancelled (review)
+  -- decided before anything is cancelled (review); a plant top-up past PLANT_MAX_TASKS
+  -- waits
   -- the needs she has no free coal for (getting material, commands/upkeep_fetch.lua)
   s.short = {}
   for _, n in ipairs(s.needs) do
-    if not s.mine[n.key] then
+    if not s.mine[n.key] and not plant_capped(cfg, s, n) then
       if open_count(s.mine) < cfg.MAX_TASKS then
         place_free(cfg, s, n)
       else

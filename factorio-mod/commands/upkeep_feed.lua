@@ -19,8 +19,8 @@
 --   than the target: a task still, the lowest); no need with an output
 --   OUTPUT_STOP_SHARE full (nobody takes its product -- review: furnaces left behind
 --   were fed by hand for good), or (an electric one) no power. A burner one without fuel
---   is fed only within the fuel upkeep's SCAN_RADIUS of her (it fuels it then; live: a
---   fresh one is no_fuel) -- beyond it nothing would;
+--   is fed too: the fuel upkeep fuels every burner of her surface (live: a fresh one is
+--   no_fuel);
 -- - then a line that delivers the item (upkeep_lines.input_line) makes it not hers --
 --   that verdict kept LINE_RECHECK_TICKS (review: a line check per inserter-fed furnace
 --   every scan); one delivering nothing at two scans in a row makes it hers once its
@@ -85,7 +85,7 @@ function M.init()
   -- storage.upkeep.feed = {tasks = {[cid] = {[key] = task_id}}; per surface index s:
   --   down = {[cid] = {[s] = {[key] = first tick its line delivered nothing}}}, lines =
   --   {[cid] = {[s] = {[key] = tick a line was seen}}}, backoff = {[cid] = {[s] = {[key] =
-  --   {until_tick, n}}}}, hand = {[cid] = {[s] = {[pos] = {item, tick}}}}, filling =
+  --   {until_tick, n}}}}, hand = {[cid] = {[s] = {["x,y|item"] = {item, tick, supply}}}}, filling =
   --   {[cid] = {[s] = {[key] = true: a fill in chunks goes on to full}}}, mined = {[cid]
   --   = {[s] = {[key] = true: its drill mined out, logged}}}, foreign = {[cid] = {[s] =
   --   {[key] = true: a drill of another ore drops into it, logged}}}; unknown =
@@ -168,11 +168,11 @@ local function prune(mine, off, hand, down)
   for key, task_id in pairs(mine) do
     local t = storage.tasks[task_id]
     if not t or t.status ~= "active" then
-      local pos, item = key:match("^(.-)|(.+)$")
+      local item = key:match("^.-|(.+)$")
       if t and t.status == "done" then
         off[key] = nil
         if item ~= "clear" then
-          hand[pos] = { item = item, tick = game.tick, supply = (down and down[key]) and "broken" or "none" }
+          hand[key] = { item = item, tick = game.tick, supply = (down and down[key]) and "broken" or "none" }
         end
       elseif t and t.status == "failed" then
         local n = ((off[key] and off[key][2]) or 0) + 1
@@ -299,10 +299,11 @@ local function drop_gone(k, present, seen_pos)
     end
   end
   Regs.prune(k.surface.index, present)
-  -- (a furnace gone leaves the hand-fed list -- review)
-  for pos in pairs(k.hand) do
-    if not seen_pos[pos] then
-      k.hand[pos] = nil
+  -- (a furnace gone leaves the hand-fed list -- review; keyed "x,y|item", an older
+  -- entry by its position alone)
+  for key in pairs(k.hand) do
+    if not seen_pos[key:match("^(.-)|") or key] then
+      k.hand[key] = nil
     end
   end
 end
@@ -330,6 +331,23 @@ local function submit(k, n)
 end
 
 -- the task slots by priority
+-- The feed keys ("x,y|item") another companion's open feed task serves: a furnace and
+-- item served once, not by two walks.
+local function served_by_others(f, cid)
+  local keys = {}
+  for other, mine in pairs(f.tasks) do
+    if other ~= cid then
+      for key, task_id in pairs(mine) do
+        local t = storage.tasks[task_id]
+        if t and t.status == "active" then
+          keys[key] = true
+        end
+      end
+    end
+  end
+  return keys
+end
+
 local function fill_slots(k, needs)
   table.sort(needs, function(a, b2)
     return a.p > b2.p
@@ -339,7 +357,7 @@ local function fill_slots(k, needs)
     open = open + 1
   end
   for _, n in ipairs(needs) do
-    local held_off = k.off[n.key] and game.tick < k.off[n.key][1]
+    local held_off = (k.off[n.key] and game.tick < k.off[n.key][1]) or k.others[n.key]
     if not k.mine[n.key] and not held_off and open < M.MAX_TASKS and submit(k, n) then
       open = open + 1
     end
@@ -419,6 +437,7 @@ function M.scan(cid, c, acting, log_once)
     mine = mine,
     off = off,
     hand = hand,
+    others = served_by_others(f, cid),
     unknown = f.unknown[cid],
     seen = {},
     owned = {},
@@ -473,13 +492,14 @@ local function open_tasks(f, cid)
   return out
 end
 
--- the furnaces fed by hand lately, on her surface: [{at, item, tick, supply}]
+-- the furnaces fed by hand lately, on her surface: [{at, item, tick, supply}] (one entry
+-- per furnace and item)
 local function hand_fed(f, cid)
   local out = {}
-  for pos, v in pairs(on_her_surface(f.hand, cid)) do
+  for key, v in pairs(on_her_surface(f.hand, cid)) do
     if type(v) == "table" then
       out[#out + 1] = {
-        at = pos,
+        at = key:match("^(.-)|") or key,
         item = v.item,
         tick = v.tick,
         supply = v.supply or "none",

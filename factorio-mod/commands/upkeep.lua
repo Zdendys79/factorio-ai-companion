@@ -3,9 +3,13 @@
 -- furnace is hungry, put coal in" -- the mod knows it, and such a task rises in her
 -- queue the less fuel the burner has left.
 --
--- Every SCAN_TICKS, for each companion with upkeep on (/fac_upkeep <id> on), every
--- player burner (furnace, mining drill, boiler, burner inserter) within SCAN_RADIUS of
--- her:
+-- Every SCAN_TICKS, for each companion with upkeep on (/fac_upkeep <id> on), the player
+-- burners (furnace, mining drill, boiler, burner inserter) of her surface (one another
+-- companion's upkeep task serves left to her) -- the boilers at every scan, the others
+-- BURNERS_PER_SCAN at a time in turn (upkeep_scan_burners); the plant's fuel (a boiler's
+-- need, a fuel chest's that feeds a boiler) ranks by its urgency (P15, upkeep_need.PLANT_P):
+-- a dark plant before every other need, a top-up by its own time left and in at most
+-- PLANT_MAX_TASKS of her task slots:
 -- - a burner inserter: one that picks up a fuel feeds itself (live: it keeps ~1 item)
 --   and is left alone until it stands without fuel at two scans in a row (a drained
 --   one never restarts by itself) -- then served by hand, named underfed; any other one
@@ -80,9 +84,11 @@ local ScanTasks = require("commands.upkeep_scan_tasks")
 local M = {}
 
 M.SCAN_TICKS = 120
-M.SCAN_RADIUS = N.SCAN_RADIUS
 M.TARGET_S = 300 -- the target stock, in seconds of a burner's consumption
 M.MAX_TASKS = 3
+-- the task slots a plant need that is not dark may hold (a dark one takes any slot): the
+-- plant's top-ups never crowd the other burners out of her slots
+M.PLANT_MAX_TASKS = 1
 M.FUEL = "coal"
 M.MIN_BATCH = 5 -- coal per upkeep task at least (unless the room is less)
 M.COAL_FLOOR = 10 -- free coal she keeps for the other tasks
@@ -376,6 +382,10 @@ function M.set_enabled(cid, on)
     -- (its books are not left to grow while it is off -- review)
     if storage.upkeep.down then
       storage.upkeep.down[cid] = nil
+    end
+    -- (the burner cursor's kept needs, judged afresh when it is on again)
+    if storage.upkeep.cursor then
+      storage.upkeep.cursor[cid] = nil
     end
     Logs.prune(cid, LOG_BOOKS)
     local active = storage.active_step and storage.active_step[cid]

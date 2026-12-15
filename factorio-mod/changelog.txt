@@ -1,4 +1,24 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.316
+  Changes:
+    - The fuel upkeep scans her whole surface (factorio-ai rule C: fuel is the mod's, the controller fuels no
+      burner): the boilers at every scan, the other burners 150 a scan in turn by a cursor (by unit number,
+      wrapping round), their needs kept until judged again, so a scan's reads stay bounded on a large base; a
+      burner another companion's upkeep task serves is left to it. Its supply chests are judged while on her
+      surface (upkeep_chests), no radius either.
+    - The plant first by urgency (P15): a dark plant -- a boiler's or its fuel chest's fuel gone or lasting
+      30 s or less (upkeep_need.PLANT_DARK_S) -- outranks every other need of the upkeep (upkeep_need.PLANT_P =
+      16, above the 8.2 any other need reaches); a plant only topping up keeps the p of its own time left
+      (at most 6.8), below a burner without fuel, and holds at most 1 of her 3 upkeep task slots
+      (upkeep.PLANT_MAX_TASKS; a dark plant any slot, upkeep_scan_tasks). A boiler whose fuel
+      chest holds coal while it runs dry is logged as a [PLANT FAULT] naming its chest inserter's and its own
+      state, at most once per UNDERFED_LOG_TICKS.
+      A burner's supply countdown (down at two judgements in a row) runs on its own judging period: the
+      boilers' on the scan's, the other burners' on their round's, so a plant fault is seen at the next scan.
+    - The feed upkeep feeds a furnace without fuel anywhere on her surface (upkeep_feed, upkeep_feed_need); a
+      furnace and item another companion's feed task serves is left to it; its hand-fed list is kept per
+      furnace and item ("x,y|item"; an older entry by its position is read as before).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.315
   Changes:
     - Her tight inventory is relieved by the mod itself (factorio-ai P8; rule C, the put-away is the mod's): a

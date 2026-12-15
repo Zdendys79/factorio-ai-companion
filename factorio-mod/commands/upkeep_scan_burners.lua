@@ -1,8 +1,12 @@
 -- The fuel upkeep scan's first half (commands/upkeep.lua, its module header has the
--- rules): every player burner within SCAN_RADIUS of her judged -- its fuel, what feeds
--- it -- and the fuel chests she supplies judged; the result is the list of needs the
--- upkeep makes its tasks from. Kept apart from upkeep.lua so each file has one job; the
--- upkeep's settings come in as `cfg` (the upkeep module itself).
+-- rules): every player burner of her surface judged -- its fuel, what feeds it -- and the
+-- fuel chests she supplies judged; the result is the list of needs the upkeep makes its
+-- tasks from. The whole surface, not a radius round her (factorio-ai P4, rule C: the
+-- upkeep is the mod's alone -- the controller fuels nothing, so a burner beyond a radius
+-- would be nobody's); the task pool ranks a far need below a near one. A burner another
+-- companion's upkeep task already serves is left to her. Kept apart from upkeep.lua so
+-- each file has one job; the upkeep's settings come in as `cfg` (the upkeep module
+-- itself).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
@@ -18,6 +22,9 @@ local UNDERFED_LOG_TICKS = N.UNDERFED_LOG_TICKS
 local BURNER_TYPES = { "furnace", "mining-drill", "boiler", "inserter" }
 -- a filling mark older than this is dropped (its burner gone or left alone)
 local FILLING_KEEP_TICKS = 36000
+-- the burners judged at one scan beside the plant's boilers (judged at every scan, P15):
+-- the rest in turn, by a cursor, so a scan's reads stay bounded on a large base
+M.BURNERS_PER_SCAN = 150
 
 -- Whether the burner `e` keeps the hand rescue of a dry supply line: until the electric
 -- mining drill is researched, a drill mining its own fuel (a burner coal line whose belt
@@ -41,14 +48,15 @@ local function key_of(e)
   return string.format("%.1f,%.1f", e.position.x, e.position.y)
 end
 
--- A burner whose supply line delivers nothing: {[key] = {first, last scan ticks,
--- path: "line" / "chest"}}; the records of burners that left the scan dropped.
-local function down_book(cfg, cid)
+-- A burner whose supply line delivers nothing: {[key] = {first, last judged ticks,
+-- path: "line" / "chest"}}; the records of burners that left the scan dropped (`period`:
+-- the ticks between two judgements of one burner).
+local function down_book(cid, period)
   storage.upkeep.down = storage.upkeep.down or {}
   storage.upkeep.down[cid] = storage.upkeep.down[cid] or {}
   local down = storage.upkeep.down[cid]
   for k, d in pairs(down) do
-    if game.tick - d.last > cfg.SCAN_TICKS * 3 then
+    if game.tick - d.last > period * 3 then
       down[k] = nil
     end -- left the scan
   end
@@ -85,6 +93,7 @@ end
 -- A need of the burner `e` into the scan's list (nil: none).
 local function add(s, need, e)
   if need then
+    N.plant_first(need, e.type == "boiler")
     need.e, need.key = e, key_of(e)
     need.dist = u.distance(s.pos, e.position)
     s.needs[#s.needs + 1] = need
@@ -121,23 +130,45 @@ local function fill_pending(fills, e)
   return false
 end
 
--- Whether the burner is held off after its task failed (upkeep.lua prune).
+-- The keys another companion's open upkeep tasks serve (storage.upkeep.tasks of the
+-- others): those burners and chests are hers, not a second walk.
+local function served_by_others(cid)
+  local keys = {}
+  for other, mine in pairs(storage.upkeep.tasks or {}) do
+    if other ~= cid then
+      for key, task_id in pairs(mine) do
+        local t = storage.tasks[task_id]
+        if t and t.status == "active" then
+          keys[key] = true
+        end
+      end
+    end
+  end
+  return keys
+end
+
+-- Whether the burner is held off after its task failed (upkeep.lua prune), or another
+-- companion's upkeep task serves it.
 local function is_off(s, e)
-  return s.off[key_of(e)] ~= nil and game.tick < s.off[key_of(e)].until_tick
+  local key = key_of(e)
+  if s.others[key] then
+    return true
+  end
+  return s.off[key] ~= nil and game.tick < s.off[key].until_tick
 end
 
 -- Whether the burner's supply (path: its "line" or its fuel "chest") was down at this
--- scan and the one before (a record older than the scan before, or of the other
--- path, starts afresh -- review: a burner flipping between paths).
+-- judgement and the one before (s.period apart; a record older than that, or of the
+-- other path, starts afresh -- review: a burner flipping between paths).
 local function down_twice(s, key, path)
-  local down, scan_ticks = s.down, s.cfg.SCAN_TICKS
+  local down, period = s.down, s.period
   local d = down[key]
-  if not d or d.path ~= path or game.tick - d.last > scan_ticks * 3 / 2 then
+  if not d or d.path ~= path or game.tick - d.last > period * 3 / 2 then
     down[key] = { first = game.tick, last = game.tick, path = path }
     return false
   end
   d.last = game.tick
-  return game.tick - d.first >= scan_ticks
+  return game.tick - d.first >= period
 end
 
 local function need_of(s, e)
@@ -247,7 +278,26 @@ local function chest_fed(s, e, f, own_t)
   if f.chest_ok or own_t >= s.cfg.FED_DRY_S then
     s.down[key_of(e)] = nil
   elseif not is_off(s, e) and down_twice(s, key_of(e), "chest") then
-    if F.inventory_fuel(chest.get_inventory(defines.inventory.chest)) > 0 then
+    local has_fuel = F.inventory_fuel(chest.get_inventory(defines.inventory.chest)) > 0
+    if has_fuel and e.type == "boiler" then
+      -- (P15: the plant restarts from its side chest by its burner inserter; a chest
+      -- with coal and a dark plant is a fault -- the inserter and the boiler named)
+      log_once(
+        "underfed",
+        s.cid,
+        key_of(e),
+        UNDERFED_LOG_TICKS,
+        string.format(
+          "[PLANT FAULT] boiler at %s: %.0f s of fuel left though its fuel chest at %s "
+            .. "holds fuel -- its chest's inserter: %s; the boiler: %s",
+          key_of(e),
+          own_t,
+          ck,
+          tostring(f.chest_why),
+          F.status_name(e)
+        )
+      )
+    elseif has_fuel then
       log_once(
         "underfed",
         s.cid,
@@ -353,43 +403,103 @@ local function judge_burner(s, e)
   end
 end
 
--- The needs of the burners and fuel chests around the companion `c` (unsorted), and
--- her filling book. `off`: her back-off book ({[key] = {until_tick, n}}).
+-- The companion's cursor over the burners: {next = the index the next slice starts at,
+-- needs = {[key] = need} of the burners judged in turn, kept until judged again}.
+local function cursor_book(cid)
+  storage.upkeep.cursor = storage.upkeep.cursor or {}
+  storage.upkeep.cursor[cid] = storage.upkeep.cursor[cid] or { next = 1, needs = {} }
+  return storage.upkeep.cursor[cid]
+end
+
+-- The burners of her surface split for this scan: the plant's boilers (all), the rest's
+-- slice of BURNERS_PER_SCAN from the cursor on (by unit number, wrapping round), and the
+-- scans one round of the rest takes.
+local function burner_slice(c, cur)
+  local plant, rest = {}, {}
+  for _, e in
+    pairs(base_map.find {
+      surface = c.entity.surface,
+      force = c.entity.force,
+      type = BURNER_TYPES,
+    })
+  do
+    if e.valid then
+      local list = e.type == "boiler" and plant or rest
+      list[#list + 1] = e
+    end
+  end
+  table.sort(rest, function(a, b)
+    return a.unit_number < b.unit_number
+  end)
+  local slice, n = {}, #rest
+  local start = (cur.next - 1) % math.max(1, n) + 1
+  for i = 0, math.min(M.BURNERS_PER_SCAN, n) - 1 do
+    slice[#slice + 1] = rest[(start - 1 + i) % n + 1]
+  end
+  cur.next = start + #slice
+  return plant, slice, math.max(1, math.ceil(n / M.BURNERS_PER_SCAN))
+end
+
+-- The needs of the slice's burners kept in the cursor's book; those of burners judged in
+-- an earlier slice of the round added (still standing, not held off; their distance from
+-- where she stands now).
+local function with_kept(s, slice, cur)
+  for _, e in ipairs(slice) do
+    cur.needs[key_of(e)] = nil
+  end
+  local fresh = {}
+  for _, need in ipairs(s.needs) do
+    fresh[need.key] = true
+    if need.e.type ~= "boiler" then
+      cur.needs[need.key] = need
+    end
+  end
+  for key, need in pairs(cur.needs) do
+    if not (need.e and need.e.valid) or is_off(s, need.e) then
+      cur.needs[key] = nil
+    elseif not fresh[key] then
+      need.dist = u.distance(s.pos, need.e.position)
+      s.needs[#s.needs + 1] = need
+    end
+  end
+end
+
+-- The needs of the burners and fuel chests of the companion `c`'s surface (unsorted), and
+-- her filling book. `off`: her back-off book ({[key] = {until_tick, n}}). The plant's
+-- boilers are judged at every scan, the other burners a slice at a time (burner_slice).
 function M.collect(cfg, cid, c, off)
-  local pos = c.entity.position
-  local down = down_book(cfg, cid)
+  local cur = cursor_book(cid)
+  local plant, slice, rounds = burner_slice(c, cur)
+  local period = cfg.SCAN_TICKS * rounds
   local fill = filling_book(cid)
-  local seen_feeds = feeds_book(cfg, cid)
   -- the fuel chests she supplies (commands/upkeep_chests.lua)
   local chests = Chests.book(cid)
   local s = {
     cfg = cfg,
     cid = cid,
-    pos = pos,
+    pos = c.entity.position,
     off = off,
     needs = {},
-    down = down,
+    down = down_book(cid, period),
     fill = fill,
-    seen_feeds = seen_feeds,
+    seen_feeds = feeds_book(cfg, cid),
     chests = chests,
     fills = pending_fuel_fills(cid),
+    others = served_by_others(cid),
   }
-  for _, e in
-    pairs(base_map.find {
-      surface = c.entity.surface,
-      position = pos,
-      radius = cfg.SCAN_RADIUS,
-      force = c.entity.force,
-      type = BURNER_TYPES,
-    })
-  do
+  s.period = cfg.SCAN_TICKS
+  for _, e in ipairs(plant) do
     judge_burner(s, e)
   end
+  s.period = period
+  for _, e in ipairs(slice) do
+    judge_burner(s, e)
+  end
+  with_kept(s, slice, cur)
   -- each fuel chest she supplies: one need for all the burners it feeds
   -- (commands/upkeep_chests.lua)
   Chests.judge(chests, {
-    pos = pos,
-    radius = cfg.SCAN_RADIUS,
+    surface = c.entity.surface,
     recheck = cfg.FEEDS_RECHECK_TICKS,
     fuel = cfg.FUEL,
     wood = cfg.WOOD,

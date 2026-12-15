@@ -8,8 +8,6 @@ local F = require("commands.upkeep_feeds")
 local M = {}
 
 -- (shared by the fuel upkeep and the feed upkeep, commands/upkeep_feed.lua)
--- the fuel upkeep scans the burners within this many tiles of her
-M.SCAN_RADIUS = 150
 -- a machine on a supply line delivering nothing is hers only under this many seconds of
 -- fuel or input (a sparse belt's inserter waits now and then; a dead line's machine
 -- drops below it, and a scan plus a walk fit in it while she is free)
@@ -40,6 +38,16 @@ M.MIN_P = 1.01
 -- burner's slot) or its burners' fuel lasts under FUEL_LOW_S
 M.CHEST_STACKS = 4
 M.CHEST_LOW_STACKS = 2
+
+-- P15 (the base is never short of power; the plant first): the plant's fuel -- a boiler's
+-- own need and a fuel chest's whose burners include a boiler -- ranks by its urgency. A
+-- dark plant (its fuel gone or lasting no longer than PLANT_DARK_S: a scan plus a walk to
+-- a far boiler, as FED_DRY_S) outranks every other need: its p is PLANT_P, above the
+-- log2 of the target in seconds any other need reaches (TARGET_S, 300 s: 8.2). A plant
+-- only topping up keeps the p of its own time left -- a boiler's target is what its full
+-- slot lasts (~111 s: at most 6.8), so a burner without fuel goes before it.
+M.PLANT_P = 16
+M.PLANT_DARK_S = 30
 
 -- statuses in which a burner needs no fuel now (a mined-out drill, nothing to smelt)
 M.NO_NEED = {
@@ -102,6 +110,21 @@ function M.output_fill(e)
     end
   end
   return 0
+end
+
+-- The need `need` marked as the plant's fuel when `plant` (need.plant), and raised to
+-- PLANT_P when the plant is dark (need.dark: its fuel lasts PLANT_DARK_S or less); a top-up
+-- keeps its own p. The upkeep's task slots hold at most its PLANT_MAX_TASKS plant needs
+-- that are not dark (upkeep_scan_tasks), so the plant's top-ups never crowd out the burners.
+function M.plant_first(need, plant)
+  if not (need and plant) then
+    return need
+  end
+  need.plant = true
+  if need.t and need.t <= M.PLANT_DARK_S then
+    need.p, need.dark = M.PLANT_P, true
+  end
+  return need
 end
 
 -- The priority of a need from its time left and target, lowered by an output's fill

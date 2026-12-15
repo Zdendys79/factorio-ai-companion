@@ -2,10 +2,9 @@
 -- 2026-11-09, factorio-ai docs/architecture_roles.md Decided 5: a supply chest is the
 -- burners' inventory extended, kept at 4 stacks): a book per companion, the chests found
 -- through their burners (upkeep.lua's scan: a burner's nearest fuel chest), each judged
--- at every scan while within the scan's radius (review: one judged only through a
+-- at every scan while it stands on her surface (review: one judged only through a
 -- burner passing the scan's gate had its task cancelled whenever its burners stood idle
 -- or full) -- one need for all the burners it feeds (upkeep_need.chest_need).
-local u = require("commands.init")
 local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
 
@@ -48,10 +47,20 @@ local function burner_group(chest, burners, fuel)
   return g
 end
 
+-- Whether a chest feeds a boiler (its need is the plant's fuel: upkeep_need.plant_first).
+local function feeds_plant(burners)
+  for _, b in ipairs(burners) do
+    if b.valid and b.type == "boiler" then
+      return true
+    end
+  end
+  return false
+end
+
 -- One chest of the book judged (see M.judge).
 local function judge_one(book, ck, rec, ctx)
   local chest = rec.chest
-  if not (chest and chest.valid) or u.distance(ctx.pos, chest.position) > ctx.radius then
+  if not (chest and chest.valid) or chest.surface ~= ctx.surface then
     book[ck] = nil
     return
   end
@@ -67,7 +76,10 @@ local function judge_one(book, ck, rec, ctx)
     and (inv.get_insertable_count(ctx.fuel) > 0 or inv.get_insertable_count(ctx.wood) > 0)
     and not ctx.is_off(chest)
   then
-    local need = N.chest_need(g, ctx.target_s, ctx.fuel, ctx.fill[ck] ~= nil)
+    local need = N.plant_first(
+      N.chest_need(g, ctx.target_s, ctx.fuel, ctx.fill[ck] ~= nil),
+      feeds_plant(rec.burners)
+    )
     if not need then
       ctx.fill[ck] = nil
     end
@@ -75,14 +87,14 @@ local function judge_one(book, ck, rec, ctx)
   end
 end
 
--- Each chest of the book judged (ctx: {pos = her position, radius = the scan's,
+-- Each chest of the book judged (ctx: {surface = her surface,
 -- recheck = ticks after which its burners are read again, fuel, wood = the fuels whose
 -- room makes it fillable, target_s, fill = the filling marks by key, is_off(e), add(need,
 -- e)}): one need for all the burners it feeds (review: the whole chest's burners, not
 -- only those under the scan's cheap check) -- their list read again after `recheck`
 -- (review: area searches per chest at every scan); a burner idle for want of
 -- ingredients counts (the chest is its buffer -- review: the chest's task was cancelled
--- at every gap in its ore), a mined-out drill does not; a chest out of the radius, gone
+-- at every gap in its ore), a mined-out drill does not; a chest on another surface, gone
 -- or feeding nothing that burns is forgotten; a chest with no room for coal or wood is
 -- full of fuel -- no need (review: serving its burners by hand then went to burners
 -- whose chest supplies them). A chest's filling mark is dropped once it needs nothing.

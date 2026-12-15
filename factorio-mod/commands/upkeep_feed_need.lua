@@ -120,15 +120,12 @@ local function timing(e, recipe, item, amount)
   return secs, math.min(M.TARGET_S, stack / amount * secs), stack
 end
 
--- Whether the furnace `e` stands out of the feed now: a full output, no power, an
--- output nobody takes from (OUTPUT_STOP_SHARE), or without fuel beyond the fuel upkeep's
--- reach of her.
-local function idle_by_choice(e, c)
+-- Whether the furnace `e` stands out of the feed now: a full output, no power or an
+-- output nobody takes from (OUTPUT_STOP_SHARE). (A burner one without fuel is fed: the
+-- fuel upkeep fuels every burner of her surface.)
+local function idle_by_choice(e)
   local s = e.status
   if s == defines.entity_status.full_output or s == defines.entity_status.no_power then
-    return true
-  end
-  if s == defines.entity_status.no_fuel and u.distance(c.entity.position, e.position) > N.SCAN_RADIUS then
     return true
   end
   return N.output_fill(e) >= M.OUTPUT_STOP_SHARE
@@ -236,7 +233,7 @@ end
 -- A furnace's feed need {key, e, item, p, t, want, gap (what it lacks to full), raw,
 -- line, why} or nil. `b`: the companion's books {down, lines, mine, picks, filling,
 -- mined};
--- `seen`: the keys judged this scan; `c`: the companion (her position, her free stock
+-- `seen`: the keys judged this scan; `c`: the companion (her free stock
 -- of a smelted input).
 local function feed_need(e, recipe, b, seen, c)
   local item, amount = input_of(recipe)
@@ -246,7 +243,7 @@ local function feed_need(e, recipe, b, seen, c)
   local key = pos_key(e) .. "|" .. item
   seen[key] = true
   local secs, target, stack = timing(e, recipe, item, amount)
-  if not secs or idle_by_choice(e, c) then
+  if not secs or idle_by_choice(e) then
     -- (an earlier dry mark is stale once it stands out -- review)
     b.down[key] = nil
     return nil
