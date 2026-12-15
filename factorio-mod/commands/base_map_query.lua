@@ -9,6 +9,8 @@
 -- /fac_map_contents <x> <y> <radius> <types|all> [after_unit]
 --                                       what the buildings round (x, y) hold
 -- /fac_map_entity <unit> | <x> <y>      one building in full
+-- /fac_map_room <item> <x> <y> [<x> <y> ...]
+--                                       how many of item each chest at the spots takes now
 -- (types: a comma list of entity types; the reply shapes are in docs/mod_base_map.md)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
@@ -20,6 +22,7 @@ local M = {}
 M.CHANGES_PAGE = 500
 M.LIST_PAGE = 300
 M.CONTENTS_PAGE = 100
+M.ROOM_SPOTS = 50
 
 -- defines.entity_status number -> its name
 local STATUS_NAMES = {}
@@ -34,6 +37,7 @@ local CRAFTER = {
   { "out", defines.inventory.crafter_output },
 }
 local CHEST = { { "chest", defines.inventory.chest } }
+local CHEST_TYPES = { "container", "logistic-container" }
 local BURNER = { { "fuel", defines.inventory.fuel } }
 local INVENTORIES = {
   container = CHEST,
@@ -217,7 +221,59 @@ function M.contents(x, y, radius, types, after)
   return { rows = rows, next = next_unit, count = #rows }
 end
 
--- One building in full: its place, state, recipe, contents and chest role, or nil.
+-- {{item = count}, ...}: what each lane of the belt piece `e` carries (an empty lane: {}).
+local function lane_counts(e)
+  local lanes = {}
+  for i = 1, e.get_max_transport_line_index() do
+    local lane = {}
+    for _, it in pairs(e.get_transport_line(i).get_contents()) do
+      lane[it.name] = (lane[it.name] or 0) + it.count
+    end
+    lanes[i] = lane
+  end
+  return lanes
+end
+
+-- The resource a mining drill mines: its mining target, else the resource in its mining area
+-- nearest the drill's centre (ties by name; the area holds at most its own tiles, so the scan is
+-- bounded), or nil (the target is filled only once the drill has run).
+local function ore_of(e)
+  local target = e.mining_target
+  if target and target.valid then
+    return target.name
+  end
+  local best, best_d
+  local c = e.position
+  for _, r in pairs(e.surface.find_entities_filtered { type = "resource", area = e.mining_area }) do
+    local d = (r.position.x - c.x) ^ 2 + (r.position.y - c.y) ^ 2
+    if not best_d or d < best_d or (d == best_d and r.name < best) then
+      best, best_d = r.name, d
+    end
+  end
+  return best
+end
+
+local function xy(position)
+  return { x = position.x, y = position.y }
+end
+
+-- The links of a building to its neighbours, set on `out`: a belt piece's lanes, an
+-- inserter's pickup and drop spots, a drill's drop spot and ore, and whether an electric
+-- building has power.
+local function add_links(e, out)
+  if BELTS[e.type] then
+    out.lanes = lane_counts(e)
+  elseif e.type == "inserter" then
+    out.pickup, out.drop = xy(e.pickup_position), xy(e.drop_position)
+  elseif e.type == "mining-drill" then
+    out.drop, out.ore = xy(e.drop_position), ore_of(e)
+  end
+  if e.is_connected_to_electric_network() then
+    out.powered = e.energy > 0
+  end
+end
+
+-- One building in full: its place, state, recipe, contents, links and chest role, or nil.
 function M.entity(e)
   local out = {
     unit = e.unit_number,
@@ -233,11 +289,24 @@ function M.entity(e)
     local recipe = e.get_recipe() or (e.type == "furnace" and e.previous_recipe)
     out.recipe = recipe and recipe.name
   end
+  add_links(e, out)
   local r = roles.get(e)
   if r then
     out.role, out.kind, out.item, out.at = r.role, roles.kind_of(r), r.item, r.at
   end
   return out
+end
+
+-- {rooms = [n, ...]}: how many of `item` the chest nearest each spot (within half a tile)
+-- takes now, in order; -1 where no chest stands.
+function M.rooms(item, spots)
+  local surface, rooms = query_surface(), {}
+  for i, spot in ipairs(spots) do
+    local chest = base_map.nearest(surface, spot, 0.5, CHEST_TYPES)
+    local inv = chest and chest.get_inventory(defines.inventory.chest)
+    rooms[i] = inv and inv.get_insertable_count(item) or -1
+  end
+  return { rooms = rooms }
 end
 
 -- The map's building with `unit`, or the nearest within a tile of (x, y), or nil.
@@ -279,6 +348,27 @@ commands.add_command("fac_map_contents", nil, function(cmd)
       return
     end
     u.json_response(M.contents(x, y, radius, types_of(args[4]), tonumber(args[5]) or 0))
+  end)
+end)
+
+local ROOM_USAGE = "Usage: fac_map_room <item> <x> <y> [<x> <y> ...] (at most 50 spots)"
+commands.add_command("fac_map_room", nil, function(cmd)
+  u.safe_command(function()
+    local words = u.words(cmd.parameter)
+    local item, spots = words[1], {}
+    for i = 2, #words - 1, 2 do
+      local x, y = tonumber(words[i]), tonumber(words[i + 1])
+      if not (x and y) then
+        break
+      end
+      spots[#spots + 1] = { x = x, y = y }
+    end
+    local valid = item and prototypes.item[item] and #spots > 0 and #spots <= M.ROOM_SPOTS
+    if not valid or #words ~= 1 + 2 * #spots then
+      u.error_response(ROOM_USAGE)
+      return
+    end
+    u.json_response(M.rooms(item, spots))
   end)
 end)
 

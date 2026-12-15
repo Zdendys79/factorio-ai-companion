@@ -1,4 +1,19 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.318
+  Changes:
+    - The base map answers the reads Python still made by its own Lua (factorio-ai P1: Python reads a
+      building's contents and links only through the map's query): /fac_map_entity carries a belt piece's
+      lanes ("lanes": [{item: count}] by lane index), an inserter's "pickup" and "drop" spots, a mining
+      drill's "drop" spot and "ore" (its mining target, else the resource in its mining area nearest the
+      drill's centre, ties by name -- never the first one found) and,
+      for a building on an electric network, "powered" (it holds energy).
+    - /fac_map_room <item> <x> <y> [<x> <y> ...]: how many of the item the chest at each spot takes now
+      (get_insertable_count; -1 where no chest stands), at most 50 spots a call.
+    - A pole route search takes its own kept-off boxes ("keep_off": {{x1, y1, x2, y2}, ...}, at most 64)
+      beside the shared keep-off register (factorio-ai J6: a mining line's chain is searched as a stage of
+      its queued request and keeps off the other live lines' ground for its whole run, never barring another
+      search through the register).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.317
   Changes:
     - A burner drill standing on its resource keeps the hand rescue of a dry supply line whatever is

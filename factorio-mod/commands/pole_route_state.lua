@@ -10,6 +10,7 @@ local STRIDE_BIG = 4 -- a 2x2 pole's spots: every STRIDE_BIG-th tile each way
 local MAX_POLES = 120 -- poles of a route at most unless the caller says
 local RESOURCE_COST = 0.5 -- added poles' worth for a spot on a resource tile
 local KB, KW = 1048576, 2097152 -- a tile's numeric key: (x + KB) * KW + (y + KB)
+local MAX_KEEP_OFF = 64 -- a search's own kept-off boxes at most (one RCON command line)
 
 function M.key(x, y)
   return (x + KB) * KW + (y + KB)
@@ -134,6 +135,28 @@ local function avoid_into(s, p)
   return nil
 end
 
+-- A search's own kept-off boxes (p.keep_off: {{x1, y1, x2, y2}, ...}, each corner on the
+-- map, at most MAX_KEEP_OFF): the ground no pole of this search takes, beside the shared
+-- keep-off register -- the register is read each pass, so a box of one search set there
+-- for its whole run would bar every other search too.
+local function keep_off_into(s, p)
+  if p.keep_off == nil then
+    return nil
+  end
+  if type(p.keep_off) ~= "table" or #p.keep_off > MAX_KEEP_OFF then
+    return "keep_off: {{x1, y1, x2, y2}, ...}, at most " .. MAX_KEEP_OFF
+  end
+  for _, b in ipairs(p.keep_off) do
+    local x1, y1 = xy(type(b) == "table" and { b[1], b[2] } or nil)
+    local x2, y2 = xy(type(b) == "table" and { b[3], b[4] } or nil)
+    if not (x1 and x2) then
+      return "keep_off: {{x1, y1, x2, y2}, ...}, each corner on the map"
+    end
+    s.keep_off[#s.keep_off + 1] = { math.min(x1, x2), math.min(y1, y2), math.max(x1, x2), math.max(y1, y2) }
+  end
+  return nil
+end
+
 -- A new search's state from its parameters, or nil and an error.
 function M.new_search(p)
   local kind, gx, gy = goal_of(p)
@@ -175,6 +198,7 @@ function M.new_search(p)
     max_poles = math.floor(max_poles or MAX_POLES),
     rcost = rcost or RESOURCE_COST,
     avoid = {},
+    keep_off = {},
     heap = {},
     nodes = {},
     labels = {},
@@ -188,7 +212,7 @@ function M.new_search(p)
     status = "running",
     seen_tick = game.tick,
   }
-  local aerr = avoid_into(s, p)
+  local aerr = avoid_into(s, p) or keep_off_into(s, p)
   if aerr then
     return nil, aerr
   end

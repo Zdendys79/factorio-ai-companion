@@ -184,7 +184,18 @@ local function starts_of(surf, s)
   return out
 end
 
--- Whether a tile of the pole's footprint at (tx, ty) is avoided, reserved or kept off.
+-- Whether the point (cx, cy) lies in one of `rects` ({x1, y1, x2, y2}; nil: none).
+local function in_rects(rects, cx, cy)
+  for _, r in ipairs(rects or {}) do
+    if cx >= r[1] and cx <= r[3] and cy >= r[2] and cy <= r[4] then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether a tile of the pole's footprint at (tx, ty) is avoided, reserved or kept off (the
+-- shared register's boxes or the search's own).
 local function footprint_barred(s, tx, ty, ctx)
   local size = s.size or 1
   for ix = 0, size - 1 do
@@ -193,10 +204,8 @@ local function footprint_barred(s, tx, ty, ctx)
         return true
       end
       local cx, cy = tx + ix + 0.5, ty + iy + 0.5
-      for _, r in ipairs(ctx.keep_off) do
-        if cx >= r[1] and cx <= r[3] and cy >= r[2] and cy <= r[4] then
-          return true
-        end
+      if in_rects(ctx.keep_off, cx, cy) or in_rects(s.keep_off, cx, cy) then
+        return true
       end
     end
   end
