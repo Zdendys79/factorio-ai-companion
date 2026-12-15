@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.317
+  Changes:
+    - A burner drill standing on its resource keeps the hand rescue of a dry supply line whatever is
+      researched (factorio-ai P4: no production is stopped for a dry line; rule C: replacing it is Python's
+      decision, keeping it running the mod's): the electric mining drill's research no longer ends the rescue,
+      and it covers every burner drill on its ore, not only a coal drill. Every other burner a belt leads to
+      -- a boiler too -- is still never fed by hand (its side fuel chest filled, P15).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.316
   Changes:
     - The fuel upkeep scans her whole surface (factorio-ai rule C: fuel is the mod's, the controller fuels no

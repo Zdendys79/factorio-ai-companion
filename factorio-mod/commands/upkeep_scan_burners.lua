@@ -26,22 +26,18 @@ local FILLING_KEEP_TICKS = 36000
 -- the rest in turn, by a cursor, so a scan's reads stay bounded on a large base
 M.BURNERS_PER_SCAN = 150
 
--- Whether the burner `e` keeps the hand rescue of a dry supply line: until the electric
--- mining drill is researched, a drill mining its own fuel (a burner coal line whose belt
--- ran dry restarts only by hand). Once it is researched such a line is replaced by an
--- electric one (factorio-ai P4, old rule 104), not restarted. Every other burner a belt
--- leads to -- a boiler too -- is never fed by hand again (P4: hand feeding ends for good
--- where a belt arrives; its line's supply is repaired).
-local function restarts_supply(e)
+-- Whether the burner `e` keeps the hand rescue of a dry supply line: a burner drill standing
+-- on its resource is part of a production, and no production is stopped for a dry line
+-- (factorio-ai P4) -- it is kept fuelled, whatever is researched, until Python replaces it
+-- (P5, P13: replacing is Python's decision, keeping a working building running the mod's,
+-- rule C). Every other burner a belt leads to -- a boiler too -- is never fed by hand again
+-- (P4: its line's supply is repaired; a boiler's side fuel chest is filled, P15).
+local function keeps_production(e)
   if e.type ~= "mining-drill" then
     return false
   end
   local target = e.mining_target
-  if not (target ~= nil and target.valid and target.name == "coal") then
-    return false
-  end
-  local recipe = e.force.recipes["electric-mining-drill"]
-  return not (recipe and recipe.enabled)
+  return target ~= nil and target.valid
 end
 
 local function key_of(e)
@@ -220,7 +216,7 @@ end
 local function line_fed(s, e, f, own_t)
   if f.other_ok or own_t >= s.cfg.LINE_DRY_S then
     s.down[key_of(e)] = nil
-  elseif not is_off(s, e) and not restarts_supply(e) and down_twice(s, key_of(e), "line") then
+  elseif not is_off(s, e) and not keeps_production(e) and down_twice(s, key_of(e), "line") then
     -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
     -- line's supply is what is repaired; a boiler's side fuel chest is what she fills
     -- meanwhile, P15: coal brought to the chest, never into the boiler)
