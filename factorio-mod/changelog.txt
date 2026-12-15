@@ -1,6 +1,15 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.16.315
   Changes:
+    - Her tight inventory is relieved by the mod itself (factorio-ai P8; rule C, the put-away is the mod's): a
+      surplus no store, surplus chest or furnace takes while she has 3 free slots or fewer goes into an
+      emergency surplus chest the mod places (commands/upkeep_emergency.lua): the nearest tile round her by the
+      building rules (no ore, keep-off or reserved tile, no belt end), one task of the surplus scan (the chest
+      fetched or crafted, placed with the role surplus at "central", the items put in), bounded by a retry wait.
+      The "tight" event (inventory_watch.lua) is information only.
+    - The base map tells whether a human player placed a building (entity_at.player_built): a last field of
+      the /fac_map_changes and /fac_map_list rows; /fac_map_contents and /fac_map_entity read a belt piece's
+      lanes ("belt").
     - The base map (commands/base_map.lua; factorio-ai P1, docs/mod_base_map.md): every building of the
       players' forces kept from the build and removal events (events.lua), on_object_destroyed, the mod's own
       placements (task_pool_lay, queues_build_place, fac_building_place) and a rolling sweep of 4 cells every

@@ -13,6 +13,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local roles = require("commands.chest_roles")
+local entity_at = require("commands.entity_at")
 
 local M = {}
 
@@ -75,9 +76,28 @@ local function counts(inv)
   return out
 end
 
--- {short name = {item = count}} of the entity's non-empty inventories, or nil (an electric
--- machine has no fuel inventory: get_inventory gives nil).
+-- the belt pieces: what both lanes carry is their content ("belt")
+local BELTS = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
+
+-- {item = count} on every lane of the belt piece `e`, or nil when it carries nothing.
+local function belt_counts(e)
+  local out
+  for i = 1, e.get_max_transport_line_index() do
+    for _, it in pairs(e.get_transport_line(i).get_contents()) do
+      out = out or {}
+      out[it.name] = (out[it.name] or 0) + it.count
+    end
+  end
+  return out
+end
+
+-- {short name = {item = count}} of the entity's non-empty inventories (a belt piece's lanes:
+-- "belt"), or nil (an electric machine has no fuel inventory: get_inventory gives nil).
 local function contents_of(e)
+  if BELTS[e.type] then
+    local held = belt_counts(e)
+    return held and { belt = held }
+  end
   local out
   for _, pair in ipairs(INVENTORIES[e.type] or {}) do
     local held = counts(e.get_inventory(pair[2]))
@@ -119,7 +139,7 @@ local function query_surface()
   return game.surfaces[1]
 end
 
--- {seq, changes = [[seq, op, unit, name, x, y, surface]], more, lost, filled}: lost when
+-- {seq, changes = [[seq, op, unit, name, x, y, surface, player]], more, lost, filled}: lost when
 -- changes after since_seq have left the ring already, or since_seq lies past seq (Python
 -- lists the map again then); filled false while the first full read goes on (its buildings
 -- come with no change: Python lists the map again once it is filled).
@@ -138,14 +158,23 @@ function M.changes(since)
   return { seq = b.seq, changes = out, more = last < b.seq, lost = lost, filled = b.filled == true }
 end
 
--- {seq, rows = [[unit, name, x, y, direction, status]], next, filled}: a page of the map.
+-- {seq, rows = [[unit, name, x, y, direction, status, player]], next, filled}: a page of the
+-- map (player: a human player placed it -- entity_at.player_built, read now).
 function M.list(after, types)
   local b = base_map.book()
   local entities = base_map.find { surface = query_surface(), type = types }
   local page, next_unit = page_after(entities, after, M.LIST_PAGE)
   local rows = {}
   for i, e in ipairs(page) do
-    rows[i] = { e.unit_number, e.name, e.position.x, e.position.y, e.direction, M.status_of(e) or "" }
+    rows[i] = {
+      e.unit_number,
+      e.name,
+      e.position.x,
+      e.position.y,
+      e.direction,
+      M.status_of(e) or "",
+      entity_at.player_built(e),
+    }
   end
   return { seq = b.seq, rows = rows, next = next_unit, count = #rows, filled = b.filled == true }
 end

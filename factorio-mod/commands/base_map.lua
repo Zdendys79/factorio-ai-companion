@@ -5,10 +5,13 @@
 -- itself.
 --
 -- Kept in storage.base_map:
---   entries = {[unit_number] = {entity, name, type, surface, force, x, y, cell}}
+--   entries = {[unit_number] = {entity, name, type, surface, force, x, y, cell, player}}
+--             (player: a human player placed it -- entity_at.player_built; nil in an older
+--             save's entries: read as false)
 --   cells   = {[surface index] = {[cell key] = {[unit_number] = true}}} (CELL-tile squares)
 --   types   = {[type] = {[unit_number] = true}}
---   ring    = the last RING changes {seq, op ("+" / "-"), unit, name, x, y, surface}, seq kept
+--   ring    = the last RING changes {seq, op ("+" / "-"), unit, name, x, y, surface, player},
+--             seq kept
 --             in `seq` (Python follows them: /fac_map_changes)
 --   bounds  = {[surface index] = {x0, y0, x1, y1}} the cells ever held (the sweep's box)
 --   sweep   = {surface, cx, cy} the rolling sweep's cursor; filled = true once the first
@@ -21,6 +24,7 @@
 -- Contents are not kept: the game raises no event when a chest's or a machine's inventory
 -- changes, so a query reads them from the entity when it is asked.
 local u = require("commands.init")
+local entity_at = require("commands.entity_at")
 
 local M = {}
 
@@ -81,7 +85,7 @@ end
 local function note(b, op, unit, entry)
   b.seq = b.seq + 1
   local ring = b.ring
-  ring[#ring + 1] = { b.seq, op, unit, entry.name, entry.x, entry.y, entry.surface }
+  ring[#ring + 1] = { b.seq, op, unit, entry.name, entry.x, entry.y, entry.surface, entry.player == true }
   if #ring > M.RING then
     table.remove(ring, 1)
   end
@@ -112,7 +116,16 @@ function M.add(e, quiet)
   local x, y = e.position.x, e.position.y
   local cx, cy = cell_of(x, y)
   local key, surface = cell_key(cx, cy), e.surface.index
-  local entry = { entity = e, name = e.name, type = e.type, surface = surface, x = x, y = y, cell = key }
+  local entry = {
+    entity = e,
+    name = e.name,
+    type = e.type,
+    surface = surface,
+    x = x,
+    y = y,
+    cell = key,
+    player = entity_at.player_built(e),
+  }
   b.entries[unit] = entry
   b.cells[surface] = b.cells[surface] or {}
   b.cells[surface][key] = b.cells[surface][key] or {}

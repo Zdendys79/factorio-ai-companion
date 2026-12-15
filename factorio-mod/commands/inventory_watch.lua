@@ -4,19 +4,19 @@
 --
 -- Every place of the mod that puts items into her inventory calls M.gained(char) after
 -- it; with FLOOR or fewer empty slots left it sends a job-end event (commands/events.lua)
--- {kind = "inventory", id = cid, status = "tight", empty = n} -- factorio-ai's overflow
--- relief reacts to it before its next action. At most one per REPORT_GAP ticks a
+-- {kind = "inventory", id = cid, status = "tight", empty = n} -- information only: nobody
+-- has to answer it, the mod relieves her itself (the surplus put-away, upkeep_surplus.lua,
+-- with its emergency surplus chest, upkeep_emergency.lua, when nothing else takes a surplus
+-- while she is at FLOOR; nothing is discarded). At most one per REPORT_GAP ticks a
 -- companion while she stays tight (in storage, made lazily here: whether an event is
 -- emitted changes storage.events, so a module local would desync a joining client --
--- review). The surplus put-away (upkeep_surplus.lua) reports her the same way (M.report)
--- when a surplus of hers finds no target while she is at FLOOR: factorio-ai's emergency
--- surplus chest takes it then (nothing is discarded).
+-- review). M.report also tells its caller whether she is tight.
 local events = require("commands.events")
 local R = require("commands.reservations")
 
 local M = {}
 
-M.FLOOR = 3 -- factorio-ai INVENTORY_OVERFLOW_EMPTY_STACKS_FLOOR
+M.FLOOR = 3 -- empty slots: at or below it she is tight
 M.REPORT_GAP = 600 -- ticks between two reports of one companion
 
 -- Companion `cid`'s inventory `inv` reported when it is at FLOOR empty slots or fewer (the

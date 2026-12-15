@@ -30,9 +30,10 @@
 -- furnace smelting it (ore_furnace.lua; P16); with no such furnace, or every one full, it
 -- waits for one -- a plain wait, logged, no chest asked of Python (no chain of an ore
 -- stands: factorio-ai src/rl/surplus_further_ops.py). Any surplus no target takes while her
--- inventory is at its floor (inventory_watch.FLOOR) is reported tight (inventory_watch.report):
--- Python's emergency surplus chest takes it, its role set for the item, so the next put-away
--- finds it. Nothing is discarded.
+-- inventory is at its floor (inventory_watch.FLOOR) goes into an emergency surplus chest the mod
+-- places itself (upkeep_emergency.lua), its role set for the item, so the next put-away finds
+-- it; her inventory is reported tight too (inventory_watch.report: information only, nobody
+-- needs to answer it). Nothing is discarded.
 -- A room request (upkeep_room.lua: an ensure_item step, a walk or the controller waiting
 -- for empty slots) puts away the item she holds most stacks of, also while a build of
 -- hers is ready -- into a chest anywhere on the surface when none within RADIUS has room.
@@ -46,6 +47,7 @@ local FuelKeep = require("commands.upkeep_fuel_keep")
 local OreFurnace = require("commands.ore_furnace")
 local Room = require("commands.upkeep_room")
 local InvWatch = require("commands.inventory_watch")
+local Emergency = require("commands.upkeep_emergency")
 local Target = require("commands.surplus_target")
 
 local M = {}
@@ -89,10 +91,11 @@ function M.init()
   -- storage.upkeep.surplus = {tasks = {[cid] = {[item] = task_id}}, into = {[cid] =
   --   {[item] = "x,y"}}, backoff = {[cid] = {["x,y|item"] = until_tick}}, search =
   --   {[cid] = {[item] = the tick the next store search may run}}, hold = {[cid] =
-  --   {[item] = {count, until}}} (controller_hold.lua)}
+  --   {[item] = {count, until}}} (controller_hold.lua), emergency = {[cid] = the tick of the
+  --   next emergency chest's try} (upkeep_emergency.lua)}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.surplus or {}
-  for _, k in ipairs({ "tasks", "into", "backoff", "search", "asked", "hold" }) do
+  for _, k in ipairs({ "tasks", "into", "backoff", "search", "asked", "hold", "emergency" }) do
     s[k] = s[k] or {}
   end
   storage.upkeep.surplus = s
@@ -353,6 +356,18 @@ local function submit_deposit(k, item, surplus, box)
   end
 end
 
+-- `count` of `item` no target takes while her inventory is tight: into an emergency surplus
+-- chest of the mod's (upkeep_emergency.lua), its task booked as this part's own.
+local function to_emergency_chest(k, item, count)
+  local task_id, at = Emergency.submit(k.cid, k.c, item, count, k.s.emergency, M.PRIORITY)
+  if task_id then
+    k.mine[item] = task_id
+    k.into[item] = at
+    k.open = k.open + 1
+    k.wanted[item] = count
+  end
+end
+
 -- Her surplus of `item` (above its keep) is wanted out; a deposit task submitted when none
 -- is open, a task slot is free and its chest search is not held off.
 local function judge_item(k, item)
@@ -391,7 +406,9 @@ local function judge_item(k, item)
   else
     ask_for_store(k, item, surplus, have)
   end
-  InvWatch.report(k.cid, k.inv)
+  if InvWatch.report(k.cid, k.inv) then
+    to_emergency_chest(k, item, surplus)
+  end
 end
 
 -- What a room put-away leaves of `item`: a stock item its keep (STOCK_KEEP stacks -- below
@@ -406,7 +423,7 @@ end
 -- An open room request (upkeep_room.lua): one deposit at a time -- a deposit under way
 -- frees room too, else the item she holds most stacks of that a target takes (at most
 -- ROOM_TRIES items a scan; none taking any: not tried again for NOSTORE_RESEARCH_TICKS,
--- logged, her inventory reported when at its floor).
+-- logged; at her inventory's floor the item she holds most of goes into an emergency chest).
 local function judge_room(k)
   local r = Room.open(k.cid, k.inv)
   if not r or game.tick < (r.next_try or 0) then
@@ -435,7 +452,9 @@ local function judge_room(k)
     end
   end
   r.next_try = game.tick + NOSTORE_RESEARCH_TICKS
-  InvWatch.report(k.cid, k.inv)
+  if InvWatch.report(k.cid, k.inv) then
+    to_emergency_chest(k, cands[1].item, Room.amount(cands[1], r, k.inv))
+  end
   k.log_once(
     "noroom",
     k.cid,
