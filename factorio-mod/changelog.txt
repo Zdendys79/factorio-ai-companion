@@ -1,4 +1,29 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.325
+  Changes:
+    - Her wood stock is kept only while no production makes the small poles (factorio-ai P3, P8, Zdendys's answer B:
+      the stock is for the poles; once the mall makes them, none is needed): upkeep_fuel_keep.wood_keep reads the
+      base map for an assembler of her force on her surface set to the small-electric-pole recipe, and from the
+      first one on she keeps no wood (her carry table's 100 and the fuel keep's 200 fall to 0; her wood rides the
+      coal belts). A wooden chest made by an assembler is no longer needed for it. The assembler counts only once
+      it has made a pole or stands on the electric network (a recipe set on an unpowered machine makes nothing).
+    - Her wood's put-away (Zdendys's refined answer B, factorio-ai P8): the wood she clears while building goes
+      first into the small pole cell's wood chest (the side feed of wood), with no room there into any surplus
+      chest of fuel -- wood's own, or coal's at a belt's start or at a boiler -- then wood's store, then a central
+      one (surplus_target.wood_rank); a coal chest feeding a recipe takes no wood.
+    - The pole cell's wood chest is no longer topped up from a store: it is filled on purpose only while it holds
+      under one stack (100), by felling the nearest trees (an ensure_item step with no_pull, bounded by the
+      ensure step's tree limit, one task a judgement) for what it lacks, less her own wood above her keep that
+      the put-away brings (upkeep_side_feed). One deliberate trip fills it to FELL_STACKS (2) stacks -- one trip
+      per stack the poles use -- within FELL_MAX_TICKS; a felling that ends short holds the chest off like any
+      failure (doubled while it repeats; the wood it brought goes in by the put-away, logged with the failure), and
+      only one that reached its target ends the back-off.
+    - The wood chop of an ensure_item step fells as many trees as its need asks for -- each tree's wood read from
+      its prototype's mineable products -- plus WOOD_CHOP_SPARE_TREES (10), instead of 10 trees at most (40 wood:
+      a larger need always failed); the step's deadline still bounds it in time.
+    - One owner of her wood numbers: upkeep_fuel_keep.WOOD_STOCK (100, her stock that upkeep_carry tops up) and
+      WOOD_KEEP = 2 * WOOD_STOCK (the put-away's ceiling); upkeep_carry's KEEP reads it (its WOOD is gone).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.324
   Changes:
     - The hand rescue of a burner drill on its resource whose supply line runs dry ends at the electric mining

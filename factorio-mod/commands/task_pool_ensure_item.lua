@@ -34,15 +34,17 @@ local M = {}
 -- Should normally be the FIRST step of a task whose later place/fuel steps
 -- consume the same item, so the whole task is self-sufficient once submitted.
 local HAND_CRAFTABLE_CATEGORIES = { ["crafting"] = true, ["hand-crafting"] = true }
-local WOOD_CHOP_MAX_TREES = 10 -- mirrors _chop_wood's own max_trees bound (spatial_demo.py)
+-- the trees a step's chop may fell beyond those its wood need asks for (tree_wood: a tree's
+-- wood read from its prototype), a bound on a step that never gets enough
+local WOOD_CHOP_SPARE_TREES = 10
 -- ENSURE_ITEM_GATHER_MAX_ATTEMPTS (2026-07-17, independent-review-caught HIGH-
 -- severity gap before this feature ever shipped): the raw-resource gather path
 -- had NO bound at all -- a genuinely scarce/partially-unreachable patch (a real,
 -- previously-observed scenario for coal specifically, see this project's own
 -- memory) would re-issue start_gather forever with no failure signal, stranding
--- the task indefinitely. Mirrors WOOD_CHOP_MAX_TREES's own bounded-attempts
--- shape, applied to the gather path too instead of leaving it as the one
--- ensure_item sub-path with no give-up condition.
+-- the task indefinitely. Mirrors the wood chop's own bound of trees (WOOD_CHOP_SPARE_TREES),
+-- applied to the gather path too instead of leaving it as the one ensure_item sub-path with
+-- no give-up condition.
 local ENSURE_ITEM_GATHER_MAX_ATTEMPTS = 5
 -- the start of a no_mine step's failure when it would have to mine (the controller's
 -- cue to mine itself -- CompanionAPI.ensure_raw; with no_mine "never" nobody mines)
@@ -196,7 +198,21 @@ local function nearest_tree(c, t)
   return best
 end
 
--- The wood need: from the stores first, else a tree chopped.
+-- The wood one tree of `tree`'s kind gives (its prototype's mineable products; an amount
+-- range by its mean), at least 1.
+local function tree_wood(tree)
+  local wood = 0
+  for _, product in ipairs(tree.prototype.mineable_properties.products or {}) do
+    if product.name == "wood" then
+      wood = wood + (product.amount or (product.amount_min + product.amount_max) / 2)
+    end
+  end
+  return math.max(1, wood)
+end
+
+-- The wood need: from the stores first, else a tree chopped -- the nearest first, as many
+-- trees as the need asks for at the step's first chop (tree_wood) and WOOD_CHOP_SPARE_TREES
+-- more at most; the step's own deadline (task_pool_ensure_step.timed_out) bounds it in time.
 -- @return string|nil kind, string|nil err (start_ensure_item_action's)
 local function ensure_wood(c, t, need, held)
   if not need.no_pull then
@@ -216,12 +232,16 @@ local function ensure_wood(c, t, need, held)
   -- start rather than needing a second live-caught fix.
   t.ctx.wood_tried = t.ctx.wood_tried or {}
   t.ctx.wood_chop_count = t.ctx.wood_chop_count or 0
-  if t.ctx.wood_chop_count >= WOOD_CHOP_MAX_TREES then
-    return nil, "could not chop enough wood after " .. WOOD_CHOP_MAX_TREES .. " trees"
+  if t.ctx.wood_chop_max and t.ctx.wood_chop_count >= t.ctx.wood_chop_max then
+    return nil, "could not chop enough wood after " .. t.ctx.wood_chop_count .. " trees"
   end
   local best = nearest_tree(c, t)
   if not best then
     return nil, "no reachable tree found for wood"
+  end
+  if not t.ctx.wood_chop_max then
+    local deficit = math.max(1, need.count - held(need.item))
+    t.ctx.wood_chop_max = math.ceil(deficit / tree_wood(best)) + WOOD_CHOP_SPARE_TREES
   end
   t.ctx.wood_target = { x = best.position.x, y = best.position.y }
   return "chop"

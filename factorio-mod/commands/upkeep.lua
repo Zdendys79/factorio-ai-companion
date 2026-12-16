@@ -79,7 +79,6 @@ local Carry = require("commands.upkeep_carry")
 local Regs = require("commands.upkeep_feed_regs")
 local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
-local FuelKeep = require("commands.upkeep_fuel_keep")
 local ScanBurners = require("commands.upkeep_scan_burners")
 local ScanTasks = require("commands.upkeep_scan_tasks")
 
@@ -95,9 +94,6 @@ M.FUEL = "coal"
 M.MIN_BATCH = 5 -- coal per upkeep task at least (unless the room is less)
 M.COAL_FLOOR = 10 -- free coal she keeps for the other tasks
 M.WOOD = "wood"
--- wood she keeps for the builds (small poles) while no production makes them; above it her
--- wood is burned first (commands/upkeep_fuel_keep.lua: none once productions make them)
-M.WOOD_KEEP = FuelKeep.WOOD_KEEP
 -- a chest-fed burner under this many seconds of fuel, no inserter from its chest
 -- supplying it, is served by hand (a scan plus a walk to a far burner take that long --
 -- review: 10 s let it run dry before she arrived)

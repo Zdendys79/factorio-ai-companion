@@ -1,6 +1,6 @@
 -- The fuel upkeep's batches (commands/upkeep.lua): which fuel and how much of it an
 -- upkeep task for a need takes. `cfg` is the upkeep's constants (FUEL = coal, MIN_BATCH,
--- WOOD, WOOD_KEEP); a need n is
+-- WOOD; her wood keep: upkeep_fuel_keep.wood_keep); a need n is
 -- {e = the burner, into = its fuel chest or nil, t, target, usage, full = true for a
 -- burner filled to full, missing_j = the joules a fuel chest lacks} (upkeep_need).
 local R = require("commands.reservations")
@@ -184,14 +184,12 @@ function M.short_entry(cfg, n)
 end
 
 -- What she may give of a fuel other than coal (`inv` her main inventory): wood above
--- her wood keep (upkeep_fuel_keep.wood_keep: none once productions make the chests and small
--- poles; `keep` false: the keep too), any other all she holds unreserved;
--- `extra` as in choose.
+-- her wood keep (upkeep_fuel_keep.wood_keep: none once a production makes the small poles;
+-- `keep` false: the keep too), any other all she holds unreserved; `extra` as in choose.
 local function free_other(cfg, inv, item, extra, keep, cid)
   local free = inv.get_item_count(item) - R.get(cid, item) + (extra[item] or 0)
   if item == cfg.WOOD and keep then
-    local c = u.get_companion(cid)
-    free = free - (c and c.entity and c.entity.valid and FuelKeep.wood_keep(c) or cfg.WOOD_KEEP)
+    free = free - FuelKeep.wood_keep(u.get_companion(cid))
   end
   return free
 end

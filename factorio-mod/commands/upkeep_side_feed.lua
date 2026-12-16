@@ -20,10 +20,19 @@
 --   (chest_roles' chests by upkeep_feeds.store_share) gets one task -- a take_out from the store
 --   of it nearest the chest and an insert into the chest (never crafted, never mined: P3) -- of
 --   at most FILL less what it holds, what that store gives and what fits the chest and her
---   inventory; one task per companion at a time, a chest under another companion's task left to
---   her; a failed or refused task holds its chest off FAIL_BACKOFF_TICKS, doubled while it
---   repeats (at most x16), logged; why every other low chest waits (no store, her inventory full)
---   is logged and kept for the upkeep status (status(cid), read by Python: B1);
+--   inventory. The small pole cell's wood chest is no store's (Zdendys's answer B, P8): the wood
+--   she clears while building comes into it by her put-away (surplus_target.wood_rank), and it
+--   is filled on purpose only while it holds under one stack -- then she fells the nearest
+--   trees (an ensure_item step with no_pull, bounded in trees by task_pool_ensure_item and in
+--   time by FELL_MAX_TICKS) for what it lacks of FELL_STACKS stacks (one trip per stack used),
+--   less her own wood above her keep (the put-away brings that), and inserts it; a felling that
+--   ended short holds the chest off like any failure (the wood it brought goes in by the
+--   put-away), only one that reached its target ends the back-off; one task
+--   per companion at a time, a chest under another companion's task left to her; a failed or
+--   refused task holds its chest off FAIL_BACKOFF_TICKS, doubled while it repeats (at most
+--   x16), logged; why every other low
+--   chest waits (no store, her inventory full, her own wood on its way) is logged and kept
+--   for the upkeep status (status(cid), read by Python: B1);
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
 -- A registered chest gone is dropped at its next read (a save without the book starts empty).
 local u = require("commands.init")
@@ -31,11 +40,17 @@ local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
 local roles = require("commands.chest_roles")
 local F = require("commands.upkeep_feeds")
+local FuelKeep = require("commands.upkeep_fuel_keep")
+local Book = require("commands.side_feed_book")
 
 local M = {}
 
 M.LOW = 50 -- a side-feed chest holding fewer is topped up
 M.FILL = 100 -- what a top-up fills it to
+-- the pole cell's wood chest: a deliberate felling fills it to this many stacks (its trigger stays
+-- under one stack, his answer B: one trip for each stack the poles use), within this many ticks
+M.FELL_STACKS = 2
+M.FELL_MAX_TICKS = 18000
 M.JUDGE_TICKS = 3600 -- a game minute between two judgements of her side feeds
 M.PRIORITY = 1.01 -- an upkeep task's lowest need (upkeep_need.MIN_P)
 local FAIL_BACKOFF_TICKS = 3600
@@ -43,14 +58,16 @@ local MAX_BACKOFF_DOUBLINGS = 4 -- x16
 local WAIT_LOG_TICKS = 18000
 M.LOG_BOOKS = { side_wait = WAIT_LOG_TICKS }
 local CHEST_TYPES = { "container", "logistic-container" }
+M.WOOD = Book.WOOD
 
 function M.init()
-  -- storage.upkeep.side_feed = {chests = {[unit] = {entity, item}}, tasks = {[cid] =
+  -- storage.upkeep.side_feed = {chests = {[unit] = {entity, item}}, felled_from = {[cid] = her
+  --   wood when her felling was submitted}, tasks = {[cid] =
   --   task_id}, into = {[cid] = unit}, backoff = {[unit] = {until_tick, n}}, judged =
   --   {[cid] = the tick of her last judgement}, waits = {[cid] = {[item] = why}}}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.side_feed or {}
-  for _, k in ipairs({ "chests", "tasks", "into", "backoff", "judged", "waits" }) do
+  for _, k in ipairs({ "chests", "tasks", "into", "backoff", "judged", "waits", "felled_from" }) do
     s[k] = s[k] or {}
   end
   storage.upkeep.side_feed = s
@@ -79,6 +96,12 @@ function M.unregister(chest)
   local unit = chest.unit_number
   s.chests[unit], s.backoff[unit] = nil, nil
   return { dropped = true, unit = unit }
+end
+
+-- The count under which a side-feed chest of `item` is filled: one stack of wood (his answer
+-- B), else LOW.
+local function low_mark(item)
+  return item == M.WOOD and prototypes.item[M.WOOD].stack_size or M.LOW
 end
 
 -- The store of `item` nearest to `near` that gives some (chest_roles' chests of it by their
@@ -112,9 +135,18 @@ local function hold_off(s, unit, why)
   )
 end
 
--- Her own task's end: a failure holds its chest off (doubled while it repeats, logged), a
--- success ends the back-off; the record forgotten. Returns the open task or nil.
-local function prune(s, cid)
+-- The wood her failed felling still brought (she holds more than when it was submitted; the
+-- put-away takes it to the chest), or 0.
+local function felled_some(s, cid, c)
+  local before = s.felled_from[cid]
+  return before and math.max(0, c.entity.get_main_inventory().get_item_count(M.WOOD) - before) or 0
+end
+
+-- Her own task's end: a failure holds its chest off (doubled while it repeats, logged) -- a
+-- felling that ended short too, though the wood it brought goes in by the put-away (logged with
+-- it): only a task that reached its target ends the back-off; the record forgotten. Returns the
+-- open task or nil.
+local function prune(s, cid, c)
   local task_id = s.tasks[cid]
   local t = task_id and storage.tasks[task_id]
   if t and t.status == "active" then
@@ -122,14 +154,15 @@ local function prune(s, cid)
   end
   local unit = s.into[cid]
   if t and t.status == "failed" and unit then
-    hold_off(s, unit, t.error)
+    local got = felled_some(s, cid, c)
+    hold_off(s, unit, got > 0 and (tostring(t.error) .. "; short, " .. got .. " wood brought") or t.error)
   elseif t and t.status == "done" and unit then
     s.backoff[unit] = nil
   end
   if task_id then
     storage.tasks[task_id] = nil
   end
-  s.tasks[cid], s.into[cid] = nil, nil
+  s.tasks[cid], s.into[cid], s.felled_from[cid] = nil, nil, nil
   return nil
 end
 
@@ -148,7 +181,7 @@ local function low_chests(s, c)
     elseif e.surface == c.entity.surface and not taken[unit] then
       local count = e.get_item_count(r.item)
       local off = s.backoff[unit]
-      if count < M.LOW and not (off and game.tick < off.until_tick) then
+      if count < low_mark(r.item) and not (off and game.tick < off.until_tick) then
         local d = u.distance(pos, e.position)
         out[#out + 1] = { unit = unit, entity = e, item = r.item, count = count, d = d }
       end
@@ -168,23 +201,68 @@ local function amount_for(c, low, share)
   return math.min(M.FILL - low.count, share, chest_room, her_room), her_room
 end
 
--- The top-up task of `low`: `count` taken out of the store `store` (never crafted, never mined:
--- P3) and put into the chest; a refused submit holds the chest off (logged).
-local function submit(s, cid, low, store, count)
+-- The top-up steps of `low`: `count` taken out of the store `store` (never crafted, never
+-- mined: P3) and put into the chest.
+local function store_steps(low, store, count)
   local e = low.entity
-  local r = ledger.submit_task(cid, {
+  return {
     { type = "take_out", x = store.position.x, y = store.position.y, item = low.item, count = count },
     { type = "insert", x = e.position.x, y = e.position.y, entity = e.name, item = low.item, count = count },
-  }, "upkeep", M.PRIORITY)
+  }
+end
+
+-- The top-up task of `low` (its `steps`); a refused submit holds the chest off (logged). A
+-- felling books her wood at its start (felled_some).
+local function submit(s, cid, c, low, steps)
+  local r = ledger.submit_task(cid, steps, "upkeep", M.PRIORITY)
   if not r.task_id then
     hold_off(s, low.unit, "submit refused: " .. tostring(r.error))
     return
   end
   s.tasks[cid], s.into[cid] = r.task_id, low.unit
+  if low.item == M.WOOD then
+    s.felled_from[cid] = c.entity.get_main_inventory().get_item_count(M.WOOD)
+  end
 end
 
--- Why the low chest `low` gets no task now, or nil with the store and the count it gets.
+-- Why the pole cell's low wood chest `low` gets no felling now, or nil with its steps (module
+-- header): the nearest trees felled for what it lacks of a stack, less her own wood above her
+-- keep, and that put in.
+local function fell_plan(c, low)
+  local inv = c.entity.get_main_inventory()
+  local have = inv.get_item_count(M.WOOD)
+  local above_keep = math.max(0, have - FuelKeep.wood_keep(c))
+  local chest_room = low.entity.get_inventory(defines.inventory.chest).get_insertable_count(M.WOOD)
+  local her_room = inv.get_insertable_count(M.WOOD)
+  local fill = M.FELL_STACKS * prototypes.item[M.WOOD].stack_size
+  local want = math.min(fill - low.count - above_keep, chest_room, her_room)
+  if above_keep > 0 and want <= 0 then
+    return "her own wood above her keep goes in by the put-away"
+  end
+  if her_room <= 0 then
+    return "her inventory has no room for it -- the felling skipped"
+  end
+  if want <= 0 then
+    return "its chest takes no more"
+  end
+  local e = low.entity
+  return nil, {
+    {
+      type = "ensure_item",
+      item = M.WOOD,
+      count = have + want,
+      no_pull = true,
+      max_ticks = M.FELL_MAX_TICKS,
+    },
+    { type = "insert", x = e.position.x, y = e.position.y, entity = e.name, item = M.WOOD, count = want },
+  }
+end
+
+-- Why the low chest `low` gets no task now, or nil with its steps.
 local function plan_for(c, low)
+  if low.item == M.WOOD then
+    return fell_plan(c, low)
+  end
   local store, share = nearest_store(c, low.item, low.entity.position)
   if not store then
     return "no store holds any -- it waits for its production (never crafted by hand)"
@@ -196,7 +274,7 @@ local function plan_for(c, low)
   if count <= 0 then
     return "its chest takes no more"
   end
-  return nil, store, count
+  return nil, store_steps(low, store, count)
 end
 
 -- One judgement: the nearest low chest with a store gets its task; the reason every other low
@@ -204,12 +282,12 @@ end
 local function judge(s, cid, c, log_once)
   local waits, chosen = {}, false
   for _, low in ipairs(low_chests(s, c)) do
-    local why, store, count = plan_for(c, low)
+    local why, steps = plan_for(c, low)
     if why then
       waits[low.item] = waits[low.item] or why
     elseif not chosen then
       chosen = true
-      submit(s, cid, low, store, count)
+      submit(s, cid, c, low, steps)
     end
   end
   s.waits[cid] = waits
@@ -222,14 +300,14 @@ end
 -- The side-feed scan of one companion (module header).
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
-  local open = prune(s, cid)
+  local open = prune(s, cid, c)
   if open then
     -- (a chest gone under an open task: the task cancelled unless being acted on)
     local r = s.chests[s.into[cid]]
     if not (r and r.entity and r.entity.valid) and not acting(s.tasks[cid]) then
       ledger.cancel_task(s.tasks[cid], "upkeep side feed: its chest is gone")
       storage.tasks[s.tasks[cid]] = nil
-      s.tasks[cid], s.into[cid] = nil, nil
+      s.tasks[cid], s.into[cid], s.felled_from[cid] = nil, nil, nil
     end
     return
   end
@@ -269,6 +347,7 @@ function M.stop(cid, acting)
     storage.tasks[task_id] = nil
   end
   s.tasks[cid], s.into[cid], s.judged[cid], s.waits[cid] = nil, nil, nil, nil
+  s.felled_from[cid] = nil
 end
 
 -- The chest nearest to (x, y) within half a tile, or nil (the base map's).

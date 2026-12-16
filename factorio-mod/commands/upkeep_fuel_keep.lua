@@ -3,41 +3,50 @@
 -- - Coal: while any burner is fed by hand (commands/upkeep_hand.lua lists one served within
 --   its KEEP_TICKS) she carries as much as the fetch brings (upkeep_fetch.CARRY_SHARE) and
 --   none of it is put away; once every burner is fed by belt she keeps COAL_KEEP_STACKS.
--- - Wood: WOOD_KEEP (for the wooden chests and small poles she crafts) until the base map
---   shows a production of both -- an assembler making each --, then none: her wood rides the
---   coal belts.
+-- - Wood: WOOD_STOCK in her stock and WOOD_KEEP as the put-away's ceiling (below) -- for the
+--   small poles she crafts -- until the mall makes them -- an assembler of
+--   her force on her surface set to the small pole's recipe that has made one or stands on the
+--   electric network (a recipe set on an unpowered machine makes nothing) --, then none
+--   (Zdendys's answer B: the stock is for the poles; once the mall makes them, no stock): the
+--   wood she clears while building goes into the pole cell's wood chest, else a surplus chest
+--   of fuel (surplus_target.wood_rank), and she fells trees on purpose only for that chest
+--   (upkeep_side_feed).
 local base_map = require("commands.base_map")
 local Hand = require("commands.upkeep_hand")
 
 local M = {}
 
 M.COAL_KEEP_STACKS = 2
--- wood she keeps for her own crafts while no production makes the chests and small poles
--- (factorio-ai carry_limits mirrors it)
-M.WOOD_KEEP = 200
-M.WOOD_PRODUCTS = { "wooden-chest", "small-electric-pole" }
+-- her wood stock for the small poles while the mall makes none (upkeep_carry tops it up to this;
+-- factorio-ai carry_limits mirrors it), and the put-away's ceiling: only wood above WOOD_KEEP is
+-- put away (upkeep_surplus, down to 70 % of a stack below it) -- the band between the two keeps
+-- her from fetching and putting away the same wood (the wood she clears while building)
+M.WOOD_STOCK = 100
+M.WOOD_KEEP = 2 * M.WOOD_STOCK
+M.POLE_RECIPE = "small-electric-pole"
 
--- Whether an assembler of her force on her surface makes every one of `products`.
-local function made_by_assemblers(c, products)
-  local made = {}
+-- Whether an assembler of her force on her surface makes the small poles (module header).
+function M.mall_makes_poles(c)
   local mine = { surface = c.entity.surface, force = c.entity.force, type = "assembling-machine" }
   for _, e in ipairs(base_map.find(mine)) do
     local recipe = e.get_recipe()
-    if recipe then
-      made[recipe.name] = true
+    if
+      recipe
+      and recipe.name == M.POLE_RECIPE
+      and (e.products_finished > 0 or e.is_connected_to_electric_network())
+    then
+      return true
     end
   end
-  for _, p in ipairs(products) do
-    if not made[p] then
-      return false
-    end
-  end
-  return true
+  return false
 end
 
--- The wood she keeps (module header).
+-- The wood she keeps (module header); a companion gone or not yet valid keeps WOOD_KEEP.
 function M.wood_keep(c)
-  return made_by_assemblers(c, M.WOOD_PRODUCTS) and 0 or M.WOOD_KEEP
+  if not (c and c.entity and c.entity.valid) then
+    return M.WOOD_KEEP
+  end
+  return M.mall_makes_poles(c) and 0 or M.WOOD_KEEP
 end
 
 -- The coal she keeps, or nil while she feeds burners by hand (none put away then).

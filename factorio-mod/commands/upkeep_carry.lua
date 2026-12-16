@@ -4,12 +4,12 @@
 -- every SCAN_TICKS for a companion with upkeep on.
 --
 -- Why: a part a build needs is at hand when the build comes, never more than a part's stack or
--- a building's few (P8); her wood makes the wooden chests and small poles while no production
--- makes them.
+-- a building's few (P8); her wood makes the small poles while no production makes them (his
+-- answer B).
 -- What:
 -- - KEEP: the one table of these items and the count she keeps of each (a part one stack at
---   most, a building BUILDING_KEEP, wood WOOD while no production makes the chests and small
---   poles -- upkeep_fuel_keep.wood_keep -- else none);
+--   most, a building BUILDING_KEEP, wood upkeep_fuel_keep.WOOD_STOCK while no production makes
+--   the small poles -- upkeep_fuel_keep.wood_keep -- else none);
 -- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building);
 --   an item under LOW_SHARE of its keep and not held off, the one furthest below its keep first
 --   (an item whose recipe her force has not unlocked skipped), gets ONE task of the upkeep's
@@ -28,12 +28,11 @@ local FuelKeep = require("commands.upkeep_fuel_keep")
 
 local M = {}
 
-M.WOOD = 100
 M.BUILDING_KEEP = 3
 -- item -> the count she keeps (module header); stack sizes of the game: circuits 200, gears,
 -- pipes and belts 100, burner inserters 50
 M.KEEP = {
-  wood = M.WOOD,
+  wood = FuelKeep.WOOD_STOCK, -- (one owner of the number: upkeep_fuel_keep)
   ["electronic-circuit"] = 200,
   ["iron-gear-wheel"] = 100,
   pipe = 100,
@@ -60,10 +59,10 @@ function M.init()
   return s
 end
 
--- The count of `item` she keeps now (wood: none once productions make the chests and poles).
+-- The count of `item` she keeps now (wood: none once a production makes the small poles).
 function M.keep_of(c, item)
   if item == "wood" then
-    return math.min(M.WOOD, FuelKeep.wood_keep(c))
+    return math.min(FuelKeep.WOOD_STOCK, FuelKeep.wood_keep(c))
   end
   return M.KEEP[item] or 0
 end

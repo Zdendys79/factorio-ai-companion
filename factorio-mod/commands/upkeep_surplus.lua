@@ -57,7 +57,7 @@ M.ITEMS = { "stone", "iron-ore", "copper-ore" }
 -- every other item she holds is a surplus above a stack too (factorio-ai
 -- docs/stores_and_buffers.md stage 2; Zdendys: hand crafting needs no huge stocks) -- the
 -- fuels above their own keeps (commands/upkeep_fuel_keep.lua: coal none while she feeds
--- burners by hand, two stacks after; wood none once productions make the chests and poles)
+-- burners by hand, two stacks after; wood none once a production makes the small poles)
 local FUELS = { coal = true, wood = true }
 -- items she keeps none of beyond what tasks reserved and the controller holds (game
 -- rule 11: ore only for a feed she does by hand)
