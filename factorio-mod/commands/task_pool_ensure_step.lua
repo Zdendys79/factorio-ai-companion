@@ -60,7 +60,8 @@ local function timeout_why(active, t)
 end
 
 -- The ensure_item step's start is kept in its task's ctx (ensure_since, by cursor); past
--- ENSURE_STEP_MAX_TICKS the step fails, the action it runs stopped. True when it failed.
+-- ENSURE_STEP_MAX_TICKS -- or its own `max_ticks`, when shorter (a caller's bound: the coal
+-- rescue's) -- the step fails, the action it runs stopped. True when it failed.
 function M.timed_out(cid, c, active, t, step)
   if not (step and step.type == "ensure_item") then
     return false
@@ -71,7 +72,8 @@ function M.timed_out(cid, c, active, t, step)
     since = { cursor = t.cursor, tick = active.step_start_tick or game.tick }
     t.ctx.ensure_since = since
   end
-  if game.tick - t.ctx.ensure_since.tick <= ENSURE_STEP_MAX_TICKS then
+  local bound = math.min(ENSURE_STEP_MAX_TICKS, tonumber(step.max_ticks) or ENSURE_STEP_MAX_TICKS)
+  if game.tick - t.ctx.ensure_since.tick <= bound then
     return false
   end
   local why = timeout_why(active, t)

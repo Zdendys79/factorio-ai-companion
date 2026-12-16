@@ -11,6 +11,7 @@
 -- there first. Read-only.
 local body = require("commands.body_collision")
 local u = require("commands.init")
+local stand_spot = require("commands.stand_spot")
 
 local M = {}
 
@@ -135,17 +136,8 @@ function M.safe_spot(character, entity_name, position, direction, b, reach)
   for _, t in pairs(now) do
     local cx, cy = t[1] + 0.5, t[2] + 0.5
     local inside = (cx > box[1] and cx < box[3] and cy > box[2] and cy < box[4])
-      -- (not a belt: on a belt she is carried, the build's approach would walk her back)
-      or surf.count_entities_filtered {
-          position = { cx, cy },
-          radius = 0.4,
-          type = {
-            "transport-belt",
-            "underground-belt",
-            "splitter",
-          },
-        }
-        > 0
+      -- (no belt, no rail: on a belt she is carried, on a rail a train hits her -- stand_spot)
+      or stand_spot.why_not(surf, { x = cx, y = cy }) ~= nil
     local d = math.sqrt((cx - position.x) ^ 2 + (cy - position.y) ^ 2)
     if not inside and d <= reach - 1 then
       cands[#cands + 1] = { t = t, dist = (cx - p.x) ^ 2 + (cy - p.y) ^ 2 }

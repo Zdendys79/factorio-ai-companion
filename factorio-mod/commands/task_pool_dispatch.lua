@@ -8,6 +8,7 @@ local activity = require("commands.activity")
 local pick = require("commands.task_pool_pick")
 local team = require("commands.team")
 local ledger = require("commands.task_pool_ledger")
+local stand_spot = require("commands.stand_spot")
 
 local M = {}
 
@@ -87,13 +88,15 @@ local function busy_elsewhere(cid)
 end
 
 -- The step of task `task_id` started for `c`: a walk to its target first when it is out
--- of the step's reach, else acted on at once.
+-- of the step's reach or she stands where she may not stop (a belt, a rail: stand_spot) -- the
+-- walk's stop within the step's reach of its target --, else acted on at once.
 local function start_step(cid, c, task_id)
   local t = storage.tasks[task_id]
   local step = t.steps[t.cursor]
   local pos = step_target_pos(t, step)
-  if pos and u.distance(c.entity.position, pos) > targeting.step_reach(c.entity, step) then
-    storage.walking_queues[cid] = { target = pos }
+  local reach = pos and targeting.step_reach(c.entity, step)
+  if pos and (u.distance(c.entity.position, pos) > reach or not stand_spot.may_stop(c.entity)) then
+    storage.walking_queues[cid] = stand_spot.walk(pos, reach)
     -- approach_deadline (2026-07-08/09, live-caught: run_reactive's own new
     -- async-pending stale-exemption -- added specifically to stop penalizing
     -- LEGITIMATE in-flight task-pool work -- immediately started firing its

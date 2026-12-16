@@ -29,6 +29,7 @@ local Regs = require("commands.upkeep_feed_regs")
 local Stock = require("commands.upkeep_stock")
 local inv_watch = require("commands.inventory_watch")
 local Policy = require("commands.hand_craft_policy")
+local stand_spot = require("commands.stand_spot")
 
 local M = {}
 
@@ -335,7 +336,7 @@ end
 function M.begin_walk(c, cid, active, t)
   local f = t.ctx.fetch
   -- (her walk: dropped with the step if the task ends meanwhile -- task_pool.lua)
-  storage.walking_queues[cid] = { target = { x = f.x, y = f.y } }
+  storage.walking_queues[cid] = stand_spot.walk({ x = f.x, y = f.y }, M.FETCH_REACH)
   active.state = "ensuring"
   active.ensuring_kind = "fetch_walk"
   active.fetch_deadline = u.approach_deadline(c.entity.position, { x = f.x, y = f.y })
@@ -361,13 +362,16 @@ local function take_at(c, f)
 end
 
 -- Why a fetch walk ended with nothing taken, for the log: past its deadline (left out now
--- or not), nothing to take there, or her walk ended short of it (stopped or cancelled: no
--- miss counted).
-local function miss_text(near, timed_out, left_out)
+-- or not), nothing to take there, her walk ended at once with no spot to stop on near it
+-- (`no_stand`), or it ended short of it (stopped or cancelled) -- the last two count no miss.
+local function miss_text(near, timed_out, left_out, no_stand)
   if near then
     return "nothing to take there -- this step tries it again after " .. M.TRIED_TICKS .. " ticks"
   end
   local text = " -- this step tries it again after " .. M.TRIED_TICKS .. " ticks"
+  if no_stand then
+    return "her walk ended at once: " .. no_stand .. text
+  end
   if not timed_out then
     return "her walk ended short of it, no miss counted" .. text
   end
@@ -392,6 +396,12 @@ local function took(t, f)
   end
 end
 
+-- Whether she stands near enough the fetch `f` to take from it: within FETCH_REACH and on a spot
+-- she may stop on (no belt, no rail -- stand_spot).
+local function near_fetch(c, f)
+  return f ~= nil and u.distance(c.entity.position, f) <= M.FETCH_REACH and stand_spot.may_stop(c.entity)
+end
+
 -- The walk's tick: true while she is still on her way; else the take is done (or the walk
 -- ended with nothing taken -- that place not tried again by the step for TRIED_TICKS; only a
 -- walk past its deadline counted as a miss, note_miss -- never a stop or cancel; logged) and
@@ -399,7 +409,8 @@ end
 -- material's wait for its drills anew (t.ctx.raw_wait_deadline, task_pool_ensure_item.lua).
 function M.poll(c, cid, active, t)
   local f = t.ctx.fetch
-  local near = f and u.distance(c.entity.position, f) <= M.FETCH_REACH
+  local near = near_fetch(c, f)
+  local no_stand = not storage.walking_queues[cid] and stand_spot.no_stand_of(cid)
   local timed_out = active.fetch_deadline and game.tick >= active.fetch_deadline + u.clearing_grace(cid)
   if storage.walking_queues[cid] and not near and not timed_out then
     return true
@@ -429,7 +440,7 @@ function M.poll(c, cid, active, t)
       .. " not fetched from "
       .. f.key
       .. " ("
-      .. miss_text(near, timed_out, left_out)
+      .. miss_text(near, timed_out, left_out, no_stand)
       .. ")"
   )
   return false

@@ -5,6 +5,7 @@
 local u = require("commands.init")
 local core = require("commands.queues_core")
 local requests = require("commands.controller_requests")
+local stand_spot = require("commands.stand_spot")
 
 local valid_companion = core.valid_companion
 local process_queue = core.process_queue
@@ -90,14 +91,25 @@ local function state_find(cid, q, c, surf)
   q.target_pos = { x = e.position.x, y = e.position.y }
   q.target_key = tile_key(e.position)
   q.approach_deadline = game.tick + APPROACH_TIMEOUT
-  storage.walking_queues[cid] =
-    { target = surf.find_non_colliding_position("character", e.position, 2, 0.5) or e.position }
+  local stand = surf.find_non_colliding_position("character", e.position, 2, 0.5) or e.position
+  storage.walking_queues[cid] = stand_spot.walk(stand, c.entity.reach_distance or 10, e.position)
   q.state = "approach"
 end
 
--- approach: in reach -> fuel; past its deadline -> the burner skipped for good
+-- approach: in reach, on a spot she may stop on (no belt, no rail: stand_spot) -> fuel; her walk
+-- ended with no such spot -> that burner skipped for good, logged; past its deadline -> the same
 local function state_approach(cid, q, c)
-  if u.distance(c.entity.position, q.target_pos) <= (c.entity.reach_distance or 10) then
+  local no_stand = storage.walking_queues[cid] == nil and stand_spot.no_stand_of(cid)
+  if no_stand then
+    local text = string.format("fuel_queues: companion %d skips the burner at %s: %s", cid, q.target_key,
+      no_stand)
+    u.log_error(text, "fuel_queue")
+    q.blacklist[q.target_key] = true
+    q.state = "find"
+    return
+  end
+  local in_reach = u.distance(c.entity.position, q.target_pos) <= (c.entity.reach_distance or 10)
+  if in_reach and stand_spot.may_stop(c.entity) then
     storage.walking_queues[cid] = nil
     c.entity.walking_state = { walking = false }
     q.state = "fuel"

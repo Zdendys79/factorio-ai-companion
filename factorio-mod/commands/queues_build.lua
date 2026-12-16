@@ -11,6 +11,7 @@ local build_area = require("commands.build_area")
 local rail_parts = require("commands.rail_parts")
 local spots = require("commands.queues_build_spots")
 local place = require("commands.queues_build_place")
+local stand_spot = require("commands.stand_spot")
 
 local valid_companion = core.valid_companion
 local process_queue = core.process_queue
@@ -108,9 +109,9 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
   end
 
   -- Find safe approach position and start walking there
-  local approach =
-    spots.find_approach_pos(c.entity.surface, c.entity.position, position, c.entity.build_distance or 10)
-  storage.walking_queues[cid] = { target = approach }
+  local build_reach = c.entity.build_distance or 10
+  local approach = spots.find_approach_pos(c.entity.surface, c.entity.position, position, build_reach)
+  storage.walking_queues[cid] = stand_spot.walk(approach, build_reach, position)
 
   storage.build_queues[cid] = {
     entity = entity_name,
@@ -180,7 +181,6 @@ local function escaping(cid, q, c)
   q.approach = c.entity.position
   q.state = "approaching"
   q.escape_checked = nil
-  q.last_pos = nil
   q.approach_deadline = u.approach_deadline(c.entity.position, q.position)
 end
 
@@ -211,31 +211,35 @@ local function stepping_away(cid, q, c, surf, reach)
   spots.reapproach(cid, c, q, surf, reach)
 end
 
--- in reach off a belt (as always), or on a belt once she is as far inside her
--- reach as that belt can carry her during the BUILD_TICKS wait (belt_drift) or
--- she stands still (pushed against something: the belt does not carry her --
--- review). She used to build from the reach edge on a belt too, which carried her
--- out of reach during the wait, every re-approach the same: "cannot stay within
--- reach" (live 2026-11-09). On a belt with her walk over (the walker stops up to
--- 2 tiles short of its spot), she walks on toward the target.
-local function ready_to_build(cid, q, c, surf, reach)
-  local pos = c.entity.position
-  local dist = u.distance(pos, q.position)
-  local still = q.last_pos ~= nil and u.distance(q.last_pos, pos) < 0.01
-  q.last_pos = { x = pos.x, y = pos.y }
-  if dist > reach then
+-- In reach and on a spot she may stop on (commands/stand_spot.lua: never a belt -- it carried
+-- her out of reach during the BUILD_TICKS wait -- nor a rail); else, her walk over (the walker
+-- stops up to 2 tiles short of its spot), she walks on toward a free spot within reach.
+local function ready_to_build(cid, q, c, reach)
+  if u.distance(c.entity.position, q.position) > reach then
     return false
   end
-  local drift = spots.belt_drift(surf, pos)
-  local ready = drift == 0 or still or dist <= math.max(reach - drift, spots.MIN_BELT_BUILD_DIST)
+  local ready = stand_spot.may_stop(c.entity)
   if not ready and storage.walking_queues[cid] == nil then
-    storage.walking_queues[cid] = { target = { x = q.position.x, y = q.position.y } }
+    storage.walking_queues[cid] = stand_spot.walk(q.position, reach)
   end
   return ready
 end
 
+-- Her walk ended with no spot to stop on within reach of the build (stand_spot.no_stand_of):
+-- the build fails with that reason at once. True when it failed.
+local function no_stand_failed(cid, q, c)
+  local why = storage.walking_queues[cid] == nil and stand_spot.no_stand_of(cid)
+  if not why then
+    return false
+  end
+  c.entity.walking_state = { walking = false }
+  local at = string.format("(%s,%s)", q.position.x, q.position.y)
+  spots.fail(q, "cannot stand within reach of the build target " .. at .. ": " .. why)
+  return true
+end
+
 -- APPROACHING: wait until character is within build reach of target
-local function approaching(cid, q, c, surf, reach)
+local function approaching(cid, q, c, _surf, reach)
   -- Nil-safe heal for a build_queues entry persisted by an OLDER mod version
   -- (before approach_deadline existed): give it a fresh deadline instead of
   -- either failing it instantly (bare "or 0" would make game.tick>=0 true on
@@ -244,7 +248,10 @@ local function approaching(cid, q, c, surf, reach)
   if not q.approach_deadline then
     q.approach_deadline = u.approach_deadline(c.entity.position, q.position)
   end
-  if ready_to_build(cid, q, c, surf, reach) then
+  if no_stand_failed(cid, q, c) then
+    return
+  end
+  if ready_to_build(cid, q, c, reach) then
     storage.walking_queues[cid] = nil
     c.entity.walking_state = { walking = false }
     q.state = "clearing"

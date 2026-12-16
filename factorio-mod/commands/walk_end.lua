@@ -4,6 +4,7 @@
 local u = require("commands.init")
 local events = require("commands.events")
 local walk_clearing = require("commands.walk_clearing")
+local stand_spot = require("commands.stand_spot")
 
 local M = {}
 
@@ -47,12 +48,10 @@ function M.arrive(cid, q, e)
   q.bypass_ticks = 0
 end
 
--- The controller's walk given up: its outcome stashed and emitted, the walk ended.
-local function give_up(cid, e, dist)
-  storage.walk_last_outcome[cid] = {
-    result = (dist < 4) and "approx_arrived" or "unreachable",
-    tick = game.tick,
-  }
+-- The controller's walk given up: its outcome (`result`; `why` when known) stashed and
+-- emitted, the walk ended.
+local function give_up(cid, e, result, why)
+  storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why }
   events.emit({
     kind = "walk",
     id = cid,
@@ -142,11 +141,24 @@ function M.gave_up(cid, q, e, dist)
     q.checkpoint_pos = { x = e.position.x, y = e.position.y }
   elseif (q.active_ticks or 0) - q.checkpoint_active_ticks >= 60 then
     if window_stalled(q, e) then
-      give_up(cid, e, dist)
+      give_up(cid, e, (dist < 4) and "approx_arrived" or "unreachable")
       return true
     end
   end
   return false
+end
+
+-- A walk with no spot to stop on near its goal (q.no_stand, stand_spot.fix_goal) ends at once:
+-- its reason kept for its owner (stand_spot.no_stand_of) and, for the controller's walk, its
+-- outcome "unreachable" with that reason -- she never walks on to a goal on a belt or a rail.
+function M.no_stand(cid, q, e)
+  stand_spot.note_no_stand(cid, q.no_stand)
+  if q.giveup_enabled then
+    give_up(cid, e, "unreachable", q.no_stand)
+    return
+  end
+  storage.walking_queues[cid] = nil
+  e.walking_state = { walking = false }
 end
 
 return M

@@ -3,6 +3,7 @@
 -- her during the build wait; with the bounds of those moves and the failure record.
 local u = require("commands.init")
 local clearing = require("commands.clearing")
+local stand_spot = require("commands.stand_spot")
 
 local M = {}
 
@@ -124,10 +125,11 @@ local function step_away_spot(surf, build_pos, d, her_pos)
       return a.dist < b.dist
     end)
     for _, c in ipairs(diag) do
-      if not u.char_spot_blocked(surf, c.p) then
+      -- (never a spot on a belt or a rail: stand_spot)
+      if not u.char_spot_blocked(surf, c.p) and stand_spot.why_not(surf, c.p) == nil then
         return c.p
       end
-      local free = u.dry_char_spot(surf, c.p, 2)
+      local free = stand_spot.free(surf, c.p, 2)
       if free and u.distance(free, build_pos) >= d - 0.5 then
         return free
       end
@@ -218,50 +220,14 @@ function M.step_off_footprint(cid, c, q, surf, counted)
   return true
 end
 
--- the entity types that carry a character standing on them
-local BELT_TYPES = {
-  "transport-belt",
-  "underground-belt",
-  "splitter",
-  "linked-belt",
-  "loader",
-  "loader-1x1",
-  "lane-splitter",
-}
--- where a walk toward the target on a belt stops, from the build's centre (Zdendys: at
--- least 4 tiles from what is built; the 5-tick checks can overshoot it by under a
--- tile); a belt faster than the room this leaves can still carry her out of reach --
--- the bounded re-approaches end the build
-M.MIN_BELT_BUILD_DIST = 4.5
-
--- How far the belt under her (if any) carries her during the BUILD_TICKS wait, plus
--- half a tile: 0 off a belt. The tile under her read by area (a 1x1 belt's position is
--- its tile's centre); a yellow belt (belt_speed 0.03125 tiles/tick) gives ~2.4.
-function M.belt_drift(surf, pos)
-  local tx, ty = math.floor(pos.x), math.floor(pos.y)
-  local belts = surf.find_entities_filtered {
-    area = { { tx + 0.05, ty + 0.05 }, { tx + 0.95, ty + 0.95 } },
-    type = BELT_TYPES,
-  }
-  local speed = 0
-  for _, b in ipairs(belts) do
-    speed = math.max(speed, b.prototype.belt_speed or 0)
-  end
-  if speed == 0 then
-    return 0
-  end
-  return speed * M.BUILD_TICKS + 0.5
-end
-
 -- She walks to a fresh approach spot within reach of the build (a new deadline): the
 -- build goes on from "approaching".
 function M.reapproach(cid, c, q, surf, reach)
   local approach = M.find_approach_pos(surf, c.entity.position, q.position, reach)
-  storage.walking_queues[cid] = { target = approach }
+  storage.walking_queues[cid] = stand_spot.walk(approach, reach, q.position)
   q.approach = approach
   q.state = "approaching"
   q.escape_checked = nil
-  q.last_pos = nil
   q.approach_deadline = u.approach_deadline(c.entity.position, approach)
 end
 

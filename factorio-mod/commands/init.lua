@@ -190,8 +190,9 @@ end
 -- tried, nearest first: the engine's find_non_colliding_position is transition-aware and
 -- answers a shore WATER tile's centre as free, and one answer rejected as wet left the
 -- dry tile beside it unused (a walk from a lake shore then had no start). `ignore`: an
--- entity that does not count as an obstacle (the walking character herself).
-function M.dry_char_spot(surf, p, radius, ignore)
+-- entity that does not count as an obstacle (the walking character herself); `accept`: a
+-- further test of a candidate (commands/stand_spot.lua: no belt, no rail), nil for none.
+function M.dry_char_spot(surf, p, radius, ignore, accept)
   local cx, cy = math.floor(p.x), math.floor(p.y)
   local r = math.ceil(radius)
   local cands = {}
@@ -209,7 +210,11 @@ function M.dry_char_spot(surf, p, radius, ignore)
   end)
   for _, cand in ipairs(cands) do
     local c = cand.c
-    if not M.char_spot_blocked(surf, c) and not M.char_spot_taken(surf, c, ignore) then
+    if
+      not M.char_spot_blocked(surf, c)
+      and not M.char_spot_taken(surf, c, ignore)
+      and (accept == nil or accept(c))
+    then
       return c
     end
   end

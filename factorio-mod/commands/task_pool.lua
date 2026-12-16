@@ -85,6 +85,17 @@
 --                                                          (fac_building_empty's take;
 --                                                          run_take_out) -- {extracted,
 --                                                          item} in step_results
+--   {type="walk", x=, y=, reach=R}                    -> she walks to within R of (x, y),
+--                                                          nothing more ({x, y} where she
+--                                                          stands; task_pool_reach_steps)
+--   {type="wire", x=, y=, tx=, ty=, signal=NAME, comparator=OP, constant=N}
+--                                                       -> the inserter at (x, y) wired to
+--                                                          the entity at (tx, ty), enabled
+--                                                          while signal OP N holds
+--                                                          (inserter_circuit.wire)
+--   {type="wire_chain", x=, y=, reach=R, links={...}} -> she walks to within R of (x, y)
+--                                                          and lays that part of the mall's
+--                                                          circuit chain (inserter_circuit.chain)
 --   {type="read_drop_position", which=/x,y/ref=, entity=NAME, save_as=NAME}
 --                                                       -> ctx.saved[save_as]
 --   {type="ensure_item", item=NAME, count=N}            -> gets / crafts NAME
@@ -113,8 +124,8 @@
 --                                                       -> the recipe of the machine of that
 --                                                          name (a plan's piece's "recipe";
 --                                                          task_pool_steps.run_set_recipe)
--- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace) act
--- only within her reach (replace: her build distance).
+-- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace, wire) act
+-- only within her reach (replace: her build distance); a walk ends within its own reach.
 --
 -- ensure_item (2026-07-17, Zdendys's own architecture correction: procurement was
 -- kept OUT of this module by the ORIGINAL v1 design above, back when neither

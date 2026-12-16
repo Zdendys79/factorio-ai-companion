@@ -6,6 +6,7 @@ local clearing = require("commands.clearing")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 local pick = require("commands.task_pool_pick")
+local stand_spot = require("commands.stand_spot")
 
 local M = {}
 
@@ -123,19 +124,63 @@ local function preempt(cid, c)
   storage.walk_preempts[cid] = (storage.walk_preempts[cid] or 0) + 1
 end
 
+-- Whether she may act on the step from where she stands: within its reach of `walk_pos` (none:
+-- a step with no target) and off every belt and rail.
+local function may_act(c, step, walk_pos)
+  if not walk_pos then
+    return true
+  end
+  return u.distance(c.entity.position, walk_pos) <= targeting.step_reach(c.entity, step)
+    and stand_spot.may_stop(c.entity)
+end
+
+-- The step fails with `why`: her walk is over, she cannot act on it.
+local function fail(cid, c, active, why)
+  clearing.release(cid, c)
+  u.log_error(why, "task_pool")
+  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
+  storage.active_step[cid] = nil
+end
+
+-- Her walk ended (arrived, ended with no spot to stop on, or ended by the walker): she acts only
+-- from within the step's reach off every belt and rail, else the step fails with its reason.
+local function walk_over(cid, c, active, step, walk_pos)
+  local no_stand = stand_spot.no_stand_of(cid)
+  if not no_stand and may_act(c, step, walk_pos) then
+    active.state = "acting"
+    return true
+  end
+  local pos = c.entity.position
+  fail(
+    cid,
+    c,
+    active,
+    no_stand
+      or string.format(
+        "the walk to (%.1f,%.1f) for the %s step ended at (%.1f,%.1f): out of its reach of %.1f or on %s",
+        walk_pos.x,
+        walk_pos.y,
+        step.type,
+        pos.x,
+        pos.y,
+        targeting.step_reach(c.entity, step),
+        stand_spot.why_not(c.entity.surface, pos) or "nothing"
+      )
+  )
+  return false
+end
+
 -- One tick of the walking step `active` (task t, its step); true when she now acts on it
 -- (this same tick), false while she walks or once the walk ended.
 function M.tick(cid, c, active, t, step)
   local walk_pos = step_target_pos(t, step)
   if not storage.walking_queues[cid] then
-    -- Arrived (or walking_queue was never set for a non-walk step) -> act.
-    active.state = "acting"
-    return true
+    return walk_over(cid, c, active, step, walk_pos)
   end
-  if walk_pos and u.distance(c.entity.position, walk_pos) <= targeting.step_reach(c.entity, step) then
+  if walk_pos and may_act(c, step, walk_pos) then
     -- within the step's reach (targeting.step_reach: a build, take, fill or empty
-    -- reaches 10 tiles): no need to come closer -- an enclosed burner's centre was
-    -- never reached, the walk timed out 2.5 tiles from it
+    -- reaches 10 tiles) and off every belt and rail: no need to come closer -- an enclosed
+    -- burner's centre was never reached, the walk timed out 2.5 tiles from it
     clearing.release(cid, c) -- (an obstacle she was mining on the way stops too)
     active.state = "acting"
     return true

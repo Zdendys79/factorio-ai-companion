@@ -6,6 +6,7 @@ local core = require("commands.queues_core")
 local obstruction = require("commands.gather_obstruction")
 local mine_diag = require("commands.queues_gather_diag")
 local respawn = require("commands.queues_gather_respawn")
+local stand_spot = require("commands.stand_spot")
 
 local _tile_key = core.tile_key
 local MINE_ADJACENT_RANGE = core.MINE_ADJACENT_RANGE
@@ -52,7 +53,7 @@ local function clear_obstacle(cid, q, c)
     return
   end
   -- (cleared or nothing came down: the walk to the tile goes on from where she stands)
-  storage.walking_queues[cid] = { target = q.entity_pos }
+  storage.walking_queues[cid] = stand_spot.walk(q.entity_pos, MINE_ADJACENT_RANGE)
   q.walk = storage.walking_queues[cid]
   q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
 end
@@ -131,7 +132,7 @@ local function respawn_for_route(cid, q, c)
     q.walk = nil -- (no respawn: this tile by the deadline below)
     return
   end
-  storage.walking_queues[cid] = { target = q.walk.target }
+  storage.walking_queues[cid] = stand_spot.walk(q.walk.target, MINE_ADJACENT_RANGE, q.entity_pos)
   q.walk = storage.walking_queues[cid]
   q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
   u.log_error(
@@ -233,12 +234,53 @@ local function stalled(cid, q, c)
   q.state = "find"
 end
 
+-- Her walk to the tile ended with no spot to stop on within mining reach of it (stand_spot): the
+-- tile is blacklisted at once, logged, the next candidate found. True when it was.
+local function no_stand(cid, q, c)
+  local why = storage.walking_queues[cid] == nil and stand_spot.no_stand_of(cid)
+  if not why then
+    return false
+  end
+  u.log_error(
+    string.format(
+      "gather_queues: companion %d leaves the '%s' tile %s: %s",
+      cid,
+      q.resource,
+      _tile_key(q.entity_pos),
+      why
+    ),
+    "gather_queue"
+  )
+  q.blacklist = q.blacklist or {}
+  q.blacklist[_tile_key(q.entity_pos)] = true
+  q.walk = nil
+  halt(cid, c)
+  q.state = "find"
+  return true
+end
+
+-- Within mining reach of the tile: she mines only off every belt and rail (a belt carries her
+-- off the tile); on one with her walk over, her walk to a free spot within that reach starts.
+local function may_mine(cid, q, c)
+  if stand_spot.may_stop(c.entity) then
+    return true
+  end
+  if storage.walking_queues[cid] == nil then
+    storage.walking_queues[cid] = stand_spot.walk(q.entity_pos, MINE_ADJACENT_RANGE)
+    q.walk = storage.walking_queues[cid]
+  end
+  return false
+end
+
 function M.tick(cid, q, c, _, inv)
   local d_to_target = u.distance(c.entity.position, q.entity_pos)
   if q.walk and q.walk.path then
     q.no_route_run = 0
   end -- (a route: the run ends)
   sample(cid, q, c, inv, d_to_target)
+  if no_stand(cid, q, c) then
+    return
+  end
   if q.obs_clear then
     clear_obstacle(cid, q, c)
     return
@@ -250,7 +292,7 @@ function M.tick(cid, q, c, _, inv)
   then
     return
   end
-  if d_to_target <= MINE_ADJACENT_RANGE then
+  if d_to_target <= MINE_ADJACENT_RANGE and may_mine(cid, q, c) then
     halt(cid, c)
     q.no_route_run = 0 -- (a tile reached: the run of verdicts ends)
     q.state = "mine"

@@ -6,6 +6,7 @@ local seen_map = require("commands.seen_map")
 local core = require("commands.queues_core")
 local mine_diag = require("commands.queues_gather_diag")
 local base_map = require("commands.base_map")
+local stand_spot = require("commands.stand_spot")
 
 local _tile_key = core.tile_key
 
@@ -218,8 +219,9 @@ function M.tick(cid, q, c, surf, inv)
   -- radius=1 (not 3): walk essentially ONTO the resource tile, not just "in the
   -- neighborhood" -- see MINE_ADJACENT_RANGE comment above (native mining needs real
   -- adjacency, confirmed live 2026-07-03).
-  storage.walking_queues[cid] =
-    { target = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position }
+  local stand = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position
+  -- (her stop within mining reach of the tile, never on a belt or a rail: stand_spot)
+  storage.walking_queues[cid] = stand_spot.walk(stand, core.MINE_ADJACENT_RANGE, q.entity_pos)
   q.walk = storage.walking_queues[cid] -- (its walk: the pathfinder's verdict on it)
   q.state = "approach"
   -- DIAGNOSTIC (2026-07-11 extension -- see MINE_DIAG_CAP/STATUS comment above):

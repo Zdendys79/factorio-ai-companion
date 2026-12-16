@@ -1,0 +1,390 @@
+-- Where she may stop (Zdendys: "when Nyara steps onto a belt, it carries her away from the
+-- spot"; "add functions to the mod that stop Nyara from stopping on a belt, or on rails"):
+-- never on an entity that conveys a character (a belt, an underground belt's entry or exit, a
+-- splitter, a loader -- it carries her off) nor on a rail or the track of a train stop or signal
+-- (a train would hit her), nor on the rail corridor round the build bound once rails stand
+-- there (factorio-ai P30). The one shared rule of every stop: a walk's goal, its arrival, a
+-- step acted on from within its reach, a build's standing spot, her stand while she works.
+-- The entity types are the game's own (data/base and data/space-age prototypes, 2.1.27).
+local u = require("commands.init")
+local build_area = require("commands.build_area")
+local targeting = require("commands.task_pool_targeting")
+
+local M = {}
+
+-- the entity types that carry a character standing on them
+M.CONVEYING = {
+  "transport-belt",
+  "underground-belt",
+  "splitter",
+  "lane-splitter",
+  "linked-belt",
+  "loader",
+  "loader-1x1",
+}
+-- the rail entity types: a train runs over their tiles (the elevated ones and their supports
+-- and ramps included -- she never stands under or on a train's way)
+M.RAILS = {
+  "straight-rail",
+  "curved-rail-a",
+  "curved-rail-b",
+  "half-diagonal-rail",
+  "legacy-straight-rail",
+  "legacy-curved-rail",
+  "rail-ramp",
+  "rail-support",
+  "elevated-straight-rail",
+  "elevated-curved-rail-a",
+  "elevated-curved-rail-b",
+  "elevated-half-diagonal-rail",
+  "rail-signal",
+  "rail-chain-signal",
+  "train-stop",
+}
+local NO_STOP = {}
+for _, list in ipairs({ M.CONVEYING, M.RAILS }) do
+  for _, kind in ipairs(list) do
+    NO_STOP[#NO_STOP + 1] = kind
+  end
+end
+M.NO_STOP = NO_STOP
+-- how far round a spot a free one is looked for first (tiles); a search that finds none widens
+-- step by step (doubled) up to SEARCH_CAP -- wide enough to cross the rail corridor round the
+-- bound (16 tiles: build_area.BOUND..RING) from anywhere on it
+M.SEARCH_RADIUS = 6
+M.SEARCH_CAP = 24
+-- her stand is checked this often (ticks)
+M.CHECK_TICKS = 30
+-- a step off that found no spot (or did not end by its deadline) is tried again after this many
+-- ticks, doubled with each try, at most HOLD_TRIES times while she stays on what she may not
+-- stop on (storage.stand_holds; one fault, logged once)
+M.HOLD_TICKS = 600
+M.HOLD_TRIES = 3
+-- the gather's own reach of its ore tile (queues_core.MINE_ADJACENT_RANGE)
+local GATHER_REACH = 2
+
+-- Whether (x, y) lies on the rail corridor round the build bound (P30: +-742..+-758).
+local function in_corridor(p)
+  local m = math.max(math.abs(p.x), math.abs(p.y))
+  return m >= build_area.BOUND and m <= build_area.RING
+end
+
+-- Whether `p` lies within the collision box of `e` turned by its direction (a curved or
+-- diagonal rail's box along its track, never the axis-aligned box round it that covers free
+-- tiles beside it).
+local function covers(e, p)
+  local box = e.prototype.collision_box
+  local turn = -(e.direction or 0) / 16 * 2 * math.pi
+  local dx, dy = p.x - e.position.x, p.y - e.position.y
+  local x = dx * math.cos(turn) - dy * math.sin(turn)
+  local y = dx * math.sin(turn) + dy * math.cos(turn)
+  return x >= box.left_top.x and x <= box.right_bottom.x and y >= box.left_top.y and y <= box.right_bottom.y
+end
+
+-- Why she may not stop at `p` on `surface` (a text naming what stands there), or nil: an
+-- entity of NO_STOP whose turned collision box holds the point (a belt carries her while she
+-- stands on it). Any one found blocks the spot -- which one only names it (no pick among them).
+function M.why_not(surface, p)
+  for _, found in ipairs(surface.find_entities_filtered({ position = p, type = NO_STOP })) do
+    if covers(found, p) then
+      return string.format("a %s at (%.1f,%.1f)", found.name, found.position.x, found.position.y)
+    end
+  end
+  if in_corridor(p) then
+    local band = {
+      { p.x - build_area.RING + build_area.BOUND, p.y - build_area.RING + build_area.BOUND },
+      { p.x + build_area.RING - build_area.BOUND, p.y + build_area.RING - build_area.BOUND },
+    }
+    if surface.count_entities_filtered({ area = band, type = M.RAILS, limit = 1 }) > 0 then
+      return "the rail corridor round the bound, rails standing on it"
+    end
+  end
+  return nil
+end
+
+-- Whether she may stop where `entity` (her character) stands.
+function M.may_stop(entity)
+  return M.why_not(entity.surface, entity.position) == nil
+end
+
+-- The nearest tile centre within `radius` of `p` where she may stop -- dry, free for her body
+-- (u.dry_char_spot; `ignore`: her own character) and on nothing of NO_STOP -- that `ok` accepts
+-- (nil: any), or nil when there is none.
+function M.free(surface, p, radius, ok, ignore)
+  return u.dry_char_spot(surface, p, radius, ignore, function(c)
+    return M.why_not(surface, c) == nil and (ok == nil or ok(c))
+  end)
+end
+
+-- M.free searched from `radius`, the radius doubled while none is found, up to SEARCH_CAP; the
+-- spot and the last radius searched.
+local function free_widening(surface, p, radius, ok, ignore)
+  local r = radius
+  while true do
+    local spot = M.free(surface, p, r, ok, ignore)
+    if spot or r >= M.SEARCH_CAP then
+      return spot, r
+    end
+    r = math.min(r * 2, M.SEARCH_CAP)
+  end
+end
+
+-- A walk to `target` whose goal stays within `within` tiles of `origin` (default `target`)
+-- when it is moved off what she may not stop on: her work's reach of its spot (fix_goal).
+function M.walk(target, within, origin)
+  local at = origin or target
+  return {
+    target = { x = target.x, y = target.y },
+    stand_origin = { x = at.x, y = at.y },
+    stand_within = within,
+  }
+end
+
+-- The reason the last walk of hers ended with no spot to stop on, taken once (nil: none); a new
+-- walk forgets it (fix_goal).
+function M.no_stand_of(cid)
+  local kept = storage.no_stand_why and storage.no_stand_why[cid]
+  if kept then
+    storage.no_stand_why[cid] = nil
+    return kept.why
+  end
+  return nil
+end
+
+-- The reason a walk ends with (walk_end.no_stand), kept for its owner (no_stand_of).
+function M.note_no_stand(cid, why)
+  storage.no_stand_why = storage.no_stand_why or {}
+  storage.no_stand_why[cid] = { why = why, tick = game.tick }
+end
+
+-- A walk's goal (control.lua's check_target, once per walk) moved off what she may not stop
+-- on: to the nearest free spot within q.stand_within of q.stand_origin (her work's reach of its
+-- spot); a walk with no such bound searches from `radius` round its goal, widened up to
+-- SEARCH_CAP. q.stand_ok once the goal is one she may stop on, else q.no_stand the reason
+-- (logged; the walk ends with it at once -- walk_end.no_stand) -- never a goal on a belt or rail.
+function M.fix_goal(cid, q, e, radius)
+  if storage.no_stand_why then
+    storage.no_stand_why[cid] = nil
+  end
+  local why = M.why_not(e.surface, q.target)
+  if not why then
+    q.stand_ok = true
+    return
+  end
+  local origin = q.stand_origin or q.target
+  local spot, within
+  if q.stand_within then
+    within = q.stand_within
+    spot = M.free(e.surface, origin, within, nil, e)
+  else
+    spot, within = free_widening(e.surface, origin, radius, nil, e)
+  end
+  if not spot then
+    q.no_stand = string.format(
+      "no spot to stop on within %.1f of (%.1f,%.1f): the goal is on %s and every free tile near "
+        .. "it is a belt, a rail or blocked",
+      within,
+      origin.x,
+      origin.y,
+      why
+    )
+    u.log_error("companion " .. cid .. ": " .. q.no_stand, "stand_spot")
+    return
+  end
+  u.log_error(
+    string.format(
+      "companion %d: walk goal (%.1f,%.1f) is on %s -- moved to (%.1f,%.1f)",
+      cid,
+      q.target.x,
+      q.target.y,
+      why,
+      spot.x,
+      spot.y
+    ),
+    "stand_spot"
+  )
+  q.target, q.stand_ok = spot, true
+end
+
+-- A follow walk's goal (control.lua, each update): the player's position, or -- when the player
+-- stands on what she may not stop on -- the nearest free spot round it (searched again only
+-- once the player moved); none: where she stands, if she may stop there (logged once a hold).
+function M.follow_goal(cid, q, e)
+  local p = q.target
+  local seen = q.follow_seen
+  if seen and u.distance(seen, p) < 0.5 then
+    q.target = q.follow_goal or q.target
+    return
+  end
+  q.follow_seen = { x = p.x, y = p.y }
+  local why = M.why_not(e.surface, p)
+  local spot = why and free_widening(e.surface, p, M.SEARCH_RADIUS, nil, e)
+  q.follow_goal = (not why and p) or spot or (M.may_stop(e) and { x = e.position.x, y = e.position.y }) or nil
+  q.stand_ok = q.follow_goal ~= nil
+  if why and not spot and not q.follow_unheld then
+    q.follow_unheld = true
+    u.log_error(
+      string.format(
+        "companion %d: the player stands on %s and no free spot within %d of them",
+        cid,
+        why,
+        M.SEARCH_CAP
+      ),
+      "stand_spot"
+    )
+  elseif spot then
+    q.follow_unheld = nil
+  end
+  q.target = q.follow_goal or q.target
+end
+
+-- Whether a walk within its arrival distance must go on to its goal itself: its goal is one she
+-- may stop on (q.stand_ok) and where she is now is not, or lies beyond her work's reach of its
+-- spot (q.stand_within of q.stand_origin -- the goal lies within it).
+function M.walk_on(q, e)
+  if q.stand_ok ~= true then
+    return false
+  end
+  local beyond = q.stand_within and u.distance(e.position, q.stand_origin) > q.stand_within
+  return beyond or not M.may_stop(e)
+end
+
+-- A step off that did not come about: one fault (logged at its first try), tried again after a
+-- doubling back-off, at most HOLD_TRIES times while she stays on what she may not stop on.
+local function hold(cid, text)
+  storage.stand_holds = storage.stand_holds or {}
+  local h = storage.stand_holds[cid] or { tries = 0 }
+  h.tries = h.tries + 1
+  h.next_tick = game.tick + M.HOLD_TICKS * 2 ^ (h.tries - 1)
+  storage.stand_holds[cid] = h
+  if h.tries == 1 then
+    u.log_error(
+      string.format(
+        "companion %d: %s -- tried again at most %d times, each after a longer wait",
+        cid,
+        text,
+        M.HOLD_TRIES - 1
+      ),
+      "stand_spot"
+    )
+  end
+end
+
+-- Whether her step off waits (a hold not yet due, or its tries spent).
+local function held(cid)
+  local h = storage.stand_holds and storage.stand_holds[cid]
+  return h ~= nil and (h.tries >= M.HOLD_TRIES or game.tick < h.next_tick)
+end
+
+-- Her stand checked while she is not walking (her work, a craft's wait, a step acted on from
+-- within its reach, her mining): on a spot she may not stop on, her mining stops and her walk to
+-- the nearest free one within `within` tiles of `anchor` (nil: any) starts, the search widened up
+-- to SEARCH_CAP, logged with `what` (her current work). Off one, her hold ends. True when she
+-- was sent off.
+function M.step_off(cid, c, anchor, within, what)
+  local e = c.entity
+  local why = M.why_not(e.surface, e.position)
+  if not why then
+    if storage.stand_holds then
+      storage.stand_holds[cid] = nil
+    end
+    return false
+  end
+  if held(cid) then
+    return false
+  end
+  local ok = anchor and function(s)
+    return u.distance(s, anchor) <= within
+  end
+  local spot = free_widening(e.surface, e.position, M.SEARCH_RADIUS, ok, e)
+  if not spot then
+    hold(
+      cid,
+      string.format(
+        "she stands on %s during %s and no free spot within %d of her%s",
+        why,
+        what,
+        M.SEARCH_CAP,
+        anchor and string.format(" and %.1f of her work", within) or ""
+      )
+    )
+    return false
+  end
+  e.mining_state = { mining = false }
+  storage.walking_queues[cid] = {
+    target = spot,
+    target_checked = true,
+    stand_ok = true,
+    step_off_until = u.approach_deadline(e.position, spot),
+  }
+  u.log_error(
+    string.format(
+      "companion %d stood on %s during %s -- she steps off to (%.1f,%.1f)",
+      cid,
+      why,
+      what,
+      spot.x,
+      spot.y
+    ),
+    "stand_spot"
+  )
+  return true
+end
+
+-- Her work now: the pool step's target and reach, the build's spot and her build distance, or
+-- her gather's ore tile and its reach -- (anchor, within, what); no work: nil, nil, "no work".
+local function work_of(cid, c)
+  local active = storage.active_step and storage.active_step[cid]
+  local t = active and storage.tasks and storage.tasks[active.task_id]
+  local step = t and t.steps[t.cursor]
+  if step then
+    local pos = targeting.step_target_pos(t, step)
+    local what = string.format("the %s step of task %s", step.type, tostring(active.task_id))
+    return pos, pos and targeting.step_reach(c.entity, step), what
+  end
+  local build = storage.build_queues and storage.build_queues[cid]
+  if build and build.position then
+    return build.position, c.entity.build_distance or 10, "the build of a " .. tostring(build.entity)
+  end
+  local gather = storage.gather_queues and storage.gather_queues[cid]
+  if gather and gather.entity_pos then
+    return gather.entity_pos, GATHER_REACH, "the gather of " .. tostring(gather.resource)
+  end
+  return nil, nil, "no work"
+end
+
+-- A step-off walk past its deadline ends (a try of its hold): nothing else bounds it. True
+-- when it ended.
+local function step_off_expired(cid, c)
+  local q = storage.walking_queues and storage.walking_queues[cid]
+  if not (q and q.step_off_until and game.tick > q.step_off_until) then
+    return false
+  end
+  storage.walking_queues[cid] = nil
+  c.entity.walking_state = { walking = false }
+  hold(cid, "her step off a belt or rail did not end by its deadline")
+  return true
+end
+
+-- Every companion standing still (no walk of hers, not walking, not fighting) -- or mining --
+-- on a spot she may not stop on steps off it (step_off) within her work's reach; a step-off walk
+-- past its deadline ends (her next step off comes after its hold, not in the same tick).
+function M.tick(tick)
+  if tick % M.CHECK_TICKS ~= 0 or not storage.companions then
+    return
+  end
+  for cid in pairs(storage.companions) do
+    local c = u.get_companion(cid)
+    local still = c
+      and not step_off_expired(cid, c)
+      and not (storage.walking_queues and storage.walking_queues[cid])
+      and not c.entity.walking_state.walking
+      and not (storage.combat_queues and storage.combat_queues[cid])
+    if still then
+      local anchor, within, what = work_of(cid, c)
+      M.step_off(cid, c, anchor, within, what)
+    end
+  end
+end
+
+return M

@@ -1,4 +1,53 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.323
+  Changes:
+    - Two task steps that need her only within reach of a spot (factorio-ai P21, B4: nothing waits in its
+      reactive cycle -- a walk it needed, or a wire set where she stands, was a walk Python polled):
+      {type="walk", x, y, reach=R} walks her to within R tiles of the spot (R at least half a tile, at most her
+      reach distance) and does nothing more -- its result {x, y} where she stands; {type="wire", x, y, tx, ty,
+      signal, comparator, constant} joins the inserter nearest (x, y) to the entity nearest (tx, ty) by a green
+      wire and enables it while the condition holds, as /fac_inserter_wire does (the command and the step share
+      inserter_circuit.wire); a wire whose condition did not stick fails the step. Both walk through the pool's
+      walking state (its deadline and hard bound), a step out of reach after it fails "Too far". The command
+      replies an unknown signal or comparator as {id, error} now, as its other refusals.
+    - A wire step walks her toward the midpoint of its inserter and its target until both lie within her
+      reach (less half the hop and half a tile), never to a fixed distance of the inserter alone: a target on
+      the far side was left beyond her reach ("Too far", factorio-ai: 1 of 1206 sushi mall builds).
+    - She never stops on a belt or a rail (Zdendys: "when Nyara steps onto a belt, it carries her away from the
+      spot"; "add functions to the mod that stop Nyara from stopping on a belt, or on rails"): one shared rule,
+      commands/stand_spot.lua -- no stop on any conveying entity (transport, underground and linked belts,
+      splitters, lane splitters, loaders) nor on any rail, rail ramp or support, signal or train stop (the game's
+      own entity types), nor on the rail corridor round the bound once rails stand there. A walk's goal on one moves
+      to the nearest free tile within the reach its work needs (a pool step: its reach of its target; a wire hop:
+      both ends), none fails the step with its reason; a walk within its arrival distance on a belt goes on to its
+      free goal; a pool step, a build's approach, an upkeep fuel visit and a fetch act from within reach only off
+      every belt and rail; standing still on one while she works, she steps off to the nearest free tile within
+      her work's reach, logged, that walk bounded by its approach deadline. The build queue's belt-drift allowance, which let her build from a belt, is gone;
+      the escape and step-away spots use the same rule. A rail blocks only its collision box turned with its
+      direction. A goal with no free tile within its work's reach ends the walk at once with its reason, read by
+      its owner (a pool step, a build, a fuel visit, a fetch, a gather, a lay; the controller's walk "unreachable"
+      with it); a walk with no such bound widens its search up to 24 tiles (across the rail corridor). Her walk
+      arrives only within her work's reach of its spot; a pool step whose walk ended out of reach or on a belt
+      fails, never acts. The gather mines only off every belt; a follow stops near the player off every belt. A
+      step off that finds no spot (or does not end) is one fault, logged once, tried at most 3 times with a
+      doubling wait. A wire step's walk reach is never under one tile.
+    - An ensure_item step takes an optional max_ticks, its own bound from its first pick (the coal rescue's).
+    - Every way a wire can fail answers its own reason (factorio-ai: a failed wire is a bug to find, never a
+      retry): no inserter or no target within a tile of its position, the target not of the step's
+      target_type (new, optional: a limit wire's target must be a transport belt), the inserter or target
+      beyond her reach (its distance, hers, her reach), an entity with no green connector, the game refusing the
+      connection (the two entities' distance), and a read-back naming what did not stick (the enable flag, the
+      comparator, the constant, the belt's whole-line read; the command's reply field "unstuck").
+    - The sushi mall's circuit chain, Zdendys's design (factorio-ai docs/sushi_mall.md): a new task step
+      {type="wire_chain", x, y, reach, links} -- she walks to within reach of (x, y), then each link joins the
+      inserter at (x, y) by green wire to the piece at (fx, fy): the chain's one belt (from_belt: set to read its
+      whole belt, held) or an inserter already on the chain. A limited link (signal, comparator, constant) is
+      enabled while its condition holds; any other inserter only passes the signal on (enable/disable and hand
+      read off). Any other belt on an inserter's green wire is taken off (two belts would double the count; the
+      older wiring tied each limited inserter to the belt beside it). Each link is read back after it is laid;
+      the first that fails fails the step with its own reason (a piece missing at its position, out of her
+      reach, no connector, the game refusing the wire, the wire or a setting not there on the read-back).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.322
   Changes:
     - The mall's side-feed chests are kept topped up by her upkeep (factorio-ai P27: the steel furnace's bricks

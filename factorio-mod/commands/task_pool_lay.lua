@@ -22,6 +22,7 @@ local landfill_tile = require("commands.landfill_tile")
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
 local base_map = require("commands.base_map")
+local stand_spot = require("commands.stand_spot")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
 local CLEARING = {}
@@ -245,6 +246,16 @@ end
 
 -- One pass of a lay step (task_pool.lua M.tick, state "laying"). Returns "running",
 -- "done", or nil and the failure reason.
+-- A walk the walker ended (arrived or given up) is no walk of hers any more; the reason it
+-- ended with no spot to stop on near its goal, or nil.
+local function walk_ended(cid, active)
+  if not (active.walking and not storage.walking_queues[cid]) then
+    return nil
+  end
+  active.walking = false
+  return stand_spot.no_stand_of(cid)
+end
+
 function M.tick(cid, c, t, step, active)
   -- (a raw /fac_task_submit lay without pieces: refused, not an error in the tick)
   if type(step.pieces) ~= "table" or #step.pieces == 0 then
@@ -262,9 +273,9 @@ function M.tick(cid, c, t, step, active)
     M.stop_walk(cid, c, active)
     return nil, string.format("lay made no progress for %d ticks (%d/%d laid)", M.STALL_TICKS, done, total)
   end
-  -- (a walk the walker ended -- arrived or given up -- is no walk of hers any more)
-  if active.walking and not storage.walking_queues[cid] then
-    active.walking = false
+  local no_stand = walk_ended(cid, active)
+  if no_stand then
+    return nil, string.format("%s (%d/%d laid)", no_stand, done, total)
   end
   local reach = c.entity.build_distance or 10
   if u.distance(c.entity.position, { x = p.x, y = p.y }) > reach then

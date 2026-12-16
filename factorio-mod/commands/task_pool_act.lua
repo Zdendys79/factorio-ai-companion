@@ -18,6 +18,7 @@ local fuel_step = require("commands.task_pool_fuel_step")
 local module_swap = require("commands.module_swap")
 local ensure_step = require("commands.task_pool_ensure_step")
 local common = require("commands.task_pool_tick_common")
+local reach_steps = require("commands.task_pool_reach_steps")
 
 local M = {}
 
@@ -35,6 +36,9 @@ local REACH_STEPS = {
   take_belt = true,
   module_swap = true,
   replace = true,
+  wire = true,
+  wire_chain = true,
+  walk = true,
 }
 
 -- a step handler that answers ok, err only (its further values, if any, not taken)
@@ -62,6 +66,9 @@ local RUNNERS = {
   set_position = ok_err(steps.run_set_position),
   verify_tile = ok_err(steps.run_verify_tile),
   read_drop_position = ok_err(steps.run_read_drop_position),
+  walk = reach_steps.run_walk,
+  wire = reach_steps.run_wire,
+  wire_chain = reach_steps.run_wire_chain,
 }
 
 -- One tick of the pick-up of a "remove" step; true while it goes on (this tick ends).
@@ -78,7 +85,7 @@ function M.poll_removing(cid, c, active)
 end
 
 -- A step that acts on a target by hand (remove, fuel, insert, set_recipe, take,
--- fill, take_out) acts only
+-- fill, take_out, wire, wire_chain) or a walk acts only
 -- within her reach: the walk also ends when the walker gives it up (its queue
 -- dropped -- an entity across water), and the step would then reach from any
 -- distance (independent review: a pick-up mined from tens of tiles away). Out

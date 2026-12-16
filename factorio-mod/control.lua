@@ -21,6 +21,7 @@ local walk_clearing = require("commands.walk_clearing")
 local walk_end = require("commands.walk_end")
 local walk_waypoints = require("commands.walk_waypoints")
 local walk_steer = require("commands.walk_steer")
+local stand_spot = require("commands.stand_spot")
 
 -- Get version dynamically from mod info
 local MOD_VERSION = script.active_mods["ai-companion"] or "unknown"
@@ -414,6 +415,8 @@ local function check_target(cid, q, e)
   -- will report a genuine no-path in that case, same as before this fix existed
   -- (no regression -- this only ever RESCUES a previously-guaranteed failure, never
   -- introduces a new one).
+  -- (never a goal on a belt or a rail: commands/stand_spot.lua)
+  stand_spot.fix_goal(cid, q, e, WALK_TARGET_WALKABLE_RADIUS)
 end
 
 -- The walk's target this update (a follow_player walk's: the player's position); false
@@ -470,10 +473,21 @@ local function walk_one(cid, q)
     inv_watch.gained(e)
   end
   check_target(cid, q, e)
+  if q.no_stand then
+    walk_end.no_stand(cid, q, e)
+    return
+  end
+  if q.follow_player then
+    -- (near the player, never on a belt or a rail)
+    stand_spot.follow_goal(cid, q, e)
+  end
   local dist = u.distance(e.position, q.target)
   -- (the trees and rocks in her way: commands/walk_clearing.lua)
   walk_clearing.tick(q, e)
-  if dist < 2 then
+  if dist < 2 and stand_spot.walk_on(q, e) then
+    -- (within 2 of the goal but on a belt or a rail: on toward the free goal itself)
+    walk_on(cid, q, e, dist)
+  elseif dist < 2 then
     walk_end.arrive(cid, q, e)
   else
     walk_on(cid, q, e, dist)
@@ -510,6 +524,8 @@ script.on_nth_tick(5, function(ev)
   guard_tick("build", queues.tick_build_queues, ev.tick)
   guard_tick("combat", queues.tick_combat_queues, ev.tick)
   guard_tick("walking", process_walking_queues, ev.tick)
+  -- never standing still on a belt or a rail (commands/stand_spot.lua)
+  guard_tick("stand_spot", stand_spot.tick, ev.tick)
   guard_tick("spectate", spectate.tick_spectators, ev.tick)
   guard_tick("orphan_mining", queues.tick_orphan_mining_cleanup, ev.tick)
   guard_tick("task_pool", task_pool.tick, ev.tick)

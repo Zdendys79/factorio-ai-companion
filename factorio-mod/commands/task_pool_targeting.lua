@@ -9,6 +9,12 @@ local ledger = require("commands.task_pool_ledger")
 local M = {}
 
 M.WALK_REACH = 2 -- mirrors MINE_ADJACENT_RANGE-class "close enough" used elsewhere
+-- tiles kept inside her reach from a wire's far end (where she stops is read in whole ticks)
+local HOP_MARGIN = 0.5
+-- a wire step's walk reach is never less than this (a tile centre always lies within it of
+-- the hop's middle); a hop that would need less is too long for one stop -- the planner splits it
+-- (factorio-ai sushi_wires), the wire step fails with its own out-of-reach reason
+local HOP_MIN_REACH = 1
 
 -- The steps that act on an entity from where she stands: within the character's own
 -- reach (prototype: build_distance 10, reach_distance 10 -- Zdendys: building, taking,
@@ -32,20 +38,49 @@ local REACH_KIND = {
   take_belt = "reach",
   module_swap = "reach",
   replace = "build",
+  wire = "hop",
+  wire_chain = "own",
+  walk = "own",
   set_position = "none",
   read_drop_position = "none",
 }
 
+-- A walk step's own reach: its `reach` (WALK_REACH when not a number), at least WALK_REACH /
+-- 4 and at most her reach distance -- a walk ends within the reach she acts from.
+local function own_reach(entity, step)
+  local reach = tonumber(step.reach) or M.WALK_REACH
+  return math.max(M.WALK_REACH / 4, math.min(reach, entity.reach_distance or 10))
+end
+
+-- A wire step's two ends (the inserter at x, y and its target at tx, ty): she walks toward
+-- their midpoint until both lie within her reach -- never to a fixed distance of one end, which
+-- left a far-side target beyond it.
+local function hop(step)
+  local tx, ty = tonumber(step.tx), tonumber(step.ty)
+  if not (tx and ty and tonumber(step.x) and tonumber(step.y)) then
+    return nil
+  end
+  local mx, my = (step.x + tx) / 2, (step.y + ty) / 2
+  return { x = mx, y = my }, math.sqrt((step.x - tx) ^ 2 + (step.y - ty) ^ 2) / 2
+end
+
 -- The distance within which `step` acts without walking closer: the character's
--- build / reach distance for the steps above, no limit for the two data steps,
--- WALK_REACH for every other step.
+-- build / reach distance for the steps above, no limit for the two data steps, a walk
+-- step's own reach, WALK_REACH for every other step.
 -- @param entity LuaEntity the companion's character
 -- @param step table the task step
 -- @return number tiles
 function M.step_reach(entity, step)
   local kind = REACH_KIND[step.type]
+  if kind == "own" then
+    return own_reach(entity, step)
+  end
   if kind == "build" then
     return entity.build_distance or 10
+  end
+  if kind == "hop" then
+    local _, half = hop(step)
+    return math.max(HOP_MIN_REACH, (entity.reach_distance or 10) - (half or 0) - HOP_MARGIN)
   end
   if kind == "reach" then
     return entity.reach_distance or 10
@@ -93,6 +128,12 @@ end
 -- are present (they never should be, but explicit coordinates are the more
 -- specific/intentional choice if a step somehow carries both).
 function M.step_target_pos(t, step)
+  if REACH_KIND[step.type] == "hop" then
+    local mid = hop(step)
+    if mid then
+      return mid
+    end
+  end
   if step.x and step.y then
     return { x = step.x, y = step.y }
   end
