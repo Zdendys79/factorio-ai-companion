@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.319
+  Changes:
+    - /fac_map_served <x> <y> <types|all> (factorio-ai P1, J7: Python reads a building's links only through
+      the map): the building of the types nearest (x, y) within a tile and every inserter or mining drill
+      within 3 tiles of its box that drops into it ("in") or, an inserter, picks from it ("out"), by unit
+      number -- each with its direction, its other end ("other") and the chest nearest that end within half
+      a tile ("chest"; never the first one found).
+    - /fac_map_carries <item> <x> <y>: whether the belt piece nearest the spot (within half a tile) or one
+      of the belts upstream of it carries the item on a lane -- its inputs and an underground exit's
+      entrance walked nearest first, 40 belts at most ({carries}; {error} where no belt stands).
+      At an underground exit the belts side-loading into it are walked too, beside its entrance, each belt
+      once.
+    - /fac_map_entity <x> <y> [types]: the building nearest the spot within a tile among the given entity
+      types (a comma list; all when none), so a read of a drill is not answered by a nearer inserter or belt.
+      A mining drill's reply carries "mining" -- its mining target's resource, absent until the drill has run
+      ("ore" still falls back to the resource in its area nearest its centre).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.318
   Changes:
     - The base map answers the reads Python still made by its own Lua (factorio-ai P1: Python reads a

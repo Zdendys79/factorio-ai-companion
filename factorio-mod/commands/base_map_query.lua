@@ -8,9 +8,12 @@
 -- /fac_map_counts [types]               the count of each building by name and state
 -- /fac_map_contents <x> <y> <radius> <types|all> [after_unit]
 --                                       what the buildings round (x, y) hold
--- /fac_map_entity <unit> | <x> <y>      one building in full
+-- /fac_map_entity <unit> | <x> <y> [types]
+--                                       one building in full
 -- /fac_map_room <item> <x> <y> [<x> <y> ...]
 --                                       how many of item each chest at the spots takes now
+-- /fac_map_served <x> <y> <types|all>   the inserters and drills that feed or empty a building
+-- /fac_map_carries <item> <x> <y>       whether a belt or the belts upstream of it carry item
 -- (types: a comma list of entity types; the reply shapes are in docs/mod_base_map.md)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
@@ -23,6 +26,8 @@ M.CHANGES_PAGE = 500
 M.LIST_PAGE = 300
 M.CONTENTS_PAGE = 100
 M.ROOM_SPOTS = 50
+M.SERVED_REACH = 3 -- tiles round a building's box an inserter or drill serving it stands within
+M.CARRY_WALK = 40 -- belts a carries read looks at, the asked one and those upstream of it
 
 -- defines.entity_status number -> its name
 local STATUS_NAMES = {}
@@ -39,6 +44,10 @@ local CRAFTER = {
 local CHEST = { { "chest", defines.inventory.chest } }
 local CHEST_TYPES = { "container", "logistic-container" }
 local BURNER = { { "fuel", defines.inventory.fuel } }
+-- the buildings that feed or empty another one (/fac_map_served)
+local LINK_TYPES = { "inserter", "mining-drill" }
+-- the belt pieces a carries read starts on
+local WALK_TYPES = { "transport-belt", "underground-belt" }
 local INVENTORIES = {
   container = CHEST,
   ["logistic-container"] = CHEST,
@@ -234,13 +243,20 @@ local function lane_counts(e)
   return lanes
 end
 
+-- The resource a mining drill's mining target is, or nil (the target is filled only once the
+-- drill has run).
+local function target_of(e)
+  local target = e.mining_target
+  return target and target.valid and target.name or nil
+end
+
 -- The resource a mining drill mines: its mining target, else the resource in its mining area
 -- nearest the drill's centre (ties by name; the area holds at most its own tiles, so the scan is
--- bounded), or nil (the target is filled only once the drill has run).
+-- bounded), or nil.
 local function ore_of(e)
-  local target = e.mining_target
-  if target and target.valid then
-    return target.name
+  local target = target_of(e)
+  if target then
+    return target
   end
   local best, best_d
   local c = e.position
@@ -266,7 +282,7 @@ local function add_links(e, out)
   elseif e.type == "inserter" then
     out.pickup, out.drop = xy(e.pickup_position), xy(e.drop_position)
   elseif e.type == "mining-drill" then
-    out.drop, out.ore = xy(e.drop_position), ore_of(e)
+    out.drop, out.ore, out.mining = xy(e.drop_position), ore_of(e), target_of(e)
   end
   if e.is_connected_to_electric_network() then
     out.powered = e.energy > 0
@@ -309,14 +325,104 @@ function M.rooms(item, spots)
   return { rooms = rooms }
 end
 
--- The map's building with `unit`, or the nearest within a tile of (x, y), or nil.
+-- Whether the position `p` lies in `box` (its edges included).
+local function inside(box, p)
+  local lt, rb = box.left_top, box.right_bottom
+  return p.x >= lt.x and p.x <= rb.x and p.y >= lt.y and p.y <= rb.y
+end
+
+-- The chest nearest `spot` within half a tile as {u, n, x, y}, or nil.
+local function chest_at(surface, spot)
+  local chest = base_map.nearest(surface, spot, 0.5, CHEST_TYPES)
+  return chest and { u = chest.unit_number, n = chest.name, x = chest.position.x, y = chest.position.y }
+end
+
+-- The link of the inserter or drill `e` to `box`, or nil: "in" when it drops into the box, "out"
+-- when an inserter picks from it; an inserter's other end ("other") and the chest standing there.
+local function link_of(surface, e, box)
+  local side, other
+  if inside(box, e.drop_position) then
+    side = "in"
+    other = e.type == "inserter" and e.pickup_position or nil
+  elseif e.type == "inserter" and inside(box, e.pickup_position) then
+    side, other = "out", e.drop_position
+  else
+    return nil
+  end
+  local p = e.position
+  local row = { e = side, u = e.unit_number, n = e.name, t = e.type, x = p.x, y = p.y, dir = e.direction }
+  if other then
+    row.other = xy(other)
+    row.chest = chest_at(surface, other)
+  end
+  return row
+end
+
+-- {unit, name, type, x, y, links = [{e, u, n, t, x, y, dir, other, chest}]}: the building and
+-- every inserter or drill within SERVED_REACH of its box that drops into it or picks from it,
+-- by unit number.
+function M.served(building)
+  local surface, box = building.surface, building.bounding_box
+  local reach = {
+    left_top = { x = box.left_top.x - M.SERVED_REACH, y = box.left_top.y - M.SERVED_REACH },
+    right_bottom = { x = box.right_bottom.x + M.SERVED_REACH, y = box.right_bottom.y + M.SERVED_REACH },
+  }
+  local radius = u.distance(reach.left_top, reach.right_bottom) / 2 + 1
+  local found = base_map.find { surface = surface, position = building.position, radius = radius,
+    type = LINK_TYPES }
+  table.sort(found, function(a, b)
+    return a.unit_number < b.unit_number
+  end)
+  local links = {}
+  for _, e in ipairs(found) do
+    local near = e.unit_number ~= building.unit_number and inside(reach, e.position)
+    local row = near and link_of(surface, e, box)
+    if row then
+      links[#links + 1] = row
+    end
+  end
+  local p = building.position
+  local unit, name, kind = building.unit_number, building.name, building.type
+  return { unit = unit, name = name, type = kind, x = p.x, y = p.y, links = links }
+end
+
+-- Whether the belt piece `belt` or one of the belts upstream of it (its inputs -- at an
+-- underground exit the belts side-loading into it too -- and an underground exit's entrance;
+-- nearest first, each belt once, CARRY_WALK belts at most) carries `item` on a lane.
+function M.carries(belt, item)
+  local seen, queue, i = { [belt.unit_number] = true }, { belt }, 1
+  while i <= #queue and i <= M.CARRY_WALK do
+    local b = queue[i]
+    i = i + 1
+    for line = 1, b.get_max_transport_line_index() do
+      if b.get_transport_line(line).get_item_count(item) > 0 then
+        return true
+      end
+    end
+    local exit = b.type == "underground-belt" and b.belt_to_ground_type == "output"
+    local upstream = { exit and b.underground_belt_neighbour or nil }
+    for _, up in pairs(b.belt_neighbours.inputs or {}) do
+      upstream[#upstream + 1] = up
+    end
+    for _, up in pairs(upstream) do
+      if up.valid and not seen[up.unit_number] then
+        seen[up.unit_number] = true
+        queue[#queue + 1] = up
+      end
+    end
+  end
+  return false
+end
+
+-- The map's building with `unit`, or the nearest within a tile of (x, y) of the types (all when
+-- none are given), or nil.
 local function building_of(args)
   if args[2] == "" then
     local entry = base_map.book().entries[tonumber(args[1])]
     return entry and entry.entity.valid and entry.entity or nil
   end
   local x, y = tonumber(args[1]), tonumber(args[2])
-  return x and y and base_map.nearest(query_surface(), { x = x, y = y }, 1) or nil
+  return x and y and base_map.nearest(query_surface(), { x = x, y = y }, 1, types_of(args[3])) or nil
 end
 
 commands.add_command("fac_map_changes", nil, function(cmd)
@@ -374,13 +480,49 @@ end)
 
 commands.add_command("fac_map_entity", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%-?[%d.]+)%s*(%-?[%d.]*)$", cmd.parameter or "")
+    local args = u.parse_args("^(%-?[%d.]+)%s*(%-?[%d.]*)%s*(%S*)$", cmd.parameter or "")
     local e = args[1] and building_of(args)
     if not e then
       u.json_response({ error = "no building at " .. tostring(cmd.parameter) })
       return
     end
     u.json_response(M.entity(e))
+  end)
+end)
+
+local SERVED_USAGE = "Usage: fac_map_served <x> <y> <types|all>"
+commands.add_command("fac_map_served", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%-?[%d.]+)%s+(%-?[%d.]+)%s*(%S*)$", cmd.parameter or "")
+    local x, y = tonumber(args[1]), tonumber(args[2])
+    if not (x and y) then
+      u.error_response(SERVED_USAGE)
+      return
+    end
+    local e = base_map.nearest(query_surface(), { x = x, y = y }, 1, types_of(args[3]))
+    if not e then
+      u.json_response({ error = "no building at " .. tostring(cmd.parameter) })
+      return
+    end
+    u.json_response(M.served(e))
+  end)
+end)
+
+local CARRIES_USAGE = "Usage: fac_map_carries <item> <x> <y>"
+commands.add_command("fac_map_carries", nil, function(cmd)
+  u.safe_command(function()
+    local words = u.words(cmd.parameter)
+    local item, x, y = words[1], tonumber(words[2]), tonumber(words[3])
+    if #words ~= 3 or not (item and prototypes.item[item] and x and y) then
+      u.error_response(CARRIES_USAGE)
+      return
+    end
+    local belt = base_map.nearest(query_surface(), { x = x, y = y }, 0.5, WALK_TYPES)
+    if not belt then
+      u.json_response({ error = "no belt at " .. tostring(cmd.parameter) })
+      return
+    end
+    u.json_response({ carries = M.carries(belt, item) })
   end)
 end)
 
