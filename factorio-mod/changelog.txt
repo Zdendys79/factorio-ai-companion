@@ -1,4 +1,19 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.320
+  Changes:
+    - A task step "module_swap" (factorio-ai P10: every drill carries productivity modules, upgraded with every
+      module level): in the machine with module slots nearest the spot, up to N slots holding a module the step
+      names as lower, or the step's module at a lower quality than the best of it she holds, are exchanged for
+      that best one -- her piece taken out of her inventory first (its quality matched, the slot set only once
+      exactly one came out, else logged), then set in the slot (put back to her if the slot takes nothing), then
+      the old module into her inventory (spilled beside her if it does not fit). Python decides when and which
+      modules are lower (CompanionAPI.swap_modules); the result is {swapped, item, quality, into, out}.
+    - A module is her surplus from the first one (upkeep_surplus.KEEP_NONE_TYPES): one taken out of a drill goes to
+      a store by her put-away; Python holds the modules it fetched for the drills (/fac_upkeep_hold).
+    - /fac_map_contents (and /fac_map_entity's "inv") carries a drill's, assembler's, furnace's or lab's modules as
+      "modules" ({name: count}, a quality other than normal as "name@quality") and a contents row its empty module
+      slots as "mf"; a building with an empty module slot has a row even when it holds nothing else.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.319
   Changes:
     - /fac_map_served <x> <y> <types|all> (factorio-ai P1, J7: Python reads a building's links only through

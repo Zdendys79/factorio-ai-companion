@@ -3,7 +3,7 @@
 -- huge stocks). Called by the upkeep's scan (commands/upkeep.lua) every SCAN_TICKS for a
 -- companion with upkeep on.
 --
--- Every item she holds (ore: none kept; coal and wood above their keeps, upkeep_fuel_keep) -- her
+-- Every item she holds (ore and modules: none kept; coal and wood above their keeps, upkeep_fuel_keep) -- her
 -- stock items (upkeep_stock: plates, steel, bricks) only above STOCK_KEEP stacks, their own band lies
 -- below -- : above KEEP_SHARE of a stack (a placeable item: PLACEABLE_KEEP stacks)
 -- in her inventory, less what open tasks reserved, the surplus down to TARGET_SHARE of a
@@ -61,6 +61,10 @@ local FUELS = { coal = true, wood = true }
 -- items she keeps none of beyond what tasks reserved and the controller holds (game
 -- rule 11: ore only for a feed she does by hand)
 M.KEEP_NONE = { ["iron-ore"] = true, ["copper-ore"] = true }
+-- the item types she keeps none of either: a module is made for a machine's slot, never
+-- carried (factorio-ai P10, P8: one taken out of a drill for a higher level goes to a store
+-- from the first one; Python holds those it fetched for the drills: /fac_upkeep_hold)
+M.KEEP_NONE_TYPES = { module = true }
 -- a placeable item (belts, poles, pipes...) Python crafts ahead for its builds: a
 -- surplus only above this many stacks (its next routes take it from her hand)
 M.PLACEABLE_KEEP = 1
@@ -245,7 +249,7 @@ local function keep_of(k, item, stack)
   -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack; a KEEP_NONE item all
   -- of it)
   local target = math.floor((keep - M.KEEP_SHARE + M.TARGET_SHARE) * stack)
-  if M.KEEP_NONE[item] then
+  if M.KEEP_NONE[item] or M.KEEP_NONE_TYPES[prototypes.item[item].type] then
     keep, target = 0, 0
   end
   return keep, target

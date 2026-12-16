@@ -30,6 +30,7 @@ local REACH_KIND = {
   fill = "reach",
   take_out = "reach",
   take_belt = "reach",
+  module_swap = "reach",
   replace = "build",
   set_position = "none",
   read_drop_position = "none",

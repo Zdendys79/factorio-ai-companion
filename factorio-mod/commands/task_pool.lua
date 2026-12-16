@@ -73,6 +73,12 @@
 --                                                          {inserted, item} in step_results
 --   {type="take_belt", x=, y=, item=NAME, count=N}       -> up to N off the belts there
 --                                                          (machine_steps.run_take_belt)
+--   {type="module_swap", x=, y=, item=NAME, count=N, replace={NAME, ...}}
+--                                                       -> up to N lower modules (named in
+--                                                          replace) in the machine nearest
+--                                                          (x, y) exchanged for `item` she
+--                                                          holds (module_swap.run) --
+--                                                          {swapped, item, into, out}
 --   {type="take_out", x=, y=, item=NAME, count=N}        -> up to N out of the entity
 --                                                          closest to (x, y): chest,
 --                                                          crafter output, fuel

@@ -104,8 +104,35 @@ local function belt_counts(e)
   return out
 end
 
+-- the buildings whose module slots a contents row reads (factorio-ai P10: the drills' modules)
+local MODULE_HOLDERS = { ["mining-drill"] = true, ["assembling-machine"] = true, furnace = true, lab = true }
+
+-- {item = count} of a module inventory -- a module of a quality other than normal as
+-- "name@quality" -- or nil when it is empty.
+local function module_counts(inv)
+  if inv.is_empty() then
+    return nil
+  end
+  local out = {}
+  for _, it in pairs(inv.get_contents()) do
+    local key = (it.quality and it.quality ~= "normal") and (it.name .. "@" .. it.quality) or it.name
+    out[key] = (out[key] or 0) + it.count
+  end
+  return out
+end
+
+-- The module inventory of a building that holds modules, or nil.
+local function module_inventory(e)
+  if not MODULE_HOLDERS[e.type] then
+    return nil
+  end
+  local inv = e.get_module_inventory()
+  return (inv and #inv > 0) and inv or nil
+end
+
 -- {short name = {item = count}} of the entity's non-empty inventories (a belt piece's lanes:
--- "belt"), or nil (an electric machine has no fuel inventory: get_inventory gives nil).
+-- "belt"; its module slots: "modules"), or nil (an electric machine has no fuel inventory:
+-- get_inventory gives nil).
 local function contents_of(e)
   if BELTS[e.type] then
     local held = belt_counts(e)
@@ -119,7 +146,20 @@ local function contents_of(e)
       out[pair[1]] = held
     end
   end
+  local modules = module_inventory(e)
+  local held = modules and module_counts(modules)
+  if held then
+    out = out or {}
+    out.modules = held
+  end
   return out
+end
+
+-- The empty module slots of a building that holds modules (nil: none, or no module slots).
+local function module_slots_free(e)
+  local modules = module_inventory(e)
+  local free = modules and modules.count_empty_stacks() or 0
+  return free > 0 and free or nil
 end
 
 -- The entities sorted by unit number, those at or under `after` left out, cut to `page`:
@@ -208,24 +248,26 @@ function M.counts(types)
   return { total = total, names = names }
 end
 
--- {rows = [{u, n, x, y, inv}], next}: what the buildings within radius of (x, y) hold (a
--- building that holds nothing has no row).
+-- {rows = [{u, n, x, y, inv, mf}], next}: what the buildings within radius of (x, y) hold, and
+-- a module holder's empty module slots ("mf"; a building that holds nothing and has no empty
+-- module slot has no row).
 function M.contents(x, y, radius, types, after)
   local at = { x = x, y = y }
   local entities = base_map.find { surface = query_surface(), position = at, radius = radius, type = types }
-  local held, inv_of = {}, {}
+  local held, inv_of, free_of = {}, {}, {}
   for _, e in ipairs(entities) do
-    local inv = contents_of(e)
-    if inv then
+    local inv, free = contents_of(e), module_slots_free(e)
+    if inv or free then
       held[#held + 1] = e
-      inv_of[e.unit_number] = inv
+      inv_of[e.unit_number], free_of[e.unit_number] = inv, free
     end
   end
   local page, next_unit = page_after(held, after, M.CONTENTS_PAGE)
   local rows = {}
   for i, e in ipairs(page) do
     local unit = e.unit_number
-    rows[i] = { u = unit, n = e.name, x = e.position.x, y = e.position.y, inv = inv_of[unit] }
+    local pos = e.position
+    rows[i] = { u = unit, n = e.name, x = pos.x, y = pos.y, inv = inv_of[unit], mf = free_of[unit] }
   end
   return { rows = rows, next = next_unit, count = #rows }
 end

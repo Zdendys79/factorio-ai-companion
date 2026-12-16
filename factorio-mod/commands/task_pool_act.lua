@@ -15,6 +15,7 @@ local rail_parts = require("commands.rail_parts")
 local run_replace = require("commands.task_pool_replace").run_replace
 local place = require("commands.task_pool_place")
 local fuel_step = require("commands.task_pool_fuel_step")
+local module_swap = require("commands.module_swap")
 local ensure_step = require("commands.task_pool_ensure_step")
 local common = require("commands.task_pool_tick_common")
 
@@ -32,6 +33,7 @@ local REACH_STEPS = {
   fill = true,
   take_out = true,
   take_belt = true,
+  module_swap = true,
   replace = true,
 }
 
@@ -53,6 +55,7 @@ local RUNNERS = {
   fill = machine_steps.run_fill,
   take_out = machine_steps.run_take_out,
   take_belt = machine_steps.run_take_belt,
+  module_swap = module_swap.run,
   take = ok_err(steps.run_take),
   find_patch = ok_err(steps.run_find_patch),
   find_existing = ok_err(steps.run_find_existing),
