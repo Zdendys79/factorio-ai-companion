@@ -1,4 +1,28 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.322
+  Changes:
+    - The mall's side-feed chests are kept topped up by her upkeep (factorio-ai P27: the steel furnace's bricks
+      and the modules' advanced circuits come "from the side, as the small pole's wood is"; procurement and hand
+      feeding are the mod's): /fac_side_feed <x> <y> <item> registers the chest at (x, y) as the side feed of the
+      item -- idempotent, a new item replaces the old (Python: the cell build's done handler, each reshape, and
+      once a run for the standing chests) -- and the upkeep's new part (commands/upkeep_side_feed.lua) judges her
+      registered chests once a game minute: one under 50 held, the nearest to her first and not under another
+      companion's open top-up, gets one task -- a take_out from the nearest store that gives some (chest_roles'
+      chests by upkeep_feeds.store_share; never crafted or mined, P3) and an insert, up to 100 held, capped by
+      what the store gives, what fits the chest and what fits her inventory; one task a companion at a time. A
+      failed task or a refused submit holds its chest off 3600 ticks, doubled while it repeats (at most x16),
+      logged. A low chest whose item no store holds, or that her full inventory cannot take, waits: logged and
+      reported in /fac_upkeep's status (side_feed: item -> why). A save without the book starts with none
+      registered; a chest gone is dropped at its next read.
+    - The one oil reach beyond the build area (factorio-ai P29: "a pipe to an oil field, should none lie inside"):
+      /fac_oil_reach <x1> <y1> <x2> <y2> <wx> <wy> (tiles, inclusive; the well at wx, wy) opens one rectangle
+      that touches the bound and lies at most 256 tiles beyond it (get: reads it back, {open, rect, well};
+      clear: closes it); inside it a pumpjack, pipe, pipe-to-ground, pump or small/medium/big electric pole
+      whose box lies wholly in it is not refused as outside the build area -- but on the rail corridor round
+      the bound (P30: +-742..+-758) only a pipe or pipe-to-ground; any other building, and anything outside
+      the rectangle, still is. A pole route never places a pole outside the build area but so. A save without
+      it has none open.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.321
   Changes:
     - An ore she holds that no chest and no furnace with room takes now asks Python for its surplus chest (the

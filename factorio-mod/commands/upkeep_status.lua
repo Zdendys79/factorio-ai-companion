@@ -8,6 +8,7 @@ local Feed = require("commands.upkeep_feed")
 local Stock = require("commands.upkeep_stock")
 local Hand = require("commands.upkeep_hand")
 local Policy = require("commands.hand_craft_policy")
+local SideFeed = require("commands.upkeep_side_feed")
 
 local M = {}
 
@@ -86,6 +87,8 @@ function M.status(cid)
   -- its production short or missing --, far = the same for pieces whose store lay far}
   local force = force_of(cid)
   out.hand_policy = Policy.status(force)
+  -- why the mall's side-feed chests wait (commands/upkeep_side_feed.lua): {[item] = why}
+  out.side_feed = SideFeed.status(cid)
   return out
 end
 

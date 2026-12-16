@@ -74,6 +74,7 @@ local Feed = require("commands.upkeep_feed")
 local Stock = require("commands.upkeep_stock")
 local Surplus = require("commands.upkeep_surplus")
 local Relief = require("commands.upkeep_relief")
+local SideFeed = require("commands.upkeep_side_feed")
 local Regs = require("commands.upkeep_feed_regs")
 local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
@@ -203,7 +204,7 @@ local LOG_BOOKS = {
   blocked = SHORT_LOG_TICKS,
   noroom = SHORT_LOG_TICKS,
 }
-for _, part in pairs({ Feed, Stock, Surplus, Relief, Fetch }) do
+for _, part in pairs({ Feed, Stock, Surplus, Relief, Fetch, SideFeed }) do
   for name, every in pairs(part.LOG_BOOKS) do
     LOG_BOOKS[name] = every
   end
@@ -296,16 +297,18 @@ local function scan(cid, c)
     blocked = blocked,
     awaited = coal_awaited_by_step(cid),
   })
-  -- feeding the productions no belt feeds, keeping her stock and putting her surplus
-  -- into the stores (commands/upkeep_feed.lua, upkeep_stock.lua, upkeep_surplus.lua)
+  -- feeding the productions no belt feeds, keeping her stock, putting her surplus into the
+  -- stores and topping up the mall's side-feed chests (commands/upkeep_feed.lua,
+  -- upkeep_stock.lua, upkeep_surplus.lua, upkeep_side_feed.lua)
   Feed.scan(cid, c, acting, log_once)
   Stock.scan(cid, c, acting, log_once)
   Surplus.scan(cid, c, acting, log_once)
+  SideFeed.scan(cid, c, acting, log_once)
   Relief.scan(cid, c, acting, log_once)
 end
 
 -- the upkeep's parts with task records of their own, by their storage.upkeep book
-local PARTS = { feed = Feed, stock = Stock, surplus = Surplus, relief = Relief }
+local PARTS = { feed = Feed, stock = Stock, surplus = Surplus, relief = Relief, side_feed = SideFeed }
 
 -- Whether a task id is the one her active step acts on (fixed at the call).
 local function acting_of(cid)
@@ -402,6 +405,9 @@ function M.set_enabled(cid, on)
       return active and active.task_id == task_id
     end)
     Relief.stop(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
+    SideFeed.stop(cid, function(task_id)
       return active and active.task_id == task_id
     end)
     for key, task_id in pairs(storage.upkeep.tasks[cid] or {}) do

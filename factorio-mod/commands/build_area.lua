@@ -3,12 +3,67 @@
 -- +-750 less the rail cross-piece's half width (8 of 16); deposits beyond it reach the base by
 -- train only. Python's site searches keep inside it; this is the last check before a
 -- placement, and the belt route search treats the ground outside as blocked.
+-- The one exception Python opens (factorio-ai P29, P24: "a pipe to an oil field, should none
+-- lie inside"): the oil reach, one rectangle outside the bound from the bound to the field, in
+-- which the field's pumpjacks, its pipe with its pumps and the poles powering them may stand --
+-- but for the rail corridor round the bound (P30: the line at +-750, 16 wide, +-742..+-758),
+-- which only its pipe crosses (Python's route planner keeps it off the track bed: rail_bed);
+-- no pumpjack, pump or pole stands on it (a big pole's wire spans it).
+-- /fac_oil_reach <x1> <y1> <x2> <y2> <wx> <wy> | get | clear -- set that rectangle (tile
+--   coordinates, inclusive) for the well at (wx, wy), read it or clear it -> {open, rect, well}
+--   or {cleared} or {error}
+local u = require("commands.init")
+
 local M = {}
 
 M.BOUND = 742
+-- the kinds the oil reach takes outside the bound
+M.REACH_KINDS = {
+  pumpjack = true,
+  pipe = true,
+  ["pipe-to-ground"] = true,
+  pump = true,
+  ["small-electric-pole"] = true,
+  ["medium-electric-pole"] = true,
+  ["big-electric-pole"] = true,
+}
+-- the kinds of the reach that may stand on the rail corridor (crossing it)
+local CROSSING = { pipe = true, ["pipe-to-ground"] = true }
+-- the outer edge of the rail corridor round the bound
+M.RING = M.BOUND + 16
+-- the oil reach's rectangle may lie at most this far beyond the bound (Python's bound too)
+M.REACH_MAX = 256
+
+-- The oil reach {x1, y1, x2, y2} or nil (a save without it has none).
+local function reach()
+  return storage.oil_reach
+end
+
+-- Whether the entity's box (centre `pos`, half sizes hw, hh) lies wholly in the oil reach.
+local function in_reach(pos, hw, hh)
+  local r = reach()
+  return r ~= nil
+    and pos.x - hw >= r.x1
+    and pos.x + hw <= r.x2 + 1
+    and pos.y - hh >= r.y1
+    and pos.y + hh <= r.y2 + 1
+end
+
+-- Whether the box (centre `pos`, half sizes hw, hh), not wholly inside the bound, touches the
+-- rail corridor round it (it does not lie wholly beyond the corridor's outer edge).
+local function on_ring(pos, hw, hh)
+  return not (
+    pos.x - hw >= M.RING
+    or pos.x + hw <= -M.RING
+    or pos.y - hh >= M.RING
+    or pos.y + hh <= -M.RING
+  )
+end
 
 -- Whether an entity `name` at its centre `pos` facing `dir` (a defines.direction) would
 -- reach outside the build area. An entity the game does not know is judged by its centre.
+-- An oil reach's kind wholly inside the oil reach -- off the rail corridor but for a pipe -- is
+-- not outside.
 function M.outside(name, pos, dir)
   local proto = prototypes.entity[name]
   local hw, hh = 0, 0
@@ -18,7 +73,10 @@ function M.outside(name, pos, dir)
       hw, hh = hh, hw
     end
   end
-  return math.abs(pos.x) + hw > M.BOUND or math.abs(pos.y) + hh > M.BOUND
+  if math.abs(pos.x) + hw <= M.BOUND and math.abs(pos.y) + hh <= M.BOUND then
+    return false
+  end
+  return not (M.REACH_KINDS[name] and in_reach(pos, hw, hh) and (CROSSING[name] or not on_ring(pos, hw, hh)))
 end
 
 -- The failure text for a placement outside the build area, or nil inside it.
@@ -33,5 +91,56 @@ end
 function M.tile_outside(x, y)
   return x < -M.BOUND or x >= M.BOUND or y < -M.BOUND or y >= M.BOUND
 end
+
+-- Set the oil reach to the rectangle (x1, y1)-(x2, y2) for the well at (wx, wy): it must touch
+-- the bound and lie within REACH_MAX beyond it. Returns the reach or nil, error.
+function M.set_reach(x1, y1, x2, y2, wx, wy)
+  if not (x1 and y1 and x2 and y2) or x1 > x2 or y1 > y2 then
+    return nil, "a rectangle is x1 y1 x2 y2 with x1 <= x2, y1 <= y2"
+  end
+  local far = M.BOUND + M.REACH_MAX
+  if math.max(-x1, x2, -y1, y2) > far then
+    return nil, string.format("the oil reach lies more than %d tiles beyond the bound", M.REACH_MAX)
+  end
+  local touches = x1 <= -M.BOUND or x2 >= M.BOUND or y1 <= -M.BOUND or y2 >= M.BOUND
+  if not touches then
+    return nil, "the oil reach lies inside the bound"
+  end
+  storage.oil_reach = { x1 = x1, y1 = y1, x2 = x2, y2 = y2, well = wx and wy and { wx, wy } or nil }
+  log(string.format("[ai-companion] build area: the oil reach opened (%d,%d)-(%d,%d)", x1, y1, x2, y2))
+  return storage.oil_reach
+end
+
+-- The reply of an oil reach (or of none open).
+local function reach_reply(r)
+  if not r then
+    return { open = false }
+  end
+  return { open = true, rect = { r.x1, r.y1, r.x2, r.y2 }, well = r.well }
+end
+
+-- /fac_oil_reach <x1> <y1> <x2> <y2> <wx> <wy> | get | clear
+commands.add_command("fac_oil_reach", nil, function(cmd)
+  u.safe_command(function()
+    if cmd.parameter == "get" then
+      u.json_response(reach_reply(reach()))
+      return
+    end
+    if cmd.parameter == "clear" then
+      storage.oil_reach = nil
+      u.json_response({ cleared = true })
+      return
+    end
+    local num = "%s+(%-?%d+%.?%d*)"
+    local int4 = "^(%-?%d+)%s+(%-?%d+)%s+(%-?%d+)%s+(%-?%d+)"
+    local args = u.parse_args(int4 .. num .. num .. "$", cmd.parameter)
+    local n = {}
+    for i = 1, 6 do
+      n[i] = tonumber(args[i])
+    end
+    local r, err = M.set_reach(n[1], n[2], n[3], n[4], n[5], n[6])
+    u.json_response(r and reach_reply(r) or { error = err })
+  end)
+end)
 
 return M

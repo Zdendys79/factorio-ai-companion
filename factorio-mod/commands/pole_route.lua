@@ -41,6 +41,7 @@ local u = require("commands.init")
 local reserved = require("commands.reserved_tiles")
 local State = require("commands.pole_route_state")
 local keep_off = require("commands.keep_off")
+local build_area = require("commands.build_area")
 
 local M = {}
 
@@ -224,6 +225,10 @@ local function placeable(surf, s, tx, ty, ctx)
   local off = s.off or 0.5
   v = not footprint_barred(s, tx, ty, ctx)
   local cx, cy = tx + off, ty + off
+  -- (never outside the build area but in the oil reach, off its rail corridor: build_area)
+  if v then
+    v = not build_area.outside(s.name, { x = cx, y = cy }, nil)
+  end
   if v then
     v = surf.can_place_entity { name = s.name, position = { cx, cy }, force = "player" }
   end
