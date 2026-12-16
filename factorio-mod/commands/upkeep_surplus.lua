@@ -28,8 +28,9 @@
 -- steps, a build's stock fetched for it) is no surplus until the hold's deadline.
 -- An ore (KEEP_NONE) with no store or surplus chest within RADIUS goes into the nearest
 -- furnace smelting it (ore_furnace.lua; P16); with no such furnace, or every one full, it
--- waits for one -- a plain wait, logged, no chest asked of Python (no chain of an ore
--- stands: factorio-ai src/rl/surplus_further_ops.py). Any surplus no target takes while her
+-- waits for one, logged, and its surplus chest is asked of Python -- P9: the ore's surplus
+-- chest with a furnace of its own at its plate's chain start (factorio-ai
+-- src/rl/ore_station_ops.py). Any surplus no target takes while her
 -- inventory is at its floor (inventory_watch.FLOOR) goes into an emergency surplus chest the mod
 -- places itself (upkeep_emergency.lua), its role set for the item, so the next put-away finds
 -- it; her inventory is reported tight too (inventory_watch.report: information only, nobody
@@ -134,8 +135,8 @@ end
 -- The chest that relieves her of `item` now (no back-offs): the nearest role chest of it
 -- within RADIUS of `near` (default her), else the nearest anywhere on the surface -- she
 -- walks there --, else for an ore the nearest furnace smelting it (ore_furnace); with none
--- that has room Python is asked for a surplus chest (ask_planner; an ore waits for a
--- furnace instead -- module header), her inventory reported when at its floor, and nil
+-- that has room Python is asked for a surplus chest (ask_planner; for an ore its chest with
+-- its own furnace -- module header), her inventory reported when at its floor, and nil
 -- returned. For commands/clearing.lua (her
 -- inventory full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output,
 -- `near` the furnace).
@@ -146,9 +147,7 @@ function M.relief_chest(cid, c, item, count, near)
   if chest then
     return chest
   end
-  if not M.KEEP_NONE[item] then
-    ask_planner(cid, item, count)
-  end
+  ask_planner(cid, item, count)
   -- (a character with no main inventory has none to report)
   local inv = c.entity.get_main_inventory()
   if inv then
@@ -275,9 +274,10 @@ local function ask_for_store(k, item, surplus, have)
 end
 
 -- An ore with no chest and no furnace smelting it with room (module header): it waits for
--- one -- the search held off, logged once; no chest asked of Python.
-local function wait_for_furnace(k, item, have)
+-- one -- the search held off, logged once -- and its surplus chest is asked of Python.
+local function wait_for_furnace(k, item, surplus, have)
   k.s.search[k.cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
+  ask_planner(k.cid, item, surplus)
   k.log_once(
     "ore_wait",
     k.cid,
@@ -285,7 +285,8 @@ local function wait_for_furnace(k, item, have)
     NOSTORE_LOG_TICKS,
     string.format(
       "upkeep surplus: %d %s on hand and no furnace within %d tiles smelting it has room -- "
-        .. "it waits for one (at her inventory's floor the emergency surplus chest takes it)",
+        .. "it waits for one, its surplus chest asked of the planner (at her inventory's "
+        .. "floor the emergency surplus chest takes it)",
       have,
       item,
       M.RADIUS
@@ -406,7 +407,7 @@ local function judge_item(k, item)
     return
   end
   if M.KEEP_NONE[item] then
-    wait_for_furnace(k, item, have)
+    wait_for_furnace(k, item, surplus, have)
   else
     ask_for_store(k, item, surplus, have)
   end

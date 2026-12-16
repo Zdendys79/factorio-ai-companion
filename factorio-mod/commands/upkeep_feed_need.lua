@@ -218,6 +218,10 @@ local function judge_line(e, item, b, key, t)
   elseif line == "foreign" then
     on_foreign(b, key, e, item, why)
     return line, why, false
+  elseif line == "surplus" then
+    -- (its own surplus chest feeds it -- P9: it smelts only what is put away, not hers)
+    on_line(b, key)
+    return line, why, false
   elseif line == "dry" then
     b.down[key] = b.down[key] or game.tick
     -- (two scans in a row delivering nothing, and its input running low)

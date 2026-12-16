@@ -2,6 +2,7 @@
 -- factorio-ai docs/mod_upkeep_supply.md A): a drill dropping into it the ore it mines,
 -- or an inserter picking that item from a belt, a chest or another machine's output.
 local F = require("commands.upkeep_feeds")
+local roles = require("commands.chest_roles")
 
 local M = {}
 
@@ -121,9 +122,20 @@ local function other_source(src, item, gone, why)
   return foreign and "foreign" or nil
 end
 
+-- Whether the inserter `src` takes `item` from a surplus chest of it (factorio-ai P9: an
+-- ore's surplus chest with a furnace of its own -- the furnace smelts what is put away there).
+local function from_surplus(src, item)
+  if src.type ~= "inserter" then
+    return false
+  end
+  local r = roles.get(F.pickup_source(src))
+  return r ~= nil and r.role == "surplus" and r.item == item
+end
+
 -- One source of the machine judged for `item` (see M.input_line), its reason added to
--- `why`: "line", "dry" (proven), "dry_unknown" (only "unknown"), "mined_out", "foreign"
--- or nil (it drops elsewhere or is no source for `item`).
+-- `why`: "line", "dry" (proven), "dry_unknown" (only "unknown"), "mined_out", "foreign",
+-- "surplus" (it takes from a surplus chest of the item) or nil (it drops elsewhere or is no
+-- source for `item`).
 local function judge_source(src, item, memory, box, why)
   local into = src.valid and F.drops_into(src, box)
   if src.valid and not into then
@@ -131,6 +143,10 @@ local function judge_source(src, item, memory, box, why)
   end
   if not into then
     return nil
+  end
+  if from_surplus(src, item) then
+    why[#why + 1] = src.name .. ":surplus-chest"
+    return "surplus"
   end
   -- its: a source for `item`; stocked: it has the item at hand (in its hand or at
   -- its pickup) -- a line whatever its status says (live: an inserter from a chest
@@ -154,8 +170,9 @@ end
 -- the controller's to replace -- Zdendys 2026-11-09: no hand supply once drills exist;
 -- it was fed by hand meanwhile), "foreign" (no source proven for it, but a drill of
 -- another resource, still mining and no fuel, drops into it: a line of that other ore --
--- `item` fed by hand there smelts onto the line's belt as the wrong plate) or nil (none:
--- hers to feed); and the
+-- `item` fed by hand there smelts onto the line's belt as the wrong plate), "surplus" (no
+-- line, but an inserter feeds it from a surplus chest of the item: the chest's own furnace,
+-- P9 -- it smelts only what is put away, never fed by hand) or nil (none: hers to feed); and the
 -- status names of its sources for the item (for the log).
 -- An inserter whose pickup holds only other items is no line for `item` (the fuel
 -- inserter from a coal belt -- an empty pickup by what it last held, `memory`: see
@@ -167,6 +184,7 @@ function M.input_line(machine, item, memory)
   -- drill)
   local found, why, mined_out, known_dry = nil, {}, false, false
   local foreign = false -- (a drill of another resource, still mining)
+  local surplus = false -- (an inserter from a surplus chest of the item)
   for _, src in pairs(sources) do
     local kind = judge_source(src, item, memory, box, why)
     if kind == "line" then
@@ -178,7 +196,12 @@ function M.input_line(machine, item, memory)
       mined_out = true
     elseif kind == "foreign" then
       foreign = true
+    elseif kind == "surplus" then
+      surplus = true
     end
+  end
+  if surplus then
+    return "surplus", why
   end
   if mined_out and not known_dry then
     return "mined_out", why

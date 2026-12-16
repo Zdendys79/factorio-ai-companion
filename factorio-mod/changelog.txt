@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.321
+  Changes:
+    - An ore she holds that no chest and no furnace with room takes now asks Python for its surplus chest (the
+      "surplus" job-end event, status "nostore") while it waits for a furnace (factorio-ai P9: the ore's surplus
+      chest with a furnace of its own stands at its plate's chain start -- src/rl/ore_station_ops.py); before,
+      an ore only waited and no chest was asked.
+    - A furnace an inserter feeds from a surplus chest of its input item (that chest's own furnace, P9) is never
+      fed by hand: upkeep_lines.input_line reads such a source as "surplus" and the feed upkeep leaves the
+      furnace alone (it smelts only what is put away there); its fuel and its full output stay the upkeep's.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.320
   Changes:
     - A task step "module_swap" (factorio-ai P10: every drill carries productivity modules, upgraded with every
