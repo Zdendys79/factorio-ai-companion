@@ -33,7 +33,6 @@ M.tick_build_queues = build.tick_build_queues
 M.get_build_status = build.get_build_status
 
 -- FUEL GROUP (see queues_fuel.lua)
-M.start_fuel_group = fuel.start_fuel_group
 M.tick_fuel_queues = fuel.tick_fuel_queues
 M.get_fuel_status = fuel.get_fuel_status
 

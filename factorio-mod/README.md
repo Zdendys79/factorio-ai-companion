@@ -59,7 +59,6 @@ Every building of the players' forces, kept from the build and removal events
 ```
 /fac_map_changes <since_seq>
 /fac_map_list <after_unit> [types]
-/fac_map_counts [types]
 /fac_map_contents <x> <y> <radius> <types|all> [after_unit]
 /fac_map_entity <unit> | <x> <y>
 ```

@@ -7,7 +7,7 @@ local machine_recipe = require("commands.machine_recipe")
 local body_collision = require("commands.body_collision")
 local build_area = require("commands.build_area")
 local base_map = require("commands.base_map")
--- (fuel, empty, clear a wrong output, fill, a chest's bar)
+-- (fuel, empty, fill)
 require("commands.building_machine")
 
 -- the controller's queued build, started by the scheduler (controller_requests.lua)

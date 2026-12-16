@@ -1,11 +1,10 @@
 -- The base map's query channel (factorio-ai P1, docs/mod_base_map.md): Python's picture of the
--- base -- the count, position and state of every building, and the contents of the ones it
+-- base -- the position and state of every building, and the contents of the ones it
 -- asks for -- read from the map (commands/base_map.lua) instead of RCON scans and inline Lua.
 -- Every answer is compact (rows as arrays) and paged, so an RCON reply stays bounded.
 --
 -- /fac_map_changes <since_seq>          the changes after since_seq, oldest first
 -- /fac_map_list <after_unit> [types]    the buildings with a unit number above after_unit
--- /fac_map_counts [types]               the count of each building by name and state
 -- /fac_map_contents <x> <y> <radius> <types|all> [after_unit]
 --                                       what the buildings round (x, y) hold
 -- /fac_map_entity <unit> | <x> <y> [types]
@@ -230,22 +229,6 @@ function M.list(after, types)
     }
   end
   return { seq = b.seq, rows = rows, next = next_unit, count = #rows, filled = b.filled == true }
-end
-
--- {total, names = {name = {count, states = {state = n}}}}: the buildings by name and state.
-function M.counts(types)
-  local names, total = {}, 0
-  for _, e in ipairs(base_map.find { surface = query_surface(), type = types }) do
-    local row = names[e.name] or { count = 0, states = {} }
-    names[e.name] = row
-    row.count = row.count + 1
-    local s = M.status_of(e)
-    if s then
-      row.states[s] = (row.states[s] or 0) + 1
-    end
-    total = total + 1
-  end
-  return { total = total, names = names }
 end
 
 -- {rows = [{u, n, x, y, inv, mf}], next}: what the buildings within radius of (x, y) hold, and
@@ -477,12 +460,6 @@ commands.add_command("fac_map_list", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d*)%s*(%S*)$", cmd.parameter or "")
     u.json_response(M.list(tonumber(args[1]) or 0, types_of(args[2])))
-  end)
-end)
-
-commands.add_command("fac_map_counts", nil, function(cmd)
-  u.safe_command(function()
-    u.json_response(M.counts(types_of(cmd.parameter)))
   end)
 end)
 

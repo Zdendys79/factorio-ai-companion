@@ -28,9 +28,8 @@ end
 -- the inserter nearest (x, y) joined by a green wire to the entity nearest (tx, ty) (of the type
 -- `target_type` when given; the pool walks her toward the midpoint of the two until both lie in
 -- her reach: task_pool_targeting's "hop") and enabled only while
--- `signal` <comparator> <constant> holds (inserter_circuit.wire: the /fac_inserter_wire
--- command's own act). Result {wired, entity, target, target_position, condition}; a failed or
--- unstuck wire fails the step with its own reason.
+-- `signal` <comparator> <constant> holds (inserter_circuit.wire). Result {wired, entity, target,
+-- target_position, condition}; a failed or unstuck wire fails the step with its own reason.
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_wire(c, _t, step)
   local ix, iy, tx, ty = tonumber(step.x), tonumber(step.y), tonumber(step.tx), tonumber(step.ty)

@@ -1,12 +1,9 @@
--- The building commands that move items into or out of a machine or a chest her hands
--- reach: fuel, empty, clear a wrong output, fill, and a chest's bar (split from
--- building.lua, which requires this module).
+-- The building commands that move items into or out of a machine her hands reach:
+-- fuel, empty and fill (split from building.lua, which requires this module).
 local u = require("commands.init")
-local nearest = require("commands.nearest")
 local machine_fill = require("commands.machine_fill")
 local ledger = require("commands.task_pool_ledger")
 local machine_empty = require("commands.machine_empty")
-local inv_watch = require("commands.inventory_watch")
 
 commands.add_command("fac_building_fuel", nil, function(cmd)
   u.safe_command(function()
@@ -124,83 +121,6 @@ commands.add_command("fac_building_empty", nil, function(cmd)
     u.json_response(r)
   end)
 end)
--- The first item in the output `inv` that is not `expected_item` moved into her
--- inventory (what does not fit goes back); the count moved, 0 when nothing.
-local function evacuate(c, inv, expected_item)
-  for _, stack in ipairs(inv.get_contents()) do
-    if stack.name ~= expected_item then
-      local rm = inv.remove { name = stack.name, count = stack.count, quality = stack.quality }
-      if rm > 0 then
-        -- insert()'s own return value MUST be used, not assumed to equal `rm` --
-        -- same fix class as machine_empty.empty's (2026-07-18 finding).
-        local ins = c.entity.insert { name = stack.name, count = rm, quality = stack.quality }
-        if ins < rm then
-          inv.insert { name = stack.name, count = rm - ins, quality = stack.quality }
-        end
-        if ins > 0 then
-          inv_watch.gained(c.entity)
-          return ins, stack.name
-        end
-      end
-    end
-  end
-  return 0
-end
-
--- ORE-MIXUP FOLLOW-UP FIX (2026-07-19, approved-fixes item 2 -- Zdendys): a furnace's
--- output slot can end up holding a DIFFERENT item than what it's currently smelting --
--- e.g. a drill mining the wrong ore for a while (the now-separately-fixed straddling-
--- footprint bug), or the companion hand-feeding it the wrong raw material -- and once
--- that happens, the furnace can't produce anything further (its single output slot is
--- occupied) no matter what correct ore arrives afterward. fac_building_empty above
--- only ever extracts a SPECIFIC named item, so a caller that only ever asks for the
--- EXPECTED plate type has no way to notice or clear a wrong-item jam. This command is
--- the dedicated "make this furnace work again" action: whatever is actually sitting in
--- crafter_output, if it ISN'T the expected item, evacuate it into the companion's
--- inventory regardless of what it is -- Zdendys: in this game phase an occasional
--- "wrong" plate landing in inventory is fine (gets used soon), the only goal is getting
--- it OUT of the furnace so smelting can resume.
-commands.add_command("fac_building_clear_wrong_output", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s+([%d.-]+)%s+([%d.-]+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    local expected_item, x, y = args[2], tonumber(args[3]), tonumber(args[4])
-    if not x or not y then
-      u.error_response("Invalid coordinates")
-      return
-    end
-    local pos = { x = x, y = y }
-    if u.distance(c.entity.position, pos) > (c.entity.reach_distance or 10) then
-      u.json_response({ id = id, error = "Too far" })
-      return
-    end
-    -- Same closest-entity-to-target-tile lookup as fac_building_empty's (same
-    -- resource-tile tie-break rationale -- see machine_empty.empty's comment).
-    local es = c.entity.surface.find_entities_filtered { position = pos, radius = 5 }
-    local target = nearest.closest_in(es, pos, function(e)
-      return e.valid and e ~= c.entity and e.type ~= "resource"
-    end)
-    if not target then
-      u.json_response({ id = id, cleared = false, error = "Not found" })
-      return
-    end
-    local inv = target.get_inventory(defines.inventory.crafter_output)
-    if not inv then
-      u.json_response({ id = id, cleared = false, error = "No output inventory" })
-      return
-    end
-    local count, item = evacuate(c, inv, expected_item)
-    if count > 0 then
-      u.json_response({ id = id, cleared = true, item = item, count = count })
-      return
-    end
-    u.json_response({ id = id, cleared = false })
-  end)
-end)
 
 commands.add_command("fac_building_fill", nil, function(cmd)
   u.safe_command(function()
@@ -237,58 +157,3 @@ commands.add_command("fac_building_fill", nil, function(cmd)
   end)
 end)
 
--- fac_building_bar <cid> <x> <y> <slots>: limit the chest nearest (x, y) (within 0.5) to
--- `slots` usable slots, as a player sets a chest's bar -- she must be in reach (factorio-ai
--- docs/production_for_every_item.md: a pick point is no store, its machine stops when its
--- chest is "enough"). 0 slots: no limit. Plain chests only (type container: wooden, iron,
--- steel -- the mall's). {id, chest, slots} or {error}.
-commands.add_command("fac_building_bar", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%d+)$", cmd.parameter)
-    local pos = { x = tonumber(args[2]), y = tonumber(args[3]) }
-    local slots = tonumber(args[4])
-    if not (args[1] and pos.x and pos.y and slots) then
-      u.json_response({ error = "usage: <cid> <x> <y> <slots>" })
-      return
-    end
-    local id, c = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    if u.distance(c.entity.position, pos) > (c.entity.reach_distance or 10) then
-      u.json_response({ id = id, error = "Too far" })
-      return
-    end
-    local chest, bd = nil, 0.25
-    for _, e in
-      ipairs(c.entity.surface.find_entities_filtered {
-        position = pos,
-        radius = 0.5,
-        type = "container",
-      })
-    do
-      if e.valid then
-        local d = (e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2
-        if d <= bd then
-          chest, bd = e, d
-        end
-      end
-    end
-    if not chest then
-      u.json_response({ id = id, error = "No chest" })
-      return
-    end
-    local inv = chest.get_inventory(defines.inventory.chest)
-    if slots >= #inv then
-      u.json_response({
-        id = id,
-        error = "the " .. chest.name .. " has only " .. #inv .. " slots",
-      })
-      return
-    end
-    -- (the bar is the first unusable slot: slots + 1; no limit is #inv + 1)
-    inv.set_bar(slots > 0 and slots + 1 or nil)
-    u.json_response({ id = id, chest = chest.name, slots = slots })
-  end)
-end)

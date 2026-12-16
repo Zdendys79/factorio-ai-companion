@@ -1,4 +1,4 @@
--- /fac_inserter_wire <cid> <ix> <iy> <tx> <ty> <signal> <comparator> <constant> -- joins the inserter at
+-- M.wire (the task pool's "wire" step): joins the inserter at
 -- (ix, iy) to the entity at (tx, ty) by a GREEN circuit wire and makes the inserter work only while
 -- `signal` <comparator> <constant> holds on what that entity's circuit connector reads (a chest: its
 -- contents). `signal`: "everything", "anything", "each" (the game's three wildcards) or an item name;
@@ -10,7 +10,7 @@
 -- disables it with one item in; "anything < 1" stays DISABLED on an empty chest (no signal at all).
 -- A transport belt as the target is set to read the contents of its whole belt (hold), so the condition
 -- counts an item on the entire belt line (the sushi belt's limit).
--- Reply {id, wired, entity, target, target_position, condition} or {error}. Her inserter's earlier green
+-- Reply {wired, entity, target, target_position, condition} or {error}. Her inserter's earlier green
 -- wires are taken off first. The nearest inserter and target are taken (not
 -- the first of a radius query); both must stand within her reach.
 -- M.chain (the task pool's "wire_chain" step): the sushi mall's circuit chain, his design -- one
@@ -202,7 +202,7 @@ end
 -- while `signal` <comparator> <constant> holds (the module header): the reply's fields
 -- {wired, entity, target, target_position, condition} or {error} with its own reason (`unstuck`:
 -- what the read-back found not set). `target_type`: the type the target must be (nil: any).
--- Shared by the command and the task pool's "wire" step (task_pool_reach_steps.lua).
+-- The task pool's "wire" step (task_pool_reach_steps.lua).
 function M.wire(c, ix, iy, tx, ty, signal, comparator, constant, target_type)
   local sid, bad = checked_signal(signal, comparator)
   if not sid then
@@ -391,28 +391,5 @@ function M.chain(c, links)
   end
   return { wired = #links }
 end
-
-commands.add_command("fac_inserter_wire", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args(
-      "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)%s+(%S+)%s+([%d-]+)$",
-      cmd.parameter
-    )
-    local id, c = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    local ix, iy, tx, ty = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
-    local constant = tonumber(args[8])
-    if not (ix and iy and tx and ty and constant) then
-      u.error_response("Invalid arguments")
-      return
-    end
-    local reply = M.wire(c, ix, iy, tx, ty, args[6], args[7], constant)
-    reply.id = id
-    u.json_response(reply)
-  end)
-end)
 
 return M

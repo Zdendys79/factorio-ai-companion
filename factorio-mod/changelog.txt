@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.326
+  Changes:
+    - Seven commands nothing called are removed (factorio-ai cleanup C5; no caller in factorio-ai, its dashboard
+      or the MCP server): fac_building_clear_wrong_output and fac_building_bar (commands/building_machine.lua),
+      fac_fuel_group (commands/resource.lua; the controller's queued "fuel" request and fac_fuel_group_status
+      stay), fac_spectate and fac_spectate_stop with their camera tick (commands/spectate.lua deleted; the watch
+      server's spectator is set by factorio-ai's scripts/spectate_companion.py over RCON), fac_map_counts
+      (commands/base_map_query.lua) and fac_inserter_wire (commands/inserter_circuit.lua; the task pool's "wire"
+      step keeps inserter_circuit.wire).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.325
   Changes:
     - Her wood stock is kept only while no production makes the small poles (factorio-ai P3, P8, Zdendys's answer B:

@@ -1,7 +1,6 @@
 -- AI Companion - Factorio 2.x
 local u = require("commands.init")
 local queues = require("commands.queues")
-local spectate = require("commands.spectate")
 local task_pool = require("commands.task_pool")
 local activity = require("commands.activity")
 local upkeep = require("commands.upkeep")
@@ -526,7 +525,6 @@ script.on_nth_tick(5, function(ev)
   guard_tick("walking", process_walking_queues, ev.tick)
   -- never standing still on a belt or a rail (commands/stand_spot.lua)
   guard_tick("stand_spot", stand_spot.tick, ev.tick)
-  guard_tick("spectate", spectate.tick_spectators, ev.tick)
   guard_tick("orphan_mining", queues.tick_orphan_mining_cleanup, ev.tick)
   guard_tick("task_pool", task_pool.tick, ev.tick)
   -- the pole route searches (commands/pole_route.lua): not tied to a companion
