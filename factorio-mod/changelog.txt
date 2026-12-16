@@ -1,4 +1,23 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.327
+  Bugfixes:
+    - Her stock of parts made ahead no longer takes what a build needs (factorio-ai P3, P8; live run 1216a: the
+      carry top-up crafted the opening's 8 salvaged iron plates into gears, and the iron drill unit then failed
+      three times for want of plates). A stock craft (an ensure_item step with the option `stock`, upkeep_carry)
+      uses only the surplus of an available ingredient -- what she holds beyond one stack of it, judged down to
+      the raw inputs: wood (she fells it), a raw item a drill mines, a made one a furnace or an assembler of hers
+      has made of available inputs or one she crafts of them (hand-mined ore smelted by hand is none) -- and
+      crafts only what the keep lacks, never fetching more for it; an intermediate it needs is pushed for only
+      what the crafts miss, and what she makes of it is the craft's own. A top-up that made some ends when its
+      surplus is gone; one that makes none fails at once (commands/stock_surplus.lua, its judgements kept for one
+      carry pass; task_pool_ensure_item.plan_craft).
+    - A stock need of a smelted item no place holds is refused at once instead of awaiting a furnace for 14400
+      ticks (task_pool_ensure_item.ensure_smelted, as the raw stock need already was).
+    - A waiting step no longer holds her from a step of a higher priority that has no position of its own (the
+      upkeep's hand mining of coal stalled 14500 ticks behind the stock top-up's smelt wait), and a stock top-up's
+      wait gives way to any ready step (task_pool_pick.wait_preempted). A position-less step of no higher priority
+      still does not take a wait over (two waits would only pass her between them).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.326
   Changes:
     - Seven commands nothing called are removed (factorio-ai cleanup C5; no caller in factorio-ai, its dashboard

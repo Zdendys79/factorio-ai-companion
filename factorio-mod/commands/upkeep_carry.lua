@@ -15,9 +15,13 @@
 --   (an item whose recipe her force has not unlocked skipped), gets ONE task of the upkeep's
 --   kind: an ensure_item step to its keep with the option `stock` (task_pool_ensure_item: taken
 --   from the places holding it first; a raw ingredient only from the stores, never mined; a
---   craft only where the hand-craft policy allows one without a need -- before "automation" or
---   an exempt item; wood is chopped when no store holds it -- P3, P8); its priority PRIORITY,
---   below every need of the upkeep and her surplus put-away; a task that failed holds its item
+--   smelted one never awaited from a furnace; a craft only where the hand-craft policy allows
+--   one without a need -- before "automation" or an exempt item -- and only from the surplus of
+--   an available ingredient, what she holds beyond a stack of it, and the craft only for what
+--   the keep lacks (stock_surplus: the opening's plates are the builds'); wood is chopped when
+--   no store holds it -- P3, P8); its
+--   priority PRIORITY, below every need of the upkeep and her surplus put-away; its wait gives
+--   way to any other ready step (task_pool_pick.wait_preempted); a task that failed holds its item
 --   off FAIL_BACKOFF_TICKS, doubled while it repeats (at most x16), logged; an open task no
 --   longer wanted (the stock filled, a build ready) cancelled unless being acted on;
 -- - status(cid): her open task and the items held off, for /fac_upkeep;
@@ -25,6 +29,7 @@
 local ledger = require("commands.task_pool_ledger")
 local Stock = require("commands.upkeep_stock")
 local FuelKeep = require("commands.upkeep_fuel_keep")
+local Surplus = require("commands.stock_surplus")
 
 local M = {}
 
@@ -143,6 +148,8 @@ end
 -- The carry scan of one companion (module header).
 function M.scan(cid, c, acting, _log_once)
   local s = M.init()
+  -- (what is available is judged again once a pass: the base changes between them)
+  Surplus.new_pass(cid)
   local open = prune(s, cid)
   local building = Stock.building(cid)
   if open then

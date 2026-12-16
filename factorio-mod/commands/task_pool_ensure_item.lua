@@ -14,13 +14,14 @@ local fetch = require("commands.task_pool_fetch")
 local Stores = require("commands.supply_stores")
 local Policy = require("commands.hand_craft_policy")
 local Waits = require("commands.task_pool_ensure_waits")
+local Surplus = require("commands.stock_surplus")
 
 local M = {}
 
 -- ensure_item (2026-07-17, Zdendys's own architecture correction: procurement was
 -- kept OUT of this module by the ORIGINAL v1 task-pool design, back when neither
 -- recipe resolution nor a hand-craftable check existed anywhere in this repo --
--- both now do (resolve_recipe/HAND_CRAFTABLE_CATEGORIES below, mirroring
+-- both now do (resolve_recipe below, stock_surplus.hand_craftable, mirroring
 -- companion.py's get_recipe_ingredients; queues.start_gather/start_craft), so
 -- there is no longer a reason to keep this Python's job). Recursively resolves
 -- missing INGREDIENTS first (bottom-up, exactly like ColdStartOpening.ensure_item,
@@ -33,48 +34,26 @@ local M = {}
 -- type="resource") is chopped via its own small bounded walk+mine sub-state.
 -- Should normally be the FIRST step of a task whose later place/fuel steps
 -- consume the same item, so the whole task is self-sufficient once submitted.
-local HAND_CRAFTABLE_CATEGORIES = { ["crafting"] = true, ["hand-crafting"] = true }
 -- the trees a step's chop may fell beyond those its wood need asks for (tree_wood: a tree's
 -- wood read from its prototype), a bound on a step that never gets enough
 local WOOD_CHOP_SPARE_TREES = 10
--- ENSURE_ITEM_GATHER_MAX_ATTEMPTS (2026-07-17, independent-review-caught HIGH-
--- severity gap before this feature ever shipped): the raw-resource gather path
--- had NO bound at all -- a genuinely scarce/partially-unreachable patch (a real,
--- previously-observed scenario for coal specifically, see this project's own
--- memory) would re-issue start_gather forever with no failure signal, stranding
--- the task indefinitely. Mirrors the wood chop's own bound of trees (WOOD_CHOP_SPARE_TREES),
--- applied to the gather path too instead of leaving it as the one ensure_item sub-path with
--- no give-up condition.
+-- The gathers of a raw item one step starts at most: a scarce or partly unreachable patch must
+-- end in a failure, not in gathers started for ever (like the chop's WOOD_CHOP_SPARE_TREES).
 local ENSURE_ITEM_GATHER_MAX_ATTEMPTS = 5
 -- the start of a no_mine step's failure when it would have to mine (the controller's
 -- cue to mine itself -- CompanionAPI.ensure_raw; with no_mine "never" nobody mines)
 local NO_MINE_REASON = "would mine "
 M.NO_MINE_REASON = NO_MINE_REASON
--- the start of a stock step's failure where it would have to mine or craft past the hand-craft
--- policy (the option `stock`: upkeep_carry's top-up of her own stock)
+-- the start of a stock step's failure where it would have to mine, await a furnace, craft past
+-- the hand-craft policy or use an ingredient that is no surplus (the option `stock`:
+-- upkeep_carry's top-up of her own stock; stock_surplus)
 M.STOCK_REASON = "stock: none taken of "
 -- the start of a step's failure where it found no store and a drill of it stands
 -- (task_pool_ensure_waits)
 M.DRILL_WAIT_REASON = Waits.DRILL_WAIT_REASON
--- SMELT_WAIT_TICKS (2026-07-27, Zdendys's own direct correction: "Companion neumi
--- tavit za pochodu -- od toho jsou pece! Z materialu umi companion vyrabet dily a
--- jednodussi budovy (vrtacky, pece, pasy, podavace atd.)" -- "The companion isn't
--- supposed to smelt on the fly, that's what furnaces are for! From materials the
--- companion CAN craft parts and simpler buildings (drills, furnaces, belts,
--- feeders etc.)"). The non-hand-craftable fail-fast below (2026-07-16) was and
--- remains CORRECT that the companion must never attempt to smelt -- but failing
--- the WHOLE task outright the very first time a smelted ingredient (iron-plate/
--- copper-plate) is short conflates "I can't produce this myself" with "nothing
--- else is producing it either". By the time these real failures were observed
--- live this session (coal_pair_upgrade, iron_drill_row, build_ore_drill_row_
--- unit_steps), the base drill+furnace pairs were already BUILT and running --
--- an already-fueled furnace keeps smelting on its own regardless of this task,
--- so a short-lived wait gives it a real chance to top up the stock before this
--- task gives up. 14400 ticks (30 real seconds at this project's game.speed=8) is
--- comfortably longer than a running furnace needs to produce far more than any
--- of these small crafts require (a stone-furnace smelts 1 plate per ~3.2 GAME
--- seconds = ~0.4 REAL seconds at speed=8) while still being a bounded, honest
--- wait -- not a silent infinite stall if genuinely no furnace exists yet.
+-- How long a step waits for a running furnace to make a smelted item no place holds: she never
+-- smelts (furnaces do, factorio-ai P3), and a fuelled furnace makes far more than a small craft
+-- needs within it; bounded, then the failure.
 local SMELT_WAIT_TICKS = 14400
 -- Real Factorio recipe data for `item`, or nil if `item` has no recipe at all
 -- (every raw/minable resource -- ore, coal, stone, wood -- has zero recipe
@@ -99,14 +78,7 @@ local function resolve_recipe(item)
       break
     end
   end
-  local hand_craftable = false
-  for _, cat in ipairs(r.categories or { "crafting" }) do
-    if HAND_CRAFTABLE_CATEGORIES[cat] then
-      hand_craftable = true
-      break
-    end
-  end
-  return { ingredients = ingredients, yield = yield, hand_craftable = hand_craftable }
+  return { ingredients = ingredients, yield = yield, hand_craftable = Surplus.hand_craftable(r) }
 end
 
 -- The need's shortfall taken from the places holding it (task_pool_fetch): "fetch" (a
@@ -404,6 +376,11 @@ local function ensure_smelted(c, t, need, held)
       return kind
     end
   end
+  -- (stock: her own stock's top-up awaits no furnace -- the wait would hold her for a part made
+  -- ahead, P8)
+  if need.stock then
+    return nil, M.STOCK_REASON .. need.item .. " (no place holds it; no furnace awaited)"
+  end
   t.ctx.smelt_wait_deadline = t.ctx.smelt_wait_deadline or {}
   local deadline = t.ctx.smelt_wait_deadline[need.item]
   if not deadline then
@@ -457,10 +434,65 @@ local function stock_refused(need, why)
   return need.stock and (why == nil or need.far) or false
 end
 
+-- The first ingredient of `craft_count` crafts she holds too little of, as the need to push, or
+-- nil when she holds them all.
+local function short_ingredient(held, recipe, craft_count)
+  for _, ing in ipairs(recipe.ingredients) do
+    local needed_amount = craft_count * ing.amount
+    if held(ing.name) < needed_amount then
+      return { item = ing.name, count = needed_amount }
+    end
+  end
+  return nil
+end
+
+-- The crafts to start and the deeper need to push first (a short ingredient); a stock need's by
+-- her surplus (stock_surplus.plan): "satisfied" once it made some and its surplus makes no more,
+-- the failure when it makes none. Returns crafts, push, kind, err.
+local function plan_craft(c, cid, need, held, recipe, craft_count)
+  if not need.stock then
+    return craft_count, short_ingredient(held, recipe, craft_count)
+  end
+  local crafts, push = Surplus.plan(cid, c, need, held, recipe, craft_count)
+  if crafts > 0 or push then
+    return crafts, push
+  end
+  if need.crafted then
+    return 0, nil, "satisfied"
+  end
+  return 0, nil, nil, M.STOCK_REASON .. need.item .. " (her surplus of its ingredients makes none)"
+end
+
 -- The booking of a craft's ingredients (need.quiet) from the craft's own booking `why`.
 -- (a far piece's ingredients: crafted on the spot too, booked with no shelf)
 local function quiet_of(why)
   return (why == "far" or why == "far-part") and "far-part" or (why == "exempt" and "exempt") or nil
+end
+
+-- The crafts of `need` started -- for the shortfall only and no more than her room takes (a
+-- craft whose result does not fit stands still in her queue) -- or a short ingredient pushed
+-- first (plan_craft); the craft booked by the policy's `why` (hand_craft_policy.note).
+local function start_crafts(c, cid, t, need, held, inv, recipe, why)
+  local quiet = quiet_of(why)
+  local craft_count = math.ceil((need.count - held(need.item)) / recipe.yield)
+  local fits = math.floor(inv.get_insertable_count(need.item) / recipe.yield)
+  craft_count = math.min(craft_count, math.max(1, fits))
+  local crafts, push, kind, err = plan_craft(c, cid, need, held, recipe, craft_count)
+  if kind or err then
+    return kind, err
+  end
+  if push then
+    push.quiet = quiet
+    t.ctx.ensure_stack[#t.ctx.ensure_stack + 1] = push
+    return "push"
+  end
+  local r = queues.start_craft(cid, need.item, crafts)
+  if r.error then
+    return nil, r.error
+  end
+  need.crafted = true
+  Policy.note(need.item, r.target * recipe.yield, why)
+  return "craft"
 end
 
 -- A hand-craftable item: from the places holding it first, else crafted (a short
@@ -482,7 +514,6 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   if t.ctx.room_wait_deadline then
     t.ctx.room_wait_deadline[need.item] = nil
   end
-  local stack = t.ctx.ensure_stack
   -- (need.quiet holds only "exempt" / "far-part": "before" and "exempt_all"
   -- are judged afresh -- automation may finish, the mall row come up, during a long step)
   local why = need.quiet or Policy.reason(c.entity.force, need.item)
@@ -498,7 +529,6 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   if need.far and why == nil then
     why = "far"
   end
-  local quiet = quiet_of(why)
   -- (a recipe her force has not unlocked cannot be crafted -- get_craftable_count counts
   -- only the ingredients, begin_crafting then makes nothing and the step would ask again
   -- for ever: in 2.1 even copper-cable starts locked)
@@ -506,25 +536,7 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   if not (unlocked and unlocked.enabled) then
     return nil, "ensure_item: the " .. need.item .. " recipe is not unlocked yet and no " .. "place holds it"
   end
-  -- (crafts for the shortfall only, not the whole count -- live: holding 4 of 5 gears
-  -- she crafted 5 more, her plates fetched for them; and no more than her room takes: a
-  -- craft whose result does not fit stands still in her queue)
-  local craft_count = math.ceil((need.count - held(need.item)) / recipe.yield)
-  local fits = math.floor(inv.get_insertable_count(need.item) / recipe.yield)
-  craft_count = math.min(craft_count, math.max(1, fits))
-  for _, ing in ipairs(recipe.ingredients) do
-    local needed_amount = craft_count * ing.amount
-    if held(ing.name) < needed_amount then
-      stack[#stack + 1] = { item = ing.name, count = needed_amount, quiet = quiet, stock = need.stock }
-      return "push"
-    end
-  end
-  local r = queues.start_craft(cid, need.item, craft_count)
-  if r.error then
-    return nil, r.error
-  end
-  Policy.note(need.item, r.target * recipe.yield, why)
-  return "craft"
+  return start_crafts(c, cid, t, need, held, inv, recipe, why)
 end
 
 -- Starts exactly ONE concrete action toward satisfying the need at the TOP of

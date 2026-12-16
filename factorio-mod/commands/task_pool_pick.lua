@@ -161,16 +161,28 @@ function M.walk_preempted(cid, c, active, t)
   return best_eff > task_eff(t, c) * PREEMPT_MARGIN
 end
 
--- Whether a step waiting (an ensure_item's smelt or raw wait -- it does nothing until a
--- furnace or the drills deliver) gives way: any other ready step with a position of its
--- own (one doing real work -- live: a dismantle never beat the position-less wait's full
--- priority under walk_preempted, the wait held her 60 s; position-less steps would only
--- pass a wait between two waiting tasks).
+-- Whether a step waiting (an ensure_item's smelt, raw or room wait -- it does nothing until a
+-- furnace, the drills or a free slot come) gives way to the best other ready step: the
+-- controller's direct command, a step with a position of its own (one doing real work), a
+-- step of a higher effective priority than the waiting one's (a position-less one too: an
+-- upkeep's hand mining of coal), and any step at all when the wait is a stock top-up's (the
+-- option `stock`: a part made ahead never holds her from other work, factorio-ai P8). A
+-- position-less step of no higher priority does not take a wait over: two waits of equal rank
+-- would only pass her between them.
 function M.wait_preempted(cid, c, active)
-  local best_id, _, best_pos = pick_next(cid, c, nil, active.task_id)
-  -- (the controller's direct command too -- a fuel / gather command has no position:
-  -- review, else it waited behind the whole wait and hid the steps that would take over)
-  return best_id == M.CONTROLLER or (best_id ~= nil and best_pos ~= nil)
+  local best_id, best_eff, best_pos = pick_next(cid, c, nil, active.task_id)
+  if best_id == nil then
+    return false
+  end
+  if best_id == M.CONTROLLER or best_pos ~= nil then
+    return true
+  end
+  local t = storage.tasks[active.task_id]
+  if not t then
+    return true
+  end
+  local step = t.steps[t.cursor]
+  return (step ~= nil and step.stock == true) or best_eff > task_eff(t, c)
 end
 
 return M
