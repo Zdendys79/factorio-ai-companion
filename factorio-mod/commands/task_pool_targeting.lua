@@ -38,6 +38,7 @@ local REACH_KIND = {
   take_belt = "reach",
   module_swap = "reach",
   replace = "build",
+  swap_belt = "build",
   wire = "hop",
   wire_chain = "own",
   walk = "own",

@@ -121,10 +121,14 @@
 --   {type="replace", x=, y=, entity=NEW, old=OLD}       (an upgrade in place: the OLD
 --                                                        building fast-replaced by NEW --
 --                                                        task_pool_replace.lua)
+--   {type="swap_belt", x=, y=, belt=NAME, dir=0..3}     (a mall side chest picked up and the
+--                                                        belt's last tile put on its spot; the
+--                                                        chest put back when the belt cannot
+--                                                        stand -- task_pool_swap_belt.lua)
 --                                                       -> the recipe of the machine of that
 --                                                          name (a plan's piece's "recipe";
 --                                                          task_pool_steps.run_set_recipe)
--- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace, wire) act
+-- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace, swap_belt, wire) act
 -- only within her reach (replace: her build distance); a walk ends within its own reach.
 --
 -- ensure_item (2026-07-17, Zdendys's own architecture correction: procurement was

@@ -91,7 +91,7 @@ end
 
 -- The step's need stack, made at its first action.
 local function init_stack(c, t, step)
-  -- (no_pull / raw / no_mine / no_wait: the step's options, task_pool_ensure_item.lua; more = N: the
+  -- (no_pull / raw / no_mine / no_wait / stock: the step's options, task_pool_ensure_item.lua; more = N: the
   -- count is what she holds of the item when the step starts plus N -- review: a
   -- count the controller read earlier made her get what she burned meanwhile too)
   if not t.ctx.ensure_stack then
@@ -107,6 +107,7 @@ local function init_stack(c, t, step)
         raw = step.raw,
         no_mine = step.no_mine,
         no_wait = step.no_wait,
+        stock = step.stock,
       },
     }
   end

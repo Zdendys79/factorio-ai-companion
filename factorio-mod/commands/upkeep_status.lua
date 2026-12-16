@@ -9,6 +9,7 @@ local Stock = require("commands.upkeep_stock")
 local Hand = require("commands.upkeep_hand")
 local Policy = require("commands.hand_craft_policy")
 local SideFeed = require("commands.upkeep_side_feed")
+local Carry = require("commands.upkeep_carry")
 
 local M = {}
 
@@ -89,6 +90,8 @@ function M.status(cid)
   out.hand_policy = Policy.status(force)
   -- why the mall's side-feed chests wait (commands/upkeep_side_feed.lua): {[item] = why}
   out.side_feed = SideFeed.status(cid)
+  -- what she carries beyond her plates (commands/upkeep_carry.lua): {item, task_id, held_off}
+  out.carry = Carry.status(cid)
   return out
 end
 

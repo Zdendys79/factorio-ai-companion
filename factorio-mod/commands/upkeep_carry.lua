@@ -1,0 +1,210 @@
+-- What she carries beyond her plate stock, kept by the mod (factorio-ai P8: what she carries is
+-- the mod's business, Python never sizes her inventory; Zdendys's answer 3b: her wood stock and
+-- her stock of parts made ahead go to the mod). Called by the upkeep's scan (commands/upkeep.lua)
+-- every SCAN_TICKS for a companion with upkeep on.
+--
+-- Why: a part a build needs is at hand when the build comes, never more than a part's stack or
+-- a building's few (P8); her wood makes the wooden chests and small poles while no production
+-- makes them.
+-- What:
+-- - KEEP: the one table of these items and the count she keeps of each (a part one stack at
+--   most, a building BUILDING_KEEP, wood WOOD while no production makes the chests and small
+--   poles -- upkeep_fuel_keep.wood_keep -- else none);
+-- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building);
+--   an item under LOW_SHARE of its keep and not held off, the one furthest below its keep first
+--   (an item whose recipe her force has not unlocked skipped), gets ONE task of the upkeep's
+--   kind: an ensure_item step to its keep with the option `stock` (task_pool_ensure_item: taken
+--   from the places holding it first; a raw ingredient only from the stores, never mined; a
+--   craft only where the hand-craft policy allows one without a need -- before "automation" or
+--   an exempt item; wood is chopped when no store holds it -- P3, P8); its priority PRIORITY,
+--   below every need of the upkeep and her surplus put-away; a task that failed holds its item
+--   off FAIL_BACKOFF_TICKS, doubled while it repeats (at most x16), logged; an open task no
+--   longer wanted (the stock filled, a build ready) cancelled unless being acted on;
+-- - status(cid): her open task and the items held off, for /fac_upkeep;
+-- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
+local ledger = require("commands.task_pool_ledger")
+local Stock = require("commands.upkeep_stock")
+local FuelKeep = require("commands.upkeep_fuel_keep")
+
+local M = {}
+
+M.WOOD = 100
+M.BUILDING_KEEP = 3
+-- item -> the count she keeps (module header); stack sizes of the game: circuits 200, gears,
+-- pipes and belts 100, burner inserters 50
+M.KEEP = {
+  wood = M.WOOD,
+  ["electronic-circuit"] = 200,
+  ["iron-gear-wheel"] = 100,
+  pipe = 100,
+  ["transport-belt"] = 100,
+  ["burner-inserter"] = 50,
+  ["stone-furnace"] = M.BUILDING_KEEP,
+  ["wooden-chest"] = M.BUILDING_KEEP,
+}
+M.LOW_SHARE = 0.5 -- under this share of its keep: a top-up
+M.PRIORITY = 0.4 -- below every upkeep need and the surplus put-away (upkeep_surplus.PRIORITY)
+local FAIL_BACKOFF_TICKS = 3600
+local MAX_BACKOFF_DOUBLINGS = 4 -- x16
+M.LOG_BOOKS = {}
+
+function M.init()
+  -- storage.upkeep.carry = {tasks = {[cid] = task_id}, item = {[cid] = item}, backoff =
+  --   {[cid] = {[item] = {until_tick, n}}}}
+  storage.upkeep = storage.upkeep or {}
+  local s = storage.upkeep.carry or {}
+  for _, k in ipairs({ "tasks", "item", "backoff" }) do
+    s[k] = s[k] or {}
+  end
+  storage.upkeep.carry = s
+  return s
+end
+
+-- The count of `item` she keeps now (wood: none once productions make the chests and poles).
+function M.keep_of(c, item)
+  if item == "wood" then
+    return math.min(M.WOOD, FuelKeep.wood_keep(c))
+  end
+  return M.KEEP[item] or 0
+end
+
+-- Whether her force can make or gather `item` at all (wood always; a recipe once unlocked).
+local function obtainable(c, item)
+  if item == "wood" then
+    return true
+  end
+  local recipe = c.entity.force.recipes[item]
+  return recipe ~= nil and recipe.enabled
+end
+
+-- Her own task's end: a failure holds its item off (doubled while it repeats, logged), a
+-- success ends the back-off; the record forgotten. Returns the open task or nil.
+local function prune(s, cid)
+  local task_id = s.tasks[cid]
+  local t = task_id and storage.tasks[task_id]
+  if t and t.status == "active" then
+    return t
+  end
+  local item = s.item[cid]
+  s.backoff[cid] = s.backoff[cid] or {}
+  if t and item and t.status == "failed" then
+    local off = s.backoff[cid][item] or { n = 0 }
+    off.n = math.min(off.n + 1, MAX_BACKOFF_DOUBLINGS)
+    off.until_tick = game.tick + FAIL_BACKOFF_TICKS * 2 ^ (off.n - 1)
+    s.backoff[cid][item] = off
+    log(
+      string.format(
+        "[ai-companion] upkeep carry: the top-up of %s failed (%s) -- held off %d ticks",
+        item,
+        tostring(t.error),
+        off.until_tick - game.tick
+      )
+    )
+  elseif t and item and t.status == "done" then
+    s.backoff[cid][item] = nil
+  end
+  if task_id then
+    storage.tasks[task_id] = nil
+  end
+  s.tasks[cid], s.item[cid] = nil, nil
+  return nil
+end
+
+-- The item furthest below its keep among those under LOW_SHARE of it, not held off and
+-- obtainable: item, keep -- or nil.
+local function most_wanted(s, cid, c)
+  local inv = c.entity.get_main_inventory()
+  local off = s.backoff[cid] or {}
+  local best, best_keep, best_share = nil, 0, M.LOW_SHARE
+  for item in pairs(M.KEEP) do
+    local keep = M.keep_of(c, item)
+    local held = off[item]
+    if keep > 0 and not (held and game.tick < held.until_tick) and obtainable(c, item) then
+      local share = inv.get_item_count(item) / keep
+      if share < best_share or (share == best_share and best and item < best) then
+        best, best_keep, best_share = item, keep, share
+      end
+    end
+  end
+  return best, best_keep
+end
+
+-- One top-up task of `item` to `keep` submitted (module header); a refused submit logged.
+local function submit(s, cid, item, keep)
+  local r = ledger.submit_task(cid, {
+    { type = "ensure_item", item = item, count = keep, stock = true },
+  }, "upkeep", M.PRIORITY)
+  if not r.task_id then
+    log("[ai-companion] upkeep carry: the top-up of " .. item .. " not submitted: " .. tostring(r.error))
+    return
+  end
+  s.tasks[cid], s.item[cid] = r.task_id, item
+end
+
+-- The carry scan of one companion (module header).
+function M.scan(cid, c, acting, _log_once)
+  local s = M.init()
+  local open = prune(s, cid)
+  local building = Stock.building(cid)
+  if open then
+    local item = s.item[cid]
+    local filled = item and c.entity.get_main_inventory().get_item_count(item) >= M.keep_of(c, item)
+    if (building or filled) and not acting(s.tasks[cid]) then
+      local why = building and "upkeep carry: a build is ready" or "upkeep carry: filled"
+      ledger.cancel_task(s.tasks[cid], why)
+      storage.tasks[s.tasks[cid]] = nil
+      s.tasks[cid], s.item[cid] = nil, nil
+    end
+    return
+  end
+  if building then
+    return
+  end
+  local item, keep = most_wanted(s, cid, c)
+  if item then
+    submit(s, cid, item, keep)
+  end
+end
+
+-- Her carry state for the upkeep status: {item, task_id} of her open top-up (or nil) and the
+-- items held off after a failure ({[item] = until_tick}).
+function M.status(cid)
+  local s = storage.upkeep and storage.upkeep.carry
+  if not s then
+    return {}
+  end
+  local held = {}
+  for item, off in pairs((s.backoff and s.backoff[cid]) or {}) do
+    if game.tick < off.until_tick then
+      held[item] = off.until_tick
+    end
+  end
+  local task_id = s.tasks[cid]
+  return { item = s.item[cid], task_id = task_id, held_off = held }
+end
+
+-- Whether the companion has a carry task record (upkeep.tick: cleaned up while off).
+function M.has_tasks(cid)
+  local s = storage.upkeep and storage.upkeep.carry
+  return s ~= nil and s.tasks[cid] ~= nil
+end
+
+-- Upkeep switched off: her open task cancelled unless being acted on (its record then kept
+-- until it ended); her back-offs dropped.
+function M.stop(cid, acting)
+  local s = M.init()
+  local task_id = s.tasks[cid]
+  local t = task_id and storage.tasks[task_id]
+  if t and t.status == "active" and acting(task_id) then
+    return
+  end
+  if t and t.status == "active" then
+    ledger.cancel_task(task_id, "upkeep switched off")
+  end
+  if task_id then
+    storage.tasks[task_id] = nil
+  end
+  s.tasks[cid], s.item[cid], s.backoff[cid] = nil, nil, nil
+end
+
+return M

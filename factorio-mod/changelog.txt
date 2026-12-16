@@ -1,4 +1,30 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.324
+  Changes:
+    - The hand rescue of a burner drill on its resource whose supply line runs dry ends at the electric mining
+      drill's research again (factorio-ai P4, Zdendys's answer 8b; old rule 104): before that research every
+      burner drill on its ore is kept fuelled, from it on none is -- Python's electric replacement of the burner
+      coal row is forecast from the row's ore and fuel and built ahead of its run-dry (P5, P12). Every other
+      burner a belt leads to -- a boiler too -- is still never fed by hand (its side fuel chest filled, P15).
+    - Her stock beyond her plates is the mod's (factorio-ai P8, Zdendys's answer 3b): one table of what she carries,
+      commands/upkeep_carry.lua KEEP -- wood 100 while no production makes the chests and small poles
+      (upkeep_fuel_keep.wood_keep), one stack of each part made ahead (circuits 200, gears, pipes and belts 100,
+      burner inserters 50), 3 of a building (stone furnaces, wooden chests). The upkeep's scan gives the item furthest
+      below half its keep one ensure_item task to its keep, at a priority below every need and her put-away, never
+      while a build of hers is ready; a failed task holds its item off, doubled while it repeats (x16 at most),
+      logged; /fac_upkeep reports it as "carry". Python keeps no wood or precraft task any more.
+    - ensure_item takes the option `stock` (a stock task, not a need): taken from the places holding it first; a raw
+      ingredient only from the stores -- never mined by hand, never a drill waited on; a craft only where the
+      hand-craft policy allows one without a need (before automation, or an exempt item: P3). Wood is still felled.
+    - /fac_side_feed x y - drops a mall side chest from her side feeds (factorio-ai P27, Zdendys's answer 5: a side
+      chest only while no line makes its material; Python swaps it for a belt from the side).
+    - A task step swap_belt {x, y, belt, dir}: a mall cell's side chest (any chest kind of hers on the spot) picked up
+      with real mining time, its contents and the chest into her inventory, then the belt's last tile placed on its
+      spot facing dir (0-3) -- the cell's supply inserter goes from the chest to the belt Python routed up to the tile
+      beside it, never left without supply (factorio-ai P27, Zdendys's answer 5). When the belt cannot stand there, the
+      chest is put back in the same step with its contents and its role and the step fails with the reason; no belt in
+      her inventory or no chest on the spot fails it untouched. The belt counts in the task's needs; build reach.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.323
   Changes:
     - Two task steps that need her only within reach of a spot (factorio-ai P21, B4: nothing waits in its

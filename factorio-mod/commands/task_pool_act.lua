@@ -19,6 +19,7 @@ local module_swap = require("commands.module_swap")
 local ensure_step = require("commands.task_pool_ensure_step")
 local common = require("commands.task_pool_tick_common")
 local reach_steps = require("commands.task_pool_reach_steps")
+local swap_belt = require("commands.task_pool_swap_belt")
 
 local M = {}
 
@@ -36,6 +37,7 @@ local REACH_STEPS = {
   take_belt = true,
   module_swap = true,
   replace = true,
+  swap_belt = true,
   wire = true,
   wire_chain = true,
   walk = true,
@@ -203,6 +205,9 @@ function M.act(cid, c, active, t, step)
     ensure_step.act(cid, c, active, t, step)
   elseif step.type == "remove" then
     ok, err = run_remove(c, active, t, step)
+  elseif step.type == "swap_belt" then
+    -- (its chest's pick-up runs in the "removing" state, then this step again: the belt)
+    ok, err = swap_belt.run(c, active, t, step)
   elseif RUNNERS[step.type] then
     ok, err, result = RUNNERS[step.type](c, t, step)
   else

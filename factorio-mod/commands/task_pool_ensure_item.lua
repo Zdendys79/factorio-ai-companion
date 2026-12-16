@@ -48,6 +48,9 @@ local ENSURE_ITEM_GATHER_MAX_ATTEMPTS = 5
 -- cue to mine itself -- CompanionAPI.ensure_raw; with no_mine "never" nobody mines)
 local NO_MINE_REASON = "would mine "
 M.NO_MINE_REASON = NO_MINE_REASON
+-- the start of a stock step's failure where it would have to mine or craft past the hand-craft
+-- policy (the option `stock`: upkeep_carry's top-up of her own stock)
+M.STOCK_REASON = "stock: none taken of "
 -- the start of a step's failure where it found no store and a drill of it stands
 -- (task_pool_ensure_waits)
 M.DRILL_WAIT_REASON = Waits.DRILL_WAIT_REASON
@@ -254,6 +257,12 @@ local function raw_from_stores(c, cid, t, need, held, inv, deficit)
     end
     return "push" -- (the rest from the next place: judged again next tick)
   end
+  -- (stock: her own stock's top-up -- upkeep_carry -- takes a raw material from the stores
+  -- alone: never mined, no drill awaited, no shortage reported; P3: by hand she mines only what
+  -- a task needs, never to stock her inventory)
+  if need.stock then
+    return nil, M.STOCK_REASON .. need.item .. " (no store holds it)"
+  end
   if Stores.can_be_had(cid, c, need.item) then
     -- (no_wait: a pick from what the stores hold now, never a wait for the drills -- the
     -- controller's coal rescue: its upkeep burns the coal the drills bring meanwhile, and
@@ -421,6 +430,13 @@ local function craft_from_places(c, t, need, held, recipe, why)
   return kind
 end
 
+-- Whether the craft of a stock need (the option `stock`) is refused: a top-up of her own stock is
+-- no need -- after "automation" only an exempt item is crafted for it, never a shortfall's or a
+-- far piece's craft (hand_craft_policy, P3). `why`: the policy's reason for the craft.
+local function stock_refused(need, why)
+  return need.stock and (why == nil or need.far) or false
+end
+
 -- The booking of a craft's ingredients (need.quiet) from the craft's own booking `why`.
 -- (a far piece's ingredients: crafted on the spot too, booked with no shelf)
 local function quiet_of(why)
@@ -456,6 +472,9 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
       return kind
     end
   end
+  if stock_refused(need, why) then
+    return nil, M.STOCK_REASON .. need.item .. " (no place holds it and hand crafting is limited)"
+  end
   if need.far and why == nil then
     why = "far"
   end
@@ -476,7 +495,7 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   for _, ing in ipairs(recipe.ingredients) do
     local needed_amount = craft_count * ing.amount
     if held(ing.name) < needed_amount then
-      stack[#stack + 1] = { item = ing.name, count = needed_amount, quiet = quiet }
+      stack[#stack + 1] = { item = ing.name, count = needed_amount, quiet = quiet, stock = need.stock }
       return "push"
     end
   end

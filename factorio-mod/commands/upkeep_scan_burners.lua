@@ -27,17 +27,20 @@ local FILLING_KEEP_TICKS = 36000
 M.BURNERS_PER_SCAN = 150
 
 -- Whether the burner `e` keeps the hand rescue of a dry supply line: a burner drill standing
--- on its resource is part of a production, and no production is stopped for a dry line
--- (factorio-ai P4) -- it is kept fuelled, whatever is researched, until Python replaces it
--- (P5, P13: replacing is Python's decision, keeping a working building running the mod's,
--- rule C). Every other burner a belt leads to -- a boiler too -- is never fed by hand again
--- (P4: its line's supply is repaired; a boiler's side fuel chest is filled, P15).
+-- on its resource, until the electric mining drill is researched (factorio-ai P4, Zdendys's
+-- answer 8b). From that research on, Python's electric replacement answers a dry burner line
+-- (P5, P12), and no burner a belt leads to is fed by hand again -- a boiler neither (P4: its
+-- line's supply is repaired; a boiler's side fuel chest is filled, P15).
 local function keeps_production(e)
   if e.type ~= "mining-drill" then
     return false
   end
   local target = e.mining_target
-  return target ~= nil and target.valid
+  if not (target ~= nil and target.valid) then
+    return false
+  end
+  local recipe = e.force.recipes["electric-mining-drill"]
+  return not (recipe and recipe.enabled)
 end
 
 local function key_of(e)

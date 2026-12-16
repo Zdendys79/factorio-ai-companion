@@ -31,13 +31,23 @@ local function add_lay_needs(needs, s, mode)
   end
 end
 
+-- The item a placing step puts down and how many, or nil: a place, a replace (its NEW
+-- building's item -- the OLD one comes back to her, not needed; a rail by its placing item --
+-- rail_parts.item_of) and a swap_belt (its belt's last tile; the chest comes back to her).
+local function placed_item(s)
+  if s.type == "place" or s.type == "replace" then
+    return rail_parts.item_of(s.entity)
+  elseif s.type == "swap_belt" then
+    return s.belt, 1
+  end
+  return nil
+end
+
 -- One step's part of derive_needs (its modes there): added into `needs` in place.
 local function add_step_needs(needs, s, mode)
-  if s.type == "place" or s.type == "replace" then
-    -- (a replace takes its NEW building's item as a place does -- the OLD one comes
-    -- back to her, not needed; a rail by its placing item -- rail_parts.item_of)
-    local item, n = rail_parts.item_of(s.entity)
-    needs[item] = (needs[item] or 0) + n
+  local placed, count = placed_item(s)
+  if placed then
+    needs[placed] = (needs[placed] or 0) + count
   elseif s.type == "lay" then
     add_lay_needs(needs, s, mode)
   elseif

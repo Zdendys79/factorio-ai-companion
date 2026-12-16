@@ -11,7 +11,10 @@
 -- What:
 -- - /fac_side_feed <x> <y> <item>: the chest at (x, y) registered as the side feed of `item`
 --   (idempotent: one entry a chest, a new item replacing the old; Python: the mall's builds and
---   once a run for the standing mall) -> {item, unit} or {error};
+--   once a run for the standing mall) -> {item, unit} or {error}; with "-" for the item the
+--   chest is dropped -> {dropped, unit}: Python registers a side chest only while no line makes
+--   its material (P27, his answer 5) -- once one does, the chest is emptied and taken down and a
+--   belt from the side feeds the cell, so it is no side feed of hers any more;
 -- - scan(cid, c, acting, log_once): at most once per JUDGE_TICKS, the registered chests of
 --   her surface holding under LOW, the nearest to her first: the first whose item a store gives
 --   (chest_roles' chests by upkeep_feeds.store_share) gets one task -- a take_out from the store
@@ -67,6 +70,15 @@ function M.register(chest, item)
   end
   M.init().chests[chest.unit_number] = { entity = chest, item = item }
   return { item = item, unit = chest.unit_number }
+end
+
+-- Drop `chest` from the side feeds (her open top-up of it is cancelled at her next scan unless
+-- being acted on). Returns the reply table.
+function M.unregister(chest)
+  local s = M.init()
+  local unit = chest.unit_number
+  s.chests[unit], s.backoff[unit] = nil, nil
+  return { dropped = true, unit = unit }
 end
 
 -- The store of `item` nearest to `near` that gives some (chest_roles' chests of it by their
@@ -271,6 +283,10 @@ commands.add_command("fac_side_feed", nil, function(cmd)
     local chest = chest_at(x, y)
     if not chest then
       u.json_response({ error = "no chest at " .. x .. "," .. y })
+      return
+    end
+    if args[3] == "-" then
+      u.json_response(M.unregister(chest))
       return
     end
     local r, err = M.register(chest, args[3])
