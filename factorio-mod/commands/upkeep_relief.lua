@@ -1,18 +1,25 @@
 -- A full output emptied by the mod (factorio-ai docs/furnace_output_relief.md, P4: collecting
--- outputs is her upkeep; Zdendys: Python is the designer and site manager -- when, from
--- where, to where, never how). A furnace or an assembler whose output holds RELIEF_SHARE of a
--- stack of its product is about to stop (a furnace's drill with it); the stock band does not
--- help while her stock is above half a stack. So, on the upkeep's scan, from the base map
--- (commands/base_map.lua): the nearest such machine -- not one an inserter picks from (it
--- feeds a line), not a controller-owned one -- is emptied: one task of two steps, "take_out"
--- there and "insert" into the
--- nearest store or surplus chest of the item by role (upkeep_surplus.relief_chest: the
--- item's store, else a surplus chest at a consumer or a belt's start, else a central one;
--- within upkeep_surplus.RADIUS of the furnace first, else anywhere on the surface). With
--- no such chest with room anywhere Python is asked for a surplus chest (the "surplus"
--- job-end event) and nothing is taken -- never plates she cannot put away.
+-- outputs is her upkeep; P9: a full furnace never jams the production; Zdendys: Python is the
+-- designer and site manager -- when, from where, to where, never how). Two kinds of full output,
+-- on the upkeep's scan, from the base map (commands/base_map.lua) and the chest roles:
+-- - a furnace or an assembler whose output holds RELIEF_SHARE of a stack of its product is about
+--   to stop (a furnace's drill with it); the stock band does not help while her stock is above
+--   half a stack -- not one an inserter picks from (it feeds a line), not a controller-owned one;
+-- - a smelting unit's output chest (its plates' store, filled by an inserter from its furnace)
+--   holding upkeep_relief_chests.FILL_SHARE of what it may hold -- not one an inserter takes
+--   from (it feeds a belt or a machine: those plates are the line's), not a controller-owned
+--   one; one trip takes upkeep_relief_chests.take_bound at most.
+-- The nearest such output is emptied: one task of two steps, "take_out" there and "insert" into
+-- the nearest chest of the item that gives what it holds -- a store, a supply chest, a central
+-- surplus chest: the builds fetch from it -- or a consumer's or a belt's surplus chest that is
+-- short; any other surplus chest of it only when none of those has room (upkeep_surplus.
+-- relief_chest, surplus_target.relief_rank: within upkeep_surplus.RADIUS of the output first,
+-- a better rank anywhere before a worse one near); never a unit's output chest -- that only
+-- moves the stop to that unit. With no such chest with
+-- room anywhere Python is asked for a surplus chest (the "surplus" job-end event) and nothing is
+-- taken -- never plates she cannot put away.
 -- Not while a build / relocate / dismantle task of hers is ready (upkeep_stock.building);
--- one open task at a time; a failed one holds its furnace off FAIL_BACKOFF_TICKS, doubled
+-- one open task at a time; a failed one holds its output off FAIL_BACKOFF_TICKS, doubled
 -- while it repeats (at most x16), logged.
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
@@ -21,6 +28,7 @@ local Regs = require("commands.upkeep_feed_regs")
 local Stock = require("commands.upkeep_stock")
 local base_map = require("commands.base_map")
 local Surplus = require("commands.upkeep_surplus")
+local Chests = require("commands.upkeep_relief_chests")
 
 local M = {}
 
@@ -78,11 +86,14 @@ local function output_to_empty(e, off)
   return item, n
 end
 
--- The machines with a full output (module header), not held off, nearest first:
--- [{e, item, n, d}].
+-- The full outputs (module header) -- the machines' and the units' output chests (a chest's
+-- entry marked `chest`) --, not held off, nearest first: [{e, item, n, d, chest}].
 local function full_outputs(c, machines, off)
   local pos = c.entity.position
-  local out = {}
+  local out = Chests.full_chests(c, off)
+  for _, full in ipairs(out) do
+    full.chest = true
+  end
   for _, e in ipairs(machines) do
     local item, n = output_to_empty(e, off)
     if item then
@@ -136,11 +147,14 @@ local function prune(cid, s)
   end
 end
 
--- The two-step task emptying a full output (`full`: {e, item, n}) into a chest that takes it
--- (none with room anywhere: Python is asked for a surplus chest, upkeep_surplus.relief_chest);
--- whether it was submitted.
+-- The two-step task emptying a full output (`full`: {e, item, n, chest}) into a chest that
+-- takes it (none with room anywhere: Python is asked for a surplus chest,
+-- upkeep_surplus.relief_chest); whether it was submitted.
 local function submit_relief(cid, c, s, full)
   local src, item, n = full.e, full.item, full.n
+  if full.chest then
+    n = math.min(n, Chests.take_bound(item))
+  end
   local box = Surplus.relief_chest(cid, c, item, n, src.position)
   if not box then
     return false

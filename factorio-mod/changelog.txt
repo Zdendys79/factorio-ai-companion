@@ -1,4 +1,31 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.328
+  Bugfixes:
+    - A smelting unit's output chest is emptied once it is three quarters full (factorio-ai P9: a full furnace never
+      jams the production; P8: into the store or surplus chest of its plate; live run 1216b: four iron units' chests
+      stood at 1600 plates each and their furnaces at full output, as nothing but her stock band took from them).
+      Her relief (upkeep_relief.lua) takes such a chest -- a role chest of kind buffer an inserter fills from a
+      furnace (upkeep_relief_chests.lua) -- with the full machine outputs, nearest first, eight stacks a trip at
+      most; never one an inserter takes from (its plates feed a belt or a machine). Neither a relief nor her
+      put-away puts its items into a unit's output chest any more (that only moved the stop, and the two would move
+      the same plates back and forth; surplus_target.best_chest). Relieved items go to a chest the builds fetch
+      from -- a store, a supply or a central surplus chest -- or to a consumer's or a belt's surplus chest short of
+      them; any other surplus chest only when none of those has room (surplus_target.relief_rank, relief_for: a
+      better rank anywhere before a worse one near); with no chest that has room, Python is asked for a surplus
+      chest as before.
+    - A fuel chest at a belt's start -- a surplus chest of a fuel at "belt": a mining line's coal head, a plate row's
+      head chest -- is in her fuel book and kept filled (factorio-ai P4: hand feeding ends only where a belt
+      arrives; live run 1216b: four furnaces ran dry with their head chests empty and the coal drills' chests full).
+      Its burners are those its belt feeds, followed downstream 200 pieces at most (upkeep_tap.lua); none while a
+      drill mining a fuel drops onto that belt (a coal line's own belt) or another belt that brings fuel leads into
+      it (it or a belt before it carries a fuel or is mined onto by a fuel drill; an empty stub brings none). Two
+      taps on one belt book each burner once, the first by key (upkeep_chests.judge). A tap stays in the book while
+      its belt feeds nothing that burns.
+  Changes:
+    - chest_roles.entries(surface, force): the role entries of a force's chests, whatever their item.
+    - surplus_target.store_for / store_anywhere take no `skip` (a unit's output chest is never a target);
+      upkeep_surplus.relief_chest(cid, c, item, count, near) searches by surplus_target.relief_for.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.327
   Bugfixes:
     - Her stock of parts made ahead no longer takes what a build needs (factorio-ai P3, P8; live run 1216a: the

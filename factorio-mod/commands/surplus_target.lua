@@ -6,8 +6,10 @@
 -- What: RADIUS; pos_key(e) (a chest's key in the back-off books); store_for(c, item, off,
 -- near) the best chest of `item` by role within RADIUS (chest_roles.target_rank: its store,
 -- else a surplus chest of it at a consumer or a belt's start, else a central one; the
--- nearest within a rank; not the controller's own, not held off in `off`), store_anywhere
--- the same on the whole surface; ore_furnace(c, item, near) the nearest furnace smelting the
+-- nearest within a rank; not the controller's own, not held off in `off`, never a unit's
+-- output chest), store_anywhere the same on the whole surface; relief_for(c, item, near) the
+-- same for what her relief takes out of a full output, by relief_rank (a chest the builds
+-- fetch from first); ore_furnace(c, item, near) the nearest furnace smelting the
 -- ore with room in its input. Her wood (Zdendys's answer B, P8) goes by wood_rank: the small
 -- pole cell's wood chest (side_feed_book) first, then any surplus chest of fuel -- wood's own,
 -- or coal's at a belt's start or at a boiler (wood burns there as coal does) --, then wood's
@@ -17,6 +19,7 @@ local Regs = require("commands.upkeep_feed_regs")
 local roles = require("commands.chest_roles")
 local OreFurnace = require("commands.ore_furnace")
 local Book = require("commands.side_feed_book")
+local UnitChests = require("commands.upkeep_relief_chests")
 
 local M = {}
 
@@ -87,10 +90,32 @@ local function role_chests(c, item, pos, radius)
   return out
 end
 
--- The best of `chests` for her surplus of `item`: a store or a surplus chest of it by role
--- (rank_for) with room for some, not the controller's own and not held off
--- (`off`); the best rank, the nearest to `pos` within it -- or nil.
-local function best_chest(chests, item, off, pos)
+-- The rank of `chest` as a target of what her relief takes out of a full output of `item`
+-- (relief_for), or nil: a chest that gives what it holds -- a store, a supply chest, a central
+-- surplus chest, where the builds fetch from -- first, beside a consumer's or a belt's surplus
+-- chest that is short (under one stack: its consumer draws on it); any other consumer's or
+-- belt's surplus chest only when none of those has room (what is parked there is given out to
+-- that consumer alone); the plant's side fuel chest before all (chest_roles.target_rank 0);
+-- wood by wood_rank.
+function M.relief_rank(chest, item)
+  if item == WOOD then
+    return M.wood_rank(chest)
+  end
+  local rank = roles.target_rank(chest, item)
+  if rank == nil or rank == 0 then
+    return rank
+  end
+  if roles.store(chest, item) then
+    return 1
+  end
+  return chest.get_item_count(item) < prototypes.item[item].stack_size and 1 or 2
+end
+
+-- The best of `chests` for `item`: a chest of it ranked by `rank_of(chest, item)` (nil: no
+-- target) with room for some, not the controller's own, not held off (`off`) and never a
+-- unit's output chest (upkeep_relief_chests.is_buffer: that only moves its production's stop,
+-- and her relief empties it again); the best rank, the nearest to `pos` within it -- or nil.
+local function best_chest(chests, item, off, pos, rank_of)
   -- (by role, docs/stores_and_buffers.md stage 2: the item's store, else a surplus chest
   -- of it at a consumer or a belt's start, else a central one -- a chest without a role is
   -- none of Zdendys's two kinds: no target)
@@ -104,23 +129,23 @@ local function best_chest(chests, item, off, pos)
       and not (held_off and game.tick < held_off)
       and not Regs.own(e)
     then
-      local rank = rank_for(e, item)
-      if rank then
-        local d = u.distance(pos, e.position)
-        if rank < best_rank or (rank == best_rank and d < best_d) then
-          best, best_d, best_rank = e, d, rank
-        end
+      local rank = rank_of(e, item)
+      local d = rank and u.distance(pos, e.position)
+      -- (the buffer's test last, only for a chest that would win: it searches the area)
+      local better = rank and (rank < best_rank or (rank == best_rank and d < best_d))
+      if better and not UnitChests.is_buffer(e) then
+        best, best_d, best_rank = e, d, rank
       end
     end
   end
   return best
 end
 
--- The chest for her surplus of `item` within RADIUS (best_chest) -- or nil. `near`: the
--- point the radius and the distances are taken from (the furnace being emptied), default her.
+-- The chest for her surplus of `item` within RADIUS (best_chest by rank_for) -- or nil. `near`:
+-- the point the radius and the distances are taken from, default her.
 function M.store_for(c, item, off, near)
   local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos)
+  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos, rank_for)
 end
 
 -- The same on the whole surface: whether a chest has room does not depend on where she
@@ -128,7 +153,25 @@ end
 -- chest only when none anywhere has room.
 function M.store_anywhere(c, item, off, near)
   local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, nil), item, off, pos)
+  return best_chest(role_chests(c, item, pos, nil), item, off, pos, rank_for)
+end
+
+-- The chest for what her relief takes out of a full output of `item` at `near` (or what her
+-- full inventory sheds, near her): best_chest by relief_rank within RADIUS; a chest of a better
+-- rank anywhere before a nearer one of a worse rank (a store far off before a consumer's chest
+-- that is not short); else anywhere -- or nil.
+function M.relief_for(c, item, near)
+  local pos = near or c.entity.position
+  local close = best_chest(role_chests(c, item, pos, M.RADIUS), item, {}, pos, M.relief_rank)
+  local close_rank = close and M.relief_rank(close, item)
+  if close_rank and close_rank <= 1 then
+    return close
+  end
+  local far = best_chest(role_chests(c, item, pos, nil), item, {}, pos, M.relief_rank)
+  if far and (not close or M.relief_rank(far, item) < close_rank) then
+    return far
+  end
+  return close
 end
 
 -- The nearest furnace within RADIUS of `near` (default her) smelting the ore `item` with

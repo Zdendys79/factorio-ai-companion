@@ -143,6 +143,21 @@ function M.chests_of(surface, force, item)
   return out
 end
 
+-- The role entries of `force`'s chests on `surface` ({entity, role, item, at}, the role book's own
+-- tables -- read only), whatever their item: her relief's search for full output buffers and her
+-- fuel book's for the belts' fuel chests (upkeep_relief_chests.lua, upkeep_chests.lua).
+function M.entries(surface, force)
+  local out = {}
+  for _, r in pairs(book()) do
+    local chest = r.entity
+    if chest and chest.valid and chest.surface == surface and chest.force == force then
+      upgrade(r)
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+
 local BELT_TYPES = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
 
 -- Whether an inserter of the map beside `chest` passes `test(inserter)`.

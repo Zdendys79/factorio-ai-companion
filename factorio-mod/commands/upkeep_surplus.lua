@@ -138,11 +138,11 @@ end
 -- that has room Python is asked for a surplus chest (ask_planner; for an ore its chest with
 -- its own furnace -- module header), her inventory reported when at its floor, and nil
 -- returned. For commands/clearing.lua (her
--- inventory full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output,
--- `near` the furnace).
+-- inventory full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output or a
+-- unit's full output chest, `near` it) -- the chests ranked by surplus_target.relief_rank (where
+-- the builds fetch from first; a better rank anywhere before a worse one near: relief_for).
 function M.relief_chest(cid, c, item, count, near)
-  local chest = Target.store_for(c, item, {}, near)
-    or Target.store_anywhere(c, item, {}, near)
+  local chest = Target.relief_for(c, item, near)
     or (M.KEEP_NONE[item] and Target.ore_furnace(c, item, near))
   if chest then
     return chest

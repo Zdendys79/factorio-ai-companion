@@ -1,12 +1,15 @@
 -- The fuel chests she supplies (the fuel upkeep, commands/upkeep.lua; Zdendys
 -- 2026-11-09, factorio-ai docs/architecture_roles.md Decided 5: a supply chest is the
 -- burners' inventory extended, kept at 4 stacks): a book per companion, the chests found
--- through their burners (upkeep.lua's scan: a burner's nearest fuel chest), each judged
--- at every scan while it stands on her surface (review: one judged only through a
--- burner passing the scan's gate had its task cancelled whenever its burners stood idle
--- or full) -- one need for all the burners it feeds (upkeep_need.chest_need).
+-- through their burners (upkeep.lua's scan: a burner's nearest fuel chest) and from the chest
+-- roles (a fuel chest at a belt's start, upkeep_tap.lua: its burners are those its belt feeds,
+-- P4), each judged at every scan while it stands on her surface (review: one judged only
+-- through a burner passing the scan's gate had its task cancelled whenever its burners stood
+-- idle or full) -- one need for all the burners it feeds (upkeep_need.chest_need).
 local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
+local roles = require("commands.chest_roles")
+local Tap = require("commands.upkeep_tap")
 
 local M = {}
 
@@ -22,11 +25,25 @@ function M.book(cid)
   return storage.upkeep.chests[cid]
 end
 
--- The chest in the book (a new entity at the key starts afresh).
-function M.remember(book, chest)
+-- The chest in the book (a new entity at the key starts afresh); `tap`: a fuel chest at a
+-- belt's start (its burners read through its belt).
+function M.remember(book, chest, tap)
   local ck = key_of(chest)
   if not book[ck] or book[ck].chest ~= chest then
     book[ck] = { chest = chest }
+  end
+  if tap then
+    book[ck].tap = true
+  end
+end
+
+-- Every fuel chest at a belt's start of her force on `surface` (chest roles, upkeep_tap.is_tap)
+-- in the book.
+function M.remember_taps(book, surface, force)
+  for _, r in ipairs(roles.entries(surface, force)) do
+    if Tap.is_tap(r) then
+      M.remember(book, r.entity, true)
+    end
   end
 end
 
@@ -57,6 +74,31 @@ local function feeds_plant(burners)
   return false
 end
 
+-- The burners of a tap's list no tap judged before it books (`claimed`: unit number -> true;
+-- those it keeps are booked to it): one tap per burner, so two taps on one belt never both
+-- count its burners.
+local function own_burners(burners, claimed)
+  local out = {}
+  for _, b in ipairs(burners) do
+    local unit = b.valid and b.unit_number
+    if unit and not claimed[unit] then
+      claimed[unit] = true
+      out[#out + 1] = b
+    end
+  end
+  return out
+end
+
+-- The burners the book's chest `rec` feeds, read again after ctx.recheck (a tap's: those its
+-- belt feeds, each booked to one tap).
+local function burners_of(rec, ctx)
+  if not rec.tick or game.tick - rec.tick >= ctx.recheck then
+    rec.burners = rec.tap and Tap.burners(rec.chest) or F.chest_burners(rec.chest)
+    rec.tick = game.tick
+  end
+  return rec.tap and own_burners(rec.burners, ctx.claimed) or rec.burners
+end
+
 -- One chest of the book judged (see M.judge).
 local function judge_one(book, ck, rec, ctx)
   local chest = rec.chest
@@ -64,13 +106,14 @@ local function judge_one(book, ck, rec, ctx)
     book[ck] = nil
     return
   end
-  if not rec.tick or game.tick - rec.tick >= ctx.recheck then
-    rec.burners, rec.tick = F.chest_burners(chest), game.tick
-  end
-  local g = burner_group(chest, rec.burners, ctx.fuel)
+  local burners = burners_of(rec, ctx)
+  local g = burner_group(chest, burners, ctx.fuel)
   local inv = chest.get_inventory(defines.inventory.chest)
   if g.usage <= 0 then
-    book[ck] = nil
+    -- (a tap is found again at every scan: kept with its reading until its recheck)
+    if not rec.tap then
+      book[ck] = nil
+    end
   elseif
     inv
     and (inv.get_insertable_count(ctx.fuel) > 0 or inv.get_insertable_count(ctx.wood) > 0)
@@ -78,7 +121,7 @@ local function judge_one(book, ck, rec, ctx)
   then
     local need = N.plant_first(
       N.chest_need(g, ctx.target_s, ctx.fuel, ctx.fill[ck] ~= nil),
-      feeds_plant(rec.burners)
+      feeds_plant(burners)
     )
     if not need then
       ctx.fill[ck] = nil
@@ -95,12 +138,20 @@ end
 -- (review: area searches per chest at every scan); a burner idle for want of
 -- ingredients counts (the chest is its buffer -- review: the chest's task was cancelled
 -- at every gap in its ore), a mined-out drill does not; a chest on another surface, gone
--- or feeding nothing that burns is forgotten; a chest with no room for coal or wood is
--- full of fuel -- no need (review: serving its burners by hand then went to burners
--- whose chest supplies them). A chest's filling mark is dropped once it needs nothing.
+-- or feeding nothing that burns is forgotten (a tap kept, its burners read at its recheck); a
+-- chest with no room for coal or wood is full of fuel -- no need (review: serving its burners
+-- by hand then went to burners whose chest supplies them). A chest's filling mark is dropped
+-- once it needs nothing. The chests are judged in the order of their keys, so a burner two taps
+-- feed is booked to the same tap at every scan (own_burners).
 function M.judge(book, ctx)
-  for ck, rec in pairs(book) do
-    judge_one(book, ck, rec, ctx)
+  local keys = {}
+  for ck in pairs(book) do
+    keys[#keys + 1] = ck
+  end
+  table.sort(keys)
+  ctx.claimed = {}
+  for _, ck in ipairs(keys) do
+    judge_one(book, ck, book[ck], ctx)
   end
 end
 
