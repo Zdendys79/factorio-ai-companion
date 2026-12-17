@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.336
+  Changes:
+    - /fac_task_cancel all: every task a controller submitted and left active is withdrawn (its reservations
+      released, her walk, build or gather for it ended; parts already gathered stay with her); the mod's own
+      upkeep tasks stay. A run that starts on a loaded save calls it first: the save carries the tasks of the
+      run that made it, and the new controller knows none of them.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.335
   Changes:
     - The fuel chest at a belt's start is no longer booked into her fuel book: a surplus chest of a fuel at "belt" (a

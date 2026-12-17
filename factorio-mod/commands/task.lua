@@ -328,13 +328,39 @@ commands.add_command("fac_task_status", nil, function(cmd)
   end)
 end)
 
+-- Every active task a submitter outside the mod left in the pool withdrawn, oldest first
+-- (task_pool.cancel_task each); the mod's own upkeep tasks stay. For a controller that starts
+-- on a loaded save: it knows none of the tasks the save carries, and nobody waits for them.
+-- @return number how many were withdrawn
+local function cancel_submitted()
+  local ids = {}
+  for task_id, t in pairs(storage.tasks or {}) do
+    if t.status == "active" and t.kind ~= priority.UPKEEP_KIND then
+      ids[#ids + 1] = task_id
+    end
+  end
+  table.sort(ids)
+  local cancelled = 0
+  for _, task_id in ipairs(ids) do
+    if task_pool.cancel_task(task_id).cancelled then
+      cancelled = cancelled + 1
+    end
+  end
+  return cancelled
+end
+
 -- Usage: /fac_task_cancel <task_id> -- withdraw a task (task_pool.cancel_task).
+--        /fac_task_cancel all -- withdraw every submitted task (cancel_submitted).
 commands.add_command("fac_task_cancel", nil, function(cmd)
   u.safe_command(function()
+    if cmd.parameter == "all" then
+      u.json_response({ all = true, cancelled = cancel_submitted() })
+      return
+    end
     local args = u.parse_args("^(%d+)$", cmd.parameter)
     local task_id = tonumber(args[1])
     if not task_id then
-      u.error_response("Usage: fac_task_cancel <task_id>")
+      u.error_response("Usage: fac_task_cancel <task_id>|all")
       return
     end
     u.json_response(task_pool.cancel_task(task_id))
