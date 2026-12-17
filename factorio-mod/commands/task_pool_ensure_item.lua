@@ -414,7 +414,7 @@ end
 -- return, or nil to craft it (need.far set when a far place's pieces are crafted on the
 -- spot).
 local function craft_from_places(c, t, need, held, recipe, why)
-  local kind = from_places(c, t, need, held, why ~= "before")
+  local kind = from_places(c, t, need, held, why ~= "free")
   -- (far only when what she holds free makes it at once -- its direct ingredients less
   -- other tasks' reservations: no walk for them either)
   if kind == "far" and crafts_at_hand(need, held, recipe) then
@@ -428,10 +428,10 @@ local function craft_from_places(c, t, need, held, recipe, why)
 end
 
 -- Whether the craft of a stock need (the option `stock`) is refused: a top-up of her own stock is
--- no need -- after "automation" only an exempt item is crafted for it, never a shortfall's or a
--- far piece's craft (hand_craft_policy, P3). `why`: the policy's reason for the craft.
+-- no need -- only a product the rule leaves free is crafted for it, never one whose production
+-- stands or is built first, nor a far piece (hand_craft_policy, P3). `why`: the policy's reason.
 local function stock_refused(need, why)
-  return need.stock and (why == nil or need.far) or false
+  return need.stock and (why ~= "free" or need.far) or false
 end
 
 -- The first ingredient of `craft_count` crafts she holds too little of, as the need to push, or
@@ -466,7 +466,7 @@ end
 -- The booking of a craft's ingredients (need.quiet) from the craft's own booking `why`.
 -- (a far piece's ingredients: crafted on the spot too, booked with no shelf)
 local function quiet_of(why)
-  return (why == "far" or why == "far-part") and "far-part" or (why == "exempt" and "exempt") or nil
+  return (why == "far" or why == "far-part") and "far-part" or nil
 end
 
 -- The crafts of `need` started -- for the shortfall only and no more than her room takes (a
@@ -504,7 +504,7 @@ end
 -- production_for_every_item.md, phase 3). After automation a few pieces whose nearest
 -- place lies far are crafted on the spot (need.far), and a craft that makes up a
 -- production's shortfall is booked for Python (hand_craft_policy.note). need.quiet:
--- why its root's craft was no shortfall (its ingredients' crafts are none either).
+-- "far-part" -- the ingredients of a far piece (booked nowhere).
 -- no_pull: the step takes nothing from places.
 -- @return string|nil kind, string|nil err
 local function ensure_crafted(c, cid, t, need, held, inv, recipe)
@@ -514,9 +514,9 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   if t.ctx.room_wait_deadline then
     t.ctx.room_wait_deadline[need.item] = nil
   end
-  -- (need.quiet holds only "exempt" / "far-part": "before" and "exempt_all"
-  -- are judged afresh -- automation may finish, the mall row come up, during a long step)
-  local why = need.quiet or Policy.reason(c.entity.force, need.item)
+  -- (need.quiet holds only "far-part": the rule's verdicts are judged afresh -- Python may
+  -- tell new ones during a long step)
+  local why = need.quiet or Policy.reason(need.item)
   if not need.no_pull and not need.far then
     local kind = craft_from_places(c, t, need, held, recipe, why)
     if kind then

@@ -139,7 +139,7 @@ export const TOOLS: Record<string, {
     }
   },
   item_craft: {
-    desc: "Craft an item (instant)",
+    desc: "Craft an item (instant); the stores are taken from first for a product whose production stands or is built first (hand-craft rule, P3)",
     rcon: "/fac_item_craft {companionId} {recipe} {count}",
     params: {
       companionId: { type: "number", required: true },
@@ -148,7 +148,7 @@ export const TOOLS: Record<string, {
     }
   },
   item_craft_start: {
-    desc: "Start crafting (async, tick-based)",
+    desc: "Start crafting (async, tick-based); only a product the hand-craft rule (P3) leaves free",
     rcon: "/fac_item_craft_start {companionId} {recipe} {count}",
     params: {
       companionId: { type: "number", required: true },

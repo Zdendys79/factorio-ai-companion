@@ -8,8 +8,8 @@ local Policy = require("commands.hand_craft_policy")
 
 -- Why a hand craft of `item` is booked (hand_craft_policy.lua's reason; "far" / "far-part"
 -- when Python crafts a few pieces on the spot as their store lay far), or nil.
-local function craft_reason(force, item, under)
-  local why = Policy.reason(force, item, under)
+local function craft_reason(item, under)
+  local why = Policy.reason(item)
   if why == nil and (under == "far" or under == "far-part") then
     why = under
   end
@@ -41,13 +41,13 @@ local function missing_ingredients(entity, recipe, count)
 end
 
 -- fac_item_craft <cid> <item> [count] [under]: `count` craft actions of `item` at once
--- (begin_crafting). After "automation" (commands/hand_craft_policy.lua) what the places
--- within her reach hold of it is taken first and only the rest is crafted; a craft that
--- makes up a production's shortfall is booked for Python (`under`: the root item of the
--- craft chain, e.g. the assembler a gear is crafted for -- an exempt root exempts it; or
--- "far" / "far-part": a few pieces crafted as their store lay far, and their ingredients).
--- Replies {id, crafted, taken, item} or {id, error[, missing][, taken]} ("No room": her
--- inventory has no room for the item -- no craft is begun).
+-- (begin_crafting), as the hand-craft rule rules it (commands/hand_craft_policy.lua): for a
+-- product whose production stands or is built first what the places within her reach hold of
+-- it is taken first and only the rest is crafted -- the rest of one whose production stands
+-- booked for Python as its production's shortfall (`under`: the root item of
+-- the craft chain, only carried; or "far" / "far-part": a few pieces crafted as their store lay
+-- far, and their ingredients). Replies {id, crafted, taken, item} or {id, error[, missing][,
+-- taken]} ("No room": her inventory has no room for the item -- no craft is begun).
 commands.add_command("fac_item_craft", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)%s*([%w%-_]*)$", cmd.parameter)
@@ -74,10 +74,10 @@ commands.add_command("fac_item_craft", nil, function(cmd)
     end
     -- (under "far" / "far-part": Python crafts a few pieces on the spot as their store lay
     -- far -- booked far, its ingredients nowhere)
-    local why = craft_reason(force, item, under)
+    local why = craft_reason(item, under)
     local yield = recipe_yield(recipe, item)
     local taken = 0
-    if why ~= "before" then
+    if why ~= "free" then
       taken = fetch.take_near(c, item, count * yield)
       count = math.ceil(math.max(0, count * yield - taken) / yield)
       if count == 0 then
@@ -200,7 +200,10 @@ commands.add_command("fac_item_recipes", nil, function(cmd)
   end)
 end)
 
--- Realistic tick-based crafting
+-- fac_item_craft_start <cid> <recipe> [count]: tick-based crafting (the MCP tool item_craft_start),
+-- only of a product the hand-craft rule leaves free -- it takes nothing from the stores, so a
+-- product whose production stands or is built first is refused (P3; /fac_item_craft takes its
+-- stores first).
 commands.add_command("fac_item_craft_start", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)$", cmd.parameter)
@@ -211,6 +214,10 @@ commands.add_command("fac_item_craft_start", nil, function(cmd)
     end
     local recipe = args[2]
     local count = tonumber(args[3]) or 1
+    if Policy.reason(recipe) ~= "free" then
+      u.json_response({ id = id, error = Policy.refusal(recipe) })
+      return
+    end
     local result = queues.start_craft(id, recipe, count)
     result.id = id
     u.json_response(result)

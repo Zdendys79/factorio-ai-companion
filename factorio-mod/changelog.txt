@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.329
+  Changes:
+    - Her hand crafting follows factorio-ai's general P3 rule: a product is crafted by hand only while no production
+      of it can stand. Python computes the rule's verdicts and tells them whole by /fac_craft_rule <json {item:
+      "build_first" | "stands"}> (each item a prototype of the game); the mod keeps no copy of the rule (its own
+      checks of "automation", the lab, the stone furnace and the science packs, and /fac_craft_exempt are gone).
+      hand_craft_policy.reason(item): "free" (not in the verdicts), "build_first" (from the places first, crafted
+      for a need due now, never for stock: Python gives its production priority) or nil (its production stands:
+      from the places first, the rest booked as its shortfall). /fac_item_craft_start (the MCP tool item_craft_start, which
+      takes nothing from the stores) refuses every product the rule does not leave free, with the reason. The
+      /fac_upkeep status's hand_policy is {rule, short, far}.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.328
   Bugfixes:
     - A smelting unit's output chest is emptied once it is three quarters full (factorio-ai P9: a full furnace never

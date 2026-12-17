@@ -46,12 +46,6 @@ local function short_keys(logs, cid, recent)
   return short
 end
 
--- Her force, or the player force while she has no valid entity.
-local function force_of(cid)
-  local comp = storage.companions and storage.companions[cid]
-  return comp and comp.entity and comp.entity.valid and comp.entity.force or game.forces["player"]
-end
-
 -- The state: enabled, its open fuel-upkeep tasks, short (burners she had no free coal
 -- for lately), blocked_by_coal_wait, fetch, feed and stock.
 function M.status(cid)
@@ -83,11 +77,10 @@ function M.status(cid)
   out.hand_fuel = Hand.status(cid)
   -- keeping her stock: [{item, task_id, priority, at}] -- commands/upkeep_stock.lua
   out.stock = Stock.status(cid)
-  -- her hand crafting after automation (commands/hand_craft_policy.lua): {limited,
-  -- exempt_all, short = {[item] = {pieces, tick}} -- made by hand as no store held it,
-  -- its production short or missing --, far = the same for pieces whose store lay far}
-  local force = force_of(cid)
-  out.hand_policy = Policy.status(force)
+  -- her hand crafting (commands/hand_craft_policy.lua): {rule = Python's verdicts,
+  -- short = {[item] = {pieces, tick}} -- made by hand as no store held it, its production
+  -- short or missing --, far = the same for pieces whose store lay far}
+  out.hand_policy = Policy.status()
   -- why the mall's side-feed chests wait (commands/upkeep_side_feed.lua): {[item] = why}
   out.side_feed = SideFeed.status(cid)
   -- what she carries beyond her plates (commands/upkeep_carry.lua): {item, task_id, held_off}
