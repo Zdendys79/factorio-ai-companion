@@ -284,7 +284,9 @@ local function chest_fed(s, e, f, own_t)
     local has_fuel = F.inventory_fuel(chest.get_inventory(defines.inventory.chest)) > 0
     if has_fuel and e.type == "boiler" then
       -- (P15: the plant restarts from its side chest by its burner inserter; a chest
-      -- with coal and a dark plant is a fault -- the inserter and the boiler named)
+      -- with coal and a dark plant is a fault -- the inserter and the boiler named; with no
+      -- belt inserter at its front the side feed alone cannot keep a boiler at full load:
+      -- the plant's coal belt along the boilers is what is missing)
       log_once(
         "underfed",
         s.cid,
@@ -292,7 +294,8 @@ local function chest_fed(s, e, f, own_t)
         UNDERFED_LOG_TICKS,
         string.format(
           "[PLANT FAULT] boiler at %s: %.0f s of fuel left though its fuel chest at %s "
-            .. "holds fuel -- its chest's inserter: %s; the boiler: %s",
+            .. "holds fuel -- its chest's inserter: %s; the boiler: %s; no belt inserter feeds it "
+            .. "from the front (its coal belt is missing)",
           key_of(e),
           own_t,
           ck,

@@ -1,4 +1,8 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.331
+  Changes:
+    - A boiler whose plant has no belt along its boilers yet is told as missing its front coal belt.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.330
   Changes:
     - A boiler is judged underfed by its own fuel: the plant's surplus fuel chest is an overflow buffer and never goes
