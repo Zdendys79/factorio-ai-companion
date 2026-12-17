@@ -1,10 +1,10 @@
--- Reserved tiles: tiles a later route must arrive at (a block's join tile -- factorio-ai:
--- the lab row's green join held another route's underground belt, so the green pack
--- belt could never join, "dest-blocked"). The route search (commands/pathfind.lua)
--- treats a reserved tile as blocked unless it is that route's own start or destination;
--- Python's pole chains read them (all) and keep off them too.
+-- Reserved tiles: ground a later build must find free (a block's join tile a later route
+-- arrives at, a site a build waits for). factorio-ai's route planning reads them (`all`) and
+-- treats a reserved tile as blocked unless it is that route's own start or destination; the
+-- pole route search (commands/pole_route.lua) keeps off them too, but a prepared pole place
+-- (owner prefix M.POLE_SITE) a pole may take.
 --
--- storage.reserved_tiles = {["x:y"] = owner} (whole tiles, as pathfind's tile_key).
+-- storage.reserved_tiles = {["x:y"] = owner} (whole tiles, "floor(x):floor(y)").
 -- /fac_reserve_tiles <owner> add x1 y1 [x2 y2 ...] -- reserve (every pair checked
 --   first; a tile reserved by another owner stays theirs: listed in "taken");
 -- /fac_reserve_tiles <owner> remove -- release every tile of the owner;
@@ -23,11 +23,23 @@ local function key(x, y)
   return math.floor(x) .. ":" .. math.floor(y)
 end
 
+-- The owner prefix of a build's prepared pole places (factorio-ai: the power plant's places
+-- between its generators, P15): kept off by every route, offered to the network's poles.
+M.POLE_SITE = "pole-site:"
+
 -- Whether whole tile (tx, ty) is reserved (by any owner) -- one look-up, for a search
 -- that checks each tile once (commands/pole_route.lua caches it).
 function M.reserved_at(tx, ty)
   local book = storage.reserved_tiles
   return book ~= nil and book[key(tx, ty)] ~= nil
+end
+
+-- Whether whole tile (tx, ty) is reserved against a pole: reserved by any owner but a
+-- prepared pole place (M.POLE_SITE), which the network's pole may take.
+function M.bars_pole(tx, ty)
+  local book = storage.reserved_tiles
+  local owner = book and book[key(tx, ty)]
+  return owner ~= nil and owner:sub(1, #M.POLE_SITE) ~= M.POLE_SITE
 end
 
 -- The reserved whole tiles as a lookup {[x] = {[y] = true}} (integers), or nil when

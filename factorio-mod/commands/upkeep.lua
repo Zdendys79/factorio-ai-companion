@@ -211,6 +211,16 @@ end
 -- the error of a task that failed because she could not get to its burner
 local UNREACHABLE = "could not reach"
 
+-- the parts the scan runs after the burners' tasks, in order, each guarded on its own
+local SCAN_PARTS = {
+  { "feed", Feed },
+  { "stock", Stock },
+  { "surplus", Surplus },
+  { "side_feed", SideFeed },
+  { "carry", Carry },
+  { "relief", Relief },
+}
+
 -- Forget the ended tasks: their keys freed, removed from the pool (nothing polls
 -- them); one that failed because she could not reach its burner holds that burner off
 -- FAIL_BACKOFF_TICKS, doubled while it repeats -- review: otherwise the next scan sent
@@ -260,19 +270,22 @@ local function prune(cid, mine)
   end
 end
 
--- One companion's scan: the needs ranked, tasks kept / created / cancelled
--- (commands/upkeep_scan_burners.lua finds the needs, upkeep_scan_tasks.lua makes the tasks).
-local function scan(cid, c)
-  storage.upkeep.tasks[cid] = storage.upkeep.tasks[cid] or {}
-  local mine = storage.upkeep.tasks[cid]
-  prune(cid, mine)
-  Logs.prune(cid, LOG_BOOKS)
-  local off = storage.upkeep.backoff[cid]
-  local needs, fill = ScanBurners.collect(M, cid, c, off)
-  local active = storage.active_step and storage.active_step[cid]
-  local function acting(task_id)
-    return active and active.task_id == task_id
+-- One part of the scan run on its own: an error of one part (a read the game refuses) is
+-- logged under "upkeep/<name>" and never stops the others -- the fuel, the feeds and the
+-- put-away of her surplus each go on (P8, rule C). Returns the part's results, nil on an error.
+local function guarded(name, fn, ...)
+  local ok, first, second = pcall(fn, ...)
+  if not ok then
+    u.log_error(tostring(first), "upkeep/" .. name)
+    return nil
   end
+  return first, second
+end
+
+-- The burners' tasks kept / created / cancelled from the needs the burner scan found
+-- (commands/upkeep_scan_tasks.lua).
+local function burner_tasks(cid, c, needs, fill, acting)
+  local mine = storage.upkeep.tasks[cid]
   -- another task waiting for coal comes first: no new upkeep task with coal (logged
   -- once; review: wood takes it no coal)
   local blocked = coal_wanted_elsewhere(cid)
@@ -295,16 +308,31 @@ local function scan(cid, c)
     blocked = blocked,
     awaited = coal_awaited_by_step(cid),
   })
+end
+
+-- One companion's scan: the needs ranked, tasks kept / created / cancelled
+-- (commands/upkeep_scan_burners.lua finds the needs); a burner scan that failed leaves the
+-- burners' tasks as they stand this pass -- its empty needs would cancel every open one.
+local function scan(cid, c)
+  storage.upkeep.tasks[cid] = storage.upkeep.tasks[cid] or {}
+  prune(cid, storage.upkeep.tasks[cid])
+  Logs.prune(cid, LOG_BOOKS)
+  local off = storage.upkeep.backoff[cid]
+  local active = storage.active_step and storage.active_step[cid]
+  local function acting(task_id)
+    return active and active.task_id == task_id
+  end
+  local needs, fill = guarded("burners", ScanBurners.collect, M, cid, c, off)
+  if needs then
+    guarded("tasks", burner_tasks, cid, c, needs, fill or {}, acting)
+  end
   -- feeding the productions no belt feeds, keeping her stock, putting her surplus into the
   -- stores, topping up the mall's side-feed chests and keeping what she carries beyond her
   -- plates (commands/upkeep_feed.lua, upkeep_stock.lua, upkeep_surplus.lua,
   -- upkeep_side_feed.lua, upkeep_carry.lua)
-  Feed.scan(cid, c, acting, log_once)
-  Stock.scan(cid, c, acting, log_once)
-  Surplus.scan(cid, c, acting, log_once)
-  SideFeed.scan(cid, c, acting, log_once)
-  Carry.scan(cid, c, acting, log_once)
-  Relief.scan(cid, c, acting, log_once)
+  for _, part in ipairs(SCAN_PARTS) do
+    guarded(part[1], part[2].scan, cid, c, acting, log_once)
+  end
 end
 
 -- the upkeep's parts with task records of their own, by their storage.upkeep book

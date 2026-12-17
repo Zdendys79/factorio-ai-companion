@@ -368,9 +368,10 @@ end
 
 -- Every companion standing still (no walk of hers, not walking, not fighting) -- or mining --
 -- on a spot she may not stop on steps off it (step_off) within her work's reach; a step-off walk
--- past its deadline ends (her next step off comes after its hold, not in the same tick).
-function M.tick(tick)
-  if tick % M.CHECK_TICKS ~= 0 or not storage.companions then
+-- past its deadline ends (her next step off comes after its hold, not in the same tick). Reads
+-- game.tick itself (control.lua's guard_tick calls it with no argument).
+function M.tick()
+  if game.tick % M.CHECK_TICKS ~= 0 or not storage.companions then
     return
   end
   for cid in pairs(storage.companions) do

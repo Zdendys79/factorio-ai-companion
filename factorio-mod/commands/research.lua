@@ -122,3 +122,46 @@ commands.add_command("fac_research_set", nil, function(cmd)
     end
   end)
 end)
+
+-- an item's produced and consumed totals over every quality a game can have: a lab burns packs
+-- of any quality, and the statistics count each quality apart (LuaFlowStatistics,
+-- ItemWithQualityID); a hidden quality (the engine's "quality-unknown") holds no items
+local function quality_totals(stats, item)
+  local produced, consumed = 0, 0
+  for name, quality in pairs(prototypes.quality) do
+    if not quality.hidden then
+      local id = { name = item, quality = name }
+      produced = produced + stats.get_input_count(id)
+      consumed = consumed + stats.get_output_count(id)
+    end
+  end
+  return { produced = produced, consumed = consumed }
+end
+
+-- Why: P23 measures each pack kind's flow from the packs the labs burnt; the game keeps that count
+-- itself in the force's item production statistics. What: /fac_research_packs_used <id>
+-- <item> ... -- read-only, for each named item its totals on the companion's surface:
+-- "produced" (the statistics' input side) and "consumed" (the output side: "the item production
+-- GUI shows consumption on the right, thus output describes the item consumption numbers"),
+-- every quality summed.
+commands.add_command("fac_research_packs_used", nil, function(cmd)
+  u.safe_command(function()
+    local words = u.words(cmd.parameter)
+    local id, c = u.find_companion(words[1] or "")
+    if not id then
+      u.not_found()
+      return
+    end
+    local stats = c.entity.force.get_item_production_statistics(c.entity.surface)
+    local packs = {}
+    for i = 2, #words do
+      local item = words[i]
+      if not prototypes.item[item] then
+        u.json_response({ id = id, error = "Unknown item: " .. item })
+        return
+      end
+      packs[item] = quality_totals(stats, item)
+    end
+    u.json_response({ id = id, tick = game.tick, packs = packs })
+  end)
+end)

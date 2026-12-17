@@ -50,8 +50,11 @@ local function next_belts(belt)
   for _, b in pairs(belt.belt_neighbours.outputs or {}) do
     out[#out + 1] = b
   end
-  if belt.type == "underground-belt" and belt.belt_to_ground_type == "input" and belt.neighbours then
-    out[#out + 1] = belt.neighbours
+  local exit = belt.type == "underground-belt"
+    and belt.belt_to_ground_type == "input"
+    and belt.underground_belt_neighbour
+  if exit then
+    out[#out + 1] = exit
   end
   return out
 end
@@ -63,8 +66,11 @@ local function prev_belts(belt)
   for _, b in pairs(belt.belt_neighbours.inputs or {}) do
     out[#out + 1] = b
   end
-  if belt.type == "underground-belt" and belt.belt_to_ground_type == "output" and belt.neighbours then
-    out[#out + 1] = belt.neighbours
+  local entrance = belt.type == "underground-belt"
+    and belt.belt_to_ground_type == "output"
+    and belt.underground_belt_neighbour
+  if entrance then
+    out[#out + 1] = entrance
   end
   return out
 end

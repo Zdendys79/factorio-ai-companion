@@ -12,8 +12,8 @@
 -- cost and pole count that no other beats in both, so max_poles never loses a route);
 -- a hop within the wire reach of both poles (prototype get_max_wire_distance, less
 -- HOP_MARGIN); a spot where the pole can be placed (can_place_entity), never an
--- avoided, reserved (commands/reserved_tiles.lua) or kept-off tile; a resource tile
--- costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
+-- avoided, reserved (commands/reserved_tiles.lua; a prepared pole place excepted) or kept-off
+-- tile; a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
 -- generator's network with room for a wire (fewer than the prototype's
 -- auto_connect_up_to_n_wires copper connections; a full one may still cover a supply
 -- goal itself), or one named pole. Done when a pole spot is within `reach` of the goal
@@ -195,13 +195,14 @@ local function in_rects(rects, cx, cy)
   return false
 end
 
--- Whether a tile of the pole's footprint at (tx, ty) is avoided, reserved or kept off (the
--- shared register's boxes or the search's own).
+-- Whether a tile of the pole's footprint at (tx, ty) is avoided, reserved (but as a prepared
+-- pole place: reserved_tiles.bars_pole) or kept off (the shared register's boxes or the
+-- search's own).
 local function footprint_barred(s, tx, ty, ctx)
   local size = s.size or 1
   for ix = 0, size - 1 do
     for iy = 0, size - 1 do
-      if s.avoid[key(tx + ix, ty + iy)] or reserved.reserved_at(tx + ix, ty + iy) then
+      if s.avoid[key(tx + ix, ty + iy)] or reserved.bars_pole(tx + ix, ty + iy) then
         return true
       end
       local cx, cy = tx + ix + 0.5, ty + iy + 0.5

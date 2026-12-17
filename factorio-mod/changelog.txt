@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.332
+  Changes:
+    - The upkeep's parts run each on its own: one part's error no longer stops the fuelling and the surplus
+      put-away; a failed burner scan skips the tasks step (no open task cancelled on a scan that did not run).
+    - The belt-tap fuel upkeep reads belt neighbours by the 2.x API (it read a key 2.x no longer has).
+    - Stepping off a belt reads the game's tick itself (it errored on a nil tick and she never stepped off).
+    - /fac_research_packs_used <cid> <json [pack names]>: the packs the force consumed, from the game's item
+      production statistics (every non-hidden quality summed).
+    - The plant's blueprint pole tiles are kept as candidates the power network's planner may use (P15).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.331
   Changes:
     - A boiler whose plant has no belt along its boilers yet is told as missing its front coal belt.
