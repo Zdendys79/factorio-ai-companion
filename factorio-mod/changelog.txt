@@ -1,4 +1,8 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.334
+  Changes:
+    - Her inventory reply also lists her crafting queue, so Python counts the packs she is still crafting.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.333
   Changes:
     - The surplus put-away also runs while she builds and never takes what a ready or queued build needs (Python

@@ -444,6 +444,19 @@ commands.add_command("fac_companion_health", nil, function(cmd)
   end)
 end)
 
+-- What her hand-craft queue still makes, recipe -> count (the intermediates the game queued
+-- for a craft not counted): the hand packs' cap counts the packs under way (Python's
+-- pack_chain_ops.packs_had).
+local function crafting_of(entity)
+  local crafting = {}
+  for _, queued in pairs(entity.crafting_queue or {}) do
+    if not queued.prerequisite then
+      crafting[queued.recipe] = (crafting[queued.recipe] or 0) + queued.count
+    end
+  end
+  return crafting
+end
+
 commands.add_command("fac_companion_inventory", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s*([%d.-]*)%s*([%d.-]*)$", cmd.parameter)
@@ -528,6 +541,7 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
         used = #items,
         empty_stacks = inv.count_empty_stacks(),
         crafting_queue_size = c.entity.crafting_queue_size,
+        crafting = crafting_of(c.entity),
       })
     end
   end)
