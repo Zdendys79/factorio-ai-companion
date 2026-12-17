@@ -215,17 +215,20 @@ end
 -- is hers like an unfed one, named underfed
 -- (a line delivering nothing while the burner still has LINE_DRY_S of fuel is a
 -- slow line, not a dead one -- the wood smoke: a sparse coal belt sent her to
--- burners with 130 s of fuel 120 times; it is hers once its fuel runs low)
+-- burners with 130 s of fuel 120 times; it is hers once its fuel runs low). A boiler whose
+-- line is down is fed by hand directly and its line's fault told as an upkeep fault (P15: the
+-- plant never goes dark; its surplus chest, an overflow buffer the belt fills, is never hers).
 local function line_fed(s, e, f, own_t)
   if f.other_ok or own_t >= s.cfg.LINE_DRY_S then
     s.down[key_of(e)] = nil
-  elseif not is_off(s, e) and not keeps_production(e) and down_twice(s, key_of(e), "line") then
+  elseif
+    not is_off(s, e)
+    and e.type ~= "boiler"
+    and not keeps_production(e)
+    and down_twice(s, key_of(e), "line")
+  then
     -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
-    -- line's supply is what is repaired; a boiler's side fuel chest is what she fills
-    -- meanwhile, P15: coal brought to the chest, never into the boiler)
-    if e.type == "boiler" and f.chests[1] then
-      Chests.remember(s.chests, f.chests[1])
-    end
+    -- line's supply is what is repaired)
     log_once(
       "underfed",
       s.cid,
@@ -250,7 +253,8 @@ local function line_fed(s, e, f, own_t)
         key_of(e),
         UNDERFED_LOG_TICKS,
         string.format(
-          "[UNDERFED] %s at %s: its supply line delivers nothing "
+          (e.type == "boiler" and "[PLANT FAULT]" or "[UNDERFED]")
+            .. " %s at %s: its supply line delivers nothing "
             .. "(%s), %.0f s of fuel left -- served by hand",
           e.name,
           key_of(e),
@@ -319,7 +323,11 @@ local function chest_fed(s, e, f, own_t)
 end
 
 -- A low burner's feeds read afresh: kept while calm (or its line supplies it), then the
--- burner judged by its line, its fuel chest or as fed by nothing.
+-- burner judged by its line, its fuel chest or as fed by nothing. A burner with both is fed
+-- while its chest's inserter supplies it: its line's inserter is then off by its circuit gate
+-- (P15: the boiler's belt inserter works only while its surplus chest is empty) -- no line
+-- that delivers nothing, and the surplus chest, an overflow buffer the belt fills, is never
+-- hers to fill; underfed only when neither the line nor the chest delivers (line_fed).
 local function judge_feeds(s, e, k, own_t, calm)
   local f = F.feeds(e)
   if calm or (f.other and f.other_ok and own_t >= s.cfg.LINE_DRY_S) then
@@ -329,7 +337,9 @@ local function judge_feeds(s, e, k, own_t, calm)
       kind = f.other and "other" or (#f.chests > 0 and "chest") or "none",
     }
   end
-  if f.other then
+  if f.other and f.chest_ok then
+    s.down[key_of(e)] = nil
+  elseif f.other then
     line_fed(s, e, f, own_t)
   elseif #f.chests > 0 then
     chest_fed(s, e, f, own_t)

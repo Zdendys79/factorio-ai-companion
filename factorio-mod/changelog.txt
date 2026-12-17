@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.330
+  Changes:
+    - A boiler is judged underfed by its own fuel: the plant's surplus fuel chest is an overflow buffer and never goes
+      on her hand-fill list (old saves drop it at the first read); a boiler whose belt line delivers nothing is fed by
+      hand and told as a [PLANT FAULT].
+---------------------------------------------------------------------------------------------------
 Version: 0.16.329
   Changes:
     - Her hand crafting follows factorio-ai's general P3 rule: a product is crafted by hand only while no production

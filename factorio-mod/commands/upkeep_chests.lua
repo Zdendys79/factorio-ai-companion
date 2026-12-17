@@ -89,11 +89,23 @@ local function own_burners(burners, claimed)
   return out
 end
 
+-- Whether `burners` hold a boiler a belt line feeds: its fuel chest is the plant's surplus
+-- chest, an overflow buffer the belt fills (factorio-ai P15) -- never hers to fill.
+local function feeds_lined_boiler(burners)
+  for _, b in ipairs(burners) do
+    if b.valid and b.type == "boiler" and F.feeds(b).other then
+      return true
+    end
+  end
+  return false
+end
+
 -- The burners the book's chest `rec` feeds, read again after ctx.recheck (a tap's: those its
 -- belt feeds, each booked to one tap).
 local function burners_of(rec, ctx)
   if not rec.tick or game.tick - rec.tick >= ctx.recheck then
     rec.burners = rec.tap and Tap.burners(rec.chest) or F.chest_burners(rec.chest)
+    rec.surplus = not rec.tap and feeds_lined_boiler(rec.burners)
     rec.tick = game.tick
   end
   return rec.tap and own_burners(rec.burners, ctx.claimed) or rec.burners
@@ -107,6 +119,11 @@ local function judge_one(book, ck, rec, ctx)
     return
   end
   local burners = burners_of(rec, ctx)
+  -- (a surplus chest, one an older save booked too, leaves the book at its first reading)
+  if rec.surplus then
+    book[ck] = nil
+    return
+  end
   local g = burner_group(chest, burners, ctx.fuel)
   local inv = chest.get_inventory(defines.inventory.chest)
   if g.usage <= 0 then
