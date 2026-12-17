@@ -1,22 +1,20 @@
--- The fuel chests at a belt's start she keeps filled (factorio-ai docs/game_principles.md P4:
--- hand feeding ends only where a belt arrives; P9: a surplus chest of fuel stands at its belt's
--- start and is emptied onto that belt; P13).
+-- The old saves' transition for a head chest in her fuel book (a "tap": a fuel chest at a
+-- belt's start, factorio-ai docs/game_principles.md P4, P9).
 --
--- Why: a mining line's coal head and a plate row's head coal chest (factorio-ai line_mining_io,
--- iron_plate_row_ops) put coal from a chest onto the belt that feeds their burners until the coal
--- network's belt reaches that belt. Those burners are belt-fed, so the hand feeding leaves them
--- to their belt, and the chest feeds no burner itself -- no fuel chest of her book: nobody filled
--- it, and its burners ran dry while the coal drills' chests stood full.
--- What:
--- - is_tap(r): whether a chest role entry is such a chest -- a surplus chest of a fuel at a
---   belt's start (Python registers it so: chest_roles "surplus", item, at "belt");
+-- Why: before 0.16.335 a mining line's coal head and a plate row's head chest put coal onto the
+-- belt that feeds their burners, and her fuel book kept that chest filled. Plate rows and mining
+-- lines now get their coal only by a coal join, so no chest is booked as a tap any more; but a
+-- save made earlier still holds such chests, and their burners would run dry before their coal
+-- join stands. The join takes the old chest down when it is built.
+-- What: for a book entry that already carries the tap mark (none is ever given anew):
 -- - burners(chest): the burners its belt feeds -- the belt an inserter from the chest drops onto,
 --   followed downstream MAX_BELTS pieces at most, each burner an inserter from one of those belts
---   drops into; none while another source brings fuel to those belts -- a drill mining a fuel
---   drops onto one (a coal line's own belt), or another belt leads into one and brings fuel (it
---   or a belt before it carries a fuel or is mined onto by a fuel drill; an empty stub brings
---   none): the chest is no hand feeding of hers then, P4. Two taps on one belt: each burner is
---   booked to one of them (upkeep_chests.judge).
+--   drops into -- and whether its belt is fed otherwise: a drill mining a fuel drops onto one of
+--   those belts, or another belt leads into one and brings fuel (it or a belt before it carries
+--   a fuel or is mined onto by a fuel drill; an empty stub brings none). Fed otherwise, the
+--   entry ends for good (upkeep_chests.judge);
+-- - own(burners, claimed): the burners no tap judged before it books, so two taps on one belt
+--   never both count a burner.
 local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
 
@@ -26,12 +24,6 @@ M.MAX_BELTS = 200 -- the belt pieces a tap's belt is followed at most
 local INSERTER_REACH = 2.5 -- an inserter picking from a belt stands this near its centre
 local DRILL_REACH = 3 -- a drill dropping onto a belt stands this near its centre
 local BURNER_TYPES = { furnace = true, ["mining-drill"] = true, boiler = true }
-
--- Whether the chest role entry `r` is a fuel chest at a belt's start (module header).
-function M.is_tap(r)
-  local proto = prototypes.item[r.item]
-  return r.role == "surplus" and r.at == "belt" and proto ~= nil and (proto.fuel_value or 0) > 0
-end
 
 -- The belt an inserter taking from `chest` drops onto, or nil.
 local function tap_belt(chest)
@@ -165,10 +157,7 @@ local function brings_fuel(upstream)
   return false
 end
 
--- Whether another source brings fuel to `belts` (P4: a working belt brings the fuel): a drill
--- mining a fuel drops onto one of them (a coal line's own belt), or a belt outside them leads
--- into one and brings fuel -- it, or a belt before it, carries a fuel or is mined onto by a fuel
--- drill (an empty stub, or a belt of ore, brings none).
+-- Whether another source brings fuel to `belts` (module header).
 local function fed_otherwise(belts)
   for _, belt in pairs(belts) do
     if fuel_mined_onto(belt, belts) then
@@ -183,17 +172,32 @@ local function fed_otherwise(belts)
   return false
 end
 
--- The burners the tap chest's belt feeds (module header); {} when another source feeds it.
+-- The burners the tap chest's belt feeds and whether that belt is fed otherwise (module
+-- header): (burners, fed); no belt from the chest: ({}, false).
 function M.burners(chest)
   local first = tap_belt(chest)
   if not first then
-    return {}
+    return {}, false
   end
   local belts = walk(first, next_belts)
   if fed_otherwise(belts) then
-    return {}
+    return {}, true
   end
-  return fed_burners(belts)
+  return fed_burners(belts), false
+end
+
+-- The burners of `burners` no tap judged before claimed (`claimed`: unit number -> true); those
+-- returned are claimed for this tap.
+function M.own(burners, claimed)
+  local out = {}
+  for _, b in ipairs(burners) do
+    local unit = b.valid and b.unit_number
+    if unit and not claimed[unit] then
+      claimed[unit] = true
+      out[#out + 1] = b
+    end
+  end
+  return out
 end
 
 return M

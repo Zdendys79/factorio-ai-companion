@@ -508,9 +508,7 @@ function M.collect(cfg, cid, c, off)
     judge_burner(s, e)
   end
   with_kept(s, slice, cur)
-  -- each fuel chest she supplies: one need for all the burners it feeds, the fuel chests at a
-  -- belt's start among them (commands/upkeep_chests.lua, upkeep_tap.lua)
-  Chests.remember_taps(chests, c.entity.surface, c.entity.force)
+  -- each fuel chest she supplies: one need for all the burners it feeds (commands/upkeep_chests.lua)
   Chests.judge(chests, {
     surface = c.entity.surface,
     recheck = cfg.FEEDS_RECHECK_TICKS,

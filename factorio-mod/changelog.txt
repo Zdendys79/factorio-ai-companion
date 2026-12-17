@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.335
+  Changes:
+    - The fuel chest at a belt's start is no longer booked into her fuel book: a surplus chest of a fuel at "belt" (a
+      mining line's coal head, a plate row's head chest) never becomes a new entry (factorio-ai P9: it is emptied
+      onto its belt); plate rows and smelting mining lines get their coal by their coal joins only.
+      upkeep_tap.lua and upkeep_chests.remember_taps are gone. The old saves' transition (upkeep_legacy_tap.lua):
+      an entry an older save booked as such a chest is still kept filled for the burners its belt feeds, until a
+      fuel drill feeds that belt or a belt bringing fuel leads into it (its coal join stands) or the chest is gone
+      (the join takes it down); then the entry leaves the book for good.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.334
   Changes:
     - Her inventory reply also lists her crafting queue, so Python counts the packs she is still crafting.
