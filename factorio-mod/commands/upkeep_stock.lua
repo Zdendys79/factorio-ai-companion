@@ -29,6 +29,7 @@ local N = require("commands.upkeep_need")
 local Regs = require("commands.upkeep_feed_regs")
 local roles = require("commands.chest_roles")
 local machine_steps = require("commands.task_pool_machine_steps")
+local rail_parts = require("commands.rail_parts")
 
 local M = {}
 
@@ -49,6 +50,8 @@ M.MAX_TASKS = 2
 local NOSOURCE_LOG_TICKS = 18000
 local FAIL_BACKOFF_TICKS = 3600
 local BUILDING = { build = true, relocate = true, dismantle = true }
+-- the recipe levels a ready build's part is followed down (a belt: its gears, their plates)
+local PART_DEPTH = 3
 -- a belt carrying the item is searched within this many tiles of her (the area of one
 -- surface search per scan, not a rule of the game: a farther belt is left to the furnace
 -- or store sources) -- and only nearer than the furnace or store found (Zdendys: she takes
@@ -84,20 +87,80 @@ local function priority_of(want)
   return math.log(math.max(2, want), 2)
 end
 
+-- Whether `t` is a build / relocate / dismantle task of hers that is ready to run.
+local function ready_build(t, cid)
+  return t.cid == cid
+    and t.status == "active"
+    and BUILDING[t.kind or "build"]
+    and t.cursor <= #t.steps
+    and targeting.task_ready(t)
+end
+
 -- Whether a build / relocate / dismantle task of hers is ready to run (the gate).
 function M.building(cid)
   for _, t in pairs(storage.tasks) do
-    if
-      t.cid == cid
-      and t.status == "active"
-      and BUILDING[t.kind or "build"]
-      and t.cursor <= #t.steps
-      and targeting.task_ready(t)
-    then
+    if ready_build(t, cid) then
       return true
     end
   end
   return false
+end
+
+-- `item` and, PART_DEPTH recipe levels down, the ingredients she may craft it from, added into
+-- `parts`.
+local function add_part(parts, item, depth)
+  if not item or (parts[item] or -1) >= depth then
+    return
+  end
+  parts[item] = depth
+  local recipe = prototypes.recipe[item]
+  if depth == 0 or not recipe then
+    return
+  end
+  for _, ing in ipairs(recipe.ingredients) do
+    if ing.type == "item" then
+      add_part(parts, ing.name, depth - 1)
+    end
+  end
+end
+
+-- The items one step names: what it places, takes up, lays, fills or gathers.
+local function step_items(s)
+  local out = {}
+  for _, item in ipairs({ s.item or false, s.belt or false }) do
+    if item then
+      out[#out + 1] = item
+    end
+  end
+  if s.entity then
+    out[#out + 1] = (rail_parts.item_of(s.entity))
+  end
+  for _, piece in ipairs(s.pieces or {}) do
+    out[#out + 1] = (rail_parts.item_of(piece.entity))
+  end
+  return out
+end
+
+-- Why: the surplus put-away may not take what a ready build of hers still places or crafts its
+-- parts from, yet a base that builds all the time must still put the rest away (P8). What: the
+-- set {item = true} of every item the steps still ahead of her ready build tasks name, with the
+-- ingredients of each PART_DEPTH recipe levels down; empty while no build of hers is ready.
+function M.build_parts(cid)
+  local parts = {}
+  for _, t in pairs(storage.tasks) do
+    if ready_build(t, cid) then
+      for i = t.cursor, #t.steps do
+        for _, item in ipairs(step_items(t.steps[i])) do
+          add_part(parts, item, PART_DEPTH)
+        end
+      end
+    end
+  end
+  local set = {}
+  for item in pairs(parts) do
+    set[item] = true
+  end
+  return set
 end
 
 -- What `e` holds of `item` for her: a furnace's output, or the plate STORE chest of its

@@ -195,7 +195,16 @@ local function place(cid, c, t, p, done, total, st)
       force = c.entity.force,
     }
   then
-    return string.format("Cannot place %s at (%s,%s)", p.entity, p.x, p.y)
+    -- (what stands there travels with the failure, as a build step's: its cause is read from it)
+    local diag = u.dump_context(surf, pos, { radius = 0.7, companion = c.entity })
+    return string.format(
+      "Cannot place %s at (%s,%s) tile=%s nearby: %s",
+      p.entity,
+      p.x,
+      p.y,
+      diag.tile,
+      table.concat(diag.nearby, ","):sub(1, 200)
+    )
   end
   local placed = surf.create_entity {
     name = p.entity,

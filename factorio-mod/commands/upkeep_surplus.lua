@@ -20,9 +20,12 @@
 -- task per item (MAX_TASKS in all), priority PRIORITY (below every need of the upkeep).
 -- Smoke (factorio-ai data/reports/smoke_no_give_up6.log): a stone drill's relocation
 -- picked its old chest up with ~480 stone and she carried 610-658 stone for the rest of
--- the run. Not while a build / relocate / dismantle task of hers is ready
--- (upkeep_stock.building: its parts may be what she holds); an open task not being
--- acted on is cancelled then, or when no longer wanted. A failed task holds its chest
+-- the run. While a build / relocate / dismantle task of hers is ready, not the items it still
+-- places or crafts its parts from (upkeep_stock.build_parts), coal and wood among them -- every
+-- other item, the fuels too, is put away (P14: her wood into the fuel chests), as the build queue
+-- keeps a build of hers ready nearly all the time; what Python's queued builds claim is held by
+-- the controller (controller_hold, owner "queue": factorio-ai queue_parts_hold.py); an open
+-- task not being acted on is cancelled when no longer wanted. A failed task holds its chest
 -- off FAIL_BACKOFF_TICKS for that item. What the controller holds for a build of its
 -- own (controller_hold.lua, /fac_upkeep_hold: parts it made ahead for a build of several
 -- steps, a build's stock fetched for it) is no surplus until the hold's deadline.
@@ -477,13 +480,15 @@ local function judge_room(k)
 end
 
 -- The surplus scan of one companion (module header): each item above its keep put into a
--- store (not while a build of hers is ready), a room request served, the open tasks no
--- longer wanted cancelled.
+-- store -- while a build of hers is ready, only those it neither places nor crafts its parts
+-- from (upkeep_stock.build_parts; a fuel it names too) --, a room
+-- request served, the open tasks no longer wanted cancelled.
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
   local mine, into, off = per(s.tasks, cid), per(s.into, cid), per(s.backoff, cid)
   prune(cid, s, mine)
-  local building = Stock.building(cid)
+  local parts = Stock.build_parts(cid)
+  local building = next(parts) ~= nil
   local wanted = {}
   local open = 0
   for _ in pairs(mine) do
@@ -501,8 +506,8 @@ function M.scan(cid, c, acting, log_once)
     wanted = wanted,
     log_once = log_once,
   }
-  if not building then
-    for _, item in ipairs(surplus_items(k.inv)) do
+  for _, item in ipairs(surplus_items(k.inv)) do
+    if not parts[item] then
       judge_item(k, item)
     end
   end

@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.333
+  Changes:
+    - The surplus put-away also runs while she builds and never takes what a ready or queued build needs (Python
+      sends the queued builds' parts as holds), coal and wood included.
+    - A stock top-up that keeps getting nothing backs off up to 16 times, then is told once as a fault, short.
+    - A lone machine's store chest is barred to its share (older chests at their next recalculation).
+    - Seven causes of placement collisions removed; a hand feed gives only the ore she holds.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.332
   Changes:
     - The upkeep's parts run each on its own: one part's error no longer stops the fuelling and the surplus

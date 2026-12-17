@@ -12,7 +12,10 @@
 --                "belt"     -- at a belt's start, its inserter putting onto the belt
 --                              first (a plate row's head coal chest): the belt's;
 --                "central"  -- in the central store near the map centre, for an item
---                              with no consumer: nobody's, so it may be taken from.
+--                              with no consumer: nobody's, so it may be taken from;
+--              a store's `at` is nil or "machine" -- the store at a lone machine's output
+--              (factorio-ai assembler_site_ops.output_store): its stock is bounded even for a
+--              bulk material, so the machine stops once its consumers' draw is held (P9).
 --
 -- storage.chest_roles[unit_number] = {entity, role, item, at}. A chest with a role is
 -- judged by it for its item (another item by the old rule), not by the inserters round
@@ -64,6 +67,8 @@ M.BULK = {
   ["accumulator"] = true,
 }
 M.AT = { consumer = true, belt = true, central = true }
+-- where a store stands: at a lone machine's output (its stock bounded, store_slots)
+M.STORE_AT = { machine = true }
 
 local function book()
   storage.chest_roles = storage.chest_roles or {} -- (lazily: no init without a version change)
@@ -87,11 +92,12 @@ local function store_count(item)
   return n
 end
 
--- The slots a store of `item` may fill: its share of the target (the target split across the
--- item's stores) at the item's stack size, never fewer than BUFFER_SLOTS; nil for a bulk
--- material (no bar).
-function M.store_slots(item)
-  if M.BULK[item] then
+-- The slots a store of `item` standing `at` may fill: its share of the target (the target split
+-- across the item's stores) at the item's stack size, never fewer than BUFFER_SLOTS; nil for a
+-- bulk material (no bar) but at a lone machine's output (STORE_AT: a machine with no belt to
+-- take its product makes only what its consumers draw).
+function M.store_slots(item, at)
+  if M.BULK[item] and not M.STORE_AT[at] then
     return nil
   end
   local want = targets()[item] or 0
@@ -206,13 +212,14 @@ end
 -- not a warehouse -- its slots limited (store_slots: BUFFER_SLOTS, or what the next growth
 -- takes), so a surplus nobody consumes backs the production up (a signal) instead of piling up
 -- tons; a bulk material's store (BULK) has no limit (a bar an earlier rule left is lifted), nor
--- has a store whose target is the whole chest or more.
-function M.store_bar(chest, item)
+-- has a store whose target is the whole chest or more; a lone machine's store (`at` "machine")
+-- is barred whatever its item.
+function M.store_bar(chest, item, at)
   local inv = chest.get_inventory(defines.inventory.chest)
   if not inv then
     return
   end
-  local slots = M.store_slots(item)
+  local slots = M.store_slots(item, at)
   if slots and #inv > slots then
     inv.set_bar(slots + 1)
   else
@@ -234,23 +241,47 @@ function M.set_target(item, count)
   return { item = item, count = count, slots = M.store_slots(item) or "unbarred", stores = store_count(item) }
 end
 
+-- Whether `chest` is filled by an inserter taking from an assembling machine: a lone machine's
+-- output store.
+local function at_machine(chest)
+  local p = chest.position
+  local area = { { p.x - 1.5, p.y - 1.5 }, { p.x + 1.5, p.y + 1.5 } }
+  for _, ins in pairs(chest.surface.find_entities_filtered({ area = area, type = "inserter" })) do
+    local from = ins.pickup_target
+    if ins.drop_target == chest and from and from.valid and from.type == "assembling-machine" then
+      return true
+    end
+  end
+  return false
+end
+
+-- A store registered without its place (before a store knew `at`) given `at` "machine" when a
+-- machine's inserter fills it -- its stock bounded like a new one's (P9), on its next rebar.
+local function heal_at(r)
+  if r.role == "store" and r.at == nil and at_machine(r.entity) then
+    r.at = "machine"
+  end
+end
+
 -- Every store of `item` barred again (its target's share changes with its target and with the
 -- number of its stores).
 function M.rebar(item)
   for _, r in pairs(book()) do
     if GIVING[r.role] and r.item == item and r.entity and r.entity.valid then
-      M.store_bar(r.entity, item)
+      heal_at(r)
+      M.store_bar(r.entity, item, r.at)
     end
   end
 end
 
 -- on_configuration_changed: every store's bar set again by the current rule (a save made
--- with an older mod keeps the bars of its rule otherwise).
+-- with an older mod keeps the bars of its rule otherwise), an older store's place healed.
 function M.reapply_store_bars()
   for unit, r in pairs(storage.chest_roles or {}) do
     if r.entity and r.entity.valid then
       if GIVING[r.role] then
-        M.store_bar(r.entity, r.item)
+        heal_at(r)
+        M.store_bar(r.entity, r.item, r.at)
       end
     else
       storage.chest_roles[unit] = nil
@@ -258,7 +289,18 @@ function M.reapply_store_bars()
   end
 end
 
--- Set `chest`'s role (`role` nil clears it); `at` for a surplus chest. Returns the entry
+-- Why a chest of `role` cannot stand `at` (a surplus chest's place, a store's STORE_AT), or nil.
+local function place_error(role, at)
+  if role == "surplus" and not M.AT[at] then
+    return "a surplus chest needs at = consumer | belt | central, not " .. tostring(at)
+  end
+  if role ~= "surplus" and at ~= nil and not M.STORE_AT[at] then
+    return "a " .. role .. " chest takes at = machine or none, not " .. tostring(at)
+  end
+  return nil
+end
+
+-- Set `chest`'s role (`role` nil clears it); `at` for a surplus chest or a machine's store. Returns the entry
 -- or nil, error.
 function M.set(chest, role, item, at)
   if not (chest and chest.valid and chest.unit_number) then
@@ -278,14 +320,15 @@ function M.set(chest, role, item, at)
   if not (item and prototypes.item[item]) then
     return nil, "unknown item: " .. tostring(item)
   end
-  if role == "surplus" and not M.AT[at] then
-    return nil, "a surplus chest needs at = consumer | belt | central, not " .. tostring(at)
+  local at_err = place_error(role, at)
+  if at_err then
+    return nil, at_err
   end
   roles[chest.unit_number] = {
     entity = chest,
     role = role,
     item = item,
-    at = role == "surplus" and at or nil,
+    at = at,
   }
   if GIVING[role] then
     M.rebar(item)

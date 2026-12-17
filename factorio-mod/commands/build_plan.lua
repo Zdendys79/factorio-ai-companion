@@ -43,7 +43,8 @@
 --               "left" | "none" | "right"; commands/splitter_settings.lua),
 --               "chest_role": "store" | "surplus" | nil, "chest_item": ITEM (with
 --               chest_role), "chest_at": "consumer" | "belt" | "central" (a surplus
---               chest's place),
+--               chest's place) | "machine" (a store at a lone machine's output, barred
+--               whatever its item: chest_roles.store_slots),
 --               "replaces": OLD | nil}, ...],
 --   ("replaces": an upgrade in place -- the OLD building standing there is
 --    fast-replaced by the piece, a replace step instead of a place step:

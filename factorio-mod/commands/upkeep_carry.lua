@@ -12,7 +12,10 @@
 --   the small poles -- upkeep_fuel_keep.wood_keep -- else none);
 -- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building);
 --   an item under LOW_SHARE of its keep and not held off, the one furthest below its keep first
---   (an item whose recipe her force has not unlocked skipped), gets ONE task of the upkeep's
+--   (an item whose recipe her force has not unlocked skipped) and that a top-up gets any of now
+--   (gets_any: wood, a place holding it, or a craft her surplus makes -- each ingredient her
+--   surplus, a place or such a craft in turn gives; one that gets none is held off as a failed
+--   one, with no task that could only fail), gets ONE task of the upkeep's
 --   kind: an ensure_item step to its keep with the option `stock` (task_pool_ensure_item: taken
 --   from the places holding it first; a raw ingredient only from the stores, never mined; a
 --   smelted one never awaited from a furnace; a craft only where the hand-craft policy allows
@@ -22,7 +25,8 @@
 --   no store holds it -- P3, P8); its
 --   priority PRIORITY, below every need of the upkeep and her surplus put-away; its wait gives
 --   way to any other ready step (task_pool_pick.wait_preempted); a task that failed holds its item
---   off FAIL_BACKOFF_TICKS, doubled while it repeats (at most x16), logged; an open task no
+--   off FAIL_BACKOFF_TICKS, doubled while it repeats up to x16, then a fault reported once
+--   (hold_off), logged; an open task no
 --   longer wanted (the stock filled, a build ready) cancelled unless being acted on;
 -- - status(cid): her open task and the items held off, for /fac_upkeep;
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
@@ -30,6 +34,11 @@ local ledger = require("commands.task_pool_ledger")
 local Stock = require("commands.upkeep_stock")
 local FuelKeep = require("commands.upkeep_fuel_keep")
 local Surplus = require("commands.stock_surplus")
+local Fetch = require("commands.task_pool_fetch")
+local Policy = require("commands.hand_craft_policy")
+local R = require("commands.reservations")
+local Hold = require("commands.controller_hold")
+local Supply = require("commands.supply_stores")
 
 local M = {}
 
@@ -81,8 +90,45 @@ local function obtainable(c, item)
   return recipe ~= nil and recipe.enabled
 end
 
--- Her own task's end: a failure holds its item off (doubled while it repeats, logged), a
--- success ends the back-off; the record forgotten. Returns the open task or nil.
+-- `item` held off after a top-up that failed or could get none (`why`): FAIL_BACKOFF_TICKS,
+-- doubled while it repeats, bounded at x16 (MAX_BACKOFF_DOUBLINGS); the first time it reaches
+-- that bound it is a fault: logged as one with its reason and reported to the controller as a
+-- shortage (supply_stores.report: /fac_upkeep's build_short -- its production is wanted, P25),
+-- told again only once a top-up of it succeeded in between.
+local function hold_off(s, cid, item, why)
+  s.backoff[cid] = s.backoff[cid] or {}
+  local off = s.backoff[cid][item] or { n = 0 }
+  off.n = math.min(off.n + 1, MAX_BACKOFF_DOUBLINGS)
+  off.until_tick = game.tick + FAIL_BACKOFF_TICKS * 2 ^ (off.n - 1)
+  s.backoff[cid][item] = off
+  if off.n == MAX_BACKOFF_DOUBLINGS and not off.fault then
+    off.fault = true
+    local c = storage.companions and storage.companions[cid]
+    Supply.report(cid, item, c and M.keep_of(c, item) or 1, false)
+    log(
+      string.format(
+        "[ai-companion] [FAULT] upkeep carry: the top-up of %s %s %d times in a row -- reported "
+          .. "short, tried again every %d ticks",
+        item,
+        why,
+        MAX_BACKOFF_DOUBLINGS,
+        off.until_tick - game.tick
+      )
+    )
+    return
+  end
+  log(
+    string.format(
+      "[ai-companion] upkeep carry: the top-up of %s %s -- held off %d ticks",
+      item,
+      why,
+      off.until_tick - game.tick
+    )
+  )
+end
+
+-- Her own task's end: a failure holds its item off, a success ends the back-off; the record
+-- forgotten. Returns the open task or nil.
 local function prune(s, cid)
   local task_id = s.tasks[cid]
   local t = task_id and storage.tasks[task_id]
@@ -92,18 +138,7 @@ local function prune(s, cid)
   local item = s.item[cid]
   s.backoff[cid] = s.backoff[cid] or {}
   if t and item and t.status == "failed" then
-    local off = s.backoff[cid][item] or { n = 0 }
-    off.n = math.min(off.n + 1, MAX_BACKOFF_DOUBLINGS)
-    off.until_tick = game.tick + FAIL_BACKOFF_TICKS * 2 ^ (off.n - 1)
-    s.backoff[cid][item] = off
-    log(
-      string.format(
-        "[ai-companion] upkeep carry: the top-up of %s failed (%s) -- held off %d ticks",
-        item,
-        tostring(t.error),
-        off.until_tick - game.tick
-      )
-    )
+    hold_off(s, cid, item, "failed (" .. tostring(t.error) .. ")")
   elseif t and item and t.status == "done" then
     s.backoff[cid][item] = nil
   end
@@ -114,23 +149,95 @@ local function prune(s, cid)
   return nil
 end
 
--- The item furthest below its keep among those under LOW_SHARE of it, not held off and
--- obtainable: item, keep -- or nil.
-local function most_wanted(s, cid, c)
+-- What she holds free of `item`: less other tasks' reservations and the builds' fetched stocks
+-- (as a stock step counts it, task_pool_ensure_item).
+local function free_counter(cid, c)
+  local inv = c.entity.get_main_inventory()
+  return function(item)
+    return inv.get_item_count(item) - R.get(cid, item) - Hold.held_stock(cid, item)
+  end
+end
+
+local makes
+
+-- Whether the ingredient `ing` of a stock craft is had: her surplus of it covers the amount, or
+-- it is an available hand-craftable item a place holds or her surplus makes in turn.
+local function ingredient_had(cid, c, ing, held, seen)
+  if Surplus.surplus_of(cid, c, ing.name, held) >= ing.amount then
+    return true
+  end
+  local proto = prototypes.recipe[ing.name]
+  if not (proto and Surplus.hand_craftable(proto) and Surplus.available(cid, c, ing.name)) then
+    return false
+  end
+  return Fetch.held_by_place(c, ing.name, ing.amount) or makes(cid, c, ing.name, held, seen)
+end
+
+-- Whether her surplus makes one craft of `item` now: a hand-craftable recipe her force has
+-- unlocked and the hand-craft rule leaves free (P3), every item ingredient had (`seen`: the
+-- items on the way down, a recipe loop is none).
+makes = function(cid, c, item, held, seen)
+  local proto = prototypes.recipe[item]
+  if seen[item] or not (proto and Surplus.hand_craftable(proto) and obtainable(c, item)) then
+    return false
+  end
+  if Policy.reason(item) ~= "free" then
+    return false
+  end
+  seen[item] = true
+  local had = true
+  for _, ing in ipairs(proto.ingredients) do
+    if ing.type ~= "fluid" and not ingredient_had(cid, c, ing, held, seen) then
+      had = false
+      break
+    end
+  end
+  seen[item] = nil
+  return had
+end
+
+-- Whether a top-up of `want` more of `item` gets any now (module header): wood (she fells it),
+-- a place holding it, or a craft her surplus makes.
+function M.gets_any(cid, c, item, want)
+  if item == "wood" or Fetch.held_by_place(c, item, want) then
+    return true
+  end
+  return makes(cid, c, item, free_counter(cid, c), {})
+end
+
+-- The items under LOW_SHARE of their keep, not held off and obtainable, the furthest below its
+-- keep first: {item, keep, share} records.
+local function wanted(s, cid, c)
   local inv = c.entity.get_main_inventory()
   local off = s.backoff[cid] or {}
-  local best, best_keep, best_share = nil, 0, M.LOW_SHARE
+  local out = {}
   for item in pairs(M.KEEP) do
     local keep = M.keep_of(c, item)
     local held = off[item]
     if keep > 0 and not (held and game.tick < held.until_tick) and obtainable(c, item) then
       local share = inv.get_item_count(item) / keep
-      if share < best_share or (share == best_share and best and item < best) then
-        best, best_keep, best_share = item, keep, share
+      if share < M.LOW_SHARE then
+        out[#out + 1] = { item = item, keep = keep, share = share }
       end
     end
   end
-  return best, best_keep
+  table.sort(out, function(a, b)
+    return a.share < b.share or (a.share == b.share and a.item < b.item)
+  end)
+  return out
+end
+
+-- The first wanted item a top-up gets any of (gets_any): item, keep -- or nil; each wanted one
+-- that gets none held off (a task for it could only fail).
+local function most_wanted(s, cid, c)
+  local inv = c.entity.get_main_inventory()
+  for _, w in ipairs(wanted(s, cid, c)) do
+    if M.gets_any(cid, c, w.item, w.keep - inv.get_item_count(w.item)) then
+      return w.item, w.keep
+    end
+    hold_off(s, cid, w.item, "gets none now (no place holds it, her surplus makes none)")
+  end
+  return nil
 end
 
 -- One top-up task of `item` to `keep` submitted (module header); a refused submit logged.

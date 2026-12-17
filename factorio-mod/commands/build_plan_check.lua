@@ -189,6 +189,9 @@ local function check_chest(i, p)
   if p.chest_role == "surplus" and not chest_roles.AT[p.chest_at] then
     return "piece " .. i .. ": a surplus chest needs chest_at consumer | belt | central"
   end
+  if p.chest_role ~= "surplus" and p.chest_at ~= nil and not chest_roles.STORE_AT[p.chest_at] then
+    return "piece " .. i .. ": a " .. p.chest_role .. " chest takes chest_at machine or none"
+  end
   local e = prototypes.entity[p.entity]
   if e.type ~= "container" and e.type ~= "logistic-container" then
     return "piece " .. i .. ": " .. p.entity .. " is no chest"

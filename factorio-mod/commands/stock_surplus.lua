@@ -15,6 +15,7 @@
 --   a recipe of it whose item ingredients are available, or a hand-craftable item whose
 --   ingredients all are -- judged down to the raw inputs, kept for her pass (new_pass);
 -- - new_pass(cid): her judgements dropped (upkeep_carry's scan, once a pass);
+-- - surplus_of(cid, c, item, held): what she holds of an available item beyond one stack of it;
 -- - plan(cid, c, need, held, recipe, craft_count): the stock craft of `need` -- how many of the
 --   `craft_count` crafts her surplus makes now, and when it makes none the deeper stock need to
 --   push (an available hand-craftable ingredient, asked for only what the crafts miss of it,
@@ -120,14 +121,19 @@ function M.available(cid, c, item)
   return known[item]
 end
 
--- What the stock craft of `need` may use of `item`: what she holds beyond one stack of it when
--- it is available (else none), and at least what she made of it for this need (an ingredient
--- pushed for it: what she holds above what she held at the push).
-local function allowance(cid, c, need, item, held)
-  local surplus = 0
-  if M.available(cid, c, item) then
-    surplus = math.max(0, held(item) - prototypes.item[item].stack_size)
+-- (module header) What she holds of `item` beyond one stack of it when it is available, else 0.
+function M.surplus_of(cid, c, item, held)
+  if not M.available(cid, c, item) then
+    return 0
   end
+  return math.max(0, held(item) - prototypes.item[item].stack_size)
+end
+
+-- What the stock craft of `need` may use of `item`: its surplus (surplus_of), and at least what
+-- she made of it for this need (an ingredient pushed for it: what she holds above what she held
+-- at the push).
+local function allowance(cid, c, need, item, held)
+  local surplus = M.surplus_of(cid, c, item, held)
   local before = need.pushed and need.pushed[item]
   if before then
     return math.max(surplus, held(item) - before)

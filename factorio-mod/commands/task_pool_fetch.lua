@@ -160,6 +160,12 @@ local function pick(c, item, want, tried)
   return whole or some, some, some_d
 end
 
+-- Whether a place she may take `item` from holds `want` of it, or MIN_TAKE (the upkeep asks no
+-- step to fetch what no place holds: that step could only fail).
+function M.held_by_place(c, item, want)
+  return pick(c, item, want, {}) ~= nil
+end
+
 -- A take from the place `place`: the step's walks in a row past their deadline forgotten, and
 -- the place's own.
 local function note_take(t, place)
