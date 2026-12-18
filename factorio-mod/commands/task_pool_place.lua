@@ -8,6 +8,8 @@ local targeting = require("commands.task_pool_targeting")
 local queues = require("commands.queues")
 local escape = require("commands.escape")
 local rail_parts = require("commands.rail_parts")
+local lane_check = require("commands.lane_check")
+local tick_common = require("commands.task_pool_tick_common")
 
 local M = {}
 
@@ -143,6 +145,15 @@ function M.run(cid, c, active, t, step)
       return true
     end
     pos, place_dir = { x = chosen.x, y = chosen.y }, chosen.dir
+  end
+  -- (a belt piece's planned lanes against the belts ahead of it now: lane_check.lua)
+  local dir = math.floor(place_dir / 4) % 4
+  local piece = { entity = step.entity, x = pos.x, y = pos.y, dir = dir, ug = step.ug, lanes = step.lanes }
+  local lane = lane_check.first(c.entity.surface, { piece })
+  if lane then
+    step.lane_refusal = lane
+    tick_common.fail_step(cid, active, lane_check.reason(lane))
+    return true
   end
   -- (the whole plan's bounds: a piece must not close her in them -- escape.lua, rule 93)
   t.escape_bounds = t.escape_bounds or escape.bounds(t.steps)

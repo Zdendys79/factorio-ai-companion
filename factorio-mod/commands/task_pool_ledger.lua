@@ -364,6 +364,9 @@ function M.get_task_status(task_id)
     -- failed on, the one a cancelled task stopped in (nil once every step is done) --
     -- a controller tells a spot that does not work from parts it could not gather
     cursor_type = (t.steps[t.cursor] or {}).type,
+    -- the lane check's refusal of the step at the cursor, {x, y, lane, has, brings}
+    -- (lane_check.lua: the request is planned again; nil: none)
+    lane = (t.steps[t.cursor] or {}).lane_refusal,
     total_steps = #t.steps,
     needs = t.needs,
     ctx = t.ctx, -- px/py/sx/sy/dir: useful for diagnosing placement failures externally

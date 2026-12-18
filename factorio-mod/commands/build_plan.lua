@@ -45,7 +45,10 @@
 --               chest_role), "chest_at": "consumer" | "belt" | "central" (a surplus
 --               chest's place) | "machine" (a store at a lone machine's output, barred
 --               whatever its item: chest_roles.store_slots),
---               "replaces": OLD | nil}, ...],
+--               "replaces": OLD | nil, "lanes": {"left": [ITEM], "right": [ITEM],
+--               "accepts": [ITEM] | nil} | nil (a belt piece's planned lanes and what it takes
+--               as its own, checked where it is placed: lane_check.lua)},
+--               ...],
 --   ("replaces": an upgrade in place -- the OLD building standing there is
 --    fast-replaced by the piece, a replace step instead of a place step:
 --    task_pool_replace.lua; the OLD one comes back to her, its recipe stays)
@@ -318,7 +321,7 @@ local function add_group(steps, g)
   if g.lay then
     local pieces = {}
     for i, p in ipairs(g.lay) do
-      pieces[i] = { entity = p.entity, x = p.x, y = p.y, dir = p.dir or 0, ug = p.ug }
+      pieces[i] = { entity = p.entity, x = p.x, y = p.y, dir = p.dir or 0, ug = p.ug, lanes = p.lanes }
     end
     steps[#steps + 1] = { type = "lay", pieces = pieces }
     return
@@ -343,6 +346,7 @@ local function add_group(steps, g)
     mirror = p.mirror or nil,
     filter = p.filter,
     ug = p.ug,
+    lanes = p.lanes,
     optional = p.optional or nil,
     splitter = p.splitter,
     chest = p.chest_role and {

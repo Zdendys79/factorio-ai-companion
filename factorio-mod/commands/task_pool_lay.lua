@@ -8,10 +8,11 @@
 -- lays them.
 --
 -- Step: {type = "lay", pieces = {{entity, x, y, dir = 0-3, ug = "input"|"output"|nil,
---        tile = true|nil}, ...}, laid = N (pieces laid so far; nil = 0, set by this
---        module)}. A tile piece (build_plan.lua's landfill, factorio-ai game rule 98 (e):
---        the water under a build filled first) is the item `entity` placed as its tile on
---        the tile under (x, y), only where that tile is water.
+--        tile = true|nil, lanes = {left, right, accepts}|nil -- lane_check.lua}, ...}, laid = N
+--        (pieces laid so far; nil = 0, set by this module)}. A tile piece (build_plan.lua's
+--        landfill, factorio-ai game rule 98 (e): the water under a build filled first) is
+--        the item `entity` placed as its tile on the tile under (x, y), only where that tile
+--        is water.
 -- The task's active step carries the lay's walk: state "laying", walking (a walk of
 -- its own runs), approach_deadline, approach_tries, and the no-progress sample
 -- (lay_since, lay_pos, lay_inv, lay_laid).
@@ -23,6 +24,7 @@ local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
 local base_map = require("commands.base_map")
 local stand_spot = require("commands.stand_spot")
+local lane_check = require("commands.lane_check")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
 local CLEARING = {}
@@ -265,6 +267,19 @@ local function walk_ended(cid, active)
   return stand_spot.no_stand_of(cid)
 end
 
+-- The lane check where she places (lane_check.lua): the whole run before its first piece, so
+-- a refused run places nothing, then each piece (a belt come ahead of it meanwhile). The
+-- failure reason, the refusal kept on the step for the task's status; nil when it passes.
+local function lane_refused(cid, c, active, step, done)
+  local lane = lane_check.first(c.entity.surface, done == 0 and step.pieces or { step.pieces[done + 1] })
+  if not lane then
+    return nil
+  end
+  step.lane_refusal = lane
+  M.stop_walk(cid, c, active)
+  return lane_check.reason(lane)
+end
+
 function M.tick(cid, c, t, step, active)
   -- (a raw /fac_task_submit lay without pieces: refused, not an error in the tick)
   if type(step.pieces) ~= "table" or #step.pieces == 0 then
@@ -293,6 +308,10 @@ function M.tick(cid, c, t, step, active)
       return nil, why
     end
     return "running"
+  end
+  local refused = lane_refused(cid, c, active, step, done)
+  if refused then
+    return nil, refused
   end
   active.clear_state = active.clear_state or {}
   local why = place(cid, c, t, p, done, total, active.clear_state)

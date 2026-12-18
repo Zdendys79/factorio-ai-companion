@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.338
+  Changes:
+    - A belt is lane-checked at the tick it is laid (factorio-ai docs/belt_lane_record.md step 5, P18): a plan's belt
+      piece carries the lanes Python plans for it and what each accepts; before placing a belt or an underground the
+      lay step reads the belt its output faces (a curve keeps its lanes, a side-load feeds the near lane, an
+      underground entrance one lane -- belt_lanes' rule) and refuses a piece whose fed lane carries another item,
+      placing nothing of the stage: {"error": "lane", ...} in the task's status, which Python reads and replans.
+      A splitter ahead is not judged (the API does not name its input lines). Nothing is stored.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.337
   Changes:
     - Her surplus is put away on time (factorio-ai P8): the put-away's time counts from when an item's surplus
