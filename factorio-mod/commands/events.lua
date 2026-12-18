@@ -15,9 +15,14 @@
 --
 -- The game's build and removal events feed the base map (commands/base_map.lua): every
 -- building of the players' forces, whoever built or removed it. on_object_destroyed is
--- control.lua's (one handler per event): it calls base_map.on_destroyed too.
+-- control.lua's (one handler per event): it calls base_map.on_destroyed too. The enemies' events
+-- feed the attack book (commands/attack_book.lua) and the nest book (commands/nest_book.lua); a
+-- death goes to the attack book and the base map (the nest book learns of any destruction from
+-- on_object_destroyed).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local attack_book = require("commands.attack_book")
+local nest_book = require("commands.nest_book")
 
 local M = {}
 
@@ -33,7 +38,6 @@ local REMOVED_EVENTS = {
   "on_player_mined_entity",
   "on_robot_mined_entity",
   "on_space_platform_mined_entity",
-  "on_entity_died",
   "script_raised_destroy",
 }
 
@@ -52,6 +56,12 @@ end
 
 register(BUILT_EVENTS, base_map.on_built)
 register(REMOVED_EVENTS, base_map.on_removed)
+script.on_event(defines.events.on_entity_died, function(ev)
+  attack_book.on_died(ev)
+  base_map.on_removed(ev)
+end)
+script.on_event(defines.events.on_entity_damaged, attack_book.on_damaged, attack_book.DAMAGE_FILTERS)
+script.on_event(defines.events.on_biter_base_built, nest_book.on_base_built)
 
 M.FILE = "ai-companion/events.jsonl"
 local RING = 200

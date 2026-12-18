@@ -9,8 +9,9 @@
 -- the pool open: commands/scout.lua) and her spiral on gets her
 -- next waypoint from this tick the moment her walk ends -- an Archimedean spiral round the centre
 -- (r = START + GAP * turns, a waypoint every STEP tiles of arc, never more than MAX_LEAD tiles
--- ahead of her). A waypoint on water, a cliff's tile or beside an enemy base is moved OUTWARD
--- (away from the centre) to the first free ground; with none the spiral's next point is taken.
+-- ahead of her). A waypoint on seen water, a seen cliff's tile or near a seen enemy base (the
+-- nest book, commands/nest_book.lua; P28: the unseen map is never read) is moved OUTWARD (away from the
+-- centre) to the first free ground; with none the spiral's next point is taken.
 -- A walk past its time goes on while she still covers ground. A walk given up (no path, stalled)
 -- or late and standing is skipped, and the next waypoints are
 -- pushed outward by OUT_STEP more each time until one is reached: she goes round the water or
@@ -21,6 +22,8 @@
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
 --                                         late, water, out, target}
 local u = require("commands.init")
+local nest_book = require("commands.nest_book")
+local seen_map = require("commands.seen_map")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -36,7 +39,6 @@ M.OUT_STEP = 16 -- tiles a waypoint is tried farther out, a step at a time
 M.OUT_TRIES = 6 -- such steps for one waypoint
 M.OUT_MAX = 96 -- the lasting outward push after walks given up
 M.ARRIVED = 6 -- tiles from a waypoint that count as there
-M.DANGER = 16 -- tiles from an enemy spawner she never walks to
 M.EVERY = 15 -- ticks between two looks
 M.WAIT_LOOKS = 40 -- looks a waypoint waits for its ground to be generated, then it is skipped
 -- the roles whose spiral walks: the scout always, the rover (commands/scout.lua) while she has no
@@ -58,10 +60,15 @@ local function spiral_point(s, theta, out)
   return { x = s.cx + r * math.cos(theta), y = s.cy + r * math.sin(theta) }
 end
 
--- "free", "blocked" (water, a cliff, an enemy base near) or "unknown" (ground not generated)
+-- "free", "blocked" (water, a cliff, a seen enemy base near) or "unknown" (ground not generated).
+-- Only the seen map is read (P28): ground not seen yet is "free" -- she walks towards it as a
+-- player would, and a walk that finds water or cliffs there is given up and pushed outward.
 local function ground(surface, p)
   if not surface.is_chunk_generated({ math.floor(p.x / 32), math.floor(p.y / 32) }) then
     return "unknown"
+  end
+  if not seen_map.is_seen(surface.index, p.x, p.y) then
+    return "free"
   end
   local tile = surface.get_tile(math.floor(p.x), math.floor(p.y))
   if not tile.valid or tile.collides_with("water_tile") then
@@ -70,7 +77,7 @@ local function ground(surface, p)
   if surface.count_entities_filtered { type = "cliff", position = p, radius = 1.5 } > 0 then
     return "blocked"
   end
-  if surface.count_entities_filtered { type = "unit-spawner", position = p, radius = M.DANGER } > 0 then
+  if nest_book.near(surface.index, p) then
     return "blocked"
   end
   return "free"

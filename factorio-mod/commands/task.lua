@@ -9,6 +9,7 @@ local hold = require("commands.controller_hold")
 local room = require("commands.upkeep_room")
 local upkeep_status = require("commands.upkeep_status")
 local team = require("commands.team")
+local enemies = require("commands.enemies")
 
 -- Usage: /fac_upkeep <id> [on|off] -- the mod's own upkeep for the companion
 -- (commands/upkeep.lua: fuel, feed, stock): switched on / off, or (no argument) its
@@ -264,6 +265,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
       u.not_found()
       return
     end
+    enemies.note_decision()
     local ok, steps = pcall(helpers.json_to_table, args[2])
     if not ok or not steps then
       -- 2026-07-12 (task #46): include the companion id this submit was FOR -- a bare
@@ -354,6 +356,7 @@ end
 commands.add_command("fac_task_cancel", nil, function(cmd)
   u.safe_command(function()
     if cmd.parameter == "all" then
+      enemies.note_run_start() -- (a run on a loaded save starts here)
       u.json_response({ all = true, cancelled = cancel_submitted() })
       return
     end

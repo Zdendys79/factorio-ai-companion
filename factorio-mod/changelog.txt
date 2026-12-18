@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.339
+  Changes:
+    - The enemies' map setting (factorio-ai docs/combat.md 3.1): /fac_enemies [normal|peaceful] sets peaceful mode on
+      every surface (normal: off, evolution and expansion on), logs it and reads it back.
+    - The combat numbers read from the prototypes (docs/combat.md 3.3): /fac_combat_numbers [gun ammo [armor]] gives
+      per enemy kind her rounds to kill (resistances, the force's ammo bonus) and its damage a second to her; a worm's
+      rate comes from its attack animations, copied by data-final-fixes.lua into mod-data.
+    - The nest book (P28): spawners and worms of the chunks seen only (each newly seen chunk looked into once; an old
+      save's seen chunks queued once), expansion bases in seen chunks, deaths removed; /fac_nests groups them into
+      nests. The scout's spiral keeps off a seen nest (a spawner by 16 tiles, a worm by its range + 8) and no longer
+      reads spawners on the unseen map.
+    - The attack book: damage and losses of the base's buildings by the enemy force, one record per chunk until it
+      rests 1800 ticks; /fac_threats <since_tick>.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.338
   Changes:
     - A belt is lane-checked at the tick it is laid (factorio-ai docs/belt_lane_record.md step 5, P18): a plan's belt

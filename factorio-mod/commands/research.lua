@@ -1,5 +1,6 @@
 -- AI Companion v0.7.0 - Research commands
 local u = require("commands.init")
+local enemies = require("commands.enemies")
 
 commands.add_command("fac_research_get", nil, function(cmd)
   u.safe_command(function()
@@ -81,6 +82,7 @@ end)
 
 commands.add_command("fac_research_set", nil, function(cmd)
   u.safe_command(function()
+    enemies.note_decision()
     local args = u.parse_args("^(%S+)%s+(%S+)$", cmd.parameter)
     local id, c = u.find_companion(args[1])
     if not id then

@@ -17,6 +17,8 @@
 -- whenever someone is, and a player who joins later gets the whole of it -- and a chunk charted
 -- round a connected player is booked seen.
 -- A save made before the record gets the chunks of what the force built booked once.
+-- Each chunk newly booked is also queued in storage.seen_new ({surface index, "cx,cy"}) for the
+-- readers that look into a chunk once, when it is first seen (commands/nest_book.lua).
 -- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)).
 local M = {}
 
@@ -36,6 +38,13 @@ local function book(si)
   return storage.seen_chunks[si]
 end
 
+-- chunk `k` of surface `si` booked seen now and queued for the readers of new chunks
+local function note_seen(seen, si, k)
+  seen[k] = game.tick
+  storage.seen_new = storage.seen_new or {}
+  storage.seen_new[#storage.seen_new + 1] = { si, k }
+end
+
 -- the chunks round (cx, cy) booked seen -- only those generated (an empty chunk not yet made is
 -- no "nothing here"); returns whether all of them were
 local function mark(surf, seen, cx, cy, r)
@@ -45,7 +54,7 @@ local function mark(surf, seen, cx, cy, r)
       local k = x .. "," .. y
       if not seen[k] then
         if surf.is_chunk_generated({ x, y }) then
-          seen[k] = game.tick
+          note_seen(seen, surf.index, k)
           storage.seen_chart_dirty = true
         else
           all = false
@@ -107,7 +116,7 @@ local function seed_from_buildings()
     for _, e in pairs(s.find_entities_filtered { force = "player" }) do
       local k = math.floor(e.position.x / 32) .. "," .. math.floor(e.position.y / 32)
       if not seen[k] then
-        seen[k] = game.tick
+        note_seen(seen, s.index, k)
       end
     end
   end
@@ -167,7 +176,7 @@ local function see_round_player(pl)
     for y = cy - M.PLAYER_R, cy + M.PLAYER_R do
       local k = x .. "," .. y
       if not seen[k] and pl.force.is_chunk_charted(pl.surface, { x, y }) then
-        seen[k] = game.tick
+        note_seen(seen, pl.surface.index, k)
         -- (already on the map: not charted again)
         storage.seen_charted = storage.seen_charted or {}
         storage.seen_charted[pl.surface.index] = storage.seen_charted[pl.surface.index] or {}
@@ -236,6 +245,28 @@ function M.tick()
       see_by_radar(r)
     end
   end
+end
+
+-- whether the chunk of tile (x, y) on `surface` is in sight now: round a companion, near a working
+-- radar, or visible to the players' force (a connected player's own sight)
+function M.in_sight(surface, x, y)
+  local cx, cy = math.floor(x / 32), math.floor(y / 32)
+  local function within(p, r)
+    return math.abs(math.floor(p.x / 32) - cx) <= r and math.abs(math.floor(p.y / 32) - cy) <= r
+  end
+  for _, c in pairs(storage.companions or {}) do
+    local e = c.entity
+    if e and e.valid and e.surface == surface and within(e.position, M.CHARACTER_R) then
+      return true
+    end
+  end
+  for _, r in pairs(radars()) do
+    local working = r.valid and r.status == defines.entity_status.working
+    if working and r.surface == surface and within(r.position, M.RADAR_NEAR_R) then
+      return true
+    end
+  end
+  return game.forces.player.is_chunk_visible(surface, { cx, cy })
 end
 
 -- whether the chunk of tile (x, y) on surface `si` was seen

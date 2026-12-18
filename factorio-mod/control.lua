@@ -15,6 +15,7 @@ require("commands.scout")
 require("commands.companion_remote")
 local seen_map = require("commands.seen_map")
 local scout_spiral = require("commands.scout_spiral")
+local nest_book = require("commands.nest_book")
 local walk_path = require("commands.walk_path")
 local walk_clearing = require("commands.walk_clearing")
 local walk_end = require("commands.walk_end")
@@ -35,6 +36,8 @@ local WALK_TARGET_WALKABLE_RADIUS = 3
 
 local function init_storage()
   storage.companion_messages = storage.companion_messages or {}
+  -- the nest book made (an older save's seen chunks queued once: commands/nest_book.lua)
+  nest_book.ensure()
   storage.companions = storage.companions or {}
   storage.dead_companions = storage.dead_companions or {}
   storage.companion_next_id = storage.companion_next_id or 1
@@ -296,6 +299,8 @@ require("commands.reserved_tiles")
 require("commands.inserter_circuit")
 require("commands.splitter_set")
 require("commands.combat")
+require("commands.combat_numbers")
+require("commands.enemies")
 require("commands.help")
 require("commands.base_map_query")
 
@@ -360,6 +365,7 @@ end
 script.on_event(defines.events.on_object_destroyed, function(ev)
   chest_roles.on_destroyed(ev)
   base_map.on_destroyed(ev)
+  nest_book.on_destroyed(ev)
 end)
 
 script.on_event(defines.events.on_script_path_request_finished, walk_path.on_path_finished)
@@ -536,6 +542,8 @@ script.on_nth_tick(5, function(ev)
   guard_tick("base_map", base_map.tick, ev.tick)
   -- the map the companions and the radars saw (commands/seen_map.lua)
   guard_tick("seen_map", seen_map.tick, ev.tick)
+  -- the enemy structures of the chunks newly seen (commands/nest_book.lua)
+  guard_tick("nest_book", nest_book.tick, ev.tick)
   -- the scout's spiral, walked by the mod itself (commands/scout_spiral.lua)
   guard_tick("scout_spiral", scout_spiral.tick, ev.tick)
   -- last: after every queue had its turn this tick (commands/activity.lua)
