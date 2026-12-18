@@ -14,6 +14,7 @@ local rail_parts = require("commands.rail_parts")
 local events = require("commands.events")
 local activity = require("commands.activity")
 local journal = require("commands.task_journal")
+local Hold = require("commands.controller_hold")
 
 local M = {}
 
@@ -151,12 +152,39 @@ local function release_reservations(t)
   storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
 end
 
+-- The stock owners task `t` (id `task_id`) names that no other open task of its helper names
+-- (a build lends one owner's stock to every task it submits: build_stock_keep.build_on_stock).
+local function sole_owners(task_id, t)
+  local out = {}
+  for _, owner in ipairs(t.stock_owners or {}) do
+    local shared = false
+    for other_id, o in pairs(storage.tasks) do
+      if other_id ~= task_id and o.cid == t.cid and o.status == "active" then
+        for _, name in ipairs(o.stock_owners or {}) do
+          shared = shared or name == owner
+        end
+      end
+    end
+    if not shared then
+      out[#out + 1] = owner
+    end
+  end
+  return out
+end
+
+-- What an ended task held released: its reservations, and the holds of the fetched stocks
+-- only it took over or borrowed (controller_hold.release_owners: the rest is surplus now, P8).
+local function release_ended(task_id, t)
+  release_reservations(t)
+  Hold.release_owners(t.cid, sole_owners(task_id, t), task_id, t.created_tick or 0)
+end
+
 local function fail_task(task_id, reason)
   local t = storage.tasks[task_id]
   if not t or t.status ~= "active" then
     return
   end
-  release_reservations(t)
+  release_ended(task_id, t)
   t.status = "failed"
   t.error = reason
   -- done_tick (2026-07-28, action-timing instrumentation): the tick this task
@@ -184,7 +212,7 @@ local function cancel_task(task_id, reason)
   if not t or t.status ~= "active" then
     return
   end
-  release_reservations(t)
+  release_ended(task_id, t)
   t.status = "cancelled"
   t.error = reason
   t.done_tick = game.tick
@@ -203,7 +231,7 @@ local function complete_task(task_id)
   if not t or t.status ~= "active" then
     return
   end
-  release_reservations(t)
+  release_ended(task_id, t)
   t.status = "done"
   t.done_tick = game.tick
   journal.add(task_id, t)
@@ -254,6 +282,7 @@ function M.move_task(task_id, cid)
     return false
   end
   release_reservations(t)
+  Hold.move_owners(t.cid, cid, sole_owners(task_id, t))
   t.cid = cid
   t.reserved, t.needs = reserve_needs(cid, c, derive_needs(t.steps))
   t.consumed = {}

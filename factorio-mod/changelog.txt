@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.337
+  Changes:
+    - Her surplus is put away on time (factorio-ai P8): the put-away's time counts from when an item's surplus
+      first rose above her keep and is never reset while it stays above it (storage.upkeep.surplus.since, cleared
+      at the keep, when the item leaves her, and when upkeep is switched off); its priority doubles every 1800
+      ticks (priority.task_aged), with no log2 aging on top. A far chest is a target at once, not only while her
+      inventory is tight.
+    - A stock hold ends when its owner's last open task ends (a build's retry hold given later stays); a task
+      moved to another helper takes its holds with it.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.336
   Changes:
     - /fac_task_cancel all: every task a controller submitted and left active is withdrawn (its reservations

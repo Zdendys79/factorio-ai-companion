@@ -11,13 +11,17 @@
 -- into the item's store while it has room; only with every store of it full (or none)
 -- into a surplus chest of it at a consumer or a belt's start, else a central one; the
 -- nearest within RADIUS in each rank; never a chest without a role, nor one marked the
--- controller's own. A chest of it with room only beyond RADIUS: no trip for a surplus (it
--- waits until she is near, her inventory is tight -- inventory_watch.FLOOR empty slots or
--- fewer -- or room is asked of her; then she walks there). With
+-- controller's own; with none of it with room within RADIUS, the best one anywhere on the
+-- surface (P8: a far chest is a valid target -- the put-away's growing priority decides
+-- when she walks there). With
 -- none with room anywhere on the surface a job-end event {kind "surplus", id
 -- "<cid>:<item>"} asks Python for a surplus chest (logged once per NOSTORE_LOG_TICKS; a
 -- chest is full whether in her reach or not: P8, P9). One "insert"
--- task per item (MAX_TASKS in all), priority PRIORITY (below every need of the upkeep).
+-- task per item (MAX_TASKS in all). Its priority (P8, Zdendys: the put-away's time counts
+-- from when the surplus first rose above her keep, is never reset while it stays above it
+-- and raises the priority exponentially): PRIORITY doubled every DOUBLING_TICKS since the
+-- item's surplus-since tick (put_away_priority), kept up to date on every scan -- a
+-- re-submitted task keeps its age; only a surplus fallen to the keep clears the tick.
 -- Smoke (factorio-ai data/reports/smoke_no_give_up6.log): a stone drill's relocation
 -- picked its old chest up with ~480 stone and she carried 610-658 stone for the rest of
 -- the run. While a build / relocate / dismantle task of hers is ready, not the items it still
@@ -53,6 +57,7 @@ local Room = require("commands.upkeep_room")
 local InvWatch = require("commands.inventory_watch")
 local Emergency = require("commands.upkeep_emergency")
 local Target = require("commands.surplus_target")
+local priority = require("commands.priority")
 
 local M = {}
 
@@ -79,7 +84,14 @@ M.STOCK_KEEP = 1
 M.KEEP_SHARE = 1.0 -- above this share of a stack: a surplus
 M.TARGET_SHARE = 0.7 -- what she keeps after a deposit
 M.RADIUS = Target.RADIUS -- (clearing.lua times her walk to a relief chest by it)
-M.PRIORITY = 0.5 -- below every upkeep need (their MIN_P and up)
+M.PRIORITY = 0.5 -- at the surplus's start: below every upkeep need (their MIN_P and up)
+-- The put-away's priority doubles every DOUBLING_TICKS (30 s) of surplus, so it beats every
+-- ordinary step within about 5 game minutes (P8): a step aged by priority.aged has
+-- p * log2(age), at 18000 ticks a dismantling (p 4, the highest kind) 56.5, a starving
+-- burner's fuel need (p ~8.2) 116; the put-away then has 0.5 * 2^10 = 512 -- still above
+-- the near dismantling from a chest 300 tiles away (512^0.72 = 89, priority.effective_aged).
+-- Near steps of its own age it overtakes at about 12200 ticks (3.4 min).
+M.DOUBLING_TICKS = 1800
 M.MAX_TASKS = 1
 local NOSTORE_LOG_TICKS = 18000
 -- a search that found no store is not repeated sooner than this
@@ -91,7 +103,6 @@ local ROOM_TRIES = 3
 M.LOG_BOOKS = {
   nostore = NOSTORE_LOG_TICKS,
   noroom = NOSTORE_LOG_TICKS,
-  far_chest = NOSTORE_LOG_TICKS,
   ore_wait = NOSTORE_LOG_TICKS,
 }
 
@@ -100,10 +111,11 @@ function M.init()
   --   {[item] = "x,y"}}, backoff = {[cid] = {["x,y|item"] = until_tick}}, search =
   --   {[cid] = {[item] = the tick the next store search may run}}, hold = {[cid] =
   --   {[item] = {count, until}}} (controller_hold.lua), emergency = {[cid] = the tick of the
-  --   next emergency chest's try} (upkeep_emergency.lua)}
+  --   next emergency chest's try} (upkeep_emergency.lua), since = {[cid] = {[item] = the
+  --   tick her surplus of it rose above its keep}}} (a save from before "since" gets it here)
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.surplus or {}
-  for _, k in ipairs({ "tasks", "into", "backoff", "search", "asked", "hold", "emergency" }) do
+  for _, k in ipairs({ "tasks", "into", "backoff", "search", "asked", "hold", "emergency", "since" }) do
     s[k] = s[k] or {}
   end
   storage.upkeep.surplus = s
@@ -297,27 +309,40 @@ local function wait_for_furnace(k, item, surplus, have)
   )
 end
 
--- Her surplus of `item` has a chest with room only beyond RADIUS (`far`): no trip for a
--- surplus that is no need -- she puts it away once she comes within RADIUS of a chest, when
--- her inventory turns tight (judge_item) or when room is asked of her (judge_room makes
--- the trip); the search held off, logged.
-local function wait_until_near(k, item, far, have)
-  k.s.search[k.cid][item] = game.tick + NOSTORE_RESEARCH_TICKS
-  k.log_once(
-    "far_chest",
-    k.cid,
-    item,
-    NOSTORE_LOG_TICKS,
-    string.format(
-      "upkeep surplus: %d %s on hand (above its keep); its chest with room at (%.1f,%.1f) "
-        .. "lies %d tiles away -- put away when she is near or room is asked",
-      have,
-      item,
-      far.position.x,
-      far.position.y,
-      math.floor(u.distance(k.c.entity.position, far.position))
-    )
-  )
+-- The put-away's priority for a surplus that rose above its keep at tick `since` (module
+-- header: P8, doubled every DOUBLING_TICKS).
+local function put_away_priority(since)
+  return priority.doubled(M.PRIORITY, since, M.DOUBLING_TICKS)
+end
+
+-- The surplus-since tick of `item` (module header) noted: set when her surplus first rises
+-- above its keep (`above`), cleared only when it has fallen to the keep; `k.judged` records
+-- the item as looked at (scan clears the ticks of the items it did not look at).
+local function note_since(k, item, above)
+  local book = per(k.s.since, k.cid)
+  k.judged[item] = true
+  if above then
+    book[item] = book[item] or game.tick
+  else
+    book[item] = nil
+  end
+end
+
+-- The tick a put-away of `item` ages from: its surplus-since tick, or now (a room put-away
+-- of an item not above its keep).
+local function aged_from(k, item)
+  return per(k.s.since, k.cid)[item] or game.tick
+end
+
+-- Task `task_id` booked as this part's put-away of `item` into `at` ("x,y"), aged from the
+-- item's surplus-since tick (priority.task_aged: this task's one aging rule).
+local function book_task(k, item, task_id, at)
+  k.mine[item] = task_id
+  k.into[item] = at
+  k.open = k.open + 1
+  local t = storage.tasks[task_id]
+  t.aged_from = aged_from(k, item)
+  t.priority = put_away_priority(t.aged_from)
 end
 
 -- Where her surplus of `item` goes: its store or surplus chest (store_for), else, for an
@@ -354,11 +379,9 @@ local function submit_deposit(k, item, surplus, box)
       item = item,
       count = count,
     },
-  }, "upkeep", M.PRIORITY)
+  }, "upkeep", put_away_priority(aged_from(k, item)))
   if r.task_id then
-    k.mine[item] = r.task_id
-    k.into[item] = Target.pos_key(box)
-    k.open = k.open + 1
+    book_task(k, item, r.task_id, Target.pos_key(box))
   else
     u.log_error("upkeep surplus: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
   end
@@ -367,46 +390,42 @@ end
 -- `count` of `item` no target takes while her inventory is tight: into an emergency surplus
 -- chest of the mod's (upkeep_emergency.lua), its task booked as this part's own.
 local function to_emergency_chest(k, item, count)
-  local task_id, at = Emergency.submit(k.cid, k.c, item, count, k.s.emergency, M.PRIORITY)
+  local p = put_away_priority(aged_from(k, item))
+  local task_id, at = Emergency.submit(k.cid, k.c, item, count, k.s.emergency, p)
   if task_id then
-    k.mine[item] = task_id
-    k.into[item] = at
-    k.open = k.open + 1
+    book_task(k, item, task_id, at)
     k.wanted[item] = count
   end
 end
 
--- Her surplus of `item` (above its keep) is wanted out; a deposit task submitted when none
--- is open, a task slot is free and its chest search is not held off.
-local function judge_item(k, item)
+-- Her surplus of `item` (above its keep) is wanted out -- not while it is a part of a ready
+-- build of hers (`part`: its surplus-since tick is still noted); a deposit task submitted when
+-- none is open, a task slot is free and its chest search is not held off.
+local function judge_item(k, item, part)
   local stack = prototypes.item[item].stack_size
   local have = free_of(k, item)
   local keep, target = keep_of(k, item, stack)
-  if not keep or have <= keep * stack then
+  -- (no keep now -- a fuel none of which is put away now: no surplus, its time cleared)
+  note_since(k, item, keep ~= nil and have > keep * stack)
+  if not keep then
+    return
+  end
+  if part or have <= keep * stack then
     return
   end
   local surplus = have - target
   k.wanted[item] = surplus
   -- (her inventory tight -- inventory_watch.FLOOR empty slots or fewer: the surplus is a
-  -- need now, a far chest is walked to and its search not held off)
+  -- need now, its search not held off)
   local tight = k.inv.count_empty_stacks() <= InvWatch.FLOOR
   local next_search = per(k.s.search, k.cid)[item]
   local held = next_search and game.tick < next_search and not tight
   if k.mine[item] or k.open >= M.MAX_TASKS or held then
     return
   end
-  -- (the surface searched once: a far chest is walked to only while she is tight)
-  local box = target_for(k, item)
-  local far = not box and Target.store_anywhere(k.c, item, k.off)
-  if tight and far then
-    box, far = far, nil
-  end
+  local box = target_for(k, item) or Target.store_anywhere(k.c, item, k.off)
   if box then
     submit_deposit(k, item, surplus, box)
-    return
-  end
-  if far then
-    wait_until_near(k, item, far, have)
     return
   end
   if M.KEEP_NONE[item] then
@@ -479,17 +498,47 @@ local function judge_room(k)
   )
 end
 
+-- The surplus-since ticks of the items the scan did not look at cleared: she holds none of
+-- them above their keep (a stock item at its keep, or none at all).
+local function forget_unjudged(k)
+  local book = per(k.s.since, k.cid)
+  for item in pairs(book) do
+    if not k.judged[item] then
+      book[item] = nil
+    end
+  end
+end
+
+-- The open tasks: those still wanted get their priority kept up to date (aged from the
+-- item's surplus-since tick; a task of an older save gets its tick here); those no longer
+-- wanted (the surplus gone, or a build became ready) cancelled unless being acted on.
+local function refresh_open(k, acting, building)
+  for item, task_id in pairs(k.mine) do
+    local t = storage.tasks[task_id]
+    if k.wanted[item] and t then
+      t.aged_from = per(k.s.since, k.cid)[item] or t.aged_from or game.tick
+      t.priority = put_away_priority(t.aged_from)
+    elseif not k.wanted[item] and not acting(task_id) then
+      ledger.cancel_task(
+        task_id,
+        building and "upkeep surplus: a build is ready" or "upkeep surplus: no longer needed"
+      )
+      storage.tasks[task_id] = nil
+      k.mine[item] = nil
+      k.into[item] = nil
+    end
+  end
+end
+
 -- The surplus scan of one companion (module header): each item above its keep put into a
 -- store -- while a build of hers is ready, only those it neither places nor crafts its parts
 -- from (upkeep_stock.build_parts; a fuel it names too) --, a room
--- request served, the open tasks no longer wanted cancelled.
+-- request served, the open tasks kept up to date or cancelled.
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
-  local mine, into, off = per(s.tasks, cid), per(s.into, cid), per(s.backoff, cid)
+  local mine = per(s.tasks, cid)
   prune(cid, s, mine)
   local parts = Stock.build_parts(cid)
-  local building = next(parts) ~= nil
-  local wanted = {}
   local open = 0
   for _ in pairs(mine) do
     open = open + 1
@@ -500,31 +549,19 @@ function M.scan(cid, c, acting, log_once)
     c = c,
     inv = c.entity.get_main_inventory(),
     mine = mine,
-    into = into,
-    off = off,
+    into = per(s.into, cid),
+    off = per(s.backoff, cid),
     open = open,
-    wanted = wanted,
+    wanted = {},
+    judged = {},
     log_once = log_once,
   }
   for _, item in ipairs(surplus_items(k.inv)) do
-    if not parts[item] then
-      judge_item(k, item)
-    end
+    judge_item(k, item, parts[item])
   end
+  forget_unjudged(k)
   judge_room(k)
-  -- open tasks no longer wanted (the surplus gone, or a build became ready) cancelled
-  -- unless being acted on
-  for item, task_id in pairs(mine) do
-    if not wanted[item] and not acting(task_id) then
-      ledger.cancel_task(
-        task_id,
-        building and "upkeep surplus: a build is ready" or "upkeep surplus: no longer needed"
-      )
-      storage.tasks[task_id] = nil
-      mine[item] = nil
-      into[item] = nil
-    end
-  end
+  refresh_open(k, acting, next(parts) ~= nil)
 end
 
 -- Whether the companion has surplus task records left (upkeep.tick: cleaned up while
@@ -535,7 +572,8 @@ function M.has_tasks(cid)
 end
 
 -- Upkeep switched off: its open surplus tasks not being acted on cancelled; the record
--- of one being acted on is cleared by a later call once it ended; its back-offs dropped.
+-- of one being acted on is cleared by a later call once it ended; its back-offs and its
+-- surplus-since ticks dropped (the put-away's time does not count the time it was off).
 function M.stop(cid, acting)
   local s = M.init()
   for item, task_id in pairs(s.tasks[cid] or {}) do
@@ -553,6 +591,7 @@ function M.stop(cid, acting)
   end
   s.backoff[cid] = nil
   s.search[cid] = nil
+  s.since[cid] = nil
 end
 
 return M

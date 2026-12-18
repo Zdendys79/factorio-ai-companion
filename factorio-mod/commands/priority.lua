@@ -54,6 +54,37 @@ function M.aged(p, since)
   return p * math.log(age, 2)
 end
 
+-- The most doublings M.doubled counts: only to keep the number finite for the logs' JSON
+-- (2^100 lies far beyond every other step's priority).
+local MAX_DOUBLINGS = 100
+
+-- A priority that doubles every `doubling_ticks` since `since` (factorio-ai P8: the put-away
+-- of her surplus grows exponentially while the surplus lasts, until it wins over every
+-- other step).
+-- @param p number the priority at `since`
+-- @param since number the tick the growth counts from
+-- @param doubling_ticks number ticks per doubling
+-- @return number
+function M.doubled(p, since, doubling_ticks)
+  local age = math.max(0, game.tick - since)
+  return p * 2 ^ math.min(MAX_DOUBLINGS, age / doubling_ticks)
+end
+
+-- A task's aged priority and its age in ticks -- one aging rule a task: a task with
+-- `aged_from` carries its own aging in its priority, kept up to date by its submitter
+-- (upkeep_surplus: doubled since its surplus rose), its age counted from that tick; any
+-- other task is aged by M.aged since its creation (a task from an older save with no
+-- priority: a build's).
+-- @param t table the task
+-- @return number, number
+function M.task_aged(t)
+  if t.aged_from then
+    return t.priority, math.max(0, game.tick - t.aged_from)
+  end
+  local p = M.aged(t.priority or M.base(M.DEFAULT_KIND), t.created_tick)
+  return p, t.created_tick and (game.tick - t.created_tick) or 0
+end
+
 -- Tiles that count as one unit of distance in the nearness root (Zdendys: the nearness was too
 -- strong: a task 100 tiles away lost to every near one whatever its age). With 25 a step 25 tiles
 -- away has the root 1/2, 100 tiles away 1/5 (was 1/26 and 1/101).

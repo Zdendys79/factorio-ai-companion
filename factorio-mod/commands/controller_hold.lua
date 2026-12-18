@@ -6,7 +6,8 @@
 -- her items less the hold until its deadline (the upkeep's feed tasks do not: a hold of
 -- ore made for the hand-fed furnace is what its feed inserts); another task's ensure_item
 -- counts her items less a build's fetched stock (held_stock,
--- task_pool_ensure_item.held_counter).
+-- task_pool_ensure_item.held_counter). A task naming an owner's stock ends: that owner's
+-- holds end with it (release_owners, called by the ledger's task end).
 --
 -- A hold is kept per owner (the controller's job that made it): what she holds for the
 -- builds is the sum of the owners' counts, and an owner's new hold or its drop touches
@@ -95,8 +96,53 @@ function M.hold(cid, item, count, ticks, owner)
     holds[owner] = nil
     return { item = item, owner = owner, count = 0 }
   end
-  holds[owner] = { count = count, ["until"] = game.tick + ticks }
+  -- (`set`: the tick it was given -- release_owners leaves a hold given after its task began)
+  holds[owner] = { count = count, ["until"] = game.tick + ticks, set = game.tick }
   return { item = item, owner = owner, count = count, ["until"] = holds[owner]["until"] }
+end
+
+-- A task that took over or borrowed `owners`' fetched stock (task.stock_owners; the caller
+-- names only the owners no other open task names) ended: their holds of every item given
+-- before the task began (`began`, its created tick) dropped, logged -- what is left of the
+-- stock is surplus now (P8: once the task a stock was taken for is done, the rest goes into a
+-- chest). A hold given after it began is its build's own retry hold and stays; a hold from an
+-- older save (no `set` tick) stays to its deadline.
+function M.release_owners(cid, owners, task_id, began)
+  for item in pairs(book(cid)) do
+    local holds = owners_of(cid, item)
+    for _, owner in ipairs(owners) do
+      local h = holds[owner]
+      if h and h.set and h.set <= began then
+        holds[owner] = nil
+        log(
+          string.format(
+            "[ai-companion] controller hold: %s's hold of %d %s for companion %s dropped -- "
+              .. "task %s that took it ended",
+            owner,
+            h.count,
+            item,
+            tostring(cid),
+            tostring(task_id)
+          )
+        )
+      end
+    end
+  end
+end
+
+-- A task holding `owners`' stock passed from helper `from` to helper `to` (the caller names
+-- only the owners no other open task of `from` names): their holds go with it, replacing
+-- `to`'s own holds of those owners.
+function M.move_owners(from, to, owners)
+  for item in pairs(book(from)) do
+    local holds = owners_of(from, item)
+    for _, owner in ipairs(owners) do
+      if holds[owner] then
+        owners_of(to, item)[owner] = holds[owner]
+        holds[owner] = nil
+      end
+    end
+  end
 end
 
 return M

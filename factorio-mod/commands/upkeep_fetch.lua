@@ -235,11 +235,8 @@ end
 
 -- The scheduler's effective priority of task `t` (step `s`) from `pos`.
 local function effective_from(t, s, pos)
-  return priority.effective_aged(
-    priority.aged(t.priority or 1, t.created_tick),
-    u.distance(pos, { x = s.x, y = s.y }),
-    t.created_tick and (game.tick - t.created_tick) or 0
-  )
+  local p, age = priority.task_aged(t)
+  return priority.effective_aged(p, u.distance(pos, { x = s.x, y = s.y }), age)
 end
 
 -- Whether task `t` is an open upkeep task with `item` still reserved and a step at a

@@ -8,8 +8,9 @@
 -- task's base priority by its kind -- build < relocate < dismantle, Zdendys); ties
 -- broken by task_id (older task wins -- Zdendys: "stari kroku odpovida cca poradi
 -- taskID"). With every task of one kind this is the nearest step, as before.
--- Every task's priority ages (priority.aged: times log2 of the ticks since it was
--- given -- Zdendys: every command and task), and the controller's pending direct
+-- Every task's priority ages (priority.task_aged: times log2 of the ticks since it was
+-- given -- Zdendys: every command and task; a put-away of her surplus by its own exponential
+-- rule), and the controller's pending direct
 -- command competes on the same scale (controller_requests.lua: never refused, queued
 -- while a step holds her) -- picked, it is started instead of a step (M.CONTROLLER).
 local u = require("commands.init")
@@ -39,10 +40,9 @@ local function task_eff(t, c)
   -- (an ensure_item step ranks from where the task delivers: targeting.rank_pos)
   local pos = targeting.rank_pos(t)
   local dist = pos and u.distance(c.entity.position, pos) or 0 -- instant steps: distance 0
-  -- (a task from an older save has no priority: a build's)
-  local p = priority.aged(t.priority or priority.base(priority.DEFAULT_KIND), t.created_tick)
+  local p, age = priority.task_aged(t)
   -- (the distance shrinks with the waiting time: a far task is not starved by near ones for ever)
-  return priority.effective_aged(p, dist, t.created_tick and (game.tick - t.created_tick) or 0)
+  return priority.effective_aged(p, dist, age)
 end
 M.task_eff = task_eff
 
@@ -72,7 +72,7 @@ local function cand_row(task_id, t, c, eff, held)
     id = task_id,
     kind = t.kind,
     p = t.priority or 0,
-    age = game.tick - (t.created_tick or game.tick),
+    age = select(2, priority.task_aged(t)),
     d = d,
     eff = eff,
     held = held or nil,
