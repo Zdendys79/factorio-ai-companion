@@ -12,10 +12,13 @@
 --   and an insert of them, at upkeep_carry.ARMS_PRIORITY (above every build: armed first);
 -- - a task that failed holds its turret off FAIL_BACKOFF_TICKS, doubled while it repeats up to
 --   x16, logged with [WHY];
+-- - kept_magazines(): the magazines the base keeps -- the companions' keeps and the turrets' fill
+--   (the production plan's demand, read by the controller through fac_companions.watch);
 -- - status(cid), stop(cid, acting), has_tasks(cid): the upkeep's part interface.
 local ledger = require("commands.task_pool_ledger")
 local base_map = require("commands.base_map")
 local Carry = require("commands.upkeep_carry")
+local ArmsKeep = require("commands.arms_keep")
 
 local M = {}
 
@@ -139,6 +142,24 @@ function M.scan(cid, c, _acting, _log_once)
     return
   end
   s.tasks[cid], s.turret[cid] = r.task_id, turret.unit_number
+end
+
+-- The magazines the base keeps, read only: every companion's keep (arms_keep.known) and every gun
+-- turret's fill on the companions' surfaces -- the production plan's demand for them (factorio-ai
+-- P25, P27: the mall's magazine cell; remote fac_companions.watch).
+function M.kept_magazines()
+  local n, surfaces = 0, {}
+  for _, c in pairs(storage.companions or {}) do
+    local e = c.entity
+    if e and e.valid then
+      n = n + ArmsKeep.known(c, Carry.KEEP[M.AMMO])
+      surfaces[e.surface.index] = e
+    end
+  end
+  for _, e in pairs(surfaces) do
+    n = n + M.KEEP * #base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })
+  end
+  return n
 end
 
 -- Her turret state for the upkeep status: {turret, task_id} of her open fill.

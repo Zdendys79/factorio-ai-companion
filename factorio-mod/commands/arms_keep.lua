@@ -9,7 +9,8 @@
 -- - FIRST until the base was attacked (the attack book) or she saw a threat -- an enemy unit within
 --   her sight, or a seen nest structure she stands within its reach of -- latched per body
 --   (storage.arms_keep.met, by her character's unit number);
--- - `full` (the carry table's keep) after that.
+-- - `full` (the carry table's keep) after that;
+-- known(c, full): the same from the book alone, changing nothing (a threat in sight now aside).
 local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
@@ -45,6 +46,22 @@ local function researched(force)
   return false
 end
 
+-- Whether the base was attacked: the attack book holds an attack.
+local function base_attacked()
+  return storage.attack_book ~= nil and #(storage.attack_book.order or {}) > 0
+end
+
+-- Her keep as the book holds it, read only (`full`: the carry table's keep): the planned stock of
+-- the base's magazines (commands/upkeep_turret.lua kept_magazines) -- a threat in sight now aside.
+-- An attack on the base counts for a companion whose own keep was never asked (the scout's).
+function M.known(c, full)
+  local book = storage.arms_keep
+  if c.entity.surface.peaceful_mode or not (book and book.researched) then
+    return 0
+  end
+  return (book.met[c.entity.unit_number] or base_attacked()) and full or M.FIRST
+end
+
 -- The magazines companion `c` keeps now (module header).
 function M.magazines(c, full)
   local e = c.entity
@@ -55,12 +72,11 @@ function M.magazines(c, full)
   local book = storage.arms_keep
   local now = threat_in_sight(e)
   book.researched = book.researched or researched(e.force)
-  if not (book.researched or now) then
-    return 0
+  book.met[e.unit_number] = book.met[e.unit_number] or now or base_attacked()
+  if now then
+    return full
   end
-  local attacked = storage.attack_book ~= nil and #(storage.attack_book.order or {}) > 0
-  book.met[e.unit_number] = book.met[e.unit_number] or now or attacked
-  return book.met[e.unit_number] and full or M.FIRST
+  return M.known(c, full)
 end
 
 return M

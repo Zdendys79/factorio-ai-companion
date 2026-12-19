@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.341
+  Changes:
+    - The magazines the base keeps -- every companion's keep and every gun turret's fill -- are counted for the
+      controller's production plan (remote fac_companions.watch: magazines); arms_keep.known reads a keep from
+      its book without changing it, an attack on the base counting for a companion never asked (the scout).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.340
   Changes:
     - /fac_threats <since> <id,id...>: every attack the controller holds open is answered by its id past the
