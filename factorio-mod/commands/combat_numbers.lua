@@ -2,6 +2,7 @@
 -- does to her, read from the game's prototypes at run time -- no number typed in, so a modded or
 -- newer game changes them by itself. Per enemy kind (every unit, spawner and worm prototype):
 --   rounds  -- her rounds of `ammo` to kill one (its resistances, the force's ammo-damage bonus);
+--   per_round -- the damage one of her rounds does to it (rounds for another health: health / it);
 --   dps     -- the damage a second it does to her (its attack against her armour's resistances).
 -- A worm's rate is set by its start- and end-attack animations, which the run-time API does not
 -- expose: data-final-fixes.lua copies their cycle into the mod-data CYCLES.
@@ -131,6 +132,7 @@ function M.kind(proto, shot, resistances)
     type = proto.type,
     hp = hp,
     rounds = rounds,
+    per_round = per_round,
     magazines = rounds and math.ceil(rounds / shot.magazine),
     seconds = rounds and rounds / shot.rate,
     speed = proto.type == "unit" and proto.speed or nil,

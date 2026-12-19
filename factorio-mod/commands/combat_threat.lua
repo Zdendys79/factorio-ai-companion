@@ -1,15 +1,17 @@
 -- Her arms and the threat round her, for the combat loop (factorio-ai docs/combat.md 3.4;
 -- commands/combat_loop.lua). Every enemy number comes from the prototypes: the combat numbers
 -- (commands/combat_numbers.lua) for her gun, ammo and armour, the units' pursuit bounds.
---   arm(e)            -- an empty slot of her selected gun or its ammo filled from her main
---                        inventory (the game takes the next magazine from the ammo slot)
+--   arm(e)            -- an empty slot of her selected gun or its ammo, or her armour slot,
+--                        filled from her main inventory (the game takes the next magazine from
+--                        the ammo slot; her best armour by its resistances)
 --   loadout(e)        -- {gun, ammo, armor, rounds} of her selected gun, or nil (no gun or ammo)
---   read(e, kinds, r) -- the group round her and her whole watch's (group, wide), from one
+--   read(e, kinds, r, skip) -- the group round her and her whole watch's (group, wide), from one
 --                        read of her watch (WATCH): the units
 --                        within r (SIGHT by default), the worms she stands within their range +
 --                        WORM_MARGIN of, and the spawners within r with their defenders -- the
 --                        units of her watch within a spawner's call for help, which join a
---                        fight that near
+--                        fight that near; the structures `skip` holds by unit number (a nest
+--                        clearing's: commands/nest_clear.lua) left out
 --   keep(threat, gun_range, look_ticks) -- the distance she keeps from one threat
 local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
@@ -23,6 +25,11 @@ M.SIGHT = 32 -- tiles she reads round her (what a player sees round the characte
 M.WATCH = seen_map.CHARACTER_R * 32
 M.WORM_MARGIN = 2 -- tiles beyond a worm's range she never enters outside a nest clearing
 M.KEEP_MARGIN = 1 -- tiles beyond a unit's range she keeps it
+-- her fight's shares and slacks (the combat loop's and a nest clearing's, commands/nest_clear.lua)
+M.RESERVE_SHARE = 0.4 -- of her max health: below it she flees
+M.HEAL_SHARE = 0.9 -- of her max health: healed
+M.ENGAGE_SLACK = 3 -- a fight may last this many times its time to kill ...
+M.WALK_SLACK = 3 -- ... plus this many times her straight run
 local THREAT_TYPES = { "unit", "turret", "unit-spawner" }
 
 -- Her selected slot `index` of `slots` filled, when empty, from the stack of `main` it takes
@@ -44,11 +51,25 @@ local function fill_slot(slots, index, main, strength)
   end
 end
 
+-- An armour's strength: the sum of its resistances' percent (0 for any other item).
+local function armour_strength(name)
+  local item = prototypes.item[name]
+  local total = 0
+  for _, resistance in pairs(item and item.type == "armor" and item.resistances or {}) do
+    total = total + (resistance.percent or 0)
+  end
+  return total
+end
+
 function M.arm(e)
+  local worn = e.get_inventory(defines.inventory.character_armor)
+  local main = e.get_main_inventory()
+  if worn and main and #worn > 0 then
+    fill_slot(worn, 1, main, armour_strength)
+  end
   local index = e.selected_gun_index
   local guns = e.get_inventory(defines.inventory.character_guns)
   local ammo = e.get_inventory(defines.inventory.character_ammo)
-  local main = e.get_main_inventory()
   if not (index and guns and ammo and main) then
     return
   end
@@ -129,10 +150,24 @@ local function close(group)
   return group
 end
 
+-- `found` less the entities `skip` holds by unit number (none: `found` itself).
+local function without(found, skip)
+  if not skip then
+    return found
+  end
+  local kept = {}
+  for _, enemy in pairs(found) do
+    if not skip[enemy.unit_number] then
+      kept[#kept + 1] = enemy
+    end
+  end
+  return kept
+end
+
 -- The group round her within `radius` and the group of her whole watch (`kinds`: the combat
 -- numbers by name for her loadout, nil when she has none -- then a unit counts as one her ammo
 -- cannot hurt).
-function M.read(e, kinds, radius)
+function M.read(e, kinds, radius, skip)
   local group, wide = empty(), empty()
   local found = e.surface.find_entities_filtered({
     position = e.position,
@@ -140,6 +175,7 @@ function M.read(e, kinds, radius)
     force = "enemy",
     type = THREAT_TYPES,
   })
+  found = without(found, skip)
   local near = M.near(e, found, radius or M.SIGHT)
   for _, enemy in pairs(found) do
     local distance = u.distance(e.position, enemy.position)

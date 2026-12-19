@@ -11,8 +11,9 @@
 --   most, a building BUILDING_KEEP, wood upkeep_fuel_keep.WOOD_STOCK while no production makes
 --   the small poles -- upkeep_fuel_keep.wood_keep -- else none; her magazines MAGAZINE_KEEP, for
 --   the combat loop's shooting back -- factorio-ai docs/combat.md 3.7; fewer or none while she
---   met no threat, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden);
---   what she carries of an item counts her gun and ammo slots too (carried), a top-up fills her
+--   met no threat, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden;
+--   one light armour, worn, once her magazine keep is full -- arms_keep.armour);
+--   what she carries of an item counts her gun, ammo and armour slots too (carried), a top-up fills her
 --   main inventory to the keep less them;
 -- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
 --   without `stock` (crafted from any plates she holds or fetches, its ingredients gathered as
@@ -67,9 +68,10 @@ M.KEEP = {
   ["stone-furnace"] = M.BUILDING_KEEP,
   ["wooden-chest"] = M.BUILDING_KEEP,
   ["firearm-magazine"] = M.MAGAZINE_KEEP,
+  ["light-armor"] = 1, -- (worn: arms_keep.armour)
 }
 
-M.ARMS = { ["firearm-magazine"] = true }
+M.ARMS = { ["firearm-magazine"] = true, ["light-armor"] = true }
 M.LOW_SHARE = 0.5 -- under this share of its keep: a top-up
 M.PRIORITY = 0.4 -- below every upkeep need and the surplus put-away (upkeep_surplus.PRIORITY)
 M.ARMS_PRIORITY = priority.BASE.dismantle -- (above every build kind: armed first)
@@ -95,16 +97,22 @@ function M.keep_of(c, item)
   if item == "wood" then
     return math.min(FuelKeep.WOOD_STOCK, FuelKeep.wood_keep(c))
   end
+  if item == "light-armor" then
+    return ArmsKeep.armour(c)
+  end
   if M.ARMS[item] then
     return ArmsKeep.magazines(c, M.KEEP[item])
   end
   return M.KEEP[item] or 0
 end
 
--- What she has of `item` in her gun and ammo slots (the combat loop arms her from her inventory).
+-- What she has of `item` in her gun, ammo and armour slots (the combat loop arms her from her
+-- inventory).
 local function in_arms(c, item)
   local n = 0
-  for _, kind in ipairs({ defines.inventory.character_guns, defines.inventory.character_ammo }) do
+  local slots =
+    { defines.inventory.character_guns, defines.inventory.character_ammo, defines.inventory.character_armor }
+  for _, kind in ipairs(slots) do
     local inv = c.entity.get_inventory(kind)
     n = n + (inv and inv.get_item_count(item) or 0)
   end

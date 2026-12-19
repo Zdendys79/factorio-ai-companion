@@ -1,4 +1,28 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.342
+  Changes:
+    - Nest clearing (factorio-ai docs/combat.md 3.5): /fac_clear <cid> <x> <y> | stop | status orders a guard
+      to clear the seen nest at a point when it is safe -- at each worm every worm whose range covers her stand
+      (her gun's range less her walk's arrival) fires together and she kills it before they take her below the
+      reserve; every unit kind its spawners spawn at the enemy's evolution now killed one at a time; her rounds
+      hold the nest's: each structure at its live max health, each spawner's owned and owned defensive units of
+      its dearest kind and the units its spawn cooldown adds while she fights (else her magazine keep is raised
+      to that, the fewest of the nests so refused) -- and carries it out as an errand of her combat loop
+      (commands/nest_clear.lua, commands/combat_errand.lua): healed first, the worms one by one, then the
+      spawners, from her stand; a flight ends it, a companion no longer a guard ends it, a deadline renewed at
+      each structure killed and while her health rises as she heals.
+    - A guard answers an attack on the base whose attacker kinds she kills by the engage rule (state "defend",
+      commands/combat_defend.lua; an unnamed attacker judged in her sight), by a way on known ground off every
+      seen nest, bounded by a deadline set at her first answer; at its area, past its deadline or after a flight
+      from it the attack is the turrets'.
+    - A flight's goal is one rule: of its candidate ways (TURNS round its direction, then straight to her base)
+      the first on known ground off every seen nest and wave and towards no unit of the group, else the least
+      threatened; at her base with every way threatened she holds.
+    - She keeps one light armour worn once her magazine keep is full or a clearing waits (the carry table's
+      ARMS; combat_threat.arm fills her armour slot).
+    - u.ARRIVE: the walking queues' arrival distance, named once (control.lua, the clearing's stand, an
+      errand's re-walk).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.341
   Changes:
     - The magazines the base keeps -- every companion's keep and every gun turret's fill -- are counted for the

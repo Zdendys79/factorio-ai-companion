@@ -496,10 +496,10 @@ local function walk_one(cid, q)
   local dist = u.distance(e.position, q.target)
   -- (the trees and rocks in her way: commands/walk_clearing.lua)
   walk_clearing.tick(q, e)
-  if dist < 2 and stand_spot.walk_on(q, e) then
-    -- (within 2 of the goal but on a belt or a rail: on toward the free goal itself)
+  if dist < u.ARRIVE and stand_spot.walk_on(q, e) then
+    -- (arrived but on a belt or a rail: on toward the free goal itself)
     walk_on(cid, q, e, dist)
-  elseif dist < 2 then
+  elseif dist < u.ARRIVE then
     walk_end.arrive(cid, q, e)
   else
     walk_on(cid, q, e, dist)

@@ -25,6 +25,7 @@
 --                                  nearest it ({x, y, spread, wave = id, last}: its centre and
 --                                  half-diagonal), or nil
 -- wave_on_way(si, a, b, margin) -> the same for any point of the straight way from a to b
+-- hot(si)                       -> the attack record hitting surface si now, the newest, or nil
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 
@@ -112,16 +113,20 @@ function M.widen(rec, p)
   return rec
 end
 
+-- Whether attack `rec` hits surface `si` now: damage dealt, its last hit within HOT_TICKS.
+local function hot_on(rec, si)
+  return rec ~= nil
+    and rec.surface == si
+    and rec.x1 ~= nil
+    and (rec.damage or 0) > 0
+    and game.tick - rec.last <= M.HOT_TICKS
+end
+
 function M.wave_at(si, p, margin)
   local best, best_d = nil, math.huge
   for _, id in pairs((storage.attack_book or {}).open or {}) do
     local rec = storage.attack_book.attacks[id]
-    local hot = rec
-      and rec.surface == si
-      and rec.x1
-      and (rec.damage or 0) > 0
-      and game.tick - rec.last <= M.HOT_TICKS
-    local holds = hot
+    local holds = hot_on(rec, si)
       and p.x >= rec.x1 - margin
       and p.x <= rec.x2 + margin
       and p.y >= rec.y1 - margin
@@ -139,6 +144,19 @@ function M.wave_at(si, p, margin)
           last = rec.last,
         }
       end
+    end
+  end
+  return best
+end
+
+-- The attack hitting surface `si` now whose last hit is the newest (an attack with damage within
+-- HOT_TICKS), or nil.
+function M.hot(si)
+  local best
+  for _, id in pairs((storage.attack_book or {}).open or {}) do
+    local rec = storage.attack_book.attacks[id]
+    if hot_on(rec, si) and (not best or rec.last > best.last) then
+      best = rec
     end
   end
   return best

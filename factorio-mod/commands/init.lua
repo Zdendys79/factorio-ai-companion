@@ -445,6 +445,8 @@ end
 -- (or assign the return value to whatever deadline field they use, e.g.
 -- step_away_deadline) instead of repeating the math.max/math.floor expression.
 M.APPROACH_TICKS_PER_TILE = 25
+-- Tiles from a walking queue's goal within which she has arrived (control.lua's walking queues).
+M.ARRIVE = 2
 function M.approach_deadline(from_pos, to_pos)
   local walk = math.floor(M.distance(from_pos, to_pos) * M.APPROACH_TICKS_PER_TILE)
   return game.tick + math.max(1800, walk)

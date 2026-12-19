@@ -33,23 +33,28 @@ local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
+local nest_clear = require("commands.nest_clear")
+local defend = require("commands.combat_defend")
+local errand = require("commands.combat_errand")
 
 local M = {}
 
 -- what each role does in a fight (module header); a companion of no role is a builder
 M.ROLES = { scout = { guard = true }, rover = { guard = true }, builder = { guard = false } }
 M.EVERY = 15 -- ticks between two looks (her spiral's)
-M.RESERVE_SHARE = 0.4 -- of her max health: below it she flees
-M.HEAL_SHARE = 0.9 -- of her max health: healed
+M.RESERVE_SHARE = threat.RESERVE_SHARE
+M.HEAL_SHARE = threat.HEAL_SHARE
 M.STAND = 8 -- tiles from a refuge within which she stands and fights
 M.PROGRESS_TICKS = 120 -- a flight's progress looked at this often
 M.PROGRESS_SHARE = 0.5 -- under this share of the run she could have made: the flight turns
 M.FLIGHT_TOLD = 300 -- ticks between two progress lines of a flight
 M.QUIET_TICKS = 600 -- ticks with no unit in her watch before she resumes after such a flight
-M.ENGAGE_SLACK = 3 -- an engagement may last this many times its time to kill ...
+M.ENGAGE_SLACK = threat.ENGAGE_SLACK -- (an engagement ...)
 M.ENGAGE_MIN_TICKS = 600 -- ... and at least this
-M.WALK_SLACK = 3 -- a flight may take this many times its straight run, plus the pursuit time
+M.WALK_SLACK = threat.WALK_SLACK -- (a flight: plus the pursuit time)
 M.LEG_MIN = 2 -- tiles: a flight leg shorter than this is not walked (she is at its bound)
+-- the states whose walk is a walking queue (her flight, a guard's errand), not a step
+local WALKS = { flee = true, defend = true, clear = true }
 
 -- What companion `c`'s role does in a fight (ROLES), nil for a role that does not fight.
 function M.role(c)
@@ -71,7 +76,7 @@ end
 local function count(cid, what)
   storage.combat_counts = storage.combat_counts or {}
   local counts = storage.combat_counts[cid] or { engage = 0, flee = 0, heal = 0, late = 0 }
-  counts[what] = counts[what] + 1
+  counts[what] = (counts[what] or 0) + 1
   storage.combat_counts[cid] = counts
 end
 
@@ -104,7 +109,7 @@ local function enter(cid, e, state, deadline, about, why)
     local old = rec or {}
     rec = { state = state, since = game.tick, why = why, seen = old.seen, outnumbered = old.outnumbered }
     records()[cid] = rec
-    if state ~= "flee" then
+    if not WALKS[state] then
       stop_walk(cid, e)
     end
     combat_log.change(cid, e, state, about, why)
@@ -120,8 +125,9 @@ local function leave(cid, e, why)
     combat_log.change(cid, e, "resume", "after " .. rec.state, why)
   end
   local queues = storage.walking_queues
-  if rec and rec.flight and queues and queues[cid] == rec.flight.queue then
-    queues[cid] = nil -- (her flight's walk ends with it)
+  local walk = rec and (rec.flight and rec.flight.queue or rec.walk)
+  if walk and queues and queues[cid] == walk then
+    queues[cid] = nil -- (her flight's or errand's walk ends with it)
   end
   records()[cid] = nil
   e.shooting_state = { state = defines.shooting.not_shooting }
@@ -152,6 +158,11 @@ end
 -- A new flight from `group`: its record entered (bounds, deadline; a group she cannot outrun:
 -- her refuge, a gun turret or an armed guard, to fight there).
 local function new_flight(cid, e, group, why)
+  local was = records()[cid]
+  if was and was.state == "defend" then
+    defend.refuse(cid, was.wave) -- (that attack is the turrets')
+  end
+  nest_clear.interrupt(cid, storage.companions[cid], "fled: " .. why)
   local limit = flight_way.reach(e, group)
   local run_ticks = limit / prototypes.entity[e.name].running_speed
   local deadline = game.tick + math.ceil(M.WALK_SLACK * run_ticks + (group.pursue_ticks or 0))
@@ -193,12 +204,14 @@ local function flee(cid, e, group, why)
     return
   end
   local left = flight.limit - u.distance(e.position, rec.anchor)
-  if left < M.LEG_MIN then
-    flight.queue = nil -- (at the bound: she stands, shooting what comes)
+  local goal = left >= M.LEG_MIN and flight_way.goal(cid, e, group, may_join, left, flight.turn)
+  if not goal then
+    -- (at the bound, or at her base with every way threatened: she stands, shooting what comes)
+    flight.queue = nil
     stop_walk(cid, e)
     return
   end
-  leg(cid, flight, flight_way.goal(cid, e, group, may_join, left, flight.turn))
+  leg(cid, flight, goal)
 end
 
 -- The nearest unit within her gun's range she shoots, or none.
@@ -381,7 +394,7 @@ end
 -- No threat round her: she heals where she stands, or -- within a seen nest's reach -- flees
 -- towards her base first.
 local function calm(cid, e, rec)
-  local danger = flight_way.in_danger(e.surface, e.position)
+  local danger = flight_way.in_danger(e.surface, e.position, nil, nest_clear.owns(cid))
   if not (rec or (danger and danger.wave)) then
     return -- (out of a fight only a wave at the base moves her: she waits off it)
   end
@@ -435,6 +448,24 @@ decide = function(cid, e, group, kit, nums)
   rec.outnumbered, rec.seen = true, game.tick
 end
 
+-- What a guard's errand (commands/combat_errand.lua) uses of the loop.
+M.errand_loop = {
+  enter = enter,
+  leave = leave,
+  flee = flee,
+  stop_walk = stop_walk,
+  guards = M.guards,
+}
+
+-- No threat round her: her errand (commands/combat_errand.lua), else calm -- within a seen nest's
+-- reach she gets off it before any errand (a wave is the errand's).
+local function quiet(cid, c, e, rec, nums)
+  local danger = flight_way.in_danger(e.surface, e.position, nil, nest_clear.owns(cid))
+  if (danger and not danger.wave) or not errand.run(cid, c, e, rec, nums, M.errand_loop) then
+    calm(cid, e, rec)
+  end
+end
+
 -- One look at companion `cid` (reach).
 local function look(cid, c)
   local e = c.entity
@@ -443,7 +474,7 @@ local function look(cid, c)
   local nums = kit and numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
   local rec = records()[cid]
   local kinds = nums and nums.by_name
-  local group, wide = threat.read(e, kinds, reach(c, nums, rec))
+  local group, wide = threat.read(e, kinds, reach(c, nums, rec), nest_clear.owns(cid))
   local outnumbered = #wide.units > 0 and not killable(e, wide, kit, nums)
   if not rec and (#group.units + #group.worms > 0 or outnumbered) then
     -- (a fight starts on all she watches: never one biter of a wave engaged, a group she cannot
@@ -458,7 +489,7 @@ local function look(cid, c)
     return
   end
   if #group.units == 0 and #group.worms == 0 then
-    calm(cid, e, rec)
+    quiet(cid, c, e, rec, nums)
     return
   end
   decide(cid, e, group, kit, nums)
@@ -476,7 +507,7 @@ function M.tick()
       if looks then
         look(cid, c)
       end
-    elseif M.busy(cid) then
+    elseif M.busy(cid) or nest_clear.owns(cid) then
       M.stop(cid, e) -- (dead, a role that does not fight, or the map turned peaceful)
     end
   end
@@ -507,24 +538,26 @@ function M.renew(cid, e)
   end
   if rec.step then
     e.walking_state = { walking = true, direction = rec.step }
-  elseif rec.state ~= "flee" then
+  elseif not WALKS[rec.state] then
     e.walking_state = { walking = false }
   elseif e.walking_state.walking then
-    e.walking_state = e.walking_state -- (her flight's walk, steered every 5 ticks, kept between)
+    e.walking_state = e.walking_state -- (her walk, steered every 5 ticks, kept between)
   end
 end
 
--- Her flight's walk set again (a held step's stop cleared her walk: task_pool.lua).
+-- Her flight's or errand's walk set again (a held step's stop cleared her walk: task_pool.lua).
 function M.keep_flight(cid)
   local rec = records()[cid]
-  if rec and rec.flight and rec.flight.queue then
+  local walk = rec and (rec.flight and rec.flight.queue or rec.walk)
+  if walk then
     storage.walking_queues = storage.walking_queues or {}
-    storage.walking_queues[cid] = rec.flight.queue
+    storage.walking_queues[cid] = walk
   end
 end
 
 -- The loop stopped for `cid` (her stop command, or no fight possible any more).
 function M.stop(cid, e)
+  nest_clear.interrupt(cid, storage.companions and storage.companions[cid], "stopped")
   if M.busy(cid) and e and e.valid then
     leave(cid, e, "stopped")
   elseif storage.combat_loop then

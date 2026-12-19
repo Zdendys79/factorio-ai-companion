@@ -12,6 +12,7 @@
 --
 -- /fac_nests [surface_index]  -> {structures, nests = {{x, y, spawners, worms, kinds = {[name] =
 --                                count}, reach (largest keep-off), seen (first tick), pollution}}}
+-- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 
@@ -191,6 +192,15 @@ local function gather(si, first, taken)
     end)
   end
   return members
+end
+
+-- The structures of the nest one of whose structures lies within NEST_GAP of point `p` on
+-- surface `si` (the nearest such), or nil.
+function M.members(si, p)
+  local first = M.within(si, p, function()
+    return M.NEST_GAP
+  end)
+  return first and gather(si, first, {}) or nil
 end
 
 -- One nest's summary.
