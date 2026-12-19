@@ -10,8 +10,12 @@
 -- next waypoint from this tick the moment her walk ends -- an Archimedean spiral round the centre
 -- (r = START + GAP * turns, a waypoint every STEP tiles of arc, never more than MAX_LEAD tiles
 -- ahead of her). A waypoint on seen water, a seen cliff's tile or near a seen enemy base (the
--- nest book, commands/nest_book.lua; P28: the unseen map is never read) is moved OUTWARD (away from the
--- centre) to the first free ground; with none the spiral's next point is taken.
+-- nest book, commands/nest_book.lua: its keep-off, or within a nest's danger -- a worm's range, a
+-- spawner's call for help, + margin: combat_flight.in_danger; P28: the unseen map is never read)
+-- is moved OUTWARD (away from the centre) to the first free ground; with none the spiral's next
+-- point is taken (counted: water, nest). A fight holds the spiral at its waypoint; after a
+-- flight that waypoint is skipped (counted: fled, logged) -- never the same flight twice in a
+-- row from one waypoint.
 -- A walk past its time goes on while she still covers ground. A walk given up (no path, stalled)
 -- or late and standing is skipped, and the next waypoints are
 -- pushed outward by OUT_STEP more each time until one is reached: she goes round the water or
@@ -20,10 +24,12 @@
 -- /fac_scout_spiral <cid> on [cx cy]  -> her spiral on (kept where it was; the centre once)
 -- /fac_scout_spiral <cid> off         -> off, her walk stopped (the controller's own errand)
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
---                                         late, water, out, target}
+--                                         late, water, nest, fled, out, target}
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local seen_map = require("commands.seen_map")
+local combat_loop = require("commands.combat_loop")
+local flight_way = require("commands.combat_flight")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -41,9 +47,6 @@ M.OUT_MAX = 96 -- the lasting outward push after walks given up
 M.ARRIVED = 6 -- tiles from a waypoint that count as there
 M.EVERY = 15 -- ticks between two looks
 M.WAIT_LOOKS = 40 -- looks a waypoint waits for its ground to be generated, then it is skipped
--- the roles whose spiral walks: the scout always, the rover (commands/scout.lua) while she has no
--- task
-local SPIRAL_ROLES = { scout = true, rover = true }
 
 local function state(cid)
   storage.scout_spiral = storage.scout_spiral or {}
@@ -60,7 +63,8 @@ local function spiral_point(s, theta, out)
   return { x = s.cx + r * math.cos(theta), y = s.cy + r * math.sin(theta) }
 end
 
--- "free", "blocked" (water, a cliff, a seen enemy base near) or "unknown" (ground not generated).
+-- "free", "blocked" (water, a cliff), "nest" (a seen enemy base near or its danger) or "unknown"
+-- (ground not generated).
 -- Only the seen map is read (P28): ground not seen yet is "free" -- she walks towards it as a
 -- player would, and a walk that finds water or cliffs there is given up and pushed outward.
 local function ground(surface, p)
@@ -77,8 +81,8 @@ local function ground(surface, p)
   if surface.count_entities_filtered { type = "cliff", position = p, radius = 1.5 } > 0 then
     return "blocked"
   end
-  if nest_book.near(surface.index, p) then
-    return "blocked"
+  if nest_book.near(surface.index, p) or flight_way.in_danger(surface, p) then
+    return "nest"
   end
   return "free"
 end
@@ -173,6 +177,7 @@ end
 -- Her next waypoint: the spiral's point, moved outward to the first free ground.
 local function next_waypoint(cid, e, s)
   local surface = e.surface
+  local nest = false
   for k = 0, M.OUT_TRIES do
     local p, hold = lead_point(e, s, k)
     local g = ground(surface, p)
@@ -191,8 +196,16 @@ local function next_waypoint(cid, e, s)
       end
       return
     end
+    nest = nest or g == "nest"
   end
-  skip(s, "water")
+  skip(s, nest and "nest" or "water")
+end
+
+-- After a flight: the waypoint she fled at skipped, the spiral on to its next point.
+local function past_flight(cid, s)
+  s.fled_here = nil
+  skip(s, "fled")
+  log(string.format("[ai-companion] [combat] #%d spiral: the waypoint she fled at skipped", cid))
 end
 
 local function step(cid, c, s)
@@ -206,6 +219,9 @@ local function step(cid, c, s)
     return
   end
   walk_ended(cid, e, s)
+  if s.fled_here then
+    past_flight(cid, s)
+  end
   if not s.hold then
     s.theta = next_theta(s.theta)
   end
@@ -237,8 +253,13 @@ function M.tick()
   end
   for cid, s in pairs(storage.scout_spiral) do
     local c = storage.companions and storage.companions[cid]
-    if s.on and c and SPIRAL_ROLES[c.role] and c.entity and c.entity.valid then
-      if c.role == "rover" and has_task(cid) then
+    if s.on and c and combat_loop.guards(c) and c.entity and c.entity.valid then
+      if combat_loop.busy(cid) then
+        -- (a fight: the spiral held, its waypoint kept for when she is idle again)
+        yield_walk(cid, c, s)
+        s.hold = true
+        s.fled_here = s.fled_here or combat_loop.state(cid) == "flee"
+      elseif c.role == "rover" and has_task(cid) then
         yield_walk(cid, c, s)
       else
         step(cid, c, s)
@@ -259,6 +280,8 @@ local function status(cid, s)
     late = s.late or 0,
     detours = s.detours or 0,
     water = s.water or 0,
+    nest = s.nest or 0,
+    fled = s.fled or 0,
     ungenerated = s.ungenerated or 0,
     out = s.out or 0,
     target = s.target,
@@ -267,7 +290,7 @@ end
 
 -- /fac_scout_spiral <cid> on [cx cy]: her spiral on (made with its centre the first time).
 local function spiral_on(id, c, s, w)
-  if not SPIRAL_ROLES[c.role] then
+  if not combat_loop.guards(c) then
     u.json_response({ error = "not a scout" })
     return
   end

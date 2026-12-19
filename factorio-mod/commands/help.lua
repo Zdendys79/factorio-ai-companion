@@ -26,7 +26,6 @@ commands.add_command("fac_help", nil, function()
     version = version,
     commands = 50,
     categories = {
-      "action",
       "building",
       "chat",
       "companion",
@@ -38,7 +37,6 @@ commands.add_command("fac_help", nil, function()
       "resource",
       "world",
     },
-    action = { "attack", "flee", "patrol", "wololo" },
     building = {
       "bar",
       "can_place",

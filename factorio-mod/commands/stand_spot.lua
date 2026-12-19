@@ -380,7 +380,7 @@ function M.tick()
       and not step_off_expired(cid, c)
       and not (storage.walking_queues and storage.walking_queues[cid])
       and not c.entity.walking_state.walking
-      and not (storage.combat_queues and storage.combat_queues[cid])
+      and not (storage.combat_loop and storage.combat_loop[cid])
     if still then
       local anchor, within, what = work_of(cid, c)
       M.step_off(cid, c, anchor, within, what)

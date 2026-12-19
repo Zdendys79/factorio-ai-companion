@@ -193,6 +193,9 @@ local walk_step = require("commands.task_pool_walk_step")
 local act = require("commands.task_pool_act")
 local ensure_step = require("commands.task_pool_ensure_step")
 local diag = require("commands.task_pool_diag")
+local combat_loop = require("commands.combat_loop")
+local wave_guard = require("commands.wave_guard")
+local targeting = require("commands.task_pool_targeting")
 
 local M = {}
 
@@ -281,9 +284,9 @@ local function fail_orphans()
   end
 end
 
--- The active step of a task no longer active (failed or cancelled through the ledger)
--- dropped: what it left running stops.
-local function drop_ended(cid, c, active, t)
+-- The active step dropped -- its task no longer active (failed or cancelled through the
+-- ledger), or held by a fight: what it left running stops.
+local function drop_step(cid, c, active, t)
   -- (a walk of the step's own stops with it -- review: a task failed or cancelled
   -- through the ledger left her walking to its target, the idle pick blocked)
   if common.holds_mining(active) then
@@ -308,6 +311,41 @@ local function drop_ended(cid, c, active, t)
   storage.active_step[cid] = nil
 end
 
+-- A fight of hers (commands/combat_loop.lua; docs/combat.md 3.7) holds her step: it stops, the
+-- task keeps its cursor and the step starts afresh once she is idle again (the dispatch waits
+-- for that: task_pool_dispatch.busy_elsewhere) -- its ensure state cleared, so no wait or
+-- attempt bound of it counts the fight, but the step's own deadline (ensure_since) kept: a step
+-- held again and again still ends (P8); her flight's walk is kept. A build that already ended
+-- is booked by its own poll first (placed: consumed and the step done -- never placed twice).
+local function hold_for_fight(cid, c, active, t, step)
+  if active.state == "building" and not queues.get_build_status(cid).active then
+    act.poll_building(cid, active, t, step)
+    return
+  end
+  drop_step(cid, c, active, t)
+  if t.ctx then
+    local since = t.ctx.ensure_since
+    ledger.clear_ensure_ctx(t)
+    t.ctx.ensure_since = since
+  end
+  combat_loop.keep_flight(cid)
+  log(string.format("[ai-companion] [combat] #%d holds task %d at step %d", cid, active.task_id, t.cursor))
+end
+
+-- Whether her walk to the step's place runs into a wave at the base (looked at every
+-- wave_guard.RECHECK ticks): the step is held as in a fight.
+local function into_wave(cid, c, active, t, step)
+  if active.state ~= "walking" or game.tick % wave_guard.RECHECK ~= 0 then
+    return false
+  end
+  return wave_guard.blocks(cid, c.entity, targeting.step_target_pos(t, step)) ~= nil
+end
+
+-- Whether her step is held now: she fights, or its walk runs into a wave.
+local function held(cid, c, active, t, step)
+  return combat_loop.busy(cid) or into_wave(cid, c, active, t, step)
+end
+
 -- One tick of companion `cid`'s active step, by its state; a state that hands over to the
 -- next (walking -> acting, acting -> laying / building / ensuring) goes on this same tick.
 local function tick_one(cid, active)
@@ -318,10 +356,14 @@ local function tick_one(cid, active)
   end
   local t = storage.tasks[active.task_id]
   if not t or t.status ~= "active" then
-    drop_ended(cid, c, active, t)
+    drop_step(cid, c, active, t)
     return
   end
   local step = t.steps[t.cursor]
+  if held(cid, c, active, t, step) then
+    hold_for_fight(cid, c, active, t, step)
+    return
+  end
   if ensure_step.timed_out(cid, c, active, t, step) then
     return
   end

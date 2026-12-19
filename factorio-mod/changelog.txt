@@ -1,4 +1,60 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.340
+  Changes:
+    - /fac_threats <since> <id,id...>: every attack the controller holds open is answered by its id past the
+      20-attack cap; one the book no longer keeps comes back in `gone`. A point inside two waves gets the one
+      whose centre is nearest it.
+    - Seline's combat loop (factorio-ai docs/combat.md 3.4): the guard (scout or rover) is looked at every 15 ticks
+      with her spiral -- engage a group she kills before it takes her below 40 % health (the nearest unit shot, a
+      unit kept beyond max(its range + 1, her gun's range - what it runs in one look), a worm's range + 2 never
+      entered), flee from one she cannot kill or when unarmed (away from its centre towards her base, until the
+      units' pursuit distance and time are past), heal to 90 %; every state has a deadline. A spawner in sight
+      brings in the units in sight within its call for help. Her flight, its end and her heal spot keep clear of
+      every seen worm's range and spawner's call for help (+ 2). Her best gun and ammo (by damage) fill her empty
+      slots from her inventory. Her walking and shooting are renewed every tick. Her spiral is held while she
+      fights and resumes from its point. Never on a peaceful surface; a fight dropped there (or on a role change)
+      clears her shooting and walking. /fac_combat_status <cid>.
+    - The loop is every companion's, by the roles table: a builder (no role) answers what comes within her gun's
+      range and flees towards the nearest gun turret, else a guard, else her base; a fight holds her task step, which
+      starts afresh when she is idle again. She keeps 20 firearm magazines (the carry table; her gun and ammo slots
+      counted). Every change of a fight (engage, kite, flee, heal, resume) is one log line; a companion's death is
+      booked and logged with its killer, damage type, place, fight state and step (one death book, cleared by a
+      respawn); remote fac_companions.watch gives the fights and deaths.
+    - An engagement closes in on a unit beyond her gun's range; its deadline is renewed while the group's rounds to
+      kill fall (no stalemate in a fight she wins). A held step restarts with its waits cleared; a build that already
+      ended is booked first. Her spiral keeps off a seen nest's danger and skips the waypoint she fled at.
+    - A flight runs to the nearest safe haven (a gun turret, a guard not fighting, her base -- off every seen nest's
+      reach along a clear way) and never farther from where the fight began than her sight plus what the fastest
+      unit gains on her over its pursuit time. A builder keeps reading her sight once a fight began. Her magazines
+      are a need, not stock: crafted from any plates above every build, even while a build is ready.
+    - After a flight from a group she could not kill she resumes only once no unit was within her watch (the chunks
+      the game shows round her) for 600 ticks, and healed; a fight is read on her whole watch, so she never engages
+      one unit of a wave. A flight goes out of her watch of the group's farthest unit plus what its fastest unit
+      gains on her over its pursuit time.
+    - The defence (factorio-ai docs/combat.md 3.6): the upkeep fills each gun turret of her force under 10
+      magazines to 20, the nearest first, one task a turret, armed first; the attack book keeps an attack's first
+      hit and each building it destroyed as it stood (name, place, direction, recipe, underground side) and
+      /fac_threats gives them with the base's spawn and whether the attack rests; also each attack's area, the turrets
+      guarding its first hit and only the ruins not standing again.
+    - A group she cannot kill is fled from at first sight (her watch); one that outruns her sends her to a gun turret
+      or an armed guard to fight there. A wave at the base keeps her off its area plus her watch until it rests: she
+      moves off it, no step into it starts, a walk into it is held (wave_guard.lua).
+    - Her magazine keep follows the threat met (arms_keep.lua): none on a peaceful surface or before the first lab
+      research unless a threat is in sight, 5, then 20 once attacked or a threat was met. The threat read is one
+      search of her watch.
+    - The attack book books only a hit above 0 dealt by the enemy force with a valid enemy entity as its cause: the
+      crash site's burning wreck no longer makes a wave that never rests.
+    - /fac_threats carries at most 20 attacks, their count and the seen nests' chunks the pollution reaches
+      or nears within 64 tiles (a wave is coming). A flight off a wave goes beyond its area, her watch and her
+      sight, and ends only past that margin.
+    - A step a wave at the base holds back gives way to the next best step (8 at most a dispatch): work off the
+      wave goes on while it lasts. A fight's or wave's hold of an ensure_item step keeps the step's own deadline,
+      so a step held again and again still ends.
+    - Each flight is bounded from where it begins; a flight that makes under half its possible run over 120 ticks
+      turns to another direction; a progress line every 300 ticks while she flees.
+    - Deleted: /fac_action_attack, _attack_start/_status/_stop, _defend, _flee, _patrol, _wololo, the attack queue
+      (queues_combat.lua), the wololo sound and data.lua; the MCP's action tools and the combat_until skill.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.339
   Changes:
     - The enemies' map setting (factorio-ai docs/combat.md 3.1): /fac_enemies [normal|peaceful] sets peaceful mode on

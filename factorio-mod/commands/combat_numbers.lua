@@ -7,7 +7,7 @@
 -- expose: data-final-fixes.lua copies their cycle into the mod-data CYCLES.
 --
 -- /fac_combat_numbers [gun ammo [armor]]  (default: pistol firearm-magazine, no armour)
---   -> {gun, ammo, armor, round (damage a round, per type), rate (rounds a second), magazine,
+--   -> {gun, ammo, armor, round (damage a round, per type), rate (rounds a second), range, magazine,
 --       kinds = {{name, type, hp, rounds, magazines, seconds, hit, per_second, dps, range,
 --       speed, unread}}}  (rounds nil: her ammo cannot hurt it; unread: a delivery whose damage
 --       the run-time API does not expose -- its share is missing from hit)
@@ -111,9 +111,11 @@ function M.her_shot(gun_name, ammo_name, force)
     return nil, gun_name .. " does not fire " .. ammo_name
   end
   local bonus = (1 + force.get_ammo_damage_modifier(category)) * attack.damage_modifier
+  local ammo_type = ammo.get_ammo_type()
   return {
-    round = M.shot_damage(ammo.get_ammo_type(), bonus).damage,
+    round = M.shot_damage(ammo_type, bonus).damage,
     rate = 60 / attack.cooldown * (1 + force.get_gun_speed_modifier(category)),
+    range = attack.range * (ammo_type and ammo_type.range_modifier or 1),
     magazine = ammo.magazine_size,
     category = category,
   }
@@ -171,7 +173,66 @@ function M.table(gun_name, ammo_name, armor_name, force)
   table.sort(kinds, function(a, b)
     return a.name < b.name
   end)
-  return { round = shot.round, rate = shot.rate, magazine = shot.magazine, kinds = kinds }
+  return { round = shot.round, rate = shot.rate, range = shot.range, magazine = shot.magazine, kinds = kinds }
+end
+
+-- The numbers by kind name for her combat loop (commands/combat_loop.lua), kept per gun, ammo,
+-- armour and the force's bonuses -- a pure function of the prototypes and that key, so the same
+-- on every machine: {rate, range, magazine, by_name = {[name] = row}}, or nil, error.
+local kept = {}
+
+-- The kept numbers dropped (a mod or game version changed the prototypes).
+function M.reset()
+  kept = {}
+end
+
+-- Tiles within which an enemy structure `name` acts on her: a worm's attack range, a spawner's
+-- call for help (its defenders join a fight that near); 0 for anything else.
+function M.reach(name)
+  local proto = prototypes.entity[name]
+  if not proto then
+    return 0
+  end
+  if proto.type == "turret" then
+    return proto.attack_parameters and proto.attack_parameters.range or 0
+  end
+  return proto.type == "unit-spawner" and proto.call_for_help_radius or 0
+end
+
+-- The damage a round of `ammo_name` does before resistances (to rank her ammo).
+function M.round_damage(ammo_name)
+  local ammo = prototypes.item[ammo_name]
+  local total = 0
+  for _, amount in pairs(ammo and M.shot_damage(ammo.get_ammo_type(), 1).damage or {}) do
+    total = total + amount
+  end
+  return total
+end
+
+-- Shots a second times the damage modifier of `gun_name` (to rank her guns).
+function M.gun_strength(gun_name)
+  local attack = prototypes.item[gun_name] and prototypes.item[gun_name].attack_parameters
+  return attack and 60 / attack.cooldown * attack.damage_modifier or 0
+end
+
+function M.for_her(gun_name, ammo_name, armor_name, force)
+  local category = prototypes.item[ammo_name] and prototypes.item[ammo_name].ammo_category
+  local bonus = category and force.get_ammo_damage_modifier(category.name) or 0
+  local speed = category and force.get_gun_speed_modifier(category.name) or 0
+  local key = table.concat({ gun_name, ammo_name, armor_name or "", bonus, speed }, "|")
+  if kept[key] then
+    return kept[key]
+  end
+  local out, why = M.table(gun_name, ammo_name, armor_name, force)
+  if not out then
+    return nil, why
+  end
+  out.by_name = {}
+  for _, row in ipairs(out.kinds) do
+    out.by_name[row.name] = row
+  end
+  kept[key] = out
+  return out
 end
 
 commands.add_command("fac_combat_numbers", nil, function(cmd)

@@ -1,0 +1,121 @@
+-- What the combat loop tells (factorio-ai docs/combat.md 3.4, 3.7): one log line per change of a
+-- companion's fight -- engage, kite, flee, heal, resume -- and her death booked with its cause.
+-- Read by Python through remote.call("fac_companions", "watch") (commands/companion_remote.lua):
+-- the fights for the hold registry (B2), the deaths to end the run with their cause.
+--   change(cid, e, state, about, why) -- "[combat] #cid STATE tick=T at (x,y) ABOUT why=WHY"
+--   about(group)                      -- the target, or the count of the threats
+--   on_died(ev)                       -- on_entity_died (events.lua): a companion's death booked
+--   watch()                           -- {fights = {[cid] = {state, why, until}},
+--                                        deaths = {[cid] = {tick, x, y, cause, force,
+--                                        damage_type, state, step}}}
+--   storage.dead_companions[cid] = the death's record -- the one death book (init.get_companion
+--   books a body found gone with its tick only); a respawn clears it (companion.lua)
+local M = {}
+
+-- One line of a change of companion `cid`'s fight (never per tick: the loop calls it on a change).
+function M.change(cid, e, state, about, why)
+  local p = e.position
+  log(
+    string.format(
+      "[ai-companion] [combat] #%d %s tick=%d at (%.1f,%.1f) %s why=%s",
+      cid,
+      state,
+      game.tick,
+      p.x,
+      p.y,
+      about or "",
+      why or ""
+    )
+  )
+end
+
+-- The target she shoots, else the count of the threats of `group` (nil: none read).
+function M.about(group, target)
+  if target and target.valid then
+    return string.format("target=%s@(%.1f,%.1f)", target.name, target.position.x, target.position.y)
+  end
+  if not group then
+    return "threats=0"
+  end
+  return string.format("threats=%d units+%d worms", #group.units, #group.worms)
+end
+
+-- A flight's progress line (every combat_loop.FLIGHT_TOLD ticks): her place, her goal, the tiles
+-- she moved since the last line and the threats.
+function M.flight(cid, e, goal, moved, group)
+  log(
+    string.format(
+      "[ai-companion] [combat] #%d fleeing tick=%d at (%.1f,%.1f) goal=(%.1f,%.1f) moved=%.1f %s",
+      cid,
+      game.tick,
+      e.position.x,
+      e.position.y,
+      goal and goal.x or 0,
+      goal and goal.y or 0,
+      moved,
+      M.about(group)
+    )
+  )
+end
+
+-- The companion whose body `entity` is, or nil.
+local function companion_of(entity)
+  for cid, c in pairs(storage.companions or {}) do
+    if c.entity == entity then
+      return cid
+    end
+  end
+  return nil
+end
+
+-- The type of the step `cid`'s task pool runs now, or "none".
+local function step_of(cid)
+  local active = storage.active_step and storage.active_step[cid]
+  local task = active and storage.tasks and storage.tasks[active.task_id]
+  local step = task and task.steps[task.cursor]
+  return step and step.type or "none"
+end
+
+-- The record of companion `cid`'s death by `ev`.
+local function death_of(cid, ev)
+  local fight = storage.combat_loop and storage.combat_loop[cid]
+  local cause = ev.cause and ev.cause.valid and ev.cause
+  return {
+    tick = game.tick,
+    x = ev.entity.position.x,
+    y = ev.entity.position.y,
+    cause = cause and cause.name or "unknown",
+    force = ev.force and ev.force.name or "unknown",
+    damage_type = ev.damage_type and ev.damage_type.name or "unknown",
+    state = fight and fight.state or "idle",
+    step = step_of(cid),
+  }
+end
+
+-- Her death booked and logged: who killed her, where, her fight's state and her step.
+function M.on_died(ev)
+  local entity = ev.entity
+  local cid = entity and entity.valid and entity.type == "character" and companion_of(entity)
+  if not cid then
+    return
+  end
+  local death = death_of(cid, ev)
+  storage.dead_companions = storage.dead_companions or {}
+  storage.dead_companions[cid] = death
+  local by = "killed by " .. death.cause .. " (" .. death.force .. ")"
+  M.change(cid, entity, "death", by, death.state .. ", step " .. death.step)
+end
+
+-- The fights and the deaths for Python (string keys: a JSON object).
+function M.watch()
+  local fights, deaths = {}, {}
+  for cid, rec in pairs(storage.combat_loop or {}) do
+    fights[tostring(cid)] = { state = rec.state, why = rec.why, ["until"] = rec.deadline }
+  end
+  for cid, death in pairs(storage.dead_companions or {}) do
+    deaths[tostring(cid)] = type(death) == "table" and death or { tick = death }
+  end
+  return { fights = fights, deaths = deaths }
+end
+
+return M

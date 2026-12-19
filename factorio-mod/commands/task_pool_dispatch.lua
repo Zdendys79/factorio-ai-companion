@@ -9,10 +9,14 @@ local pick = require("commands.task_pool_pick")
 local team = require("commands.team")
 local ledger = require("commands.task_pool_ledger")
 local stand_spot = require("commands.stand_spot")
+local wave_guard = require("commands.wave_guard")
 
 local M = {}
 
 local step_target_pos = targeting.step_target_pos
+
+-- the steps a wave at the base holds back that one dispatch passes over for the next best
+local WAVE_SKIPS = 8
 
 -- an ended gather / build entry ("done" / "failed") keeps holding the pool this long
 -- after its job ended -- its caller's status poll has time to read the result before a
@@ -82,18 +86,22 @@ local function busy_elsewhere(cid)
   return holds_pool(storage.gather_queues and storage.gather_queues[cid], true)
     or holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false)
     or holds_pool(storage.build_queues and storage.build_queues[cid], true)
-    -- (an attack the controller's queued request started -- controller_requests.lua)
-    or (storage.combat_queues and storage.combat_queues[cid]) ~= nil
+    -- (a fight of hers: commands/combat_loop.lua)
+    or (storage.combat_loop and storage.combat_loop[cid]) ~= nil
     or controller_walk_held(cid)
 end
 
 -- The step of task `task_id` started for `c`: a walk to its target first when it is out
 -- of the step's reach or she stands where she may not stop (a belt, a rail: stand_spot) -- the
--- walk's stop within the step's reach of its target --, else acted on at once.
+-- walk's stop within the step's reach of its target --, else acted on at once. False when its
+-- place or her way to it lies in a wave at the base (not started: she waits off it).
 local function start_step(cid, c, task_id)
   local t = storage.tasks[task_id]
   local step = t.steps[t.cursor]
   local pos = step_target_pos(t, step)
+  if wave_guard.blocks(cid, c.entity, pos) then
+    return false
+  end
   local reach = pos and targeting.step_reach(c.entity, step)
   if pos and (u.distance(c.entity.position, pos) > reach or not stand_spot.may_stop(c.entity)) then
     storage.walking_queues[cid] = stand_spot.walk(pos, reach)
@@ -138,22 +146,31 @@ local function start_step(cid, c, task_id)
       step_start_walked = activity.walked(cid),
     }
   end
+  return true
 end
 
--- The idle companion `cid` gets the best step, or the controller's queued command, started.
+-- The idle companion `cid` gets the best step, or the controller's queued command, started;
+-- a step a wave at the base holds back gives way to the next best (WAVE_SKIPS at most), so
+-- work off the wave goes on while it lasts.
 local function dispatch(cid, c)
-  local task_id = pick.pick_next(cid, c, true)
+  local blocked = {}
   -- (the pool had its turn: an unbroken hold of the controller's walks starts anew)
   note_controller_hold(cid, true)
-  if task_id == pick.CONTROLLER then
-    -- the controller's queued command starts now; its own queue holds the pool
-    -- from here (busy_elsewhere / walking_queues)
-    requests.run(cid)
-  elseif task_id then
-    start_step(cid, c, task_id)
-  elseif team.hand_over(cid, c, ledger) then
-    -- (an idle helper took another's task not started: its step on the next dispatch)
-    return
+  for look = 1, WAVE_SKIPS do
+    local task_id = pick.pick_next(cid, c, look == 1, blocked)
+    if task_id == pick.CONTROLLER then
+      -- the controller's queued command starts now; its own queue holds the pool
+      -- from here (busy_elsewhere / walking_queues)
+      requests.run(cid)
+      return
+    elseif not task_id then
+      -- (an idle helper may take another's task not started: its step on the next dispatch)
+      team.hand_over(cid, c, ledger)
+      return
+    elseif start_step(cid, c, task_id) then
+      return
+    end
+    blocked[task_id] = true
   end
 end
 
@@ -195,6 +212,7 @@ function M.dispatch_idle()
       and not storage.active_step[cid]
       and not storage.walking_queues[cid]
       and not busy_elsewhere(cid)
+      and not wave_guard.waiting(cid)
     then
       dispatch(cid, c)
     end

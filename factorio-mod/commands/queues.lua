@@ -6,7 +6,7 @@
 -- queues_core.lua (process_queue/valid_companion/tile_key/TICK_INTERVAL/
 -- MINE_ADJACENT_RANGE/the respawn-fn registration indirection). This file only
 -- requires them and re-exports their public functions under the SAME M.<name> API
--- every external caller (control.lua, commands/building.lua, commands/combat.lua,
+-- every external caller (control.lua, commands/building.lua,
 -- commands/resource.lua, commands/companion.lua, commands/item.lua, task_pool.lua,
 -- task_pool_ensure_item.lua) already used -- zero external caller needed any change
 -- across the whole refactor. See ~/.claude/plans/jaunty-wishing-thimble.md for the
@@ -16,7 +16,6 @@ local build = require("commands.queues_build")
 local fuel = require("commands.queues_fuel")
 local harvest = require("commands.queues_harvest")
 local craft = require("commands.queues_craft")
-local combat = require("commands.queues_combat")
 
 local M = {}
 
@@ -49,19 +48,13 @@ M.tick_craft_queues = craft.tick_craft_queues
 M.get_craft_status = craft.get_craft_status
 M.stop_craft = craft.stop_craft
 
--- COMBAT (see queues_combat.lua)
-M.start_combat = combat.start_combat
-M.tick_combat_queues = combat.tick_combat_queues
-M.get_combat_status = combat.get_combat_status
-M.stop_combat = combat.stop_combat
-
 function M.init()
   storage.harvest_queues = storage.harvest_queues or {}
   storage.gather_queues = storage.gather_queues or {}
   storage.fuel_queues = storage.fuel_queues or {}
   storage.craft_queues = storage.craft_queues or {}
   storage.build_queues = storage.build_queues or {}
-  storage.combat_queues = storage.combat_queues or {}
+  storage.combat_queues = nil -- (the old attack queue is gone: commands/combat_loop.lua)
   storage.belt_queues = nil -- (the pipe route queue is gone: Python plans and lays pipes)
   storage.mine_diag = storage.mine_diag or {} -- diagnostic, see queues_gather.lua's own MINE_DIAG_CAP comment
 end

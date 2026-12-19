@@ -116,7 +116,7 @@ function M.get_diag(cid)
     -- "not busy at all" through this diagnostic.
     busy_harvest = has_entry("harvest_queues", cid),
     busy_craft = has_entry("craft_queues", cid),
-    busy_combat = has_entry("combat_queues", cid),
+    busy_combat = has_entry("combat_loop", cid),
     holds_pool = holds_part(cid),
   }
   local bq = storage.build_queues and storage.build_queues[cid]

@@ -1,7 +1,6 @@
--- AI Companion v0.9.0 - Combat commands
+-- The enemies round a companion: /fac_world_enemies, the read tool (factorio-ai docs/combat.md
+-- 3.2; her fighting is commands/combat_loop.lua's).
 local u = require("commands.init")
-local queues = require("commands.queues")
-local requests = require("commands.controller_requests")
 
 -- Detect nearby enemies
 commands.add_command("fac_world_enemies", nil, function(cmd)
@@ -50,73 +49,5 @@ commands.add_command("fac_world_enemies", nil, function(cmd)
     end
 
     u.json_response({ id = id, enemies = result, count = #result, threat_level = threat })
-  end)
-end)
-
--- Start attacking enemies at position
-commands.add_command("fac_action_attack_start", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)$", cmd.parameter)
-    local id = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    local x, y = tonumber(args[2]), tonumber(args[3])
-    local result = queues.start_combat(id, { x = x, y = y })
-    result.id = id
-    u.json_response(result)
-  end)
-end)
-
--- Check combat status
-commands.add_command("fac_action_attack_status", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    -- a queued attack reports "queued" (or its failed start) first (controller_requests)
-    local status = requests.status(id, "combat") or queues.get_combat_status(id)
-    -- id passed as 2nd arg (2026-07-05): free queue-status attachment, see init.lua.
-    u.json_response({ id = id, status = status }, id)
-  end)
-end)
-
--- Stop attacking
-commands.add_command("fac_action_attack_stop", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    -- (a queued attack is dropped too)
-    local cancelled = requests.pending(id, "combat") ~= nil and requests.cancel(id)
-    local result = queues.stop_combat(id)
-    u.json_response({ id = id, stopped = result.stopped or cancelled, kills = result.kills or 0 })
-  end)
-end)
-
--- Toggle auto-defend mode
-commands.add_command("fac_action_defend", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    local mode = args[2]:lower()
-    if mode == "on" or mode == "true" or mode == "1" then
-      c.auto_defend = true
-      u.json_response({ id = id, auto_defend = true })
-    else
-      c.auto_defend = false
-      u.json_response({ id = id, auto_defend = false })
-    end
   end)
 end)

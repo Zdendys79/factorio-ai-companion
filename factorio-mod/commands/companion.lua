@@ -3,6 +3,7 @@ local u = require("commands.init")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local carry = require("commands.inventory_carry")
+local combat_loop = require("commands.combat_loop")
 
 commands.add_command("fac_companion_list", nil, function(_cmd)
   u.safe_command(function()
@@ -567,8 +568,8 @@ commands.add_command("fac_companion_stop_all", nil, function(cmd)
       storage.build_queues[id] = nil
       stopped[#stopped + 1] = "build"
     end
-    if storage.combat_queues and storage.combat_queues[id] then
-      storage.combat_queues[id] = nil
+    if combat_loop.busy(id) then
+      combat_loop.stop(id, c and c.entity)
       stopped[#stopped + 1] = "combat"
     end
     if storage.walking_queues and storage.walking_queues[id] then

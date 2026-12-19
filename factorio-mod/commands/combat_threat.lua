@@ -1,0 +1,195 @@
+-- Her arms and the threat round her, for the combat loop (factorio-ai docs/combat.md 3.4;
+-- commands/combat_loop.lua). Every enemy number comes from the prototypes: the combat numbers
+-- (commands/combat_numbers.lua) for her gun, ammo and armour, the units' pursuit bounds.
+--   arm(e)            -- an empty slot of her selected gun or its ammo filled from her main
+--                        inventory (the game takes the next magazine from the ammo slot)
+--   loadout(e)        -- {gun, ammo, armor, rounds} of her selected gun, or nil (no gun or ammo)
+--   read(e, kinds, r) -- the group round her and her whole watch's (group, wide), from one
+--                        read of her watch (WATCH): the units
+--                        within r (SIGHT by default), the worms she stands within their range +
+--                        WORM_MARGIN of, and the spawners within r with their defenders -- the
+--                        units of her watch within a spawner's call for help, which join a
+--                        fight that near
+--   keep(threat, gun_range, look_ticks) -- the distance she keeps from one threat
+local u = require("commands.init")
+local numbers = require("commands.combat_numbers")
+local seen_map = require("commands.seen_map")
+
+local M = {}
+
+M.SIGHT = 32 -- tiles she reads round her (what a player sees round the character)
+-- tiles she watches in a fight: the chunks the game shows round her (seen_map.CHARACTER_R round
+-- her chunk) -- a group out of it is out of her sight
+M.WATCH = seen_map.CHARACTER_R * 32
+M.WORM_MARGIN = 2 -- tiles beyond a worm's range she never enters outside a nest clearing
+M.KEEP_MARGIN = 1 -- tiles beyond a unit's range she keeps it
+local THREAT_TYPES = { "unit", "turret", "unit-spawner" }
+
+-- Her selected slot `index` of `slots` filled, when empty, from the stack of `main` it takes
+-- that `strength` ranks highest (her best gun, her most damaging ammo).
+local function fill_slot(slots, index, main, strength)
+  local slot = slots[index]
+  if slot.valid_for_read then
+    return
+  end
+  local best, best_strength = nil, -1
+  for i = 1, #main do
+    local stack = main[i]
+    if stack.valid_for_read and slot.can_set_stack(stack) and strength(stack.name) > best_strength then
+      best, best_strength = stack, strength(stack.name)
+    end
+  end
+  if best then
+    slot.transfer_stack(best)
+  end
+end
+
+function M.arm(e)
+  local index = e.selected_gun_index
+  local guns = e.get_inventory(defines.inventory.character_guns)
+  local ammo = e.get_inventory(defines.inventory.character_ammo)
+  local main = e.get_main_inventory()
+  if not (index and guns and ammo and main) then
+    return
+  end
+  fill_slot(guns, index, main, numbers.gun_strength)
+  if guns[index].valid_for_read then
+    fill_slot(ammo, index, main, numbers.round_damage)
+  end
+end
+
+function M.loadout(e)
+  local index = e.selected_gun_index
+  local guns = e.get_inventory(defines.inventory.character_guns)
+  local ammo = e.get_inventory(defines.inventory.character_ammo)
+  local gun, magazine = index and guns and guns[index], index and ammo and ammo[index]
+  if not (gun and gun.valid_for_read and magazine and magazine.valid_for_read) then
+    return nil
+  end
+  local armor_inventory = e.get_inventory(defines.inventory.character_armor)
+  local worn = armor_inventory and armor_inventory[1]
+  local armor = worn and worn.valid_for_read and worn.name or nil
+  local main = e.get_main_inventory()
+  local spare = (magazine.count - 1) + (main and main.get_item_count(magazine.name) or 0)
+  local rounds = spare * prototypes.item[magazine.name].magazine_size + magazine.ammo
+  return { gun = gun.name, ammo = magazine.name, armor = armor, rounds = rounds }
+end
+
+-- One threat added to `group`.
+local function add(group, enemy, row, distance)
+  local threat = { entity = enemy, row = row, distance = distance }
+  local list = enemy.type == "unit" and group.units or group.worms
+  list[#list + 1] = threat
+  group.dps = group.dps + (row.dps or 0)
+  group.x, group.y = group.x + enemy.position.x, group.y + enemy.position.y
+  if enemy.type ~= "unit" then
+    return
+  end
+  if row.rounds then
+    group.rounds = group.rounds + row.rounds
+  else
+    group.immune = true -- (her ammo cannot hurt it)
+  end
+  local proto = prototypes.entity[enemy.name]
+  group.pursue_distance = math.max(group.pursue_distance, proto.max_pursue_distance or 0)
+  group.pursue_ticks = math.max(group.pursue_ticks, proto.min_pursue_time or 0)
+  group.speed = math.max(group.speed, proto.speed or 0)
+  if not group.nearest or distance < group.nearest.distance then
+    group.nearest = threat
+  end
+end
+
+-- A group with nothing in it.
+local function empty()
+  return {
+    units = {},
+    worms = {},
+    spawners = 0,
+    rounds = 0,
+    dps = 0,
+    x = 0,
+    y = 0,
+    pursue_distance = 0,
+    pursue_ticks = 0,
+    speed = 0, -- (its fastest unit's, tiles a tick)
+    spread = 0, -- (tiles from its centre to its farthest unit)
+  }
+end
+
+-- The group's centre and spread, once its members are in.
+local function close(group)
+  local count = #group.units + #group.worms
+  if count > 0 then
+    group.x, group.y = group.x / count, group.y / count
+  end
+  for _, one in ipairs(group.units) do
+    local p = one.entity.position
+    group.spread = math.max(group.spread, math.sqrt((p.x - group.x) ^ 2 + (p.y - group.y) ^ 2))
+  end
+  return group
+end
+
+-- The group round her within `radius` and the group of her whole watch (`kinds`: the combat
+-- numbers by name for her loadout, nil when she has none -- then a unit counts as one her ammo
+-- cannot hurt).
+function M.read(e, kinds, radius)
+  local group, wide = empty(), empty()
+  local found = e.surface.find_entities_filtered({
+    position = e.position,
+    radius = math.max(radius or M.SIGHT, M.WATCH),
+    force = "enemy",
+    type = THREAT_TYPES,
+  })
+  local near = M.near(e, found, radius or M.SIGHT)
+  for _, enemy in pairs(found) do
+    local distance = u.distance(e.position, enemy.position)
+    local row = kinds and kinds[enemy.name] or {}
+    if enemy.type == "unit-spawner" then
+      group.spawners = group.spawners + (distance <= (radius or M.SIGHT) and 1 or 0)
+    elseif enemy.type == "unit" then
+      add(wide, enemy, row, distance)
+      if near(enemy, distance) then
+        add(group, enemy, row, distance)
+      end
+    elseif distance <= numbers.reach(enemy.name) + M.WORM_MARGIN then
+      add(wide, enemy, row, distance)
+      add(group, enemy, row, distance)
+    end
+  end
+  return close(group), close(wide)
+end
+
+-- Whether a unit of `found` (her watch) belongs to the group round her: within `radius` of her,
+-- or within the call for help of a spawner within `radius` (its defenders).
+function M.near(e, found, radius)
+  local calls = {}
+  for _, enemy in pairs(found) do
+    if enemy.type == "unit-spawner" and u.distance(e.position, enemy.position) <= radius then
+      calls[#calls + 1] = enemy
+    end
+  end
+  return function(unit, distance)
+    if distance <= radius then
+      return true
+    end
+    for _, spawner in ipairs(calls) do
+      if u.distance(unit.position, spawner.position) <= numbers.reach(spawner.name) then
+        return true
+      end
+    end
+    return false
+  end
+end
+
+-- The distance she keeps from `threat`: a worm's range + WORM_MARGIN; a unit beyond its range +
+-- KEEP_MARGIN, and -- since it closes in while she looks away -- her gun's range less what it
+-- runs in one look (a biter: she steps back while she shoots; a spitter: held at the edge).
+function M.keep(threat, gun_range, look_ticks)
+  local row = threat.row
+  if threat.entity.type ~= "unit" then
+    return numbers.reach(threat.entity.name) + M.WORM_MARGIN
+  end
+  return math.max((row.range or 0) + M.KEEP_MARGIN, gun_range - (row.speed or 0) * look_ticks)
+end
+
+return M

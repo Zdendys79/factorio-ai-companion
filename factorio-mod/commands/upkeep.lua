@@ -76,6 +76,7 @@ local Surplus = require("commands.upkeep_surplus")
 local Relief = require("commands.upkeep_relief")
 local SideFeed = require("commands.upkeep_side_feed")
 local Carry = require("commands.upkeep_carry")
+local Turret = require("commands.upkeep_turret")
 local Regs = require("commands.upkeep_feed_regs")
 local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
@@ -150,6 +151,7 @@ function M.init()
   Surplus.init()
   Relief.init()
   Carry.init()
+  Turret.init()
   Regs.init()
 end
 
@@ -218,6 +220,7 @@ local SCAN_PARTS = {
   { "surplus", Surplus },
   { "side_feed", SideFeed },
   { "carry", Carry },
+  { "turret", Turret },
   { "relief", Relief },
 }
 
@@ -329,7 +332,7 @@ local function scan(cid, c)
   -- feeding the productions no belt feeds, keeping her stock, putting her surplus into the
   -- stores, topping up the mall's side-feed chests and keeping what she carries beyond her
   -- plates (commands/upkeep_feed.lua, upkeep_stock.lua, upkeep_surplus.lua,
-  -- upkeep_side_feed.lua, upkeep_carry.lua)
+  -- upkeep_side_feed.lua, upkeep_carry.lua) and filling the gun turrets (upkeep_turret.lua)
   for _, part in ipairs(SCAN_PARTS) do
     guarded(part[1], part[2].scan, cid, c, acting, log_once)
   end
@@ -343,6 +346,7 @@ local PARTS = {
   relief = Relief,
   side_feed = SideFeed,
   carry = Carry,
+  turret = Turret,
 }
 
 -- Whether a task id is the one her active step acts on (fixed at the call).
@@ -446,6 +450,9 @@ function M.set_enabled(cid, on)
       return active and active.task_id == task_id
     end)
     Carry.stop(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
+    Turret.stop(cid, function(task_id)
       return active and active.task_id == task_id
     end)
     for key, task_id in pairs(storage.upkeep.tasks[cid] or {}) do

@@ -9,8 +9,17 @@
 -- What:
 -- - KEEP: the one table of these items and the count she keeps of each (a part one stack at
 --   most, a building BUILDING_KEEP, wood upkeep_fuel_keep.WOOD_STOCK while no production makes
---   the small poles -- upkeep_fuel_keep.wood_keep -- else none);
--- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building);
+--   the small poles -- upkeep_fuel_keep.wood_keep -- else none; her magazines MAGAZINE_KEEP, for
+--   the combat loop's shooting back -- factorio-ai docs/combat.md 3.7; fewer or none while she
+--   met no threat, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden);
+--   what she carries of an item counts her gun and ammo slots too (carried), a top-up fills her
+--   main inventory to the keep less them;
+-- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
+--   without `stock` (crafted from any plates she holds or fetches, its ingredients gathered as
+--   any need's) at ARMS_PRIORITY, above every build, so she is armed before her next errand;
+--   it is asked whenever its recipe is unlocked;
+-- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building)
+--   but for her ARMS;
 --   an item under LOW_SHARE of its keep and not held off, the one furthest below its keep first
 --   (an item whose recipe her force has not unlocked skipped) and that a top-up gets any of now
 --   (gets_any: wood, a place holding it, or a craft her surplus makes -- each ingredient her
@@ -39,10 +48,13 @@ local Policy = require("commands.hand_craft_policy")
 local R = require("commands.reservations")
 local Hold = require("commands.controller_hold")
 local Supply = require("commands.supply_stores")
+local priority = require("commands.priority")
+local ArmsKeep = require("commands.arms_keep")
 
 local M = {}
 
 M.BUILDING_KEEP = 3
+M.MAGAZINE_KEEP = 20 -- (docs/combat.md 3.7: Nyara keeps 20)
 -- item -> the count she keeps (module header); stack sizes of the game: circuits 200, gears,
 -- pipes and belts 100, burner inserters 50
 M.KEEP = {
@@ -54,9 +66,13 @@ M.KEEP = {
   ["burner-inserter"] = 50,
   ["stone-furnace"] = M.BUILDING_KEEP,
   ["wooden-chest"] = M.BUILDING_KEEP,
+  ["firearm-magazine"] = M.MAGAZINE_KEEP,
 }
+
+M.ARMS = { ["firearm-magazine"] = true }
 M.LOW_SHARE = 0.5 -- under this share of its keep: a top-up
 M.PRIORITY = 0.4 -- below every upkeep need and the surplus put-away (upkeep_surplus.PRIORITY)
+M.ARMS_PRIORITY = priority.BASE.dismantle -- (above every build kind: armed first)
 local FAIL_BACKOFF_TICKS = 3600
 local MAX_BACKOFF_DOUBLINGS = 4 -- x16
 M.LOG_BOOKS = {}
@@ -73,12 +89,31 @@ function M.init()
   return s
 end
 
--- The count of `item` she keeps now (wood: none once a production makes the small poles).
+-- The count of `item` she keeps now (wood: none once a production makes the small poles; her
+-- ammo by the threat she has met, arms_keep).
 function M.keep_of(c, item)
   if item == "wood" then
     return math.min(FuelKeep.WOOD_STOCK, FuelKeep.wood_keep(c))
   end
+  if M.ARMS[item] then
+    return ArmsKeep.magazines(c, M.KEEP[item])
+  end
   return M.KEEP[item] or 0
+end
+
+-- What she has of `item` in her gun and ammo slots (the combat loop arms her from her inventory).
+local function in_arms(c, item)
+  local n = 0
+  for _, kind in ipairs({ defines.inventory.character_guns, defines.inventory.character_ammo }) do
+    local inv = c.entity.get_inventory(kind)
+    n = n + (inv and inv.get_item_count(item) or 0)
+  end
+  return n
+end
+
+-- What she carries of `item`: her main inventory and her arms.
+local function carried(c, item)
+  return c.entity.get_main_inventory().get_item_count(item) + in_arms(c, item)
 end
 
 -- Whether her force can make or gather `item` at all (wood always; a recipe once unlocked).
@@ -119,7 +154,7 @@ local function hold_off(s, cid, item, why)
   end
   log(
     string.format(
-      "[ai-companion] upkeep carry: the top-up of %s %s -- held off %d ticks",
+      "[ai-companion] [WHY] upkeep carry: the top-up of %s %s -- held off %d ticks",
       item,
       why,
       off.until_tick - game.tick
@@ -199,23 +234,23 @@ end
 -- Whether a top-up of `want` more of `item` gets any now (module header): wood (she fells it),
 -- a place holding it, or a craft her surplus makes.
 function M.gets_any(cid, c, item, want)
-  if item == "wood" or Fetch.held_by_place(c, item, want) then
+  if item == "wood" or M.ARMS[item] or Fetch.held_by_place(c, item, want) then
     return true
   end
   return makes(cid, c, item, free_counter(cid, c), {})
 end
 
--- The items under LOW_SHARE of their keep, not held off and obtainable, the furthest below its
--- keep first: {item, keep, share} records.
-local function wanted(s, cid, c)
-  local inv = c.entity.get_main_inventory()
+-- The items under LOW_SHARE of their keep (`arms_only`: of ARMS), not held off and obtainable,
+-- the furthest below its keep first: {item, keep, share} records.
+local function wanted(s, cid, c, arms_only)
   local off = s.backoff[cid] or {}
   local out = {}
   for item in pairs(M.KEEP) do
     local keep = M.keep_of(c, item)
     local held = off[item]
-    if keep > 0 and not (held and game.tick < held.until_tick) and obtainable(c, item) then
-      local share = inv.get_item_count(item) / keep
+    local asked = keep > 0 and not (arms_only and not M.ARMS[item])
+    if asked and not (held and game.tick < held.until_tick) and obtainable(c, item) then
+      local share = carried(c, item) / keep
       if share < M.LOW_SHARE then
         out[#out + 1] = { item = item, keep = keep, share = share }
       end
@@ -227,13 +262,13 @@ local function wanted(s, cid, c)
   return out
 end
 
--- The first wanted item a top-up gets any of (gets_any): item, keep -- or nil; each wanted one
+-- The first wanted item a top-up gets any of (gets_any): item, the count her main inventory is
+-- filled to (its keep less her arms) -- or nil; each wanted one
 -- that gets none held off (a task for it could only fail).
-local function most_wanted(s, cid, c)
-  local inv = c.entity.get_main_inventory()
-  for _, w in ipairs(wanted(s, cid, c)) do
-    if M.gets_any(cid, c, w.item, w.keep - inv.get_item_count(w.item)) then
-      return w.item, w.keep
+local function most_wanted(s, cid, c, arms_only)
+  for _, w in ipairs(wanted(s, cid, c, arms_only)) do
+    if M.gets_any(cid, c, w.item, w.keep - carried(c, w.item)) then
+      return w.item, w.keep - in_arms(c, w.item)
     end
     hold_off(s, cid, w.item, "gets none now (no place holds it, her surplus makes none)")
   end
@@ -242,9 +277,10 @@ end
 
 -- One top-up task of `item` to `keep` submitted (module header); a refused submit logged.
 local function submit(s, cid, item, keep)
+  local arms = M.ARMS[item] == true
   local r = ledger.submit_task(cid, {
-    { type = "ensure_item", item = item, count = keep, stock = true },
-  }, "upkeep", M.PRIORITY)
+    { type = "ensure_item", item = item, count = keep, stock = not arms or nil },
+  }, "upkeep", arms and M.ARMS_PRIORITY or M.PRIORITY)
   if not r.task_id then
     log("[ai-companion] upkeep carry: the top-up of " .. item .. " not submitted: " .. tostring(r.error))
     return
@@ -261,8 +297,9 @@ function M.scan(cid, c, acting, _log_once)
   local building = Stock.building(cid)
   if open then
     local item = s.item[cid]
-    local filled = item and c.entity.get_main_inventory().get_item_count(item) >= M.keep_of(c, item)
-    if (building or filled) and not acting(s.tasks[cid]) then
+    local filled = item and carried(c, item) >= M.keep_of(c, item)
+    local gives_way = building and not M.ARMS[item] -- (her arms are no stock: a build waits)
+    if (gives_way or filled) and not acting(s.tasks[cid]) then
       local why = building and "upkeep carry: a build is ready" or "upkeep carry: filled"
       ledger.cancel_task(s.tasks[cid], why)
       storage.tasks[s.tasks[cid]] = nil
@@ -270,10 +307,8 @@ function M.scan(cid, c, acting, _log_once)
     end
     return
   end
-  if building then
-    return
-  end
-  local item, keep = most_wanted(s, cid, c)
+  -- (a build ready: only her arms are asked)
+  local item, keep = most_wanted(s, cid, c, building)
   if item then
     submit(s, cid, item, keep)
   end

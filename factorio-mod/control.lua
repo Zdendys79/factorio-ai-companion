@@ -16,6 +16,8 @@ require("commands.companion_remote")
 local seen_map = require("commands.seen_map")
 local scout_spiral = require("commands.scout_spiral")
 local nest_book = require("commands.nest_book")
+local combat_loop = require("commands.combat_loop")
+local combat_numbers = require("commands.combat_numbers")
 local walk_path = require("commands.walk_path")
 local walk_clearing = require("commands.walk_clearing")
 local walk_end = require("commands.walk_end")
@@ -40,6 +42,7 @@ local function init_storage()
   nest_book.ensure()
   storage.companions = storage.companions or {}
   storage.dead_companions = storage.dead_companions or {}
+  storage.companion_deaths = nil -- (an earlier build's second death book: the one is dead_companions)
   storage.companion_next_id = storage.companion_next_id or 1
   storage.walking_queues = storage.walking_queues or {}
   storage.context_clear_requests = storage.context_clear_requests or {}
@@ -123,6 +126,7 @@ end)
 
 script.on_configuration_changed(function()
   init_storage()
+  combat_numbers.reset() -- (the prototypes may have changed)
   chest_roles.reapply_store_bars()
   game.print("[AI Companion] Updated to v" .. MOD_VERSION, u.print_color(u.COLORS.system))
 end)
@@ -281,7 +285,6 @@ end
 
 commands.add_command("fac", "AI Companion", handle_fac)
 
-require("commands.action")
 require("commands.building")
 require("commands.chat")
 require("commands.companion")
@@ -299,7 +302,6 @@ require("commands.reserved_tiles")
 require("commands.inserter_circuit")
 require("commands.splitter_set")
 require("commands.combat")
-require("commands.combat_numbers")
 require("commands.enemies")
 require("commands.help")
 require("commands.base_map_query")
@@ -369,6 +371,11 @@ script.on_event(defines.events.on_object_destroyed, function(ev)
 end)
 
 script.on_event(defines.events.on_script_path_request_finished, walk_path.on_path_finished)
+
+-- a fighting companion's walking and shooting states, renewed every tick (commands/combat_loop.lua)
+script.on_event(defines.events.on_tick, function()
+  guard_tick("combat_renew", combat_loop.renew_all, game.tick)
+end)
 
 -- TARGET-WALKABILITY FIX (2026-07-24, Zdendys, live discussion: confirmed real gap --
 -- fac_move_to()/go_to() pass a requested (x,y) through completely unvalidated; a
@@ -527,7 +534,6 @@ script.on_nth_tick(5, function(ev)
   guard_tick("fuel", queues.tick_fuel_queues, ev.tick)
   guard_tick("craft", queues.tick_craft_queues, ev.tick)
   guard_tick("build", queues.tick_build_queues, ev.tick)
-  guard_tick("combat", queues.tick_combat_queues, ev.tick)
   guard_tick("walking", process_walking_queues, ev.tick)
   -- never standing still on a belt or a rail (commands/stand_spot.lua)
   guard_tick("stand_spot", stand_spot.tick, ev.tick)
@@ -544,6 +550,8 @@ script.on_nth_tick(5, function(ev)
   guard_tick("seen_map", seen_map.tick, ev.tick)
   -- the enemy structures of the chunks newly seen (commands/nest_book.lua)
   guard_tick("nest_book", nest_book.tick, ev.tick)
+  -- the companions' combat loop, before the spiral (commands/combat_loop.lua)
+  guard_tick("combat", combat_loop.tick, ev.tick)
   -- the scout's spiral, walked by the mod itself (commands/scout_spiral.lua)
   guard_tick("scout_spiral", scout_spiral.tick, ev.tick)
   -- last: after every queue had its turn this tick (commands/activity.lua)

@@ -158,13 +158,22 @@ local function each_near(si, x, y, span, visit)
   end
 end
 
+-- The nearest seen structure (up to NEAR_CHUNKS chunks away) that point `p` on surface `si` lies
+-- within `reach(rec)` tiles of, or nil.
+function M.within(si, p, reach)
+  local nearest, best = nil, math.huge
+  each_near(si, p.x, p.y, M.NEAR_CHUNKS, function(rec)
+    local distance = u.distance(p, rec)
+    if distance <= reach(rec) and distance < best then
+      nearest, best = rec, distance
+    end
+  end)
+  return nearest
+end
+
 -- Whether point `p` on surface `si` lies within the keep-off of a seen structure.
 function M.near(si, p)
-  local near = false
-  each_near(si, p.x, p.y, M.NEAR_CHUNKS, function(rec)
-    near = near or u.distance(p, rec) <= M.keep_off(rec)
-  end)
-  return near
+  return M.within(si, p, M.keep_off) ~= nil
 end
 
 -- The nest of `first`: every structure linked to it by steps of at most NEST_GAP tiles.

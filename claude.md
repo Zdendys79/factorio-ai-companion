@@ -32,7 +32,6 @@ Categories:
 - `resource_*` - nearest, list, mine, mine_until (skill)
 - `item_*` - pick, craft, recipes
 - `building_*` - place, remove, info, rotate, fuel, fill, empty
-- `action_*` - attack, flee, patrol, wololo
 - `research_*` - get, set, progress
 - `world_*` - scan, scan_enemies, nearest
 - `context_*` - clear, check

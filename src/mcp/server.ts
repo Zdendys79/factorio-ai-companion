@@ -85,8 +85,7 @@ export class FactorioMCPServer {
 
       // Tools that require stopping active skills before execution
       const AUTO_STOP_TOOLS = [
-        'move_to', 'move_follow',
-        'action_attack', 'action_flee', 'action_patrol', 'action_wololo'
+        'move_to', 'move_follow'
       ];
 
       // Check if it's a regular RCON tool

@@ -65,7 +65,7 @@ function M.companion_queue_status(cid)
   mark("fuel", storage.fuel_queues)
   mark("craft", storage.craft_queues)
   mark("build", storage.build_queues)
-  mark("combat", storage.combat_queues)
+  mark("combat", storage.combat_loop)
   -- walk_result (2026-07-16, Zdendys's fast-giveup directive): read-AND-CLEAR --
   -- control.lua's process_walking_queues stashes "approx_arrived"/"unreachable"
   -- here the moment it gives up early on a fac_move_to()-driven walk (see that
@@ -373,7 +373,8 @@ function M.get_companion(id)
   -- "not found", letting the orchestrator/recorder react (discard/respawn) immediately.
   if c then
     storage.dead_companions = storage.dead_companions or {}
-    storage.dead_companions[id] = game.tick
+    -- (her death's record when the game told it -- commands/combat_log.lua -- else its tick)
+    storage.dead_companions[id] = storage.dead_companions[id] or { tick = game.tick }
   end
   return nil
 end

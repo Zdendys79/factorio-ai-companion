@@ -306,67 +306,6 @@ export const TOOLS: Record<string, {
     }
   },
 
-  // Action/Combat
-  action_attack: {
-    desc: "Attack an entity at coordinates (instant)",
-    rcon: "/fac_action_attack {companionId} {x} {y}",
-    params: {
-      companionId: { type: "number", required: true },
-      x: { type: "number", required: true },
-      y: { type: "number", required: true }
-    }
-  },
-  action_attack_start: {
-    desc: "Start attacking (async, tick-based combat)",
-    rcon: "/fac_action_attack_start {companionId} {x} {y}",
-    params: {
-      companionId: { type: "number", required: true },
-      x: { type: "number", required: true },
-      y: { type: "number", required: true }
-    }
-  },
-  action_attack_status: {
-    desc: "Check attack status",
-    rcon: "/fac_action_attack_status {companionId}",
-    params: { companionId: { type: "number", required: true } }
-  },
-  action_attack_stop: {
-    desc: "Stop attacking",
-    rcon: "/fac_action_attack_stop {companionId}",
-    params: { companionId: { type: "number", required: true } }
-  },
-  action_defend: {
-    desc: "Defend current position (attack nearby enemies)",
-    rcon: "/fac_action_defend {companionId} {radius}",
-    params: {
-      companionId: { type: "number", required: true },
-      radius: { type: "number", default: 20 }
-    }
-  },
-  action_flee: {
-    desc: "Flee from danger",
-    rcon: "/fac_action_flee {companionId} {x} {y} {distance}",
-    params: {
-      companionId: { type: "number", required: true },
-      x: { type: "number", required: true },
-      y: { type: "number", required: true },
-      distance: { type: "number", required: true }
-    }
-  },
-  action_patrol: {
-    desc: "Patrol between points",
-    rcon: "/fac_action_patrol {companionId} {points}",
-    params: {
-      companionId: { type: "number", required: true },
-      points: { type: "string", desc: "JSON array of {x,y} points", required: true }
-    }
-  },
-  action_wololo: {
-    desc: "Play wololo sound",
-    rcon: "/fac_action_wololo {companionId}",
-    params: { companionId: { type: "number", required: true } }
-  },
-
   // Research
   research_get: {
     desc: "Get current research status",
@@ -427,15 +366,6 @@ export const SKILLS: Record<string, {
       companionId: { type: "number", required: true },
       resource: { type: "string", desc: "Resource: iron, copper, coal, stone, uranium", required: true },
       amount: { type: "number", desc: "Target amount", default: 50 }
-    }
-  },
-  combat_until: {
-    desc: "HIGH-LEVEL: Autonomously hunt and kill enemies. Handles scanning, walking, attacking. Runs in background.",
-    script: "skills/combat-until.ts",
-    params: {
-      companionId: { type: "number", required: true },
-      targetType: { type: "string", desc: "Target: all, spawner, worm, biter, spitter", default: "all" },
-      maxKills: { type: "number", desc: "Max kills before stopping", default: 10 }
     }
   },
 };

@@ -47,12 +47,10 @@ end
 M.task_eff = task_eff
 
 -- Whether task `t` (id `task_id`) is one of companion `cid`'s that can go next.
+-- (`exclude`: a task id, or a set of them)
 local function ready_for(task_id, t, cid, exclude)
-  return t.cid == cid
-    and t.status == "active"
-    and task_ready(t)
-    and t.cursor <= #t.steps
-    and task_id ~= exclude
+  local left_out = type(exclude) == "table" and exclude[task_id] or task_id == exclude
+  return t.cid == cid and t.status == "active" and task_ready(t) and t.cursor <= #t.steps and not left_out
 end
 
 -- Whether `eff` of task `id` beats the best so far (`best_eff` of `best_id`); a tie goes
@@ -125,7 +123,8 @@ end
 -- (task_id or M.CONTROLLER, its effective priority, its position) of the best step, or nil.
 -- `record`: the idle dispatch's pick -- written to the pick log when that is on
 -- (task_pool_pick_log.lua; not the walk takeover's checks every PREEMPT_CHECK_TICKS);
--- `exclude`: a task id left out (the waiting step's own task -- wait_preempted); a task
+-- `exclude`: a task id or a set of them left out (the waiting step's own task --
+-- wait_preempted; the steps a wave holds back -- task_pool_dispatch); a task
 -- whose waiting step gave way is left out until its wait_held_until -- unless no other
 -- task is ready (review: she stood idle the rest of the hold).
 local function pick_next(cid, c, record, exclude)

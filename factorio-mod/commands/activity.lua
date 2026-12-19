@@ -34,7 +34,7 @@ local QUEUE_TABLES = {
   "gather_queues",
   "fuel_queues",
   "build_queues",
-  "combat_queues",
+  "combat_loop",
 }
 
 -- a queue entry's states after its job ended
