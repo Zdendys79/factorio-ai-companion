@@ -1,4 +1,70 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.343
+  Changes:
+    - The siting rule (factorio-ai docs/combat.md 3.7): combat_numbers.danger -- a worm's range, a spawner's
+      call for help or its spawning radius plus the farthest sight of its units, from the prototypes; /fac_nests
+      gives each nest its danger and its structures' box, nest_book.danger_at a point's.
+    - A fight that holds a step whose place lies in a seen nest's danger refuses the step with that cause
+      (task_pool.hold_for_fight) instead of holding it again at every return.
+    - Nest clearing is the companions' together (his answer to factorio-ai docs/combat.md question 3):
+      /fac_clear <x> <y> | stop | status orders every companion, Nyara too, as one group -- gathered off the
+      nest's danger first, then the fight, one member's flight ending it for all; the safety rule judges the
+      group's guns and ammo together (commands/nest_safety.lua, which also holds too_strong for the defence).
+      The gather point lies beyond the nest box's corners and out of every seen nest's danger, else the nest
+      is refused; the group is the companions of a known role (combat_threat.ROLES), and /fac_companion_role
+      sets no other.
+    - An order's bounds are kept at every look of the combat loop, whether or not a member reaches her errand
+      (nest_clear.sweep); an order or a last end saved by an older version is dropped on an update.
+    - A flight keeps its goal while its way is as safe as when it was picked; past its deadline with a unit
+      still in her watch it is a new flight, never a heal among them; its haven follows the haven order -- a gun
+      turret (where a wave is fought), then a guard, then the base; with no safe haven she flees away only.
+    - The engage rule's arithmetic is a module of its own (commands/combat_engage_rule.lua); a heal's log line
+      gives the threat read, not a fixed count.
+    - A kept flight goal is dropped when a seen nest's reach lies on its way; flights renewed past their
+      deadline are bounded (combat_loop.RENEWALS), then -- or with no safe goal -- she holds ("hold": armed, the
+      engage rule; unarmed, she stands). /fac_nests gives each nest its structures' unit numbers.
+    - A worm is never engaged by the combat loop: worms with no unit send her off their range, and such a
+      flight ends only out of their reach; she never heals in a seen worm's range or an acid puddle
+      (commands/combat_dodge.lua); the clearing's safety rule counts her walk in from a worm's range.
+    - The worm techniques (his answer to factorio-ai docs/combat.md question 5): grenades thrown from the edge
+      of the grenade's range and out of the worm's range at once, turret creep (placed, filled, picked up),
+      circling in a worm's range and keeping off its acid (commands/nest_technique.lua, nest_worm_fight.lua,
+      combat_tools.lua, combat_dodge.lua); a worm refusal becomes the technique's needs, kept by her carry and
+      read by the watch (techniques); data-final-fixes.lua copies the projectiles' area damage.
+    - What a nest clearing asks her to carry is kept once a threat was met (even before the first research)
+      and topped up whole (arms_keep.asked; before, a keep's top-up came only under half of it -- 10 of 12
+      magazines never came); before any threat no combat keep, and her armour only by the threat's keep.
+    - The worm technique's review: every worm's turrets kept by the order and booked for a pick-up task when it
+      ends early (nest_turret_left.lua); a turret taken from her before it stands and given back when it
+      cannot; only the magazines that fit taken; a throw counted only when it threw, never within the blast;
+      grenades judged per member; spots only where a turret stands or trees are felled (nest_turret_spots.lua);
+      the flight under the reserve before any pick-up; each pick-up checked (a fault when nothing came back).
+    - An arms top-up never waits -- a furnace, the drills, room (the ensure_item option `arms`, carried to
+      its ingredients; task_pool_ensure_step fails it at once): above every build, its 14400-tick wait held
+      her builds. No combat keep before a threat (the 5 magazines after the first research dropped).
+    - /fac_threats gives the fronts: each seen nest the pollution reaches or nears, the base's building nearest
+      it and the ammo turrets guarding that edge (the controller guards it before the first wave).
+    - The left turrets' pick-up only off every seen nest's danger, at most 3 tries, then a fault and the turret
+      given up; felling and pick-ups stamped as a clearing's mining; a blocked spot gives way to the next;
+      the holder heals before placing; a second worm's spots counted on their own; a pick-up counts her ammo
+      slots too.
+    - The task pool reserves what she holds for the highest-ranked task first, the older on a tie
+      (a defence's parts before an older build's; commands/task_pool_needs.lua).
+    - A flight never stands among units in her watch: at its bound or with no goal it is renewed from where
+      she stands; one that moved under a tile over a check is stuck and renewed turned; with the renewals
+      spent or no goal she holds -- armed, she engages for the rest of the fight. A flee goal is a spot her
+      body stands on (find_non_colliding_position within half its way), and she shoots from a flight's first
+      look. The progress line says goal=none when she has none; /fac_combat_status is combat_status.lua's.
+      Unarmed and held, she walks to her nearest safe haven (turret, armed guard, base) instead of standing;
+      a fight's hold past combat_loop.HOLD_BOUND logs a fault (commands/combat_flight_check.lua).
+    - A fight is judged on every unit that joins it (within the call for help of a spawner whose call reaches
+      a unit in her watch, beyond her watch too, found once a look: combat_threat.joined); a hold fights from
+      where she stands and closes on none; a goal or haven found among units or out of reach is not picked
+      again in the fight; an unarmed flight -- at once when her ammo runs out -- goes back along her trail
+      (combat_flight.note_trail), else towards her base or an armed guard; a haven's way avoids the units.
+    - A scout's waypoint whose straight way from her crosses a seen enemy base or its danger is moved
+      outward, else dropped (counted: nest), as a waypoint within one is (scout_spiral.lua).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.342
   Changes:
     - Nest clearing (factorio-ai docs/combat.md 3.5): /fac_clear <cid> <x> <y> | stop | status orders a guard

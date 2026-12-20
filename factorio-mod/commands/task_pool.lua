@@ -110,7 +110,9 @@
 --     to mine, the step fails "would mine NAME ...": the controller mines itself;
 --     no_mine="never": the same, and nobody mines it -- the furnace feed's); no_wait=true
 --     (a raw material only from what the stores hold now: where it would wait for the
---     drills, the step fails "no store of NAME ..." at once -- the controller's coal rescue)
+--     drills, the step fails "no store of NAME ..." at once -- the controller's coal rescue);
+--     arms=true (no wait for it or its ingredients -- a furnace, the drills, room: where it
+--     would wait, the step fails "arms: no wait for NAME" at once -- the carry upkeep's arms)
 -- Any step: optional=true -- when it fails, its error goes into the task's step_errors
 -- and the task goes on with the next step (task_pool_ledger.step_failed). An optional
 -- fuel / insert step does not hold its task back for its items (task_ready: it runs
@@ -196,6 +198,7 @@ local diag = require("commands.task_pool_diag")
 local combat_loop = require("commands.combat_loop")
 local wave_guard = require("commands.wave_guard")
 local targeting = require("commands.task_pool_targeting")
+local nest_book = require("commands.nest_book")
 
 local M = {}
 
@@ -317,12 +320,29 @@ end
 -- attempt bound of it counts the fight, but the step's own deadline (ensure_since) kept: a step
 -- held again and again still ends (P8); her flight's walk is kept. A build that already ended
 -- is booked by its own poll first (placed: consumed and the step done -- never placed twice).
+-- A step whose place lies in a seen nest's danger (the siting rule's, nest_book.danger_at) is
+-- held there again at every return: the fight refuses it at once, with that cause.
 local function hold_for_fight(cid, c, active, t, step)
   if active.state == "building" and not queues.get_build_status(cid).active then
     act.poll_building(cid, active, t, step)
     return
   end
   drop_step(cid, c, active, t)
+  local place = targeting.step_target_pos(t, step)
+  local nest = place and nest_book.danger_at(c.entity.surface.index, place)
+  if nest then
+    local why = string.format(
+      "a fight holds the step: its place (%.0f,%.0f) lies in the danger of the seen %s at (%.0f,%.0f)",
+      place.x,
+      place.y,
+      nest.name,
+      nest.x,
+      nest.y
+    )
+    log("[ai-companion] [combat] #" .. cid .. " refuses task " .. active.task_id .. ": " .. why)
+    common.fail_step(cid, active, why)
+    return
+  end
   if t.ctx then
     local since = t.ctx.ensure_since
     ledger.clear_ensure_ctx(t)

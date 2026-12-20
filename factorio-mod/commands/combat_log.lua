@@ -45,13 +45,12 @@ end
 function M.flight(cid, e, goal, moved, group)
   log(
     string.format(
-      "[ai-companion] [combat] #%d fleeing tick=%d at (%.1f,%.1f) goal=(%.1f,%.1f) moved=%.1f %s",
+      "[ai-companion] [combat] #%d fleeing tick=%d at (%.1f,%.1f) goal=%s moved=%.1f %s",
       cid,
       game.tick,
       e.position.x,
       e.position.y,
-      goal and goal.x or 0,
-      goal and goal.y or 0,
+      goal and string.format("(%.1f,%.1f)", goal.x, goal.y) or "none",
       moved,
       M.about(group)
     )

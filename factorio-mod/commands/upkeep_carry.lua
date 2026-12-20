@@ -12,16 +12,21 @@
 --   the small poles -- upkeep_fuel_keep.wood_keep -- else none; her magazines MAGAZINE_KEEP, for
 --   the combat loop's shooting back -- factorio-ai docs/combat.md 3.7; fewer or none while she
 --   met no threat, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden;
---   one light armour, worn, once her magazine keep is full -- arms_keep.armour);
+--   one light armour, worn, once her magazine keep is full -- arms_keep.armour; the grenades and
+--   gun turrets a nest clearing's worm technique needs, while it waits for them -- arms_keep.item);
 --   what she carries of an item counts her gun, ammo and armour slots too (carried), a top-up fills her
 --   main inventory to the keep less them;
 -- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
 --   without `stock` (crafted from any plates she holds or fetches, its ingredients gathered as
---   any need's) at ARMS_PRIORITY, above every build, so she is armed before her next errand;
+--   any need's) at ARMS_PRIORITY, above every build, so she is armed before her next errand --
+--   with `arms`: it never waits -- a furnace, the drills, room (above every build, a wait would
+--   hold her builds; it fails at once, held off and logged);
 --   it is asked whenever its recipe is unlocked;
 -- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building)
 --   but for her ARMS;
---   an item under LOW_SHARE of its keep and not held off, the one furthest below its keep first
+--   an item under LOW_SHARE of its keep -- or under what a nest clearing asks her to carry
+--   (arms_keep.asked: the clearing waits for it whole) -- and not held off, the one furthest
+--   below its keep first
 --   (an item whose recipe her force has not unlocked skipped) and that a top-up gets any of now
 --   (gets_any: wood, a place holding it, or a craft her surplus makes -- each ingredient her
 --   surplus, a place or such a craft in turn gives; one that gets none is held off as a failed
@@ -69,9 +74,13 @@ M.KEEP = {
   ["wooden-chest"] = M.BUILDING_KEEP,
   ["firearm-magazine"] = M.MAGAZINE_KEEP,
   ["light-armor"] = 1, -- (worn: arms_keep.armour)
+  grenade = 0, -- (a worm technique's: arms_keep.item while a clearing waits for them)
+  ["gun-turret"] = 0, -- (the turret creep's, the same)
 }
 
-M.ARMS = { ["firearm-magazine"] = true, ["light-armor"] = true }
+M.ARMS = { ["firearm-magazine"] = true, ["light-armor"] = true, grenade = true, ["gun-turret"] = true }
+-- the arms a clearing's worm technique asks for, kept only while it waits for them
+local TECHNIQUE_ITEMS = { grenade = true, ["gun-turret"] = true }
 M.LOW_SHARE = 0.5 -- under this share of its keep: a top-up
 M.PRIORITY = 0.4 -- below every upkeep need and the surplus put-away (upkeep_surplus.PRIORITY)
 M.ARMS_PRIORITY = priority.BASE.dismantle -- (above every build kind: armed first)
@@ -99,6 +108,9 @@ function M.keep_of(c, item)
   end
   if item == "light-armor" then
     return ArmsKeep.armour(c)
+  end
+  if TECHNIQUE_ITEMS[item] then
+    return ArmsKeep.item(c, item)
   end
   if M.ARMS[item] then
     return ArmsKeep.magazines(c, M.KEEP[item])
@@ -259,7 +271,7 @@ local function wanted(s, cid, c, arms_only)
     local asked = keep > 0 and not (arms_only and not M.ARMS[item])
     if asked and not (held and game.tick < held.until_tick) and obtainable(c, item) then
       local share = carried(c, item) / keep
-      if share < M.LOW_SHARE then
+      if share < M.LOW_SHARE or carried(c, item) < ArmsKeep.asked(c, item) then
         out[#out + 1] = { item = item, keep = keep, share = share }
       end
     end
@@ -287,7 +299,7 @@ end
 local function submit(s, cid, item, keep)
   local arms = M.ARMS[item] == true
   local r = ledger.submit_task(cid, {
-    { type = "ensure_item", item = item, count = keep, stock = not arms or nil },
+    { type = "ensure_item", item = item, count = keep, stock = not arms or nil, arms = arms or nil },
   }, "upkeep", arms and M.ARMS_PRIORITY or M.PRIORITY)
   if not r.task_id then
     log("[ai-companion] upkeep carry: the top-up of " .. item .. " not submitted: " .. tostring(r.error))

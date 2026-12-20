@@ -48,6 +48,8 @@ M.NO_MINE_REASON = NO_MINE_REASON
 -- the hand-craft policy or use an ingredient that is no surplus (the option `stock`:
 -- upkeep_carry's top-up of her own stock; stock_surplus)
 M.STOCK_REASON = "stock: none taken of "
+-- an arms step's failure where it would wait (option `arms`: task_pool_ensure_step.act)
+M.ARMS_REASON = "arms: no wait for "
 -- the start of a step's failure where it found no store and a drill of it stands
 -- (task_pool_ensure_waits)
 M.DRILL_WAIT_REASON = Waits.DRILL_WAIT_REASON
@@ -434,13 +436,13 @@ local function stock_refused(need, why)
   return need.stock and (why ~= "free" or need.far) or false
 end
 
--- The first ingredient of `craft_count` crafts she holds too little of, as the need to push, or
--- nil when she holds them all.
-local function short_ingredient(held, recipe, craft_count)
+-- The first ingredient of `craft_count` crafts she holds too little of, as the need to push (its
+-- `arms` carried down), or nil when she holds them all.
+local function short_ingredient(held, recipe, craft_count, arms)
   for _, ing in ipairs(recipe.ingredients) do
     local needed_amount = craft_count * ing.amount
     if held(ing.name) < needed_amount then
-      return { item = ing.name, count = needed_amount }
+      return { item = ing.name, count = needed_amount, arms = arms }
     end
   end
   return nil
@@ -451,7 +453,7 @@ end
 -- the failure when it makes none. Returns crafts, push, kind, err.
 local function plan_craft(c, cid, need, held, recipe, craft_count)
   if not need.stock then
-    return craft_count, short_ingredient(held, recipe, craft_count)
+    return craft_count, short_ingredient(held, recipe, craft_count, need.arms)
   end
   local crafts, push = Surplus.plan(cid, c, need, held, recipe, craft_count)
   if crafts > 0 or push then

@@ -5,6 +5,7 @@ local u = require("commands.init")
 local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
+local priority = require("commands.priority")
 
 local M = {}
 
@@ -16,9 +17,9 @@ local task_ready = targeting.task_ready
 -- at submit_task time and nothing ever refreshed it afterward, even though the
 -- whole point of submitting ahead of having materials is that something else
 -- -- gather_queues, another task's own by-product, a later delivery -- can supply
--- them in the meantime). Iterates tasks in task_id order (oldest first) so an
--- older task claims newly-available stock before a younger one, consistent with
--- the pool's own task_id tiebreak elsewhere.
+-- them in the meantime). Iterates tasks by rank, then task_id (oldest first), so a
+-- higher-ranked task, then an older one, claims newly-available stock first,
+-- consistent with the pool's own priority and task_id tiebreak elsewhere.
 --
 -- ONLY does this work for companions whose inventory actually CHANGED since the
 -- last tick (2026-07-07, Zdendys: "Ono neni jakym jinym zpusobem, bez zasahu
@@ -63,7 +64,14 @@ local task_ready = targeting.task_ready
 -- moment ANY inventory change makes them satisfiable, well before this ceiling).
 local TASK_NEEDS_UNMET_GIVEUP_TICKS = 6000 -- 100 game-seconds @ 60 ticks/s
 
--- The active tasks with outstanding needs, oldest first.
+-- A task's rank for her held items: its base priority (a defence build's above the other builds,
+-- factorio-ai src/rl/build_queue.py REQUEST_PRIORITY), else its kind's.
+local function rank_of(t)
+  return t.priority or priority.base(t.kind) or 0
+end
+
+-- The active tasks with outstanding needs, the highest rank first, the older on a tie (what she
+-- holds goes to the task that ranks first: when plates are short, a defence's parts first).
 local function needy_tasks()
   local ids = {}
   for task_id, t in pairs(storage.tasks) do
@@ -71,7 +79,13 @@ local function needy_tasks()
       ids[#ids + 1] = task_id
     end
   end
-  table.sort(ids)
+  table.sort(ids, function(a, b)
+    local ra, rb = rank_of(storage.tasks[a]), rank_of(storage.tasks[b])
+    if ra ~= rb then
+      return ra > rb
+    end
+    return a < b
+  end)
   return ids
 end
 

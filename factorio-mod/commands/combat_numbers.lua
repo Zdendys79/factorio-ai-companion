@@ -181,11 +181,11 @@ end
 -- The numbers by kind name for her combat loop (commands/combat_loop.lua), kept per gun, ammo,
 -- armour and the force's bonuses -- a pure function of the prototypes and that key, so the same
 -- on every machine: {rate, range, magazine, by_name = {[name] = row}}, or nil, error.
-local kept = {}
+local kept, dangers = {}, {}
 
 -- The kept numbers dropped (a mod or game version changed the prototypes).
 function M.reset()
-  kept = {}
+  kept, dangers = {}, {}
 end
 
 -- Tiles within which an enemy structure `name` acts on her: a worm's attack range, a spawner's
@@ -199,6 +199,41 @@ function M.reach(name)
     return proto.attack_parameters and proto.attack_parameters.range or 0
   end
   return proto.type == "unit-spawner" and proto.call_for_help_radius or 0
+end
+
+-- The largest call for help of any spawner kind (tiles): the units that near one fighting join it.
+function M.call_for_help()
+  if dangers.call == nil then
+    local most = 0
+    local spawners = prototypes.get_entity_filtered({ { filter = "type", type = { "unit-spawner" } } })
+    for _, proto in pairs(spawners) do
+      most = math.max(most, proto.call_for_help_radius or 0)
+    end
+    dangers.call = most
+  end
+  return dangers.call
+end
+
+-- Tiles round an enemy structure `name` within which it acts on what stands there unprovoked or
+-- at a shot (the siting rule's danger, P7/P28): a worm's attack range; a spawner's call for help,
+-- or where its units gather (its spawning radius) plus the farthest any of them sees, whichever is
+-- farther; 0 for anything else.
+function M.danger(name)
+  if dangers[name] then
+    return dangers[name]
+  end
+  local proto = prototypes.entity[name]
+  local out = proto and proto.type == "turret" and M.reach(name) or 0
+  if proto and proto.type == "unit-spawner" then
+    local sight = 0
+    for _, def in ipairs(proto.result_units or {}) do
+      local unit = prototypes.entity[def.unit]
+      sight = math.max(sight, unit and unit.vision_distance or 0)
+    end
+    out = math.max(proto.call_for_help_radius or 0, (proto.spawning_radius or 0) + sight)
+  end
+  dangers[name] = out
+  return out
 end
 
 -- The damage a round of `ammo_name` does before resistances (to rank her ammo).

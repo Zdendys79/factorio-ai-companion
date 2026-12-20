@@ -18,7 +18,10 @@
 --                               ammo turrets within GUARD_RADIUS of its first hit; base: the
 --                               players' force's spawn;
 --                               polluted_nests: the seen nests' chunks of surface 1 the pollution
---                               reaches or nears within FRONT tiles (a wave is coming)
+--                               reaches or nears within FRONT tiles (a wave is coming); fronts:
+--                               one {x, y, ex, ey, turrets} each -- the nest, the base's building
+--                               nearest it (ex, ey: the edge a wave comes at) and the players' ammo
+--                               turrets within GUARD_RADIUS of that edge
 --
 -- wave_at(si, p, margin)        -> of the attacks with a hit within HOT_TICKS whose area plus
 --                                  `margin` holds point p on surface si, the one whose centre is
@@ -321,17 +324,46 @@ local function polluted_near(surface, x, y)
   return false
 end
 
+-- The base's building on surface 1 nearest (x, y) (base_map's entries), or nil.
+local function edge_toward(x, y)
+  local best, nearest = nil, math.huge
+  for _, entry in pairs((storage.base_map or {}).entries or {}) do
+    local d = (entry.x - x) ^ 2 + (entry.y - y) ^ 2
+    if entry.surface == 1 and entry.type ~= "ammo-turret" and d < nearest then
+      best, nearest = entry, d
+    end
+  end
+  return best
+end
+
+-- The front of a nest at (x, y) (module header), or nil when the base has no building yet.
+local function front_of(surface, x, y)
+  local edge = edge_toward(x, y)
+  if not edge then
+    return nil
+  end
+  local turrets = surface.count_entities_filtered({
+    type = "ammo-turret",
+    force = "player",
+    position = { x = edge.x, y = edge.y },
+    radius = M.GUARD_RADIUS,
+  })
+  return { x = x, y = y, ex = edge.x, ey = edge.y, turrets = turrets }
+end
+
 -- The seen nests' chunks of surface 1 the pollution reaches or nears within FRONT (a wave is
--- coming): one structure a chunk looked at.
+-- coming), one structure a chunk looked at: their count and their fronts.
 local function polluted_nests()
-  local surface, n = game.surfaces[1], 0
+  local surface, fronts = game.surfaces[1], {}
+  local n = 0
   for _, chunk in pairs((storage.nest_book or {})[1] or {}) do
     local _, rec = next(chunk)
     if rec and polluted_near(surface, rec.x, rec.y) then
       n = n + 1
+      fronts[#fronts + 1] = front_of(surface, rec.x, rec.y)
     end
   end
-  return n
+  return n, fronts
 end
 
 commands.add_command("fac_threats", nil, function(cmd)
@@ -343,12 +375,14 @@ commands.add_command("fac_threats", nil, function(cmd)
       asked[#asked + 1] = tonumber(id)
     end
     local attacks, gone = M.answer(tonumber(words[1]) or -1, asked)
+    local polluted, fronts = polluted_nests()
     u.json_response({
       base = { x = spawn.x, y = spawn.y },
       attacks = attacks,
       count = #attacks, -- (an empty list may come as {}: the count says how many)
       gone = gone,
-      polluted_nests = polluted_nests(),
+      polluted_nests = polluted,
+      fronts = fronts,
     })
   end)
 end)

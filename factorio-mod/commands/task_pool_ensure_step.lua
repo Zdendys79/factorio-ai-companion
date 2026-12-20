@@ -91,7 +91,8 @@ end
 
 -- The step's need stack, made at its first action.
 local function init_stack(c, t, step)
-  -- (no_pull / raw / no_mine / no_wait / stock: the step's options, task_pool_ensure_item.lua; more = N: the
+  -- (no_pull / raw / no_mine / no_wait / stock / arms: the step's options,
+  -- task_pool_ensure_item.lua; more = N: the
   -- count is what she holds of the item when the step starts plus N -- review: a
   -- count the controller read earlier made her get what she burned meanwhile too)
   if not t.ctx.ensure_stack then
@@ -108,6 +109,7 @@ local function init_stack(c, t, step)
         no_mine = step.no_mine,
         no_wait = step.no_wait,
         stock = step.stock,
+        arms = step.arms,
       },
     }
   end
@@ -174,6 +176,11 @@ function M.act(cid, c, active, t, step)
   end
   if kind == "satisfied" then
     on_satisfied(cid, active, t, step)
+  elseif kind == "wait" and t.ctx.ensure_stack[#t.ctx.ensure_stack].arms then
+    -- (an arms top-up ranks above every build: any wait of it -- a furnace, the drills, room --
+    -- would hold her builds; it fails at once, the carry upkeep holds it off and logs it)
+    local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+    common.fail_step(cid, active, ensure_item.ARMS_REASON .. need.item .. " (it would wait)")
   elseif kind == "wait" then
     on_wait(cid, c, active, t)
   elseif kind == "gather" or kind == "craft" then

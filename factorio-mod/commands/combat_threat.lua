@@ -12,13 +12,18 @@
 --                        units of her watch within a spawner's call for help, which join a
 --                        fight that near; the structures `skip` holds by unit number (a nest
 --                        clearing's: commands/nest_clear.lua) left out
+--   joined(e, group, wide, kinds) -- both with the units that join their fight: those within
+--                        the call for help of a spawner whose call reaches a unit of her watch
 --   keep(threat, gun_range, look_ticks) -- the distance she keeps from one threat
+--   ROLES, role(c)    -- what each role does in a fight; companion `c`'s row, nil for a role not
+--                        in it
 local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
 local seen_map = require("commands.seen_map")
 
 local M = {}
 
+M.LOOK_TICKS = 15 -- ticks between two looks of the combat loop (combat_loop.EVERY)
 M.SIGHT = 32 -- tiles she reads round her (what a player sees round the character)
 -- tiles she watches in a fight: the chunks the game shows round her (seen_map.CHARACTER_R round
 -- her chunk) -- a group out of it is out of her sight
@@ -30,6 +35,9 @@ M.RESERVE_SHARE = 0.4 -- of her max health: below it she flees
 M.HEAL_SHARE = 0.9 -- of her max health: healed
 M.ENGAGE_SLACK = 3 -- a fight may last this many times its time to kill ...
 M.WALK_SLACK = 3 -- ... plus this many times her straight run
+-- what each companion role does in a fight (commands/combat_loop.lua); a companion of no role is
+-- a builder, a role not in it is no companion's
+M.ROLES = { scout = { guard = true }, rover = { guard = true }, builder = { guard = false } }
 local THREAT_TYPES = { "unit", "turret", "unit-spawner" }
 
 -- Her selected slot `index` of `slots` filled, when empty, from the stack of `main` it takes
@@ -195,6 +203,76 @@ function M.read(e, kinds, radius, skip)
   return close(group), close(wide)
 end
 
+-- Whether `p` lies within `call` tiles of one of `group`'s units.
+local function in_call(group, p, call)
+  for _, one in ipairs(group.units) do
+    if u.distance(one.entity.position, p) <= call then
+      return true
+    end
+  end
+  return false
+end
+
+-- The units that join a fight round her: those within the call for help of every spawner whose
+-- call reaches a unit of `wide` (her watch's), found once.
+local function joiners(e, wide)
+  if #wide.units == 0 then
+    return {}
+  end
+  local spawners = e.surface.find_entities_filtered({
+    position = e.position,
+    radius = M.WATCH + numbers.call_for_help(),
+    force = "enemy",
+    type = "unit-spawner",
+  })
+  local out, taken = {}, {}
+  for _, spawner in pairs(spawners) do
+    local call = numbers.reach(spawner.name)
+    if in_call(wide, spawner.position, call) then
+      local near = e.surface.find_entities_filtered({
+        position = spawner.position,
+        radius = call,
+        force = "enemy",
+        type = "unit",
+      })
+      for _, unit in pairs(near) do
+        if not taken[unit.unit_number] then
+          taken[unit.unit_number] = true
+          out[#out + 1] = unit
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- `group` with the units of `found` it does not hold yet (`kinds`: as read's).
+local function with(e, group, found, kinds)
+  if #group.units == 0 or #found == 0 then
+    return group
+  end
+  local out, member = empty(), {}
+  for _, list in ipairs({ group.units, group.worms }) do
+    for _, one in ipairs(list) do
+      member[one.entity.unit_number] = true
+      add(out, one.entity, one.row, one.distance)
+    end
+  end
+  for _, unit in ipairs(found) do
+    if not member[unit.unit_number] then
+      add(out, unit, kinds and kinds[unit.name] or {}, u.distance(e.position, unit.position))
+    end
+  end
+  out.spawners = group.spawners
+  return close(out)
+end
+
+-- `group` and `wide` (read's) with the units that join their fight (joiners).
+function M.joined(e, group, wide, kinds)
+  local found = joiners(e, wide)
+  return with(e, group, found, kinds), with(e, wide, found, kinds)
+end
+
 -- Whether a unit of `found` (her watch) belongs to the group round her: within `radius` of her,
 -- or within the call for help of a spawner within `radius` (its defenders).
 function M.near(e, found, radius)
@@ -226,6 +304,10 @@ function M.keep(threat, gun_range, look_ticks)
     return numbers.reach(threat.entity.name) + M.WORM_MARGIN
   end
   return math.max((row.range or 0) + M.KEEP_MARGIN, gun_range - (row.speed or 0) * look_ticks)
+end
+
+function M.role(c)
+  return M.ROLES[c.role or "builder"]
 end
 
 return M

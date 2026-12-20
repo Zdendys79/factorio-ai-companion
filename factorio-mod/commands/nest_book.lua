@@ -10,11 +10,16 @@
 -- spiral: a waypoint keeps off a seen spawner by SPAWNER_KEEP, off a seen worm by its range +
 -- WORM_MARGIN.
 --
--- /fac_nests [surface_index]  -> {structures, nests = {{x, y, spawners, worms, kinds = {[name] =
---                                count}, reach (largest keep-off), seen (first tick), pollution}}}
+-- /fac_nests [surface_index]  -> {structures, nests = {{x, y, x1, y1, x2, y2 (its structures'
+--                                box), spawners, worms, kinds = {[name] = count}, reach (largest
+--                                keep-off), danger (largest combat_numbers.danger: the siting
+--                                rule's), seen (first tick), pollution, units (its structures'
+--                                unit numbers, ascending: the nest's identity while any stands)}}}
+-- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
+local numbers = require("commands.combat_numbers")
 
 local M = {}
 
@@ -172,6 +177,14 @@ function M.within(si, p, reach)
   return nearest
 end
 
+-- The nearest seen structure on surface `si` whose danger (combat_numbers.danger: the siting
+-- rule's) point `p` lies within, or nil.
+function M.danger_at(si, p)
+  return M.within(si, p, function(rec)
+    return numbers.danger(rec.name)
+  end)
+end
+
 -- Whether point `p` on surface `si` lies within the keep-off of a seen structure.
 function M.near(si, p)
   return M.within(si, p, M.keep_off) ~= nil
@@ -205,9 +218,14 @@ end
 
 -- One nest's summary.
 local function summary(surface, members)
-  local out = { x = 0, y = 0, spawners = 0, worms = 0, kinds = {}, reach = 0, seen = math.huge }
+  local out =
+    { x = 0, y = 0, spawners = 0, worms = 0, kinds = {}, reach = 0, danger = 0, seen = math.huge, units = {} }
+  out.x1, out.y1, out.x2, out.y2 = math.huge, math.huge, -math.huge, -math.huge
   for _, rec in ipairs(members) do
     out.x, out.y = out.x + rec.x / #members, out.y + rec.y / #members
+    out.x1, out.y1 = math.min(out.x1, rec.x), math.min(out.y1, rec.y)
+    out.x2, out.y2 = math.max(out.x2, rec.x), math.max(out.y2, rec.y)
+    out.danger = math.max(out.danger, numbers.danger(rec.name))
     if rec.type == "unit-spawner" then
       out.spawners = out.spawners + 1
     else
@@ -216,7 +234,9 @@ local function summary(surface, members)
     out.kinds[rec.name] = (out.kinds[rec.name] or 0) + 1
     out.reach = math.max(out.reach, M.keep_off(rec))
     out.seen = math.min(out.seen, rec.seen)
+    out.units[#out.units + 1] = rec.unit
   end
+  table.sort(out.units)
   out.pollution = surface and surface.get_pollution({ out.x, out.y }) or 0
   return out
 end

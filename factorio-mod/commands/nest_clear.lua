@@ -1,40 +1,49 @@
--- A nest clearing (factorio-ai docs/combat.md 3.5; P28: the second helper destroys the enemies'
--- bases): the controller picks the nest and when (src/rl/clearing.py), the mod judges whether it
--- is safe and carries the clearing out as one step of her combat loop (commands/combat_loop.lua).
+-- A nest clearing by the companions together (factorio-ai docs/combat.md 3.5; P28: the companions
+-- destroy the enemies' bases together, as one group, systematically): the controller picks the
+-- nest and when (src/rl/clearing.py), the mod judges whether the group is safe there
+-- (commands/nest_safety.lua) and carries it out as one errand of each member's combat loop
+-- (commands/combat_errand.lua).
 --
--- Why: a nest the base's pollution reaches sends waves; she clears it before, but only one her
--- gun kills -- every number from the prototypes (commands/combat_numbers.lua).
+-- Why: one companion alone is never sent; the group's guns together clear what one cannot.
 -- What:
--- - order(cid, c, x, y): the nest at (x, y) ordered when it is safe (`safe`), else why not --
---   "gun: ..." (its worms or a unit the nest spawns now kill her first, her ammo cannot hurt
---   one, or its spawners spawn faster than she kills: a better gun, armour or ammo is wanted),
---   "ammo: ..." (her magazines do not hold the nest's rounds: her keep is raised to that --
---   arms_keep.for_clearing -- and the order waits for her rearm), "unarmed", "peaceful", "no nest";
--- - safe: at each worm, standing her stand off it (her gun's range less her walk's arrival,
---   u.ARRIVE), every worm whose range covers that stand fires on her together, and that worm is
---   killed before they take her below RESERVE_SHARE; every unit kind its spawners spawn at the
---   enemy's evolution now the same one at a time; her rounds hold the nest's -- each structure's
---   at its live max health, each spawner's owned and owned defensive units of its dearest kind
---   spawned now, and the units its spawn cooldown at that evolution adds while she fights;
--- - step(cid, e, nums): the order's next move while no unit is on her -- the units that come are
---   the loop's (engage, or flee: a flight ends the order, `interrupt`): healed to HEAL_SHARE
---   first, then the worms one by one, the nearest first, then the spawners: she walks to her
---   stand off it and shoots it; below RESERVE she flees from it; the order's deadline
---   (WALK_SLACK x her run and ENGAGE_SLACK x its time to kill; the shares and slacks
---   combat_threat's) renewed at every structure killed and while her health rises as she heals,
---   past it with neither it ends "stalemate";
--- - deadline(cid): the order's deadline; owns(cid): the order's structures by unit number (the
---   loop reads them as the step's, not as threats to keep off);
--- - storage.nest_clear[cid] = {x, y, units, left, health, span, deadline};
---   storage.nest_cleared[cid] = {outcome = done|interrupted, why, x, y, tick} (the last order's end).
+-- - order(x, y): the nest at (x, y) ordered to every companion (nest_safety.members) when the
+--   group is safe there, else why not -- "gun: ...", "ammo: ...", "unarmed: #cid", "peaceful",
+--   "no nest", "no companion", "no gather point: ...";
+-- - the order's phases: "gather" -- every member walks to the gather point (the nest's danger,
+--   combat_numbers.danger, + WORM_MARGIN off its structures' box, on the side of the base, out of
+--   every seen nest's danger); once
+--   every one stands within her walk's arrival (u.ARRIVE) of it, "fight"; past the gather
+--   deadline (WALK_SLACK x the farthest member's run) it ends "not gathered"; "fight" -- each
+--   member: healed to HEAL_SHARE first, then the worms one by one, the nearest to her first,
+--   then the spawners: she walks to her stand off it (nest_safety.stand_off) and shoots it; below
+--   RESERVE she flees from it; the units that come are each loop's (engage, or flee: any
+--   member's flight ends the order for all, `interrupt`); the order's deadline (ENGAGE_SLACK x the
+--   fight's seconds) renewed at every structure killed and while a member's health rises as she
+--   heals, past it with neither it ends "stalemate"; a member gone ends it; a worm the guns cannot
+--   clear is fought by the order's technique (nest_safety's judge, commands/nest_worm_fight.lua:
+--   grenades or turret creep, circling in its range), the turrets picked up before the order ends
+--   (an order ending earlier books them for a pick-up of their own: commands/nest_turret_left.lua;
+--   a member under the reserve flees before any pick-up);
+-- - step(cid, c, nums): her next move ({walk}, {stand}, {target}, {flee}), nil with no order;
+-- - sweep(): every open order's bounds kept at each look of the loop (combat_loop.tick), whether or
+--   not a member reaches her errand; migrate(): what an older version saved in another shape
+--   dropped (on_configuration_changed and every sweep);
+-- - deadline(cid), owns(cid) (the order's structures by unit number: the loop reads them as the
+--   step's, not as threats to keep off), interrupt(cid, c, why);
+-- - storage.nest_clear[cid] = the group's order {x, y, units, members, phase, gather, left, health,
+--   span, deadline} (one table, every member's key); storage.nest_cleared = {outcome =
+--   done|interrupted, why, x, y, tick} (the last order's end).
 --
--- /fac_clear <cid> <x> <y> | stop | status -> {ok, why} | {stopped} | {order, last}
+-- /fac_clear <x> <y> | stop | status -> {ok, why} | {stopped} | {order, last}
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
+local safety = require("commands.nest_safety")
 local ArmsKeep = require("commands.arms_keep")
 local combat_log = require("commands.combat_log")
+local worm_fight = require("commands.nest_worm_fight")
+local turrets_left = require("commands.nest_turret_left")
 
 local M = {}
 
@@ -43,200 +52,93 @@ local function orders()
   return storage.nest_clear
 end
 
--- An order's end booked (`outcome`, `why`), her clearing keep dropped.
-local function finish(cid, c, outcome, why)
-  local order = orders()[cid]
-  if not order then
-    return
-  end
-  orders()[cid] = nil
-  storage.nest_cleared = storage.nest_cleared or {}
-  storage.nest_cleared[cid] = { outcome = outcome, why = why, x = order.x, y = order.y, tick = game.tick }
-  if c and c.entity and c.entity.valid then
-    ArmsKeep.for_clearing(c, nil)
-    combat_log.change(
-      cid,
-      c.entity,
-      "clear-" .. outcome,
-      string.format("nest=(%.0f,%.0f)", order.x, order.y),
-      why
-    )
-  end
+-- Whether `order` has the shape this version writes (an order saved by an older one has not).
+local function current(order)
+  return type(order) == "table" and type(order.members) == "table" and order.phase ~= nil
 end
 
--- The weight of a spawn point list at evolution `evo` (linear between points, the end ones held).
-local function weight_at(points, evo)
-  local before
-  for _, point in ipairs(points or {}) do
-    if evo <= point.evolution_factor then
-      if not before then
-        return point.weight
-      end
-      local span = point.evolution_factor - before.evolution_factor
-      local t = span > 0 and (evo - before.evolution_factor) / span or 1
-      return before.weight + t * (point.weight - before.weight)
-    end
-    before = point
-  end
-  return before and before.weight or 0
-end
-
--- The unit kinds spawner `name` spawns at evolution `evo`.
-local function spawned(name, evo)
-  local out = {}
-  local proto = prototypes.entity[name]
-  for _, def in ipairs(proto and proto.result_units or {}) do
-    if weight_at(def.spawn_points, evo) > 0 then
-      out[#out + 1] = def.unit
+-- The group's order `order` ended (`outcome`, `why`) for every member, their clearing keeps dropped.
+local function finish(order, outcome, why)
+  storage.nest_cleared = { outcome = outcome, why = why, x = order.x, y = order.y, tick = game.tick }
+  worm_fight.check(order)
+  turrets_left.book(order.placed, order.technique and order.technique.holder)
+  for cid in pairs(order.members) do
+    orders()[cid] = nil
+    local c = storage.companions and storage.companions[cid]
+    if c and c.entity and c.entity.valid then
+      ArmsKeep.for_clearing(c, nil)
+      ArmsKeep.for_items(c, nil)
+      local about = string.format("nest=(%.0f,%.0f)", order.x, order.y)
+      combat_log.change(cid, c.entity, "clear-" .. outcome, about, why)
     end
   end
-  return out
 end
 
--- Why one enemy kind `name` kills her first (her `nums`, healed `health`), or nil: the engage
--- rule (combat_loop's killable) for one of it.
-function M.too_strong(name, nums, health)
-  local row = nums.by_name[name]
-  if not (row and row.rounds) then
-    return "gun: her ammo cannot hurt " .. name
+-- The gather point of the nest `parts` on surface `si` (module header): off the box's centre
+-- toward `base` by the danger, WORM_MARGIN and the box's half diagonal (its corners' reach), then
+-- on toward the base by u.ARRIVE while it lies in any seen nest's danger; nil when no point on
+-- that way to the base is out of every danger.
+local function gather_point(si, parts, base)
+  local x1, y1, x2, y2, danger = math.huge, math.huge, -math.huge, -math.huge, 0
+  for _, rec in ipairs(parts) do
+    x1, y1, x2, y2 = math.min(x1, rec.x), math.min(y1, rec.y), math.max(x2, rec.x), math.max(y2, rec.y)
+    danger = math.max(danger, numbers.danger(rec.name))
   end
-  local seconds = row.rounds / nums.rate
-  if seconds * (row.dps or 0) >= health * (1 - threat.RESERVE_SHARE) then
-    return string.format("gun: %s kills her first (%.1f s x %.1f/s)", name, seconds, row.dps or 0)
-  end
+  local cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+  local dx, dy = base.x - cx, base.y - cy
+  local length = math.sqrt(dx * dx + dy * dy)
+  dx, dy = length > 0 and dx / length or 1, length > 0 and dy / length or 0
+  local off = danger + threat.WORM_MARGIN + math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / 2
+  repeat
+    local point = { x = cx + dx * off, y = cy + dy * off }
+    if not nest_book.danger_at(si, point) then
+      return point
+    end
+    off = off + u.ARRIVE
+  until off > length
   return nil
 end
 
--- Her rounds to kill the standing structure `rec` at its live max health (evolution raises it).
-local function rounds_of(rec, nums)
-  local row = nums.by_name[rec.name] or {}
-  local entity = game.get_entity_by_unit_number(rec.unit)
-  local hp = entity and entity.valid and entity.max_health or row.hp
-  local per_round = row.per_round or 0
-  return per_round > 0 and hp and math.ceil(hp / per_round - 1e-9) or row.rounds or 0
-end
-
--- Her stand off a structure: her gun's range less her walk's arrival (u.ARRIVE).
-local function stand_off(nums)
-  return nums.range - u.ARRIVE
-end
-
--- Why the nest's worms kill her first, or nil: at each worm, standing her stand off it, every worm
--- whose range covers some point of that stand fires on her together while she kills it.
-local function worms_too_strong(parts, nums, health)
-  for _, worm in ipairs(parts) do
-    if worm.type == "turret" and not (nums.by_name[worm.name] or {}).rounds then
-      return "gun: her ammo cannot hurt " .. worm.name
-    end
-    if worm.type == "turret" then
-      local fire = 0
-      for _, other in ipairs(parts) do
-        local row = nums.by_name[other.name]
-        local covers = row and u.distance(worm, other) <= numbers.reach(other.name) + stand_off(nums)
-        if other.type == "turret" and covers then
-          fire = fire + (row.dps or 0)
-        end
-      end
-      local seconds = rounds_of(worm, nums) / nums.rate
-      if seconds * fire >= health * (1 - threat.RESERVE_SHARE) then
-        local text = "gun: the worms at %s kill her first (%.1f s x %.1f/s)"
-        return string.format(text, worm.name, seconds, fire)
-      end
-    end
+function M.order(x, y)
+  local group = safety.members()
+  local first = group[1]
+  if not first then
+    return nil, "no companion"
   end
-  return nil
-end
-
--- A spawner's spawn cooldown (ticks) at evolution `evo`: its prototype's, linear from min at 0 to
--- max at 1 (lua-api EnemySpawnerPrototype spawning_cooldown).
-local function cooldown(proto, evo)
-  local span = proto.spawn_cooldown
-  return span and span.min + (span.max - span.min) * evo or nil
-end
-
--- The nest's rounds (module header), or nil when its spawners spawn faster than she kills.
-local function nest_rounds(parts, nums, evo)
-  local rounds, respawn = 0, 0
-  for _, rec in ipairs(parts) do
-    rounds = rounds + rounds_of(rec, nums)
-    if rec.type == "unit-spawner" then
-      local dearest = 0
-      for _, unit in ipairs(spawned(rec.name, evo)) do
-        dearest = math.max(dearest, (nums.by_name[unit] or {}).rounds or 0)
-      end
-      local proto = prototypes.entity[rec.name]
-      local owned = (proto.max_count_of_owned_units or 0) + (proto.max_count_of_owned_defensive_units or 0)
-      rounds = rounds + dearest * owned
-      local ticks = cooldown(proto, evo)
-      respawn = respawn + (ticks and ticks > 0 and dearest * 60 / ticks or 0)
-    end
-  end
-  -- (her rounds a second against the rounds the respawns add a second: the fight's own length)
-  local share = respawn / nums.rate
-  return share < 1 and math.ceil(rounds / (1 - share)) or nil
-end
-
--- Why the nest `parts` is not safe for her now (module header), or nil and its rounds.
-function M.safe(c, parts)
-  local e = c.entity
-  local kit = threat.loadout(e)
-  if not kit then
-    return "unarmed"
-  end
-  local nums = numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
-  local evo = game.forces.enemy.get_evolution_factor(e.surface)
-  local why = worms_too_strong(parts, nums, e.max_health)
-  if why then
-    return why
-  end
-  for _, rec in ipairs(parts) do
-    for _, name in ipairs(rec.type == "unit-spawner" and spawned(rec.name, evo) or {}) do
-      why = M.too_strong(name, nums, e.max_health)
-      if why then
-        return why
-      end
-    end
-  end
-  local need = nest_rounds(parts, nums, evo)
-  if not need then
-    return "gun: the nest spawns faster than she kills"
-  end
-  if kit.rounds < need then
-    local magazines = math.ceil(need / nums.magazine)
-    ArmsKeep.for_clearing(c, magazines)
-    return string.format(
-      "ammo: the nest takes %d magazines (%d rounds), she holds %d (%d rounds)",
-      magazines,
-      need,
-      math.floor(kit.rounds / nums.magazine),
-      kit.rounds
-    )
-  end
-  return nil, need, nums
-end
-
-function M.order(cid, c, x, y)
-  local e = c.entity
-  if e.surface.peaceful_mode then
+  local surface = first.e.surface
+  if surface.peaceful_mode then
     return nil, "peaceful"
   end
-  local parts = nest_book.members(e.surface.index, { x = x, y = y })
+  local parts = nest_book.members(surface.index, { x = x, y = y })
   if not parts then
     return nil, "no nest"
   end
-  local why, rounds, nums = M.safe(c, parts)
+  local why, seconds, technique = safety.judge(group, parts, game.forces.enemy.get_evolution_factor(surface))
   if why then
     return nil, why
   end
-  local units = {}
-  for _, rec in ipairs(parts) do
-    units[rec.unit] = true
+  local gather = gather_point(surface.index, parts, first.e.force.get_spawn_position(surface))
+  if not gather then
+    return nil, "no gather point: the way to the base lies in a seen nest's danger"
   end
-  local run = u.distance(e.position, { x = x, y = y }) / prototypes.entity[e.name].running_speed
-  local span = math.ceil(threat.ENGAGE_SLACK * rounds / nums.rate * 60 + threat.WALK_SLACK * run)
-  orders()[cid] = { x = x, y = y, units = units, left = #parts, span = span, deadline = game.tick + span }
-  ArmsKeep.for_clearing(c, nil)
-  combat_log.change(cid, e, "clear", string.format("nest=(%.0f,%.0f) parts=%d", x, y, #parts), "ordered")
+  local order = { x = x, y = y, units = {}, members = {}, phase = "gather", gather = gather, left = #parts }
+  order.technique = technique
+  local run = 0
+  for _, rec in ipairs(parts) do
+    order.units[rec.unit] = true
+  end
+  order.placed = turrets_left.adopt(order.units) -- (an earlier order's turrets on this nest)
+  for _, m in ipairs(group) do
+    order.members[m.cid] = true
+    orders()[m.cid] = order
+    ArmsKeep.for_clearing(m.c, nil)
+    ArmsKeep.for_items(m.c, nil)
+    run = math.max(run, u.distance(m.e.position, gather) / prototypes.entity[m.e.name].running_speed)
+    local about = string.format("nest=(%.0f,%.0f) parts=%d", x, y, #parts)
+    combat_log.change(m.cid, m.e, "clear", about, "ordered")
+  end
+  order.span = math.ceil(threat.ENGAGE_SLACK * seconds * 60)
+  order.deadline = game.tick + math.ceil(threat.WALK_SLACK * run)
   return true
 end
 
@@ -245,14 +147,16 @@ function M.owns(cid)
   return order and order.units or nil
 end
 
--- The order's deadline (nil: none).
 function M.deadline(cid)
   local order = storage.nest_clear and storage.nest_clear[cid]
   return order and order.deadline
 end
 
-function M.interrupt(cid, c, why)
-  finish(cid, c, "interrupted", why)
+function M.interrupt(cid, _c, why)
+  local order = orders()[cid]
+  if order and current(order) then
+    finish(order, "interrupted", why)
+  end
 end
 
 -- The order's structures standing: worms first, then spawners, each list nearest her first.
@@ -275,29 +179,94 @@ local function standing(order, e)
   return worms[1] or spawners[1], #worms + #spawners
 end
 
--- The order's next move (module header): nil when she has none, else {target, walk, flee, stand}.
-function M.step(cid, c, nums)
-  local order = orders()[cid]
-  if not order then
+-- The members' characters, or nil when one is gone.
+local function bodies(order)
+  local out = {}
+  for cid in pairs(order.members) do
+    local c = storage.companions and storage.companions[cid]
+    if not (c and c.entity and c.entity.valid) then
+      return nil
+    end
+    out[#out + 1] = c.entity
+  end
+  return out
+end
+
+-- Whether every member stands at the gather point.
+local function gathered(order, members)
+  for _, body in ipairs(members) do
+    if u.distance(body.position, order.gather) > u.ARRIVE then
+      return false
+    end
+  end
+  return true
+end
+
+-- Whether the fight's deadline is renewed now: a structure killed, a member's health rising, or a
+-- technique's act (a grenade thrown, a turret placed: nest_worm_fight).
+local function progress(order, left, members)
+  local health = 0
+  for _, body in ipairs(members) do
+    health = health + body.health
+  end
+  local moved = left < order.left or health > (order.health or math.huge) or order.acted
+  order.left, order.health, order.acted = left, health, nil
+  return moved
+end
+
+-- The order's phase moved on and its bounds kept (module header): its members' characters, or
+-- nil when it ended -- a member gone, every structure killed, or past its deadline.
+local function settle(order)
+  local members = bodies(order)
+  if not members then
+    finish(order, "interrupted", "a member is gone")
     return nil
   end
-  local e = c.entity
-  local target, left = standing(order, e)
-  if left < order.left or e.health > (order.health or math.huge) then
-    order.deadline = game.tick + order.span -- (a structure killed, or her health rising as she heals)
+  if order.phase == "gather" then
+    if gathered(order, members) then
+      order.phase, order.deadline = "fight", game.tick + order.span
+    elseif game.tick > order.deadline then
+      finish(order, "interrupted", "not gathered")
+      return nil
+    end
+    return members
   end
-  order.left, order.health = left, e.health
-  if not target then
-    finish(cid, c, "done", "every structure killed")
+  local _, left = standing(order, members[1])
+  if left == 0 and not worm_fight.pending(order) then
+    finish(order, "done", "every structure killed")
     return nil
   end
-  if not nums or game.tick > order.deadline then
-    finish(cid, c, "interrupted", nums and "stalemate" or "unarmed")
+  if progress(order, left, members) then
+    order.deadline = game.tick + order.span
+  end
+  if game.tick > order.deadline then
+    finish(order, "interrupted", "stalemate")
     return nil
   end
-  local range = stand_off(nums)
-  if e.health < threat.RESERVE_SHARE * e.max_health then
+  return members
+end
+
+-- Her move in the fight (module header).
+local function fight(order, cid, e, nums)
+  local target = standing(order, e)
+  if target and e.health < threat.RESERVE_SHARE * e.max_health then
     return { flee = target.entity.position }
+  end
+  local picking = worm_fight.pickup(order, cid, e)
+  if picking then
+    return picking
+  end
+  if not target then
+    return { stand = true } -- (every structure killed: the holder picks up her turrets)
+  end
+  local range = safety.stand_off(nums)
+  local move, why = worm_fight.move(order, cid, e, target)
+  if move == false then
+    finish(order, "interrupted", why)
+    return nil
+  end
+  if move then
+    return move
   end
   local reach = numbers.reach(target.entity.name) + threat.WORM_MARGIN
   if target.distance > reach and e.health < threat.HEAL_SHARE * e.max_health then
@@ -311,31 +280,82 @@ function M.step(cid, c, nums)
   return { walk = { x = q.x + (p.x - q.x) * t, y = q.y + (p.y - q.y) * t } }
 end
 
+function M.step(cid, c, nums)
+  local order = orders()[cid]
+  if not (order and settle(order)) then
+    return nil
+  end
+  if not nums then
+    finish(order, "interrupted", "unarmed: #" .. cid)
+    return nil
+  end
+  if order.phase == "gather" then
+    local there = u.distance(c.entity.position, order.gather) <= u.ARRIVE
+    return there and { stand = true } or { walk = order.gather }
+  end
+  return fight(order, cid, c.entity, nums)
+end
+
+-- What an older version saved and this one cannot carry on, dropped: an order of another shape
+-- (each member's keep released) and a last end of another shape.
+function M.migrate()
+  local cleared = storage.nest_cleared
+  if cleared ~= nil and (type(cleared) ~= "table" or cleared.outcome == nil) then
+    storage.nest_cleared = nil
+  end
+  for cid, order in pairs(orders()) do
+    if not current(order) then
+      orders()[cid] = nil
+      local c = storage.companions and storage.companions[cid]
+      if c then
+        ArmsKeep.for_clearing(c, nil)
+        ArmsKeep.for_items(c, nil)
+      end
+    end
+  end
+end
+
+-- Every open order's bounds kept at each look of the loop, whether or not a member reaches her
+-- errand (an engagement or a defence comes first in her loop).
+function M.sweep()
+  M.migrate()
+  turrets_left.sweep()
+  local seen = {}
+  for _, order in pairs(orders()) do
+    if not seen[order] then
+      seen[order] = true
+      settle(order)
+    end
+  end
+end
+
 commands.add_command("fac_clear", nil, function(cmd)
   u.safe_command(function()
     local w = u.words(cmd.parameter)
-    local cid, c = u.find_companion(w[1] or "")
-    if not cid then
-      u.not_found()
-      return
-    end
-    if w[2] == "stop" then
-      finish(cid, c, "interrupted", "stopped")
+    local _, order = next(orders())
+    if w[1] == "stop" then
+      if order then
+        finish(order, "interrupted", "stopped")
+      end
       u.json_response({ stopped = true })
       return
     end
-    if w[2] == "status" then
-      local order = orders()[cid]
-      local open = order and { x = order.x, y = order.y, left = order.left, deadline = order.deadline }
-      u.json_response({ order = open, last = (storage.nest_cleared or {})[cid] })
+    if w[1] == "status" then
+      local open = order
+        and { x = order.x, y = order.y, left = order.left, phase = order.phase, deadline = order.deadline }
+      u.json_response({ order = open, last = storage.nest_cleared })
       return
     end
-    local x, y = tonumber(w[2]), tonumber(w[3])
+    local x, y = tonumber(w[1]), tonumber(w[2])
     if not (x and y) then
-      u.json_response({ error = "usage: /fac_clear <cid> <x> <y> | stop | status" })
+      u.json_response({ error = "usage: /fac_clear <x> <y> | stop | status" })
       return
     end
-    local ok, why = M.order(cid, c, x, y)
+    if order then
+      u.json_response({ ok = false, why = "an order is open" })
+      return
+    end
+    local ok, why = M.order(x, y)
     u.json_response({ ok = ok == true, why = why })
   end)
 end)

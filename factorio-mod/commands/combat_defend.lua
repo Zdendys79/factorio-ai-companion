@@ -2,7 +2,7 @@
 -- she keeps the base safe). An attack hitting the base (commands/attack_book.lua hot) pulls an
 -- armed guard out of a fight's calm back to it -- the combat loop's "defend" state, her spiral
 -- and her clearing held -- when every attacker kind is one she kills by the engage rule
--- (nest_clear.too_strong); once its units are in her sight the loop's engage rule decides on the
+-- (nest_safety.too_strong); once its units are in her sight the loop's engage rule decides on the
 -- group itself, and a flight from it leaves that attack to the turrets (`refuse`). An attacker
 -- the game did not name (attack_book's "unknown") is judged by the engage rule once in her sight.
 -- Her answer is bounded: the attack's last hit + its hot span + WALK_SLACK x her run, set when
@@ -12,7 +12,7 @@
 --   storage.combat_defend_off[cid] = id; storage.combat_defend_until[cid] = {id, deadline}
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
-local nest_clear = require("commands.nest_clear")
+local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
 
 local M = {}
@@ -20,7 +20,7 @@ local M = {}
 -- Why her gun does not answer the attack `rec` (her `nums`), or nil.
 local function beyond_her(rec, nums, e)
   for name in pairs(rec.kinds or {}) do
-    local why = prototypes.entity[name] and nest_clear.too_strong(name, nums, e.max_health)
+    local why = prototypes.entity[name] and safety.too_strong(name, nums, e.max_health)
     if why then
       return why
     end

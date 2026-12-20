@@ -1,0 +1,88 @@
+-- The numbers of a worm technique's tools (factorio-ai docs/combat.md 3.5; P28, his answer to
+-- question 5: turret creep, grenades thrown from the edge of a worm's range and a retreat out of
+-- it at once) -- every number from the prototypes and the force's bonuses, none typed in.
+--   GRENADE, TURRET       -- the items: the vanilla grenade capsule and gun turret
+--   grenade(force)        -- {item, range, cooldown, radius, damage = {[type] = amount}} of one
+--                            thrown grenade (its capsule's throw, its projectile's area damage --
+--                            data-final-fixes.lua copies that, the run-time API exposes none), or
+--                            nil when the game has no such capsule
+--   turret(force, ammo)   -- {item, range, rate, round = {[type] = amount}, health, resistances,
+--                            magazine} of one gun turret firing `ammo`, or nil
+--   per_hit(damage, proto) -- the damage `damage` does to enemy prototype `proto` (its resistances)
+--   enabled(force, item)  -- whether the force's recipe of `item` is unlocked
+local numbers = require("commands.combat_numbers")
+
+local M = {}
+
+M.GRENADE = "grenade"
+M.TURRET = "gun-turret"
+M.AREAS = "ai-companion-projectile-areas"
+
+-- The projectile one throw of `attack` creates (its ammo type's projectile delivery), or nil.
+local function projectile_of(attack)
+  for _, trigger in pairs(attack.ammo_type and attack.ammo_type.action or {}) do
+    for _, delivery in pairs(trigger.action_delivery or {}) do
+      if delivery.type == "projectile" and delivery.projectile then
+        return delivery.projectile
+      end
+    end
+  end
+  return nil
+end
+
+function M.grenade(force)
+  local item = prototypes.item[M.GRENADE]
+  local action = item and item.capsule_action
+  local attack = action and action.type == "throw" and action.attack_parameters
+  local projectile = attack and projectile_of(attack)
+  local areas = prototypes.mod_data[M.AREAS]
+  local area = projectile and areas and areas.data[projectile]
+  if not area then
+    return nil
+  end
+  local category = (attack.ammo_categories or {})[1]
+  local bonus = (1 + (category and force.get_ammo_damage_modifier(category) or 0)) * attack.damage_modifier
+  local damage = {}
+  for kind, amount in pairs(area.damage) do
+    damage[kind] = amount * bonus
+  end
+  return {
+    item = M.GRENADE,
+    range = attack.range,
+    cooldown = attack.cooldown,
+    radius = area.radius,
+    damage = damage,
+  }
+end
+
+function M.turret(force, ammo_name)
+  local proto, ammo = prototypes.entity[M.TURRET], prototypes.item[ammo_name]
+  local attack = proto and proto.attack_parameters
+  if not (attack and ammo and ammo.type == "ammo") then
+    return nil
+  end
+  local category = ammo.ammo_category.name
+  local bonus = (1 + force.get_ammo_damage_modifier(category))
+    * (1 + force.get_turret_attack_modifier(M.TURRET))
+    * attack.damage_modifier
+  return {
+    item = M.TURRET,
+    range = attack.range,
+    rate = 60 / attack.cooldown * (1 + force.get_gun_speed_modifier(category)),
+    round = numbers.shot_damage(ammo.get_ammo_type("turret"), bonus).damage,
+    health = proto.get_max_health(),
+    resistances = proto.resistances,
+    magazine = ammo.magazine_size,
+  }
+end
+
+function M.per_hit(damage, proto)
+  return numbers.hit_against(damage, proto.resistances)
+end
+
+function M.enabled(force, item)
+  local recipe = force.recipes[item]
+  return recipe ~= nil and recipe.enabled
+end
+
+return M

@@ -1,8 +1,10 @@
 -- Where a companion flees to (factorio-ai docs/combat.md 3.4, 3.7; commands/combat_loop.lua):
--- away from the threat, towards her haven -- the nearest of her force's gun turrets, a guard (for
--- a builder: one not fighting) and her base (her spiral's centre, else her force's spawn) that
--- lies off every seen nest's reach along a way clear of them -- turned off every seen nest's
--- reach (P28: the nest book only), never farther than the flight's reach.
+-- away from the threat, towards her haven -- in the haven order: her force's gun turrets, then a
+-- guard (for a builder: one not fighting), then her base (her spiral's centre, else her force's
+-- spawn); of the first kind with one, the nearest that lies off every seen nest's reach along a
+-- way clear of them (a guard or the base off every wave too; a turret is where a wave is fought)
+-- -- none: away only; turned off every seen nest's reach (P28: the nest book only), never farther
+-- than the flight's reach.
 --   in_danger(surface, p, wave_extra, skip) -- the nearest seen nest structure (but those `skip`
 --                               holds by unit: a clearing's) whose reach
 --                               (combat_numbers.reach) + WORM_MARGIN point `p` lies within, else a
@@ -11,20 +13,38 @@
 --   escapes(e, group)        -- whether she outruns `group`: its fastest unit is no faster than
 --                               her, or gains less over its pursuit time than the gap to its
 --                               nearest unit
+--   haven(cid, e, reach, may_join, units, failed) -- the nearest safe haven of the first kind in
+--                               the haven order that has one: its straight way on known ground
+--                               off every seen nest, bringing her nearer to no unit of `units`,
+--                               off the fight's `failed` places; or nil
+--   note_trail(cid, e)       -- her trail out of a fight (TRAIL_POINTS points TRAIL_GAP apart):
+--                               an unarmed flight's ways back along her way in come first
 --   refuge(cid, e, reach, may_join) -- the nearest safe gun turret or guard that may join her
 --                               within `reach` (no base: a fight there, not a hiding place), or nil
 --   reach(e, group)          -- how far a flight from `group` goes: out of her watch of its
 --                               farthest unit (combat_threat.WATCH beyond its spread round its
 --                               centre), plus what its fastest unit gains on her over its
 --                               pursuit time; at least her sight
---   goal(cid, e, group, may_join, reach, turn) -- the flee goal `reach` tiles away; `turn` (a
---                               flight that made no progress: its count of turns) -- straight
---                               away from the group turned by TURNS[turn + 1], no haven blended;
+--   cost(e, q, group)        -- the threat on her straight way to q (the goal's measure): a flight
+--                               keeps its goal while this is no higher than when it was picked
+--   goal(cid, e, group, may_join, reach, flight) -- the flee goal `reach` tiles away and its
+--                               cost; the flight's `turn` (one that made no progress: its count
+--                               of turns) -- straight away from the group turned by
+--                               TURNS[turn + 1], no haven blended; `unarmed` -- blended towards
+--                               her haven, else her base (never away into the unknown); never
+--                               within her sight of a place of its fight's `failed` list;
 --                               one rule for every goal: of its candidate ways (TURNS round that
 --                               direction, then straight to her base) the first safe one -- on
 --                               known ground, off every seen nest and wave, no unit of the group
 --                               near -- else the least threatened; nil at her base with every way
 --                               threatened (she holds there)
+--   leg_goal(cid, e, flight, group, may_join, left) -- the goal of a flight's next leg: nil under
+--                               LEG_MIN left (at the flight's bound); its goal kept while not
+--                               reached, its way crossing no seen nest's reach and no more
+--                               threatened (cost) than when it was picked; else a new one (goal)
+--                               `left` tiles away, kept
+--   escaped(e, flight, group) -- whether the flight went its bounds (the group's pursuit distance
+--                               and time) with no unit left in her watch and no worm in reach
 --   known(si, q)             -- whether every chunk within the largest worm reach of q was seen
 --   way_clear(e, q)          -- whether her straight way to q is known ground off every seen nest
 local u = require("commands.init")
@@ -38,8 +58,19 @@ local M = {}
 
 -- the turns (degrees) off her straight flight tried in order when its way crosses a seen nest
 M.TURNS = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 }
+M.LEG_MIN = 2 -- tiles: a flight leg shorter than this is not walked (she is at its bound)
+M.TRAIL_GAP = threat.SIGHT -- tiles between two points of her trail (each within her sight of the last)
+M.TRAIL_POINTS = 4 -- points of her trail kept: her last 128 tiles (TRAIL_GAP x 4)
+M.SPOT_PRECISION = 0.5 -- tiles: the step of the search for a free goal (a character's body: 0.4)
 M.SAMPLE_STEP = 16 -- tiles between two points of a way checked against the seen nests (under
 -- the smallest reach: a small worm's 25 + 2)
+
+-- The seen nest structure on surface `si` whose reach + WORM_MARGIN point `q` lies within, or nil.
+local function nest_at(si, q)
+  return nest_book.within(si, q, function(rec)
+    return numbers.reach(rec.name) + threat.WORM_MARGIN
+  end)
+end
 
 function M.in_danger(surface, p, wave_extra, skip)
   return nest_book.within(surface.index, p, function(rec)
@@ -81,20 +112,26 @@ function M.known(si, q)
   return true
 end
 
+-- The points of the straight way from `from` by (dx, dy) x `reach`, every SAMPLE_STEP at most, its
+-- end the last.
+local function samples(from, dx, dy, reach)
+  local count = math.max(1, math.ceil(reach / M.SAMPLE_STEP))
+  local out = {}
+  for k = 1, count do
+    local t = reach * k / count
+    out[k] = { x = from.x + dx * t, y = from.y + dy * t }
+  end
+  return out
+end
+
 -- The threat on the straight way from `from` by (dx, dy) x `reach`: at each of its points one for
 -- ground never seen (M.known), two for a seen nest's reach or -- `waves` -- a wave's area, and one
 -- for each unit of `units` within her watch of it that the way brings her nearer to; 0: a safe way.
 local function way_threat(e, from, dx, dy, reach, units, waves)
-  local samples = math.max(1, math.ceil(reach / M.SAMPLE_STEP))
   local si, total = e.surface.index, 0
-  for k = 1, samples do
-    local t = reach * k / samples
-    local q = { x = from.x + dx * t, y = from.y + dy * t }
+  for _, q in ipairs(samples(from, dx, dy, reach)) do
     total = total + (M.known(si, q) and 0 or 1)
-    local nest = nest_book.within(si, q, function(rec)
-      return numbers.reach(rec.name) + threat.WORM_MARGIN
-    end)
-    if nest or (waves and attack_book.wave_at(si, q, threat.WATCH)) then
+    if nest_at(si, q) or (waves and attack_book.wave_at(si, q, threat.WATCH)) then
       total = total + 2
     end
     for _, one in ipairs(units or {}) do
@@ -107,19 +144,20 @@ local function way_threat(e, from, dx, dy, reach, units, waves)
   return total
 end
 
-local function clear_way(e, from, dx, dy, reach)
-  return way_threat(e, from, dx, dy, reach, nil, true) == 0
+-- The threat on her straight way from where she stands to `q` (way_threat's `units`, `waves`).
+local function threat_to(e, q, units, waves)
+  local p = e.position
+  local length = u.distance(p, q)
+  if length == 0 then
+    return 0
+  end
+  return way_threat(e, p, (q.x - p.x) / length, (q.y - p.y) / length, length, units, waves)
 end
 
 -- Whether the straight way from where she stands to `q` is safe ground off every seen nest (a
 -- wave's area aside: a guard walks to it -- commands/combat_errand.lua's defence).
 function M.way_clear(e, q)
-  local p = e.position
-  local length = u.distance(p, q)
-  if length == 0 then
-    return true
-  end
-  return way_threat(e, p, (q.x - p.x) / length, (q.y - p.y) / length, length, nil, false) == 0
+  return threat_to(e, q, nil, false) == 0
 end
 
 -- The direction (dx, dy) turned by `degrees`.
@@ -141,13 +179,22 @@ function M.reach(e, group)
   return math.max(threat.SIGHT, threat.WATCH + (group.spread or 0) - near) + gain
 end
 
--- Whether point `q` is a safe haven from where she stands: off every seen nest's reach, the
--- straight way to it clear of them.
-local function safe(e, q)
-  local p = e.position
-  local dx, dy = unit(q.x - p.x, q.y - p.y)
-  local distance = math.sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2)
-  return M.in_danger(e.surface, q) == nil and clear_way(e, p, dx, dy, distance)
+-- Whether `q` lies within her sight of a place of `failed` (a goal her fight found among units).
+local function failed_at(q, failed)
+  for _, place in ipairs(failed or {}) do
+    if u.distance(q, place) <= threat.SIGHT then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether point `q` is a safe haven from where she stands: off every seen nest's reach -- and,
+-- `waves`, every wave's area -- the straight way to it clear of them and brings her nearer to no
+-- unit of `units` (her fight's), and off her fight's `failed` places.
+local function safe(e, q, waves, units, failed)
+  local danger = waves and M.in_danger(e.surface, q) or nest_at(e.surface.index, q)
+  return danger == nil and not failed_at(q, failed) and threat_to(e, q, units, waves) == 0
 end
 
 -- Her base: her spiral's centre, else her force's spawn.
@@ -156,60 +203,100 @@ local function home_of(cid, e)
   return spiral and { x = spiral.cx, y = spiral.cy } or e.force.get_spawn_position(e.surface)
 end
 
--- The places she may run to (module header): her force's gun turrets within `reach`, the guards
--- `may_join` allows, her base.
+-- The places she may run to (module header), in the haven order, each kind {points, waves}: her
+-- force's gun turrets within `reach` (a wave is fought there), the guards `may_join` allows, her
+-- base.
 local function havens(cid, e, reach, may_join, base)
-  local out = {}
-  local turrets = e.surface.find_entities_filtered({
+  local turrets, guards = {}, {}
+  local found = e.surface.find_entities_filtered({
     position = e.position,
     radius = reach,
     force = e.force,
     type = "ammo-turret",
   })
-  for _, turret in pairs(turrets) do
-    out[#out + 1] = turret.position
+  for _, turret in pairs(found) do
+    turrets[#turrets + 1] = turret.position
   end
   for other, c in pairs(storage.companions or {}) do
     if other ~= cid and c.entity and c.entity.valid and may_join(other, c) then
-      out[#out + 1] = c.entity.position
+      guards[#guards + 1] = c.entity.position
     end
   end
-  if base then
-    out[#out + 1] = home_of(cid, e)
+  return { { turrets, false }, { guards, true }, { base and { home_of(cid, e) } or {}, true } }
+end
+
+-- The nearest safe haven of the first kind in the haven order that has one (`units`, `failed`:
+-- safe's), or nil.
+local function haven(cid, e, reach, may_join, base, units, failed)
+  for _, kind in ipairs(havens(cid, e, reach, may_join, base)) do
+    local best, best_distance = nil, math.huge
+    for _, q in ipairs(kind[1]) do
+      local distance = math.sqrt((q.x - e.position.x) ^ 2 + (q.y - e.position.y) ^ 2)
+      if distance < best_distance and safe(e, q, kind[2], units, failed) then
+        best, best_distance = q, distance
+      end
+    end
+    if best then
+      return best
+    end
+  end
+  return nil
+end
+
+-- Her trail (note_trail) as ways from `p`, the oldest point first (her way in), each at most
+-- `reach` long; none within ARRIVE.
+local function trail_ways(cid, p, reach)
+  local out = {}
+  for _, q in ipairs(storage.combat_trail and storage.combat_trail[cid] or {}) do
+    local length = u.distance(p, q)
+    if length > u.ARRIVE then
+      local dx, dy = unit(q.x - p.x, q.y - p.y)
+      out[#out + 1] = { dx, dy, math.min(reach, length) }
+    end
   end
   return out
 end
 
--- The nearest safe haven, or nil.
-local function haven(cid, e, reach, may_join, base)
-  local best, best_distance = nil, math.huge
-  for _, q in ipairs(havens(cid, e, reach, may_join, base)) do
-    local distance = math.sqrt((q.x - e.position.x) ^ 2 + (q.y - e.position.y) ^ 2)
-    if distance < best_distance and safe(e, q) then
-      best, best_distance = q, distance
-    end
+-- Her trail noted (out of a fight: ground she walked unthreatened): her place once she is TRAIL_GAP
+-- from its newest point, its newest TRAIL_POINTS kept.
+function M.note_trail(cid, e)
+  storage.combat_trail = storage.combat_trail or {}
+  local trail = storage.combat_trail[cid] or {}
+  storage.combat_trail[cid] = trail
+  local last = trail[#trail]
+  if last and u.distance(last, e.position) < M.TRAIL_GAP then
+    return
   end
-  return best
+  trail[#trail + 1] = { x = e.position.x, y = e.position.y }
+  if #trail > M.TRAIL_POINTS then
+    table.remove(trail, 1)
+  end
 end
 
 -- The ways a flight may take (module header): away from the group's centre blended towards her
--- haven -- with none safe, towards her base -- turned by each of TURNS, then straight to her base
--- (unless she stands there), each {dx, dy, length}.
-local function candidates(cid, e, group, may_join, reach, turn)
+-- haven -- with none safe, away only (unarmed: her base) -- turned by each of TURNS, then straight
+-- to her base (unless she stands there), each {dx, dy, length}.
+local function candidates(cid, e, group, may_join, reach, flight)
   local p = e.position
-  local haven_q = not turn and haven(cid, e, reach, may_join, true) or nil
+  local turn = flight.turn
+  local haven_q = not turn and haven(cid, e, reach, may_join, true, group.units, flight.failed) or nil
+  if not turn and flight.unarmed then
+    haven_q = haven_q or home_of(cid, e)
+  end
   local ax, ay = unit(p.x - group.x, p.y - group.y)
   if turn then
     ax, ay = turned(ax, ay, M.TURNS[turn % #M.TURNS + 1])
   end
   local home = home_of(cid, e)
-  local toward = haven_q or home
-  local bx, by = unit(toward.x - p.x, toward.y - p.y)
-  local dx, dy = unit(ax + bx, ay + by)
-  if dx == 0 and dy == 0 then
-    dx, dy = ax, ay
+  local dx, dy = ax, ay
+  if haven_q then
+    local bx, by = unit(haven_q.x - p.x, haven_q.y - p.y)
+    dx, dy = unit(ax + bx, ay + by)
+    if dx == 0 and dy == 0 then
+      dx, dy = ax, ay
+    end
   end
-  local out = {}
+  local out = flight.unarmed and trail_ways(cid, p, reach) or {}
   for _, degrees in ipairs(M.TURNS) do
     local tx, ty = turned(dx, dy, degrees)
     out[#out + 1] = { tx, ty, reach }
@@ -222,25 +309,83 @@ local function candidates(cid, e, group, may_join, reach, turn)
   return out
 end
 
+-- The threat on her straight way to `q` from `group`'s units, nests and waves (a goal's measure).
+function M.cost(e, q, group)
+  return threat_to(e, q, group.units, true)
+end
+
+-- The end of `way` from `p` as a spot her body stands on (a goal on a building or water is no
+-- goal): the nearest free one within half the way's length, or nil.
+local function free_end(e, p, way)
+  local q = { x = p.x + way[1] * way[3], y = p.y + way[2] * way[3] }
+  return e.surface.find_non_colliding_position(e.name, q, way[3] / 2, M.SPOT_PRECISION)
+end
+
 -- The flee goal (module header): the first candidate way that is safe (way_threat 0), else the
 -- least threatened one; nil when every way is threatened and she stands at her base -- she holds
 -- there.
-function M.goal(cid, e, group, may_join, reach, turn)
+function M.goal(cid, e, group, may_join, reach, flight)
   local p = e.position
   local best, least = nil, math.huge
-  for _, way in ipairs(candidates(cid, e, group, may_join, reach, turn)) do
-    local cost = way_threat(e, p, way[1], way[2], way[3], group.units, true)
+  for _, way in ipairs(candidates(cid, e, group, may_join, reach, flight)) do
+    local q = free_end(e, p, way)
+    q = q and not failed_at(q, flight.failed) and q or nil
+    local cost = q and threat_to(e, q, group.units, true)
     if cost == 0 then
-      return { x = p.x + way[1] * way[3], y = p.y + way[2] * way[3] }
+      return q, 0
     end
-    if cost < least then
-      best, least = way, cost
+    if cost and cost < least then
+      best, least = q, cost
     end
   end
-  if u.distance(p, home_of(cid, e)) <= u.ARRIVE then
+  if not best or u.distance(p, home_of(cid, e)) <= u.ARRIVE then
     return nil
   end
-  return { x = p.x + best[1] * best[3], y = p.y + best[2] * best[3] }
+  return best, least
+end
+
+-- Whether her straight way to `q` crosses a seen nest's reach (a nest seen since the goal was
+-- picked drops it, whatever the way's summed threat).
+local function crosses_nest(e, q)
+  local p = e.position
+  local length = u.distance(p, q)
+  if length == 0 then
+    return nest_at(e.surface.index, q) ~= nil
+  end
+  for _, point in ipairs(samples(p, (q.x - p.x) / length, (q.y - p.y) / length, length)) do
+    if nest_at(e.surface.index, point) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether the flight's goal `goal` is kept (module header).
+local function keeps(e, flight, goal, group)
+  return u.distance(e.position, goal) > u.ARRIVE
+    and not crosses_nest(e, goal)
+    and M.cost(e, goal, group) <= flight.goal_cost
+end
+
+function M.leg_goal(cid, e, flight, group, may_join, left)
+  if left < M.LEG_MIN then
+    return nil
+  end
+  local goal = flight.goal
+  if goal and keeps(e, flight, goal, group) then
+    return goal
+  end
+  flight.goal, flight.goal_cost = M.goal(cid, e, group, may_join, left, flight)
+  return flight.goal
+end
+
+function M.escaped(e, flight, group)
+  local far = u.distance(e.position, flight.from) >= flight.distance
+  return far and game.tick - flight.started >= flight.ticks and #group.units + #group.worms == 0
+end
+
+function M.haven(cid, e, reach, may_join, units, failed)
+  return haven(cid, e, reach, may_join, true, units, failed)
 end
 
 function M.refuge(cid, e, reach, may_join)

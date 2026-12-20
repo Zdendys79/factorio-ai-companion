@@ -9,11 +9,12 @@
 -- the pool open: commands/scout.lua) and her spiral on gets her
 -- next waypoint from this tick the moment her walk ends -- an Archimedean spiral round the centre
 -- (r = START + GAP * turns, a waypoint every STEP tiles of arc, never more than MAX_LEAD tiles
--- ahead of her). A waypoint on seen water, a seen cliff's tile or near a seen enemy base (the
+-- ahead of her). A waypoint on seen water, a seen cliff's tile, near a seen enemy base (the
 -- nest book, commands/nest_book.lua: its keep-off, or within a nest's danger -- a worm's range, a
 -- spawner's call for help, + margin: combat_flight.in_danger; P28: the unseen map is never read)
--- is moved OUTWARD (away from the centre) to the first free ground; with none the spiral's next
--- point is taken (counted: water, nest). A fight holds the spiral at its waypoint; after a
+-- or whose straight way from her crosses one is moved OUTWARD (away from the centre) to the
+-- first free ground with a clear way; with none the spiral's next point is taken (counted:
+-- water, nest). A fight holds the spiral at its waypoint; after a
 -- flight that waypoint is skipped (counted: fled, logged) -- never the same flight twice in a
 -- row from one waypoint.
 -- A walk past its time goes on while she still covers ground. A walk given up (no path, stalled)
@@ -63,6 +64,11 @@ local function spiral_point(s, theta, out)
   return { x = s.cx + r * math.cos(theta), y = s.cy + r * math.sin(theta) }
 end
 
+-- Whether `p` lies near a seen enemy base or within its danger.
+local function nest_at(surface, p)
+  return nest_book.near(surface.index, p) or flight_way.in_danger(surface, p) ~= nil
+end
+
 -- "free", "blocked" (water, a cliff), "nest" (a seen enemy base near or its danger) or "unknown"
 -- (ground not generated).
 -- Only the seen map is read (P28): ground not seen yet is "free" -- she walks towards it as a
@@ -81,10 +87,27 @@ local function ground(surface, p)
   if surface.count_entities_filtered { type = "cliff", position = p, radius = 1.5 } > 0 then
     return "blocked"
   end
-  if nest_book.near(surface.index, p) or flight_way.in_danger(surface, p) then
+  if nest_at(surface, p) then
     return "nest"
   end
   return "free"
+end
+
+-- Whether her straight way from `from` to `p` crosses a seen enemy base or its danger (nest_at),
+-- looked at every combat_flight.SAMPLE_STEP tiles; from within one (she is leaving it): no.
+local function crosses_nest(surface, from, p)
+  if nest_at(surface, from) then
+    return false
+  end
+  local length = u.distance(from, p)
+  local count = math.max(1, math.ceil(length / flight_way.SAMPLE_STEP))
+  for k = 1, count do
+    local q = { x = from.x + (p.x - from.x) * k / count, y = from.y + (p.y - from.y) * k / count }
+    if nest_at(surface, q) then
+      return true
+    end
+  end
+  return false
 end
 
 local function start_walk(cid, s, e, p, clipped)
@@ -181,6 +204,9 @@ local function next_waypoint(cid, e, s)
   for k = 0, M.OUT_TRIES do
     local p, hold = lead_point(e, s, k)
     local g = ground(surface, p)
+    if g == "free" and crosses_nest(surface, e.position, p) then
+      g = "nest" -- (her way there crosses one: the point farther out, else the next)
+    end
     if g == "free" then
       s.hold = hold
       start_walk(cid, s, e, p, hold)

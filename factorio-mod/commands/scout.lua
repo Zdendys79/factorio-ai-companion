@@ -11,6 +11,7 @@
 --
 -- /fac_companion_role <cid> <scout|rover|none> -> {id, role}
 local u = require("commands.init")
+local threat = require("commands.combat_threat")
 
 commands.add_command("fac_companion_role", nil, function(cmd)
   u.safe_command(function()
@@ -19,11 +20,12 @@ commands.add_command("fac_companion_role", nil, function(cmd)
       w[#w + 1] = x
     end
     local id, c = u.find_companion(w[1] or "")
-    if not c or (w[2] ~= "scout" and w[2] ~= "rover" and w[2] ~= "none") then
+    local role = w[2] ~= "none" and w[2] or nil
+    if not (c and w[2]) or (role and (role == "builder" or not threat.ROLES[role])) then
       u.json_response({ error = "usage: /fac_companion_role <cid> <scout|rover|none>" })
       return
     end
-    c.role = (w[2] ~= "none") and w[2] or nil
+    c.role = role
     u.json_response({ id = id, role = c.role or "none" })
   end)
 end)
