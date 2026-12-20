@@ -65,7 +65,7 @@ function M.circle(cid, e, goal)
   if length > 0 then
     dx, dy = (goal.x - p.x) / length, (goal.y - p.y) / length
   end
-  local ahead = prototypes.entity[e.name].running_speed * threat.LOOK_TICKS
+  local ahead = threat.look_run(e)
   local first
   for _, degrees in ipairs({ 45 * side, -45 * side, 0, 90 * side, -90 * side }) do
     local vx, vy = turned(dx, dy, degrees)
@@ -79,7 +79,7 @@ function M.circle(cid, e, goal)
 end
 
 function M.unsafe(e)
-  local danger = flight_way.in_danger(e.surface, e.position)
+  local danger = flight_way.in_danger(e, e.position)
   if danger then
     return danger, danger.wave and "wave" or "nest"
   end

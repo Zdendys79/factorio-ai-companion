@@ -277,9 +277,8 @@ end
 -- logged under "upkeep/<name>" and never stops the others -- the fuel, the feeds and the
 -- put-away of her surplus each go on (P8, rule C). Returns the part's results, nil on an error.
 local function guarded(name, fn, ...)
-  local ok, first, second = pcall(fn, ...)
+  local ok, first, second = u.guarded("upkeep/" .. name, fn, ...)
   if not ok then
-    u.log_error(tostring(first), "upkeep/" .. name)
     return nil
   end
   return first, second

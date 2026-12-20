@@ -53,13 +53,17 @@ local function burners_at(c, pos)
 end
 
 -- `have` of the step's item handed to the burners `es` in order, at most the step's count;
--- the amount delivered.
+-- the amount delivered, and why burners were left unfed (nil: none was).
 local function deliver(c, step, es, have)
   local remaining = step.count or 1
   local delivered = 0
-  for _, e in ipairs(es) do
+  for i, e in ipairs(es) do
     if remaining <= 0 then
       break
+    end
+    if have <= 0 then -- (an insert of none is refused by the game: the rest is told, not fed)
+      local text = "%d burner(s) left unfed: her free %s was all given, %d of the step's %d short"
+      return delivered, string.format(text, #es - i + 1, step.item, remaining, step.count or 1)
     end
     local fi = e.get_fuel_inventory()
     if fi then
@@ -134,7 +138,10 @@ function M.run(c, t, step)
   if swap_err then
     return false, swap_err
   end
-  local delivered = deliver(c, step, es, have)
+  local delivered, unfed = deliver(c, step, es, have)
+  if unfed then
+    u.log_error("fuel: " .. unfed, "task_pool")
+  end
   -- FALSE-SUCCESS BUG (2026-07-28, same live incident): `ok` was never
   -- set in this branch once `es` was non-empty, so a cycle where every
   -- nearby burner already had a full fuel inventory (confirmed live: all
@@ -149,7 +156,8 @@ function M.run(c, t, step)
   if step.item == "coal" then
     log_coal(t, pos, delivered)
   end
-  return true, nil, { inserted = delivered, item = step.item } -- (reported in step_results)
+  -- (reported in step_results)
+  return true, nil, { inserted = delivered, item = step.item, unfed = unfed }
 end
 
 return M

@@ -483,10 +483,9 @@ end
 -- The search `id`'s share worked; one that fails is ended with "error" and logged.
 local function work_guarded(surf, book, id, share, ctx)
   local s = book[id]
-  local ok, err = pcall(work, surf, s, share, ctx)
+  local ok, err = xpcall(work, u.traced, surf, s, share, ctx)
   if not ok then
-    log("[pole_route] search " .. id .. " failed: " .. tostring(err))
-    u.log_error("search " .. id .. ": " .. tostring(err), "pole_route")
+    u.fault("search " .. id .. ": " .. tostring(err), "pole_route")
     finish(s, "error")
   end
 end

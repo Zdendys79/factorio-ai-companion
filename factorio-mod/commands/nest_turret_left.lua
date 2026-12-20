@@ -9,13 +9,16 @@
 -- - adopt(units): the booked turrets of the worms `units` ({[unit] = true}) handed to a new order
 --   on their nest (its placed list) and dropped from the book;
 -- - sweep(): each booked turret gone is dropped; one whose worm is dead and that stands off every
---   seen nest's danger (combat_flight.in_danger: her walk to it is no fight) becomes a pick-up task
+--   seen nest's keep-off (combat_flight.in_danger: her walk to it is no fight) becomes a pick-up task
 --   of her own ("remove": her mining, its magazines with it -- task_pool_remove.lua) at the
 --   dismantling's priority, tried again RETRY_TICKS after one that ended with the turret still
 --   standing or was refused, at most TRIES times -- then a fault logged and the turret given up
 --   as lost.
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
+local nest_book = require("commands.nest_book")
+-- (at load: the game allows require only while control.lua is parsed)
+local ledger = require("commands.task_pool_ledger")
 
 local M = {}
 
@@ -56,9 +59,7 @@ local function open(rec)
 end
 
 -- Her pick-up task of the booked turret `rec` submitted; logged either way.
--- (the task pool's ledger required at the first pick-up: the combat modules load without it)
 local function submit(rec)
-  local ledger = require("commands.task_pool_ledger")
   local p = rec.turret.position
   local r = ledger.submit_task(rec.holder, {
     { type = "remove", entity = tools.TURRET, x = p.x, y = p.y },
@@ -74,13 +75,20 @@ local function submit(rec)
   )
 end
 
--- Whether a pick-up of `rec` is due now: its worm dead, its place off every seen nest's danger, no
--- task of it open and its retry passed.
+-- The body of the companion who placed `rec`'s turret, or nil.
+local function body(rec)
+  local c = rec.holder and storage.companions and storage.companions[rec.holder]
+  return c and c.entity and c.entity.valid and c.entity or nil
+end
+
+-- Whether a pick-up of `rec` is due now: its worm dead, its place off every seen nest's keep-off
+-- for her body (none: the submit refuses it, counted as a try), no task of it open and its retry
+-- passed.
 local function due(rec)
-  local worm = game.get_entity_by_unit_number(rec.worm)
-  local turret = rec.turret
+  local worm = nest_book.entity_of(rec.worm)
+  local e = body(rec)
   return not (worm and worm.valid)
-    and not flight_way.in_danger(turret.surface, turret.position)
+    and not (e and flight_way.in_danger(e, rec.turret.position))
     and not open(rec)
     and game.tick >= (rec.retry or 0)
 end

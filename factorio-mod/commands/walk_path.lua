@@ -226,7 +226,7 @@ function M.on_path_finished(ev)
 end
 
 -- The route request of a walk not yet at its target; true while she waits (standing)
--- for the walk's first route.
+-- for the walk's first route -- never on a walk that moves at once (q.moves_at_once).
 function M.waits_for_route(cid, q, e)
   -- Pathfind around big obstacles (water/cliffs): request a route once per
   -- target, then steer toward the current WAYPOINT instead of straight at the
@@ -265,7 +265,9 @@ function M.waits_for_route(cid, q, e)
   -- issued one at a time and Python doesn't know/decide its next destination
   -- until the current call returns, so there is no "next target" to precompute
   -- against yet. A real architectural change, not part of this fix.)
-  if q.path_pending and not q.path then
+  -- (a flight's leg moves at once, straight on its checked way while its route is found: standing
+  -- in the reach of what she flees from kills her -- combat_loop's leg)
+  if q.path_pending and not q.path and not q.moves_at_once then
     e.walking_state = { walking = false }
     return true
   end

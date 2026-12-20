@@ -5,13 +5,14 @@
 -- zakladny).").
 --
 -- Why: a waypoint given by the controller came only at a look of its cycle, so the scout stood
--- at every reached waypoint. What: a companion with the role "scout" (or "rover" with no task of
--- the pool open: commands/scout.lua) and her spiral on gets her
+-- at every reached waypoint. What: a companion with the role "scout" or "rover" with no task of
+-- the pool open (commands/scout.lua: a scout's are only those named to her -- a need of her own
+-- carry) and her spiral on gets her
 -- next waypoint from this tick the moment her walk ends -- an Archimedean spiral round the centre
 -- (r = START + GAP * turns, a waypoint every STEP tiles of arc, never more than MAX_LEAD tiles
--- ahead of her). A waypoint on seen water, a seen cliff's tile, near a seen enemy base (the
--- nest book, commands/nest_book.lua: its keep-off, or within a nest's danger -- a worm's range, a
--- spawner's call for help, + margin: combat_flight.in_danger; P28: the unseen map is never read)
+-- ahead of her). A waypoint on seen water, a seen cliff's tile, within a seen enemy structure's
+-- keep-off (the nest book, commands/nest_book.lua; combat_flight.in_danger: the one keep-off of
+-- combat_threat.structure_reach; P28: the unseen map is never read)
 -- or whose straight way from her crosses one is moved OUTWARD (away from the centre) to the
 -- first free ground with a clear way; with none the spiral's next point is taken (counted:
 -- water, nest). A fight holds the spiral at its waypoint; after a
@@ -22,12 +23,18 @@
 -- pushed outward by OUT_STEP more each time until one is reached: she goes round the water or
 -- the cliffs on their outer side. She never waits for the controller.
 --
+-- The charting's bound (P28: the clearing is part of the charting, outward ring by ring; set by
+-- the controller, src/rl/chart_bound.py): "none" -- the spiral goes on; "hold" -- a seen nest
+-- inside the ring waits to be cleared: no new waypoint, the spiral kept where it is until the
+-- bound lifts; "home" -- a nest within the base's reach stands: held the same, and her combat
+-- loop's defence calls her home to guard the base (commands/combat_defend.lua).
+--
 -- /fac_scout_spiral <cid> on [cx cy]  -> her spiral on (kept where it was; the centre once)
+-- /fac_scout_spiral <cid> bound <none|hold|home> -> the charting's bound set
 -- /fac_scout_spiral <cid> off         -> off, her walk stopped (the controller's own errand)
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
---                                         late, water, nest, fled, out, target}
+--                                         late, water, nest, fled, out, target, bound}
 local u = require("commands.init")
-local nest_book = require("commands.nest_book")
 local seen_map = require("commands.seen_map")
 local combat_loop = require("commands.combat_loop")
 local flight_way = require("commands.combat_flight")
@@ -64,16 +71,17 @@ local function spiral_point(s, theta, out)
   return { x = s.cx + r * math.cos(theta), y = s.cy + r * math.sin(theta) }
 end
 
--- Whether `p` lies near a seen enemy base or within its danger.
-local function nest_at(surface, p)
-  return nest_book.near(surface.index, p) or flight_way.in_danger(surface, p) ~= nil
+-- Whether `p` lies within a seen enemy structure's keep-off for her body `e`, or a wave's area.
+local function nest_at(e, p)
+  return flight_way.in_danger(e, p) ~= nil
 end
 
 -- "free", "blocked" (water, a cliff), "nest" (a seen enemy base near or its danger) or "unknown"
 -- (ground not generated).
 -- Only the seen map is read (P28): ground not seen yet is "free" -- she walks towards it as a
 -- player would, and a walk that finds water or cliffs there is given up and pushed outward.
-local function ground(surface, p)
+local function ground(e, p)
+  local surface = e.surface
   if not surface.is_chunk_generated({ math.floor(p.x / 32), math.floor(p.y / 32) }) then
     return "unknown"
   end
@@ -87,7 +95,7 @@ local function ground(surface, p)
   if surface.count_entities_filtered { type = "cliff", position = p, radius = 1.5 } > 0 then
     return "blocked"
   end
-  if nest_at(surface, p) then
+  if nest_at(e, p) then
     return "nest"
   end
   return "free"
@@ -95,15 +103,15 @@ end
 
 -- Whether her straight way from `from` to `p` crosses a seen enemy base or its danger (nest_at),
 -- looked at every combat_flight.SAMPLE_STEP tiles; from within one (she is leaving it): no.
-local function crosses_nest(surface, from, p)
-  if nest_at(surface, from) then
+local function crosses_nest(e, from, p)
+  if nest_at(e, from) then
     return false
   end
   local length = u.distance(from, p)
   local count = math.max(1, math.ceil(length / flight_way.SAMPLE_STEP))
   for k = 1, count do
     local q = { x = from.x + (p.x - from.x) * k / count, y = from.y + (p.y - from.y) * k / count }
-    if nest_at(surface, q) then
+    if nest_at(e, q) then
       return true
     end
   end
@@ -118,7 +126,7 @@ local function start_walk(cid, s, e, p, clipped)
     storage.walk_last_arrived[cid] = nil
   end
   -- (her queue kept: only a walk of the spiral's own is judged, timed or stopped by it)
-  s.queue = { target = { x = p.x, y = p.y }, giveup_enabled = true }
+  s.queue = { target = { x = p.x, y = p.y }, giveup_enabled = true, by = "scout spiral" }
   storage.walking_queues[cid] = s.queue
   s.target = { x = p.x, y = p.y }
   s.deadline = game.tick + math.max(M.MIN_TICKS, M.SLACK * u.distance(e.position, p) / M.SPEED)
@@ -203,8 +211,8 @@ local function next_waypoint(cid, e, s)
   local nest = false
   for k = 0, M.OUT_TRIES do
     local p, hold = lead_point(e, s, k)
-    local g = ground(surface, p)
-    if g == "free" and crosses_nest(surface, e.position, p) then
+    local g = ground(e, p)
+    if g == "free" and crosses_nest(e, e.position, p) then
       g = "nest" -- (her way there crosses one: the point farther out, else the next)
     end
     if g == "free" then
@@ -248,13 +256,17 @@ local function step(cid, c, s)
   if s.fled_here then
     past_flight(cid, s)
   end
+  if s.bound == "hold" or s.bound == "home" then
+    s.hold = true -- (the ring holds: no new waypoint until the bound lifts)
+    return
+  end
   if not s.hold then
     s.theta = next_theta(s.theta)
   end
   next_waypoint(cid, e, s)
 end
 
--- Whether companion `cid` has a task of the pool still open (a rover's spiral yields to it).
+-- Whether companion `cid` has a task of the pool still open (her spiral yields to it).
 local function has_task(cid)
   for _, t in pairs(storage.tasks or {}) do
     if t.cid == cid and t.status == "active" then
@@ -264,7 +276,7 @@ local function has_task(cid)
   return false
 end
 
--- A rover with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
+-- A walker with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
 local function yield_walk(cid, c, s)
   if s.queue and storage.walking_queues[cid] == s.queue then
     storage.walking_queues[cid] = nil
@@ -285,7 +297,7 @@ function M.tick()
         yield_walk(cid, c, s)
         s.hold = true
         s.fled_here = s.fled_here or combat_loop.state(cid) == "flee"
-      elseif c.role == "rover" and has_task(cid) then
+      elseif has_task(cid) then
         yield_walk(cid, c, s)
       else
         step(cid, c, s)
@@ -311,6 +323,7 @@ local function status(cid, s)
     ungenerated = s.ungenerated or 0,
     out = s.out or 0,
     target = s.target,
+    bound = s.bound or "none",
   }
 end
 
@@ -339,6 +352,22 @@ local function spiral_on(id, c, s, w)
   u.json_response(status(id, s))
 end
 
+M.BOUNDS = { none = true, hold = true, home = true }
+
+-- /fac_scout_spiral <cid> bound <mode>: the charting's bound set (module header); a spiral walk
+-- under way is stopped once the ring holds.
+local function spiral_bound(id, c, s, mode)
+  if not M.BOUNDS[mode or ""] then
+    u.json_response({ error = "usage: /fac_scout_spiral <cid> bound <none|hold|home>" })
+    return
+  end
+  s.bound = mode ~= "none" and mode or nil
+  if s.bound and s.queue and storage.walking_queues[id] == s.queue then
+    yield_walk(id, c, s)
+  end
+  u.json_response(status(id, s))
+end
+
 -- /fac_scout_spiral <cid> off: her spiral off, its own walk stopped.
 local function spiral_off(id, c, s)
   s.on = false
@@ -360,8 +389,8 @@ commands.add_command("fac_scout_spiral", nil, function(cmd)
       w[#w + 1] = x
     end
     local id, c = u.find_companion(w[1] or "")
-    if not c or (w[2] ~= "on" and w[2] ~= "off" and w[2] ~= "status") then
-      u.json_response({ error = "usage: /fac_scout_spiral <cid> <on|off|status> [cx cy]" })
+    if not c or (w[2] ~= "on" and w[2] ~= "off" and w[2] ~= "status" and w[2] ~= "bound") then
+      u.json_response({ error = "usage: /fac_scout_spiral <cid> <on|off|status|bound> [cx cy|mode]" })
       return
     end
     local s = state(id)
@@ -371,6 +400,8 @@ commands.add_command("fac_scout_spiral", nil, function(cmd)
       u.json_response({ error = "no spiral for this companion" })
     elseif w[2] == "status" then
       u.json_response(status(id, s))
+    elseif w[2] == "bound" then
+      spiral_bound(id, c, s, w[3])
     else
       spiral_off(id, c, s)
     end

@@ -1,5 +1,6 @@
 -- AI Companion v0.9.0
 local activity = require("commands.activity")
+local faults = require("commands.faults")
 local M = {}
 
 M.COLORS = {
@@ -162,10 +163,14 @@ function M.json_response(data, cid)
   end
   local ok, result = pcall(helpers.table_to_json, data)
   if not ok then
+    M.fault(result, "json_response")
     rcon.print('{"error":"JSON failed"}')
     return
   end
   local ok2, cleaned = pcall(clean_json_numbers, result)
+  if not ok2 then
+    M.fault(cleaned, "json_numbers") -- (the reply sent as made, its numbers not cleaned)
+  end
   rcon.print(ok2 and cleaned or result)
 end
 
@@ -252,77 +257,10 @@ function M.own_tile_taken(e)
   return M.char_spot_taken(e.surface, { x = math.floor(p.x) + 0.5, y = math.floor(p.y) + 0.5 }, e)
 end
 
--- Contexts that report what the mod does as usual, not a fault: they are only counted
--- (storage.info_counts), never put in the error ring or the error counts.
-local INFO_CONTEXTS = {
-  walk_target_retargeted = true,
-  walk_start_shifted = true,
-  walk_inventory_full = true,
-  task_moved = true, -- (an idle helper took a task not started: task_pool_ledger.move_task)
-}
-
-function M.log_error(msg, ctx)
-  local key = ctx or "internal"
-  if INFO_CONTEXTS[key] then
-    storage.info_counts = storage.info_counts or {}
-    storage.info_counts[key] = (storage.info_counts[key] or 0) + 1
-    return
-  end
-  storage.errors = storage.errors or {}
-  storage.error_counts = storage.error_counts or {}
-  storage.error_counts[key] = (storage.error_counts[key] or 0) + 1 -- (all of them: the ring keeps 50)
-  -- (the last 3 messages of each context: the ring is crowded out by a frequent one)
-  storage.error_samples = storage.error_samples or {}
-  local samples = storage.error_samples[key] or {}
-  samples[#samples + 1] = { tick = game.tick, error = tostring(msg) }
-  if #samples > 3 then
-    table.remove(samples, 1)
-  end
-  storage.error_samples[key] = samples
-  table.insert(storage.errors, { context = key, error = tostring(msg), tick = game.tick })
-  if #storage.errors > 50 then
-    table.remove(storage.errors, 1)
-  end
-end
-
--- RARE-SYMPTOM SAVE-FOR-LATER-REVIEW (2026-07-19/20, Zdendys's own decision --
--- see STATUS.md's "Rare/hard-to-reproduce symptoms" section for the full code
--- table): for a small set of low-frequency, hard-to-repro bugs, don't chase them
--- live -- instead, save the game the MOMENT detection code recognizes one
--- happening, named after the symptom's code, so Zdendys can load that exact
--- state later and inspect it visually at his own pace. `game.server_save(name)`
--- (confirmed live, 2026-07-19/20: works under this headless/RCON-driven setup,
--- completes effectively synchronously for a normal-sized save, and a slash in
--- the name genuinely creates a real subdirectory under ~/.factorio/saves/ --
--- not silently flattened/sanitized as originally suspected).
---
--- DEBOUNCED per code (not per call): a genuinely rare symptom firing twice in
--- quick succession (e.g. the SAME stall being logged on consecutive ticks by
--- more than one check) must not spam a save every single time -- one save per
--- code per RARE_SYMPTOM_SAVE_COOLDOWN_TICKS is enough to capture the state for
--- review; repeats within the cooldown window are silently skipped (returns
--- false so a caller COULD log that distinctly if it ever mattered, though no
--- current caller does).
-local RARE_SYMPTOM_SAVE_COOLDOWN_TICKS = 3600 -- ~60s at 60 UPS, regardless of game.speed
--- At most this many saves per code per game: each save pauses the server, and the file of a
--- code is one (the next save replaces it), so more would only cost pauses.
-local RARE_SYMPTOM_MAX_SAVES = 3
-function M.rare_symptom_save(code)
-  storage.rare_symptom_last_save = storage.rare_symptom_last_save or {}
-  storage.rare_symptom_save_count = storage.rare_symptom_save_count or {}
-  local count = storage.rare_symptom_save_count[code] or 0
-  if count >= RARE_SYMPTOM_MAX_SAVES then
-    return false
-  end
-  local last = storage.rare_symptom_last_save[code]
-  if last and (game.tick - last) < RARE_SYMPTOM_SAVE_COOLDOWN_TICKS then
-    return false
-  end
-  storage.rare_symptom_last_save[code] = game.tick
-  storage.rare_symptom_save_count[code] = count + 1
-  game.server_save("rare_symptoms/" .. code) -- (one file per code: the next save replaces it)
-  return true
-end
+-- The error ring, the fault lines and guards, the rare-symptom saves (commands/faults.lua).
+M.FAULT_EVERY, M.TRACE_FRAMES = faults.FAULT_EVERY, faults.TRACE_FRAMES
+M.log_error, M.fault, M.traced, M.guarded = faults.log_error, faults.fault, faults.traced, faults.guarded
+M.rare_symptom_save = faults.rare_symptom_save
 
 -- dump_context (2026-07-12, task #46): shared forensic snapshot for on-failure
 -- diagnostics -- consolidates the find_entities_filtered{position,radius} + nearby-name
@@ -420,6 +358,13 @@ end
 
 function M.parse_args(pattern, args)
   return args and { args:match(pattern) } or {}
+end
+
+-- Whether `p` is a point of two finite numbers (no NaN, no infinity).
+function M.finite_point(p)
+  local x, y = p and p.x, p and p.y
+  return type(x) == "number" and type(y) == "number" and x == x and y == y
+    and math.abs(x) ~= math.huge and math.abs(y) ~= math.huge
 end
 
 -- The words of a command parameter (nil: none).

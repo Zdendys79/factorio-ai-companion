@@ -6,27 +6,30 @@
 -- in any way (on_object_destroyed). Kept per surface and chunk, with an index by unit:
 --   storage.nest_book[surface index]["cx,cy"][unit_number] = {unit, name, type, x, y, seen}
 --   storage.nest_units[unit_number] = {surface index, "cx,cy"}
--- Read grouped into nests (structures within NEST_GAP tiles of one another), and by the scout's
--- spiral: a waypoint keeps off a seen spawner by SPAWNER_KEEP, off a seen worm by its range +
--- WORM_MARGIN.
+-- Read grouped into nests (structures within NEST_GAP tiles of one another), and by the keep-off
+-- reads (combat_flight.in_danger: the one keep-off of combat_threat.structure_reach).
 --
 -- /fac_nests [surface_index]  -> {structures, nests = {{x, y, x1, y1, x2, y2 (its structures'
---                                box), spawners, worms, kinds = {[name] = count}, reach (largest
---                                keep-off), danger (largest combat_numbers.danger: the siting
---                                rule's), seen (first tick), pollution, units (its structures'
---                                unit numbers, ascending: the nest's identity while any stands)}}}
+--                                box), spawners, worms, kinds = {[name] = count}, danger
+--                                (largest combat_numbers.danger: the siting rule's), seen (first
+--                                tick), pollution, units (its structures'
+--                                unit numbers, ascending: the nest's identity while any stands)}},
+--                                camps = the groups camped on one place (roam_book.camps: {id,
+--                                x, y, radius, units, names, looks})}
 -- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
+-- entity_of(unit)              -> the booked structure `unit` as it stands in the game now (a fresh
+--                                read at its place: the run-time API finds no worm or spawner by
+--                                its unit number), or nil -- one not found there leaves the book
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 local numbers = require("commands.combat_numbers")
+local roam_book = require("commands.roam_book")
 
 local M = {}
 
 M.NEST_GAP = 16 -- tiles between two structures of one nest
-M.SPAWNER_KEEP = 16 -- tiles a waypoint keeps from a seen spawner
-M.WORM_MARGIN = 8 -- tiles beyond a seen worm's range a waypoint keeps
-M.NEAR_CHUNKS = 2 -- chunks round a point looked into: a keep-off up to 64 tiles
+M.NEAR = 64 -- tiles round a point looked into when the caller gives no radius
 M.SCAN_CHUNKS = 64 -- newly seen chunks looked into a look
 M.EVERY = 15 -- ticks between two looks
 local STRUCTURES = { "unit-spawner", "turret" }
@@ -141,34 +144,48 @@ function M.on_destroyed(ev)
   end
 end
 
--- Tiles a waypoint keeps from structure `rec`: a worm's range + WORM_MARGIN, a spawner's SPAWNER_KEEP.
-function M.keep_off(rec)
-  local proto = prototypes.entity[rec.name]
-  local attack = rec.type == "turret" and proto and proto.attack_parameters
-  return attack and attack.range + M.WORM_MARGIN or M.SPAWNER_KEEP
+function M.entity_of(unit)
+  local where = storage.nest_units and storage.nest_units[unit]
+  local chunk = where and M.book(where[1])[where[2]]
+  local rec = chunk and chunk[unit]
+  local surface = rec and game.surfaces[where[1]]
+  if not surface then
+    if where then
+      M.on_destroyed({ useful_id = unit }) -- (an index entry with no record or surface: stale)
+    end
+    return nil
+  end
+  local at = { x = rec.x, y = rec.y }
+  for _, e in pairs(surface.find_entities_filtered({ position = at, name = rec.name, force = ENEMY })) do
+    if e.unit_number == unit then
+      return e
+    end
+  end
+  M.on_destroyed({ useful_id = unit })
+  return nil
 end
 
--- Every booked structure in the chunks within `span` chunks of (x, y) on surface `si`, given to `visit`.
-local function each_near(si, x, y, span, visit)
+-- Every booked structure in the chunks within `radius` tiles of (x, y) on surface `si`, given to
+-- `visit`.
+local function each_near(si, x, y, radius, visit)
   local book = storage.nest_book and storage.nest_book[si]
   if not book then
     return
   end
-  local cx, cy = math.floor(x / 32), math.floor(y / 32)
-  for dx = -span, span do
-    for dy = -span, span do
-      for _, rec in pairs(book[(cx + dx) .. "," .. (cy + dy)] or {}) do
+  for cx = math.floor((x - radius) / 32), math.floor((x + radius) / 32) do
+    for cy = math.floor((y - radius) / 32), math.floor((y + radius) / 32) do
+      for _, rec in pairs(book[cx .. "," .. cy] or {}) do
         visit(rec)
       end
     end
   end
 end
 
--- The nearest seen structure (up to NEAR_CHUNKS chunks away) that point `p` on surface `si` lies
--- within `reach(rec)` tiles of, or nil.
-function M.within(si, p, reach)
+-- The nearest seen structure (up to `radius` tiles away, NEAR by default) that point `p` on
+-- surface `si` lies within `reach(rec)` tiles of, or nil.
+function M.within(si, p, reach, radius)
   local nearest, best = nil, math.huge
-  each_near(si, p.x, p.y, M.NEAR_CHUNKS, function(rec)
+  each_near(si, p.x, p.y, radius or M.NEAR, function(rec)
     local distance = u.distance(p, rec)
     if distance <= reach(rec) and distance < best then
       nearest, best = rec, distance
@@ -185,11 +202,6 @@ function M.danger_at(si, p)
   end)
 end
 
--- Whether point `p` on surface `si` lies within the keep-off of a seen structure.
-function M.near(si, p)
-  return M.within(si, p, M.keep_off) ~= nil
-end
-
 -- The nest of `first`: every structure linked to it by steps of at most NEST_GAP tiles.
 local function gather(si, first, taken)
   local members, open = {}, { first }
@@ -197,7 +209,7 @@ local function gather(si, first, taken)
   while #open > 0 do
     local rec = table.remove(open)
     members[#members + 1] = rec
-    each_near(si, rec.x, rec.y, 1, function(other)
+    each_near(si, rec.x, rec.y, M.NEST_GAP, function(other)
       if not taken[other.unit] and u.distance(rec, other) <= M.NEST_GAP then
         taken[other.unit] = true
         open[#open + 1] = other
@@ -209,17 +221,36 @@ end
 
 -- The structures of the nest one of whose structures lies within NEST_GAP of point `p` on
 -- surface `si` (the nearest such), or nil.
+-- The structures a fight with the nest `members` on surface `si` meets: the members and every
+-- other seen structure whose `reach(rec)` covers ground within a member's danger (where she stands
+-- to fight it); `widest` bounds every reach(rec) (combat_threat.widest_reach).
+function M.fight_parts(si, members, reach, widest)
+  local out, taken = {}, {}
+  for _, rec in ipairs(members) do
+    out[#out + 1], taken[rec.unit] = rec, true
+  end
+  for _, m in ipairs(members) do
+    local cover = numbers.danger(m.name)
+    each_near(si, m.x, m.y, widest + cover, function(rec)
+      if not taken[rec.unit] and u.distance(rec, m) <= reach(rec) + cover then
+        out[#out + 1], taken[rec.unit] = rec, true
+      end
+    end)
+  end
+  return out
+end
+
 function M.members(si, p)
   local first = M.within(si, p, function()
     return M.NEST_GAP
-  end)
+  end, M.NEST_GAP)
   return first and gather(si, first, {}) or nil
 end
 
 -- One nest's summary.
 local function summary(surface, members)
   local out =
-    { x = 0, y = 0, spawners = 0, worms = 0, kinds = {}, reach = 0, danger = 0, seen = math.huge, units = {} }
+    { x = 0, y = 0, spawners = 0, worms = 0, kinds = {}, danger = 0, seen = math.huge, units = {} }
   out.x1, out.y1, out.x2, out.y2 = math.huge, math.huge, -math.huge, -math.huge
   for _, rec in ipairs(members) do
     out.x, out.y = out.x + rec.x / #members, out.y + rec.y / #members
@@ -232,7 +263,6 @@ local function summary(surface, members)
       out.worms = out.worms + 1
     end
     out.kinds[rec.name] = (out.kinds[rec.name] or 0) + 1
-    out.reach = math.max(out.reach, M.keep_off(rec))
     out.seen = math.min(out.seen, rec.seen)
     out.units[#out.units + 1] = rec.unit
   end
@@ -263,7 +293,7 @@ commands.add_command("fac_nests", nil, function(cmd)
   u.safe_command(function()
     local si = tonumber(u.words(cmd.parameter)[1]) or 1
     local nests, count = M.nests(si)
-    u.json_response({ surface = si, structures = count, nests = nests })
+    u.json_response({ surface = si, structures = count, nests = nests, camps = roam_book.camps(si) })
   end)
 end)
 

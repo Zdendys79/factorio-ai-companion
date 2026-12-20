@@ -10,11 +10,12 @@
 --                                      and guards (combat_loop.errand_loop)
 -- An errand's walk is a walking queue (rec.walk), set again only once its goal moved farther than
 -- her walk's arrival (u.ARRIVE: a nearer move ends the walk at the same place).
+-- storage.combat_defend_way[cid] = {id, order}: her way to the defence's goal (way_to).
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
 local nest_clear = require("commands.nest_clear")
 local defend = require("commands.combat_defend")
-local flight_way = require("commands.combat_flight")
+local gathering = require("commands.nest_gather")
 
 local M = {}
 
@@ -26,29 +27,58 @@ local function walk_to(cid, rec, goal)
   if walk and queues[cid] == walk and u.distance(walk.target, goal) < u.ARRIVE then
     return
   end
-  rec.walk = { target = { x = goal.x, y = goal.y }, giveup_enabled = true }
+  rec.walk = { target = { x = goal.x, y = goal.y }, giveup_enabled = true, by = "combat errand" }
   queues[cid] = rec.walk
 end
 
--- The base's defence: she walks to the attack hitting it (combat_defend.goal) by a way a flight
--- may take (combat_flight.way_clear: known ground off every seen nest); its units in her sight are
--- the engage rule's. Whether she has one.
-local function defend_errand(cid, e, nums, loop)
-  local wave = defend.goal(cid, e, nums)
-  if not wave then
-    return false
+-- Her way to the defence's goal `goal` (nest_gather.ways: straight, round a danger, or by the
+-- base), as a one-member order for nest_gather.move -- kept for that goal once found, looked for
+-- again at every look while none is found; nil while she has none.
+local function way_to(cid, e, goal)
+  storage.combat_defend_way = storage.combat_defend_way or {}
+  local kept = storage.combat_defend_way[cid]
+  if kept and kept.id == goal.id then
+    return kept.order
   end
-  if u.distance(e.position, wave) <= wave.spread + u.ARRIVE then
+  local base = e.force.get_spawn_position(e.surface)
+  local ways = gathering.ways({ { cid = cid, e = e } }, base, goal)
+  if not ways[cid] then
+    return nil
+  end
+  local order = { ways = ways, gather = { x = goal.x, y = goal.y } }
+  storage.combat_defend_way[cid] = { id = goal.id, order = order }
+  return order
+end
+
+-- The base's defence: she walks to the attack hitting it (combat_defend.goal) -- or home while a
+-- camp sits in the base or her charting is bound home, free for her tasks once there
+-- (combat_defend.at_home) -- by a way a flight may take (way_to: known ground off
+-- every seen nest and camp, round one danger or by the base); its units in her sight are the
+-- engage rule's. Whether she has one.
+local function defend_errand(cid, e, nums, loop, guard)
+  local wave = defend.goal(cid, e, nums, guard)
+  if not wave or defend.at_home(e, wave) then
+    return false -- (home reached: a place, not a fight -- she is free for her tasks)
+  end
+  if not wave.home and u.distance(e.position, wave) <= wave.spread + u.ARRIVE then
     defend.refuse(cid, wave.id) -- (at its area with no unit in sight: nothing left to answer)
     return false
   end
-  if not flight_way.way_clear(e, wave) then
+  local order = way_to(cid, e, wave)
+  local move = order and gathering.move(cid, e, order)
+  if not move then
     return false -- (no safe way from here: looked at again as she moves)
   end
-  local rec =
-    loop.enter(cid, e, "defend", wave.deadline, string.format("attack=%d", wave.id), "the base attacked")
+  local about = wave.home and wave.id or string.format("attack=%d", wave.id)
+  local why = wave.home and "a camp in the base" or "the base attacked"
+  local rec = loop.enter(cid, e, "defend", wave.deadline, about, why)
   rec.wave, rec.target, rec.step, rec.deadline = wave.id, nil, nil, wave.deadline
-  walk_to(cid, rec, wave)
+  if move.walk then
+    walk_to(cid, rec, move.walk)
+  elseif rec.walk then
+    loop.stop_walk(cid, e)
+    rec.walk = nil
+  end
   return true
 end
 
@@ -79,8 +109,11 @@ function M.run(cid, c, e, rec, nums, loop)
   if rec and not (rec.state == "defend" or rec.state == "clear") then
     return false
   end
-  -- (the defence is a guard's own; a clearing is every member's -- the group's trip first)
-  local defends = loop.guards(c) and not nest_clear.owns(cid) and defend_errand(cid, e, nums, loop)
+  -- (the defence is a guard's own, the controller's home call any member's; a clearing is every
+  -- member's -- the group's trip first)
+  local guard = loop.guards(c)
+  local defends = (guard or defend.called(cid)) and not nest_clear.owns(cid)
+    and defend_errand(cid, e, nums, loop, guard)
   if defends or clear_errand(cid, c, e, nums, loop) then
     return true
   end

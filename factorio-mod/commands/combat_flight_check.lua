@@ -6,11 +6,16 @@
 --                               of the fight's flights a progress line
 --   renewal(rec, flight, group, kit, moved) -- why the flight is renewed, and a stuck one's turn
 --   hold_bound(cid, e, rec, bound) -- a fault logged once when the fight's hold passed `bound`
+--   books(cid, e, rec, bound)  -- a look's books: hold_bound; out of a fight (no `rec`) or on a
+--                               clearing's walk, her trail (combat_flight.note_trail) off every
+--                               seen danger
 --   remember_failed(rec, about, flight, kept) -- a renewal's failed goal booked in the fight's
 --                               `failed` list (its newest `kept`): the flight's goal or haven --
 --                               "no way on": reached among units; "stuck": not reachable
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
+local flight_way = require("commands.combat_flight")
+local threat = require("commands.combat_threat")
 
 local M = {}
 
@@ -33,7 +38,7 @@ function M.progress(cid, e, rec, flight, group)
   end
   local moved = u.distance(p, flight.check)
   flight.check = { tick = game.tick, x = p.x, y = p.y }
-  return moved, prototypes.entity[e.name].running_speed * span
+  return moved, threat.run_speed(e) * span
 end
 
 -- Why a flight among units in her watch cannot go on, and a stuck one's turn, or nil: stuck (under
@@ -65,7 +70,7 @@ function M.remember_failed(rec, about, flight, kept)
 end
 
 function M.hold_bound(cid, e, rec, bound)
-  local held = rec.held
+  local held = rec and rec.held
   if not held or held.told or game.tick - held.since <= bound then
     return
   end
@@ -80,6 +85,13 @@ function M.hold_bound(cid, e, rec, bound)
       e.position.y
     )
   )
+end
+
+function M.books(cid, e, rec, bound)
+  M.hold_bound(cid, e, rec, bound)
+  if (not rec or rec.state == "clear") and not flight_way.in_danger(e, e.position) then
+    flight_way.note_trail(cid, e)
+  end
 end
 
 return M

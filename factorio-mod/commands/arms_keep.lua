@@ -9,7 +9,7 @@
 --   clearing asks for them once she met a threat or the base was attacked (its need is no stock:
 --   the clearing waits for it; before any threat no combat keep competes with the opening);
 -- - none until the base was attacked (the attack book) or she saw a threat -- an enemy unit within
---   her sight, or a seen nest structure she stands within its reach of -- latched per body
+--   her sight, or a seen nest structure she stands within its keep-off of -- latched per body
 --   (storage.arms_keep.met, by her character's unit number): no combat keep before a threat;
 -- - `full` (the carry table's keep) after that; while a nest clearing waits for her ammo
 --   (commands/nest_clear.lua: its rounds x its margin), at least that (storage.arms_keep.clear) --
@@ -24,13 +24,12 @@
 -- what a clearing asks her to carry of `item` (her magazines or a technique's item; 0: none) --
 -- the carry upkeep tops it up whole, not only under its low share.
 local nest_book = require("commands.nest_book")
-local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 
 local M = {}
 
 -- Whether a threat is in her sight now: an enemy unit within her sight, or a seen nest structure whose
--- reach (a worm's range, a spawner's call for help) she stands within.
+-- keep-off (combat_threat.structure_reach: what her look reads) she stands within.
 local function threat_in_sight(e)
   local units = e.surface.count_entities_filtered({
     position = e.position,
@@ -41,8 +40,8 @@ local function threat_in_sight(e)
   })
   return units > 0
     or nest_book.within(e.surface.index, e.position, function(rec)
-        return numbers.reach(rec.name)
-      end)
+        return threat.structure_reach(rec.name, e)
+      end, threat.widest_reach(e))
       ~= nil
 end
 

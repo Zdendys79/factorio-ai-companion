@@ -277,7 +277,9 @@ local function leave_out(b, item, s, err)
   if not (s and s.type == "take") or why:find("no room", 1, true) then
     return false
   end
-  local ticks = why:find("is no store", 1, true) and M.SHORT_HOLD_TICKS or BAD_STORE_TICKS
+  -- (a fight that held the step says nothing of the store either: tried again once it ends)
+  local short = why:find("is no store", 1, true) or why:find("a fight holds the step", 1, true)
+  local ticks = short and M.SHORT_HOLD_TICKS or BAD_STORE_TICKS
   b.bad[string.format("%.1f,%.1f", s.x, s.y)] = game.tick + ticks
   log(
     string.format(

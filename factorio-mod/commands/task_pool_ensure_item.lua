@@ -5,10 +5,9 @@
 -- the step-handler cluster or the scheduler tick, which both stay in task_pool.lua,
 -- which requires this module and calls into it for start_ensure_item_action below.
 
-local u = require("commands.init")
 local R = require("commands.reservations")
 local Hold = require("commands.controller_hold")
-local seen_map = require("commands.seen_map")
+local wood_pick = require("commands.task_pool_wood_pick")
 local queues = require("commands.queues")
 local fetch = require("commands.task_pool_fetch")
 local Stores = require("commands.supply_stores")
@@ -126,64 +125,6 @@ local function held_counter(inv, t, need)
   end
 end
 
--- The nearest seen tree she has not tried yet, by an expanding-radius search.
--- Expanding-radius search (2026-07-17, Zdendys's own follow-up after a live
--- incident: coal_pair_upgrade's stage1 spent ~63,000 ticks chopping just 4
--- trees -- a single flat radius=200 scan always considers the FULL 200-tile
--- box, so on a map where the nearest patch of forest happens to sit right at
--- the edge of that box (coal-rich areas are often tree-sparse), the
--- "nearest" candidate found can still require a very long walk every single
--- time this resolves. Trying progressively LARGER radii first -- starting
--- close to the companion, only widening if genuinely nothing nearby -- means
--- the common case (a tree within a normal few dozen tiles) resolves via a
--- cheap, close search instead of always scanning (and potentially picking
--- a candidate from) the full 200-tile radius. Does not change WHICH tree
--- gets picked once a given radius has candidates (still nearest-first
--- within that radius); it only avoids needlessly extending the SEARCH
--- (and therefore the walk) beyond what the nearby area can already supply.
--- @return LuaEntity|nil
-local function nearest_tree(c, t)
-  local WOOD_SEARCH_RADII = { 20, 50, 100, 200 }
-  local best, best_d = nil, math.huge
-  for _, radius in ipairs(WOOD_SEARCH_RADII) do
-    local trees = c.entity.surface.find_entities_filtered {
-      type = "tree",
-      position = c.entity.position,
-      radius = radius,
-    }
-    for _, tr in ipairs(trees) do
-      local key = math.floor(tr.position.x) .. "," .. math.floor(tr.position.y)
-      -- (only what was seen: game rule 82, commands/seen_map.lua)
-      if
-        tr.valid
-        and not t.ctx.wood_tried[key]
-        and seen_map.is_seen(c.entity.surface.index, tr.position.x, tr.position.y)
-      then
-        local d = u.distance(c.entity.position, tr.position)
-        if d < best_d then
-          best, best_d = tr, d
-        end
-      end
-    end
-    if best then
-      break
-    end
-  end
-  return best
-end
-
--- The wood one tree of `tree`'s kind gives (its prototype's mineable products; an amount
--- range by its mean), at least 1.
-local function tree_wood(tree)
-  local wood = 0
-  for _, product in ipairs(tree.prototype.mineable_properties.products or {}) do
-    if product.name == "wood" then
-      wood = wood + (product.amount or (product.amount_min + product.amount_max) / 2)
-    end
-  end
-  return math.max(1, wood)
-end
-
 -- The wood need: from the stores first, else a tree chopped -- the nearest first, as many
 -- trees as the need asks for at the step's first chop (tree_wood) and WOOD_CHOP_SPARE_TREES
 -- more at most; the step's own deadline (task_pool_ensure_step.timed_out) bounds it in time.
@@ -209,13 +150,13 @@ local function ensure_wood(c, t, need, held)
   if t.ctx.wood_chop_max and t.ctx.wood_chop_count >= t.ctx.wood_chop_max then
     return nil, "could not chop enough wood after " .. t.ctx.wood_chop_count .. " trees"
   end
-  local best = nearest_tree(c, t)
+  local best = wood_pick.nearest_tree(c, t)
   if not best then
     return nil, "no reachable tree found for wood"
   end
   if not t.ctx.wood_chop_max then
     local deficit = math.max(1, need.count - held(need.item))
-    t.ctx.wood_chop_max = math.ceil(deficit / tree_wood(best)) + WOOD_CHOP_SPARE_TREES
+    t.ctx.wood_chop_max = math.ceil(deficit / wood_pick.tree_wood(best)) + WOOD_CHOP_SPARE_TREES
   end
   t.ctx.wood_target = { x = best.position.x, y = best.position.y }
   return "chop"
@@ -436,13 +377,14 @@ local function stock_refused(need, why)
   return need.stock and (why ~= "free" or need.far) or false
 end
 
--- The first ingredient of `craft_count` crafts she holds too little of, as the need to push (its
--- `arms` carried down), or nil when she holds them all.
-local function short_ingredient(held, recipe, craft_count, arms)
+-- The first ingredient of `craft_count` crafts she holds too little of, as the need to push (the
+-- need's `arms` and `no_mine` carried down: a step that may not mine its item mines none of its
+-- ingredients either), or nil when she holds them all.
+local function short_ingredient(held, recipe, craft_count, need)
   for _, ing in ipairs(recipe.ingredients) do
     local needed_amount = craft_count * ing.amount
     if held(ing.name) < needed_amount then
-      return { item = ing.name, count = needed_amount, arms = arms }
+      return { item = ing.name, count = needed_amount, arms = need.arms, no_mine = need.no_mine }
     end
   end
   return nil
@@ -453,7 +395,7 @@ end
 -- the failure when it makes none. Returns crafts, push, kind, err.
 local function plan_craft(c, cid, need, held, recipe, craft_count)
   if not need.stock then
-    return craft_count, short_ingredient(held, recipe, craft_count, need.arms)
+    return craft_count, short_ingredient(held, recipe, craft_count, need)
   end
   local crafts, push = Surplus.plan(cid, c, need, held, recipe, craft_count)
   if crafts > 0 or push then
@@ -477,6 +419,9 @@ end
 local function start_crafts(c, cid, t, need, held, inv, recipe, why)
   local quiet = quiet_of(why)
   local craft_count = math.ceil((need.count - held(need.item)) / recipe.yield)
+  if craft_count < 1 then
+    return "satisfied" -- (what she holds covers the need now: no craft of none is started)
+  end
   local fits = math.floor(inv.get_insertable_count(need.item) / recipe.yield)
   craft_count = math.min(craft_count, math.max(1, fits))
   local crafts, push, kind, err = plan_craft(c, cid, need, held, recipe, craft_count)
@@ -524,6 +469,9 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
     if kind then
       return kind
     end
+  end
+  if why == "waits" then -- (from the places only: no hand craft of it now)
+    return nil, Policy.refusal(need.item)
   end
   if stock_refused(need, why) then
     return nil, M.STOCK_REASON .. need.item .. " (no place holds it and hand crafting is limited)"

@@ -50,6 +50,9 @@ function M.start_craft(cid, recipe, count)
   if not proto then
     return { error = "Unknown recipe: " .. recipe }
   end
+  if not (count and count >= 1) then
+    return { error = "Nothing to craft: " .. tostring(count) .. " " .. recipe .. " asked" }
+  end
 
   local unlocked = c.entity.force.recipes[recipe]
   if not (unlocked and unlocked.enabled) then

@@ -1,20 +1,28 @@
 -- Her arms and the threat round her, for the combat loop (factorio-ai docs/combat.md 3.4;
 -- commands/combat_loop.lua). Every enemy number comes from the prototypes: the combat numbers
 -- (commands/combat_numbers.lua) for her gun, ammo and armour, the units' pursuit bounds.
---   arm(e)            -- an empty slot of her selected gun or its ammo, or her armour slot,
---                        filled from her main inventory (the game takes the next magazine from
---                        the ammo slot; her best armour by its resistances)
+--   arm(e)            -- her selected gun's slot, its ammo's, or her armour slot, filled from her
+--                        main inventory when empty or a better one is there -- a gun only with
+--                        ammo she carries for it (the game takes the next magazine from the
+--                        ammo slot; her best armour by its resistances)
 --   loadout(e)        -- {gun, ammo, armor, rounds} of her selected gun, or nil (no gun or ammo)
---   read(e, kinds, r, skip) -- the group round her and her whole watch's (group, wide), from one
+--   read(e, kinds, r, skip) -- the group round her and her whole watch's (group, wide), and the
+--                        enemies of her watch as read (`skip`'s too: combat_unseen), from one
 --                        read of her watch (WATCH): the units
---                        within r (SIGHT by default), the worms she stands within their range +
---                        WORM_MARGIN of, and the spawners within r with their defenders -- the
+--                        within r (SIGHT by default), the worms she stands within the
+--                        structure_reach of, and the spawners within r with their defenders -- the
 --                        units of her watch within a spawner's call for help, which join a
 --                        fight that near; the structures `skip` holds by unit number (a nest
 --                        clearing's: commands/nest_clear.lua) left out
 --   joined(e, group, wide, kinds) -- both with the units that join their fight: those within
 --                        the call for help of a spawner whose call reaches a unit of her watch
---   keep(threat, gun_range, look_ticks) -- the distance she keeps from one threat
+--   keep(e, threat, gun_range, look_ticks) -- the distance she keeps from one threat
+--   run_speed(e)      -- her running speed now (her modifiers, exoskeletons, tile, stickers)
+--   look_run(e)       -- the tiles she runs between two looks (a structure's keep-off is that
+--                        much wider: she never walks into it unseen between looks)
+--   structure_reach(name, e) -- the one keep-off of an enemy structure: a worm's range +
+--                        WORM_MARGIN, a spawner's danger (combat_numbers.danger), + look_run
+--   widest_reach(e, types) -- the largest structure_reach of any enemy structure of `types`
 --   ROLES, role(c)    -- what each role does in a fight; companion `c`'s row, nil for a role not
 --                        in it
 local u = require("commands.init")
@@ -39,22 +47,23 @@ M.WALK_SLACK = 3 -- ... plus this many times her straight run
 -- a builder, a role not in it is no companion's
 M.ROLES = { scout = { guard = true }, rover = { guard = true }, builder = { guard = false } }
 local THREAT_TYPES = { "unit", "turret", "unit-spawner" }
+local STRUCTURE_TYPES = { "turret", "unit-spawner" }
 
--- Her selected slot `index` of `slots` filled, when empty, from the stack of `main` it takes
--- that `strength` ranks highest (her best gun, her most damaging ammo).
+-- Her selected slot `index` of `slots` given the stack of `main` it takes that `strength` ranks
+-- highest (her best gun, her most damaging ammo, her best armour): filled when empty, swapped
+-- when that one ranks above what it holds (the weaker one back in her inventory).
 local function fill_slot(slots, index, main, strength)
   local slot = slots[index]
-  if slot.valid_for_read then
-    return
-  end
-  local best, best_strength = nil, -1
+  local best, best_strength = nil, slot.valid_for_read and strength(slot.name) or -1
   for i = 1, #main do
     local stack = main[i]
     if stack.valid_for_read and slot.can_set_stack(stack) and strength(stack.name) > best_strength then
       best, best_strength = stack, strength(stack.name)
     end
   end
-  if best then
+  if best and slot.valid_for_read then
+    slot.swap_stack(best)
+  elseif best then
     slot.transfer_stack(best)
   end
 end
@@ -69,6 +78,24 @@ local function armour_strength(name)
   return total
 end
 
+-- Whether the gun `name` fires any ammo of `inventories` (its ammo categories).
+local function fires(name, inventories)
+  local categories = {}
+  for _, category in ipairs(prototypes.item[name].attack_parameters.ammo_categories or {}) do
+    categories[category] = true
+  end
+  for _, inv in ipairs(inventories) do
+    for i = 1, #inv do
+      local stack = inv[i]
+      local item = stack.valid_for_read and prototypes.item[stack.name]
+      if item and item.type == "ammo" and categories[item.ammo_category.name] then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 function M.arm(e)
   local worn = e.get_inventory(defines.inventory.character_armor)
   local main = e.get_main_inventory()
@@ -81,7 +108,9 @@ function M.arm(e)
   if not (index and guns and ammo and main) then
     return
   end
-  fill_slot(guns, index, main, numbers.gun_strength)
+  fill_slot(guns, index, main, function(name)
+    return fires(name, { main, ammo }) and numbers.gun_strength(name) or -1 -- (none: no swap to it)
+  end)
   if guns[index].valid_for_read then
     fill_slot(ammo, index, main, numbers.round_damage)
   end
@@ -183,6 +212,7 @@ function M.read(e, kinds, radius, skip)
     force = "enemy",
     type = THREAT_TYPES,
   })
+  local all = found
   found = without(found, skip)
   local near = M.near(e, found, radius or M.SIGHT)
   for _, enemy in pairs(found) do
@@ -195,12 +225,12 @@ function M.read(e, kinds, radius, skip)
       if near(enemy, distance) then
         add(group, enemy, row, distance)
       end
-    elseif distance <= numbers.reach(enemy.name) + M.WORM_MARGIN then
+    elseif distance <= M.structure_reach(enemy.name, e) then
       add(wide, enemy, row, distance)
       add(group, enemy, row, distance)
     end
   end
-  return close(group), close(wide)
+  return close(group), close(wide), all
 end
 
 -- Whether `p` lies within `call` tiles of one of `group`'s units.
@@ -295,15 +325,59 @@ function M.near(e, found, radius)
   end
 end
 
--- The distance she keeps from `threat`: a worm's range + WORM_MARGIN; a unit beyond its range +
--- KEEP_MARGIN, and -- since it closes in while she looks away -- her gun's range less what it
--- runs in one look (a biter: she steps back while she shoots; a spitter: held at the edge).
-function M.keep(threat, gun_range, look_ticks)
+-- The distance her body `e` keeps from `threat`: a structure's structure_reach; a unit beyond its
+-- range + KEEP_MARGIN, and -- since it closes in while she looks away -- her gun's range less what
+-- it runs in one look (a biter: she steps back while she shoots; a spitter: held at the edge).
+function M.keep(e, threat, gun_range, look_ticks)
   local row = threat.row
   if threat.entity.type ~= "unit" then
-    return numbers.reach(threat.entity.name) + M.WORM_MARGIN
+    return M.structure_reach(threat.entity.name, e)
   end
   return math.max((row.range or 0) + M.KEEP_MARGIN, gun_range - (row.speed or 0) * look_ticks)
+end
+
+-- Her body `e`'s running speed now (tiles a tick: her modifiers, exoskeletons, the tile and
+-- stickers in it); the prototype's while a slowdown holds her still.
+function M.run_speed(e)
+  local live = e.character_running_speed
+  return live > 0 and live or prototypes.entity[e.name].running_speed
+end
+
+function M.look_run(e)
+  return M.run_speed(e) * M.LOOK_TICKS
+end
+
+-- An enemy structure's keep-off without her run: a worm's range + WORM_MARGIN, a spawner's danger.
+local function structure_keep(name)
+  local proto = prototypes.entity[name]
+  local worm = proto and proto.type == "turret"
+  return worm and numbers.reach(name) + M.WORM_MARGIN or numbers.danger(name)
+end
+
+-- The one keep-off of an enemy structure `name` for her body `e` -- her look reads it, a flight
+-- goal, a scout's waypoint, a clearing's gather point and a worm fight's walk-in stay beyond it:
+-- structure_keep + her run until her next look.
+function M.structure_reach(name, e)
+  return structure_keep(name) + M.look_run(e)
+end
+
+-- The largest structure_keep of the enemy structure prototypes of `types` (all when nil), by key.
+local widest = {}
+local function widest_keep(types)
+  local key = types and table.concat(types, ",") or "all"
+  if not widest[key] then
+    widest[key] = 0
+    local filter = { { filter = "type", type = types or STRUCTURE_TYPES } }
+    for name in pairs(prototypes.get_entity_filtered(filter)) do
+      widest[key] = math.max(widest[key], structure_keep(name))
+    end
+  end
+  return widest[key]
+end
+
+-- The largest structure_reach for her body `e` of any enemy structure of `types` the game has.
+function M.widest_reach(e, types)
+  return widest_keep(types) + M.look_run(e)
 end
 
 function M.role(c)

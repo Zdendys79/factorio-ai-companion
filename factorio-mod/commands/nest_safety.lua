@@ -10,25 +10,53 @@
 -- - too_strong(name, nums, health): why one enemy kind kills one gun's holder first (the engage
 --   rule for one of it), or nil -- the defence's rule for a single companion;
 -- - judge(members, parts, evo): why the nest `parts` is not safe for the group now, or nil and the
---   seconds the fight takes. Safe is all of: every member armed; at each worm, every worm whose
---   range covers a member's stand off it (her gun's range less her walk's arrival, u.ARRIVE)
---   fires on that member together while she walks in from its range to her stand and the group's
---   guns kill it, and that takes her no lower
---   than RESERVE_SHARE; every unit kind the spawners spawn at the enemy's evolution now the same
---   against each member, killed by the group's guns; the fight's seconds -- each structure at its
+--   seconds the fight takes. Safe is all of: every member armed; a nest with a worm among its
+--   parts only with a worm technique and its items in hand (below: never a gun fight in a worm's
+--   range); every unit kind the spawners spawn at the enemy's evolution now, all the
+--   nest's defenders of it at once, takes the group no lower than its reserve while its guns kill
+--   them one by one (swarm_damage, above_reserve); the fight's seconds -- each structure at its
 --   live max health, each spawner's owned and owned defensive units of its dearest kind, and the
 --   units its spawn cooldown at that evolution adds while they fight -- held by each member's
 --   rounds at her rate; a member short of them has her keep raised to that (arms_keep
---   .for_clearing) and the nest waits ("ammo: ..."); worms the guns cannot clear are judged by
---   the worm techniques (commands/nest_technique.lua): judge returns the technique third, or
---   their needs as why ("grenade: ...", "turret: ...", "worm: ...").
+--   .for_clearing) and the nest waits ("ammo: ..."); every worm part is judged by the worm
+--   techniques (commands/nest_technique.lua): judge returns the technique third, or their needs
+--   as why ("grenade: ...", "turret: ...", "worm: ...") -- the missing items go into her keep;
+-- - swarm_damage(dps, seconds, count): the damage `count` units dealing `dps` together do while
+--   they are killed one by one over `seconds` (each lives until its turn: dps x seconds x
+--   (count + 1) / (2 count));
+-- - above_reserve(group, health): the weakest member's HP above RESERVE_SHARE -- of her max
+--   health, or (`health`) of her health now (the units may all go for one member);
+-- - UPGRADES: a refusal for the group's guns, or for a worm no technique covers by her armour,
+--   asks for the first arms of these a member lacks whose recipe is unlocked ("arms: #cid needs 1
+--   item (gun: ...)": SMG, light, heavy armour);
+-- - judge_camp(group, names): the same judge for a camp (commands/roam_book.lua: units camped on
+--   one place, `names` their counts by name): armed, the units' swarm, the rounds;
+-- - note_stalemate(order, left): a fight that ended in a stalemate booked for the next judge of
+--   its parts (P28: re-judged with the fight it measured): the ticks it fought over the ticks the
+--   judge counted for it (order.span / ENGAGE_SLACK), scaled to the whole nest by the share of its
+--   parts killed (at least one: the least that was about to fall) -- compounded onto the ratio
+--   the span already held (storage.nest_measured[unit]); the judge's fight seconds are multiplied
+--   by the largest ratio of its parts, so the rounds it asks for grow ("ammo: ..."). The
+--   stalemates of each part are counted with the arms they were fought with
+--   (storage.nest_stalemates[unit] = {count, arms}); a fight that would repeat one with nothing
+--   changed -- every member's gun, ammo and armour the same, no more rounds, no higher damage or
+--   shooting-speed research level of her ammo, the same worm technique -- is refused: the first
+--   unlocked arms a member lacks ("arms: ..."), else "stuck: ..." (the controller wishes the
+--   research that changes it);
+-- - defenders(parts): the units the judge counts at the nest -- every spawner's owned and owned
+--   defensive units (the clearing's expected fight: commands/nest_clear.lua expects).
 local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
+local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local ArmsKeep = require("commands.arms_keep")
 local technique_rule = require("commands.nest_technique")
 
 local M = {}
+
+-- (P28, his answer 5: a worm is killed by turret creep or by grenades and a timely retreat --
+-- never by a gun fight in its range)
+local WORM_RULE = "a worm is fought only by turret creep or grenades"
 
 function M.members()
   local out = {}
@@ -87,19 +115,24 @@ local function spawned(name, evo)
   return out
 end
 
--- Seconds the group's guns take to kill `hp` of kind `name`, or nil when none hurts it.
+-- Seconds the group's guns take to kill `hp` of kind `name` -- whole rounds of their mean damage
+-- a round, at their summed rate -- or nil when none hurts it.
 local function seconds_to_kill(group, name, hp)
-  local damage = 0
+  local damage, rate = 0, 0
   for _, m in ipairs(group) do
     local row = m.nums.by_name[name] or {}
     damage = damage + m.nums.rate * (row.per_round or 0)
+    rate = rate + m.nums.rate
   end
-  return damage > 0 and (hp or 0) / damage or nil
+  if damage <= 0 then
+    return nil
+  end
+  return math.ceil((hp or 0) / (damage / rate) - 1e-9) / rate
 end
 
 -- A structure's live max health (evolution raises it), else its prototype's.
 local function live_hp(rec, group)
-  local entity = game.get_entity_by_unit_number(rec.unit)
+  local entity = nest_book.entity_of(rec.unit)
   local row = group[1].nums.by_name[rec.name] or {}
   return entity and entity.valid and entity.max_health or row.hp
 end
@@ -109,47 +142,40 @@ function M.stand_off(nums)
   return nums.range - u.ARRIVE
 end
 
--- Why the worms kill a member first (module header), or nil.
-local function worms_too_strong(group, parts)
-  for _, worm in ipairs(parts) do
-    local seconds = worm.type == "turret" and seconds_to_kill(group, worm.name, live_hp(worm, group))
-    if worm.type == "turret" and not seconds then
-      return "gun: the group's ammo cannot hurt " .. worm.name
-    end
-    for _, m in ipairs(seconds and group or {}) do
-      local fire = 0
-      for _, other in ipairs(parts) do
-        local row = m.nums.by_name[other.name]
-        local covers = row and u.distance(worm, other) <= numbers.reach(other.name) + M.stand_off(m.nums)
-        if other.type == "turret" and covers then
-          fire = fire + (row.dps or 0)
-        end
-      end
-      -- (her walk in from the worm's range to her stand is spent in its range too)
-      local speed = prototypes.entity[m.e.name].running_speed * 60
-      local exposed = seconds + math.max(0, numbers.reach(worm.name) - M.stand_off(m.nums)) / speed
-      if exposed * fire >= m.e.max_health * (1 - threat.RESERVE_SHARE) then
-        local text = "gun: the worms at %s kill #%d first (%.1f s x %.1f/s)"
-        return string.format(text, worm.name, m.cid, exposed, fire)
-      end
-    end
-  end
-  return nil
+function M.swarm_damage(dps, seconds, count)
+  return count > 0 and dps * seconds * (count + 1) / (2 * count) or 0
 end
 
--- Why a unit kind the spawners spawn kills a member first, or nil.
+function M.above_reserve(group, health)
+  local least = nil
+  for _, m in ipairs(group) do
+    local above =
+      math.max(0, (health and m.e.health or m.e.max_health) - threat.RESERVE_SHARE * m.e.max_health)
+    least = math.min(least or above, above)
+  end
+  return least or 0
+end
+
+-- Why the nest's defenders of a kind its spawners spawn -- all of them (M.defenders) at once, in
+-- touch from the first second (kiting outruns no biter: they run faster than her) -- take the
+-- group below its reserve while its guns kill them one by one, or nil.
 local function units_too_strong(group, parts, evo)
+  local count = M.defenders(parts)
   for _, rec in ipairs(parts) do
     for _, name in ipairs(rec.type == "unit-spawner" and spawned(rec.name, evo) or {}) do
       local seconds = seconds_to_kill(group, name, (group[1].nums.by_name[name] or {}).hp)
       if not seconds then
         return "gun: the group's ammo cannot hurt " .. name
       end
+      local dps = 0
       for _, m in ipairs(group) do
-        local dps = (m.nums.by_name[name] or {}).dps or 0
-        if seconds * dps >= m.e.max_health * (1 - threat.RESERVE_SHARE) then
-          return string.format("gun: %s kills #%d first (%.1f s x %.1f/s)", name, m.cid, seconds, dps)
-        end
+        dps = math.max(dps, (m.nums.by_name[name] or {}).dps or 0)
+      end
+      local damage = M.swarm_damage(dps * count, seconds * count, count)
+      local hp = M.above_reserve(group)
+      if damage >= hp then
+        local text = "gun: %d %s kill the group first (%.0f damage in %.1f s, %.0f HP above the reserve)"
+        return string.format(text, count, name, damage, seconds * count, hp)
       end
     end
   end
@@ -161,6 +187,21 @@ end
 local function cooldown(proto, evo)
   local span = proto.spawn_cooldown
   return span and span.min + (span.max - span.min) * evo or nil
+end
+
+-- The units a spawner `proto` keeps round it: its owned and owned defensive ones (module header).
+local function owned_of(proto)
+  return (proto.max_count_of_owned_units or 0) + (proto.max_count_of_owned_defensive_units or 0)
+end
+
+function M.defenders(parts)
+  local count = 0
+  for _, rec in ipairs(parts) do
+    if rec.type == "unit-spawner" then
+      count = count + owned_of(prototypes.entity[rec.name])
+    end
+  end
+  return count
 end
 
 -- The seconds of the whole fight (module header), or nil when the spawners spawn faster than the
@@ -176,8 +217,7 @@ local function fight_seconds(group, parts, evo)
         dearest = math.max(dearest, one)
       end
       local proto = prototypes.entity[rec.name]
-      local owned = (proto.max_count_of_owned_units or 0) + (proto.max_count_of_owned_defensive_units or 0)
-      seconds = seconds + dearest * owned
+      seconds = seconds + dearest * owned_of(proto)
       local ticks = cooldown(proto, evo)
       respawn = respawn + (ticks and ticks > 0 and dearest * 60 / ticks or 0)
     end
@@ -210,7 +250,72 @@ local function ammo_short(group, seconds, technique)
   return why
 end
 
-function M.judge(group, parts, evo)
+-- The arms that make a group refused for its guns stronger, in their order: her gun, then her
+-- armour (light, then heavy); one is asked only when its recipe is unlocked and she has neither it
+-- nor one that supersedes it (in her inventory or her slots).
+M.UPGRADES = {
+  { item = "submachine-gun" },
+  { item = "light-armor", above = { "heavy-armor" } },
+  { item = "heavy-armor" },
+}
+
+local function has(e, item)
+  local n = 0
+  for _, kind in ipairs({
+    defines.inventory.character_main,
+    defines.inventory.character_guns,
+    defines.inventory.character_armor,
+  }) do
+    local inv = e.get_inventory(kind)
+    n = n + (inv and inv.get_item_count(item) or 0)
+  end
+  return n > 0
+end
+
+local function lacks(m, upgrade)
+  local recipe = m.e.force.recipes[upgrade.item]
+  if not (recipe and recipe.enabled) or has(m.e, upgrade.item) then
+    return false
+  end
+  for _, better in ipairs(upgrade.above or {}) do
+    if has(m.e, better) then
+      return false
+    end
+  end
+  return true
+end
+
+-- A refusal for the group's guns (`why`), a stalemate with nothing changed, or for a worm no
+-- technique covers by her armour, as the
+-- first arms a member lacks ("arms: #cid needs 1 item (why)": made for her, clearing_kit), or nil
+-- when every unlocked one is had.
+local function arms_short(group, why)
+  local armour = why:sub(1, 5) == "worm:" and why:find("(armour)", 1, true)
+  if why:sub(1, 4) ~= "gun:" and why:sub(1, 6) ~= "stuck:" and not armour then
+    return nil
+  end
+  for _, upgrade in ipairs(M.UPGRADES) do
+    for _, m in ipairs(group) do
+      if lacks(m, upgrade) then
+        return string.format("arms: #%d needs 1 %s (%s)", m.cid, upgrade.item, why)
+      end
+    end
+  end
+  return nil
+end
+
+-- Whether a part of the fight is a worm.
+local function has_worm(parts)
+  for _, rec in ipairs(parts) do
+    if rec.type == "turret" then
+      return true
+    end
+  end
+  return false
+end
+
+-- Why the group cannot fight at all (no member, one unarmed), or nil.
+local function unarmed(group)
   if #group == 0 then
     return "no companion"
   end
@@ -219,8 +324,112 @@ function M.judge(group, parts, evo)
       return "unarmed: #" .. m.cid
     end
   end
+  return nil
+end
+
+-- The largest measured ratio of the parts (note_stalemate), 1 with none.
+local function measured(parts)
+  local book, ratio = storage.nest_measured or {}, 1
+  for _, rec in ipairs(parts) do
+    ratio = math.max(ratio, book[rec.unit] or 1)
+  end
+  return ratio
+end
+
+-- The force's damage and shooting-speed bonus of member `m`'s ammo category (research levels).
+local function bonuses(m)
+  local category = prototypes.item[m.kit.ammo] and prototypes.item[m.kit.ammo].ammo_category
+  if not category then
+    return 0, 0
+  end
+  return m.e.force.get_ammo_damage_modifier(category.name), m.e.force.get_gun_speed_modifier(category.name)
+end
+
+-- The arms of each member of `group` (cid -> {gun, ammo, armor, rounds, damage, speed}: damage and
+-- speed the research bonuses of her ammo) and the worm technique's kind: what a fight is fought
+-- with (an order's, booked at its start: order.arms).
+function M.arms_of(group, technique)
+  local arms = {}
+  for _, m in ipairs(group) do
+    if m.kit then
+      local damage, speed = bonuses(m)
+      arms[m.cid] = {
+        gun = m.kit.gun,
+        ammo = m.kit.ammo,
+        armor = m.kit.armor,
+        rounds = m.kit.rounds,
+        damage = damage,
+        speed = speed,
+      }
+    end
+  end
+  return { members = arms, technique = technique and technique.kind or nil }
+end
+
+-- The members of `order` (M.members) as they stand now.
+local function members_of(order)
+  local group = {}
+  for _, m in ipairs(M.members()) do
+    if order.members[m.cid] then
+      group[#group + 1] = m
+    end
+  end
+  return group
+end
+
+function M.note_stalemate(order, left)
+  local planned = (order.span or 0) / threat.ENGAGE_SLACK
+  local fought = order.fought and game.tick - order.fought or 0
+  if not order.parts or #order.parts == 0 or planned <= 0 or fought <= 0 then
+    return
+  end
+  local killed = math.max(#order.parts - (left or #order.parts), 1)
+  -- (measured against the span the stored ratio already lengthened: compounded)
+  local ratio = measured(order.parts) * math.max(fought * #order.parts / killed / planned, 1)
+  local arms = order.arms or M.arms_of(members_of(order), order.technique)
+  storage.nest_measured = storage.nest_measured or {}
+  storage.nest_stalemates = storage.nest_stalemates or {}
+  for _, rec in ipairs(order.parts) do
+    storage.nest_measured[rec.unit] = ratio
+    local count = (storage.nest_stalemates[rec.unit] or {}).count or 0
+    storage.nest_stalemates[rec.unit] = { count = count + 1, arms = arms }
+  end
+end
+
+-- Whether member `m`'s arms differ from `was` (her arms at the stalemate): another gun, ammo or
+-- armour, more rounds, or a higher damage or shooting-speed research level.
+local function changed(m, was)
+  if not was or m.kit.gun ~= was.gun or m.kit.ammo ~= was.ammo or m.kit.armor ~= was.armor then
+    return true
+  end
+  local damage, speed = bonuses(m)
+  return m.kit.rounds > was.rounds or damage > (was.damage or 0) or speed > (was.speed or 0)
+end
+
+-- Why the fight would repeat a stalemate of a part with nothing changed (module header), or nil.
+local function repeated(group, parts, technique)
+  local book = storage.nest_stalemates or {}
+  for _, rec in ipairs(parts) do
+    local last = book[rec.unit]
+    local same = last ~= nil and last.arms.technique == (technique and technique.kind or nil)
+    for _, m in ipairs(group) do
+      same = same and not changed(m, last.arms.members[m.cid])
+    end
+    if same then
+      local text = "stuck: the fight at %s (%.0f,%.0f) stalemated %d time(s) and nothing has changed"
+      return string.format(text .. " since (arms, rounds, technique)", rec.name, rec.x, rec.y, last.count)
+    end
+  end
+  return nil
+end
+
+function M.judge(group, parts, evo)
+  local why = unarmed(group)
+  if why then
+    return why
+  end
   local technique
-  local why = worms_too_strong(group, parts)
+  why = has_worm(parts) and WORM_RULE or nil
   if why then
     technique, why = technique_rule.judge(group, parts, function(worm)
       return live_hp(worm, group)
@@ -228,17 +437,71 @@ function M.judge(group, parts, evo)
   end
   why = why or units_too_strong(group, parts, evo)
   if why then
-    return why
+    return arms_short(group, why) or why
   end
   local seconds = fight_seconds(group, parts, evo)
   if not seconds then
     return "gun: the nest spawns faster than the group kills"
   end
+  seconds = seconds * measured(parts)
   why = ammo_short(group, seconds, technique)
   if why then
     return why
   end
+  why = repeated(group, parts, technique)
+  if why then
+    return arms_short(group, why) or why
+  end
   return nil, seconds, technique
+end
+
+-- Why the camp's units (`names`: their counts by name) -- all at once, in touch from the first
+-- second -- take the group below its reserve while its guns kill them one by one, or nil and the
+-- fight's seconds.
+local function camp_fight(group, names)
+  local count, seconds, dps = 0, 0, 0
+  for name, n in pairs(names) do
+    local one = seconds_to_kill(group, name, (group[1].nums.by_name[name] or {}).hp)
+    if not one then
+      return "gun: the group's ammo cannot hurt " .. name
+    end
+    local most = 0
+    for _, m in ipairs(group) do
+      most = math.max(most, (m.nums.by_name[name] or {}).dps or 0)
+    end
+    count, seconds, dps = count + n, seconds + one * n, dps + most * n
+  end
+  local damage, hp = M.swarm_damage(dps, seconds, count), M.above_reserve(group, true)
+  if damage >= hp then
+    local text = "gun: the camp's %d units kill the group first (%.0f damage in %.1f s, "
+      .. "%.0f HP above the reserve)"
+    return string.format(text, count, damage, seconds, hp)
+  end
+  return nil, seconds
+end
+
+-- Why the group does not clear a camp of `names` (unit counts by name) safely together, or nil
+-- and the fight's seconds -- armed, its units known, the units' swarm against the guns together,
+-- each member's rounds for the whole fight (her keep raised when short), the arms that make it
+-- safe asked.
+function M.judge_camp(group, names)
+  local why = unarmed(group)
+  if why then
+    return why
+  end
+  if next(names or {}) == nil then
+    return "the camp's units are not known by name: no fight is judged on none"
+  end
+  local seconds
+  why, seconds = camp_fight(group, names)
+  if why then
+    return arms_short(group, why) or why
+  end
+  why = ammo_short(group, seconds, nil)
+  if why then
+    return why
+  end
+  return nil, seconds
 end
 
 return M

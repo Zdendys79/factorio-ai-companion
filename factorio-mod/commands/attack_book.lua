@@ -3,13 +3,15 @@
 -- destroyed with the enemy force as the attacker. Damage in one chunk within GAP ticks of the
 -- last is one attack: its chunk, first and last tick, damage, the attackers' kinds (hits by
 -- name), the buildings lost (by name), the place of its first hit (hx, hy: the base's edge the
--- attack came at) and the ruins -- each lost building as it stood (name, x, y, dir 0-3, recipe,
--- ug), what the rebuild places again (Python, through the build queue), and the box of every
--- building it hit (x1, y1, x2, y2: the wave's area). The newest RING attacks kept:
+-- attack came at), the spawner it came from (sx, sy: its first attacker's that has one) and the
+-- ruins -- each lost building as it stood (name, x, y, dir 0-3, recipe, ug), what the rebuild
+-- places again (Python, through the build queue), and the box of every building it hit (x1, y1,
+-- x2, y2: the wave's area). The newest RING attacks kept:
 --   storage.attack_book = {next_id, attacks = {[id] = record}, order = {id...}, open = {[key] = id}}
 --
 -- /fac_threats [since_tick [id,id...]] -> {base = {x, y}, attacks = {{id, surface, x, y, hx, hy,
---                               first, last, over, damage, kinds, lost, ruins, turrets}}, gone}:
+--                               sx, sy, first, last, over, damage, kinds, lost, ruins, turrets}},
+--                               gone}:
 --                               each attack whose last hit came after since_tick (at most
 --                               REPLY_MAX, the newest) and every attack asked by id (the ones the
 --                               controller holds open: always answered; gone: those asked the
@@ -194,11 +196,25 @@ local function attacker(ev)
   return ev.cause and ev.cause.valid and ev.cause.name or "unknown"
 end
 
+-- The spawner the attack `rec` came from noted once (sx, sy): the spawner of the first attacker
+-- that has one (LuaCommandable.spawner of a unit; a worm or a unit with none has none).
+local function note_source(rec, ev)
+  if rec.sx or not (ev.cause and ev.cause.valid) then
+    return
+  end
+  local commandable = ev.cause.commandable
+  local spawner = commandable and commandable.spawner
+  if spawner and spawner.valid then
+    rec.sx, rec.sy = spawner.position.x, spawner.position.y
+  end
+end
+
 -- on_entity_damaged (filtered by DAMAGE_FILTERS).
 function M.on_damaged(ev)
   local rec = (ev.final_damage_amount or 0) > 0 and enemy_hit(ev) or nil
   if rec then
     local kind = attacker(ev)
+    note_source(rec, ev)
     rec.kinds[kind] = (rec.kinds[kind] or 0) + 1
     rec.damage = rec.damage + ev.final_damage_amount
     rec.last = game.tick
@@ -218,16 +234,29 @@ function M.on_died(ev)
   end
 end
 
--- The building `e` as it stood: {name, x, y, dir (0-3), recipe (or nil), ug (an underground
--- belt's side, or nil)}.
+-- The recipe machine `e` works or (a furnace) last worked, by name, or nil.
+local function recipe_of(e)
+  if e.type ~= "assembling-machine" and e.type ~= "furnace" then
+    return nil
+  end
+  local recipe = e.get_recipe()
+  if recipe then
+    return recipe.name
+  end
+  local before = e.type == "furnace" and e.previous_recipe
+  local name = before and before.name
+  return type(name) == "string" and name or (name and name.name) or nil
+end
+
+-- The building `e` as it stood: {name, x, y, dir (0-3), recipe (an assembler's, a furnace's last;
+-- or nil), ug (an underground belt's side, or nil)}.
 function M.ruin(e)
-  local recipe = e.type == "assembling-machine" and e.get_recipe() or nil
   return {
     name = e.name,
     x = e.position.x,
     y = e.position.y,
     dir = math.floor(e.direction / 4),
-    recipe = recipe and recipe.name or nil,
+    recipe = recipe_of(e),
     ug = e.type == "underground-belt" and e.belt_to_ground_type or nil,
   }
 end
@@ -264,6 +293,8 @@ local function reply_of(rec)
     y = rec.cy * 32 + 16,
     hx = rec.hx,
     hy = rec.hy,
+    sx = rec.sx,
+    sy = rec.sy,
     box = rec.x1 and { rec.x1, rec.y1, rec.x2, rec.y2 } or nil,
     first = rec.first,
     last = rec.last,

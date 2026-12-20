@@ -84,6 +84,10 @@ commands.add_command("fac_item_craft", nil, function(cmd)
         u.json_response({ id = id, crafted = 0, taken = taken, item = item })
         return
       end
+      if why == "waits" then -- (from the places only: no hand craft of it now)
+        u.json_response({ id = id, error = Policy.refusal(item), taken = taken })
+        return
+      end
     end
     -- (no room left for the item in her inventory -- none at all, or filled by the take: a
     -- hand craft stands still while its result does not fit, so none is begun)

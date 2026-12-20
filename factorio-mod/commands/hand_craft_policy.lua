@@ -12,8 +12,10 @@
 -- - reason(force, item): why a hand craft of `item` is no shortfall -- "free" (no production
 --   of it can stand yet, or one of P3's exceptions: not in Python's verdicts), "build_first"
 --   (its production can stand and is built first: from the stores first, crafted only for a
---   need due now, never for stock; Python gives its production priority) -- or nil: its
---   production stands, the craft makes up its shortfall;
+--   need due now, never for stock; Python gives its production priority), "waits" (combat
+--   ammo the research's packs starve of the input of: taken from the stores only, never
+--   crafted -- factorio-ai src/rl/ammo_wait.py) -- or nil: its production stands, the craft
+--   makes up its shortfall;
 -- - note(item, pieces, why): a hand craft booked -- a shortfall (why nil, logged
 --   [HAND_SHORT], at most once per LOG_TICKS per item) or a far one ("far": the store
 --   holding it lay beyond FAR_DIST and she needed at most FAR_MAX pieces -- the walk
@@ -23,7 +25,7 @@
 --   fetched from a place that far;
 -- - refusal(item): the error of a manual tick-based craft (/fac_item_craft_start: it takes
 --   nothing from the stores) of a product the rule does not leave free;
--- - /fac_craft_rule <json>: Python's verdicts {[item] = "build_first" | "stands"}, each item a
+-- - /fac_craft_rule <json>: Python's verdicts {[item] = "build_first" | "stands" | "waits"}, each item a
 --   prototype of the game.
 local u = require("commands.init")
 
@@ -33,7 +35,7 @@ M.FAR_MAX = 5 -- pieces: a shortfall this small ...
 M.FAR_DIST = 50 -- tiles: ... whose nearest store lies farther is crafted on the spot
 M.LOG_TICKS = 3600 -- a shortfall of an item logged at most this often
 -- the verdicts Python tells (src/rl/hand_craft_rule.py's BUILD_FIRST, STANDS)
-local VERDICTS = { build_first = true, stands = true }
+local VERDICTS = { build_first = true, stands = true, waits = true }
 
 -- storage.hand_policy = {rule = {[item] = verdict}, short = {[item] = {pieces, tick,
 --   logged_tick, logged_pieces}}, far = {[item] = {pieces, tick}}}; created on first use
@@ -56,17 +58,21 @@ function M.reason(item)
   if verdict == nil then
     return "free"
   end
-  if verdict == "build_first" then
-    return "build_first"
+  if verdict == "build_first" or verdict == "waits" then
+    return verdict
   end
   return nil
 end
 
 -- The refusal of a hand craft of `item` the rule does not leave free (module header).
 function M.refusal(item)
+  local verdict = book().rule[item]
+  if verdict == "waits" then
+    return "hand-craft rule (P3): " .. item .. " waits -- the research's packs starve of its input"
+  end
   return "hand-craft rule (P3): the production of "
     .. item
-    .. (book().rule[item] == "stands" and " stands -- take it from its stores" or " is built first")
+    .. (verdict == "stands" and " stands -- take it from its stores" or " is built first")
 end
 
 -- Whether a shortfall of `deficit` pieces is crafted rather than fetched from a place

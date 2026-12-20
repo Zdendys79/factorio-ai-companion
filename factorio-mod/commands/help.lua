@@ -17,6 +17,7 @@ commands.add_command("fac_get_errors", nil, function()
     counts = storage.error_counts or {},
     samples = storage.error_samples or {},
     info_counts = storage.info_counts or {},
+    faults = storage.fault_counts or {},
   })
 end)
 

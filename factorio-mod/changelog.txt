@@ -1,4 +1,38 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.344
+  Changes:
+    - Caught tick errors are faults: every guard (the tick guard, the upkeep's part guard, the pole route's
+      search) and every swallowed error goes through faults.lua -- a rate-limited [FAULT] line in the game log
+      with its count and a stack of 6 frames; /fac_get_errors gives the counts per context. No require runs at
+      run time (one inside nest_turret_left aborted the combat tick thousands of times).
+    - A worm is fought only by a technique of his answer 5 (turret creep or grenades) with its items in hand;
+      otherwise the order is refused, the missing items go into the clearing kit, and a nest no technique covers
+      names its cause. A live worm's keep-off holds during a fight, except for the technique's own step and only
+      for the worms covering its stand.
+    - One reach of a structure (nest_book.structure_reach) serves her look, the flight, the gather point, the
+      judge and the scout; neighbour worms within it are fight parts; her running speed is read live.
+    - Owned fight parts are skipped only in the fight phase; a walk to the gather point checks every leg of its
+      path; a moved-back gather point rechecks every leg, else the order ends (nest_gather.lua). A far member
+      detours or goes home first; with no way, the members who can win alone go.
+    - Camps of enemy units on the base (roam_book.lua): recorded from her looks, kept while a unit stands in
+      their danger, gone after one pursuit time seen empty or at the end of their life; clearing orders camps
+      first, both companions together; a refused camp is a front; a step in a camp's danger is refused at once
+      (task_pool_hold_refusal.lua). Each camp carries its record's id in /fac_nests, kept while the group
+      drifts within its danger.
+    - A flight moves at once, before its route arrives; its reserve covers leaving the worms' range.
+    - Magazines are not hand-crafted while a science pack's machines starve of iron, except during an attack or
+      with an unguarded front (a bounded hold, logged).
+    - Open put-away deposits, walked-to ones too, are capped at every scan to what may go and cancelled at none
+      (upkeep_surplus_open.lua).
+    - The attack book records a furnace's previous recipe; /fac_nest_plan reads a clearing's plan (read-only);
+      /fac_ore_edge gives a seen deposit's safe edge tile; a fuel step names the burners it could not feed; no
+      call with a count of 0; a non-finite walk target is a fault, dropped.
+    - The clearing is part of the charting (his P28): Seline's charting stops at the cleared ring and she stays
+      home while a nest within the base's reach stands; home is read live from her position and leaves her free
+      for tasks; a stalemate's measured ratio compounds, and a repeat with nothing changed (guns, ammo, armour,
+      damage and shooting-speed research) waits for a kit or research; every member with no way is named.
+    - Camps are kept by the mod's record id (a drifting group keeps its record); the home danger names it.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.343
   Changes:
     - The siting rule (factorio-ai docs/combat.md 3.7): combat_numbers.danger -- a worm's range, a spawner's

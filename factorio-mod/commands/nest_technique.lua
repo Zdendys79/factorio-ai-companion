@@ -76,11 +76,12 @@ end
 
 -- Seconds of her walk in and out over `tiles` of a worm's range.
 local function walk_seconds(group, tiles)
-  local speed = prototypes.entity[group[1].e.name].running_speed * 60
+  local speed = threat.run_speed(group[1].e) * 60
   return 2 * math.max(0, tiles) / speed
 end
 
--- The grenades each worm takes, or nil when a throw is not survived or a grenade hurts it not.
+-- The grenades each worm takes, or nil and why when a grenade hurts it not or a throw is not
+-- survived.
 local function grenade_plan(group, parts, live_hp, grenade)
   local plan, total = {}, 0
   local stand = grenade.range - u.ARRIVE
@@ -88,8 +89,11 @@ local function grenade_plan(group, parts, live_hp, grenade)
     if worm.type == "turret" then
       local hit = tools.per_hit(grenade.damage, prototypes.entity[worm.name])
       local exposed = walk_seconds(group, numbers.reach(worm.name) - stand) + grenade.cooldown / 60
-      if hit <= 0 or not survives(group, parts, worm, stand, exposed) then
-        return nil
+      if hit <= 0 then
+        return nil, "grenade: a grenade does not hurt " .. worm.name
+      end
+      if not survives(group, parts, worm, stand, exposed) then
+        return nil, "grenade: a throw at " .. worm.name .. " takes a member below the reserve (armour)"
       end
       local count = math.ceil(live_hp(worm) / hit - 1e-9)
       plan[#plan + 1] = { unit = worm.unit, count = count }
@@ -114,8 +118,8 @@ local function spots_of(group, worm, off, count, taken)
   return spots.pick(e.surface, e.force, worm, e.force.get_spawn_position(e.surface), off, count, taken)
 end
 
--- The turrets, magazines and spots each worm takes; nil and why when the turrets cannot kill it,
--- her walk in to place them is not survived, or too few spots stand.
+-- The turrets, magazines and spots each worm takes; nil and why when too few spots stand; nil, nil
+-- and the cause when its rounds hurt it not or her walk in to place them is not survived.
 local function turret_plan(group, parts, live_hp, turret)
   local plan, turrets, magazines, taken = {}, 0, 0, {}
   local off = turret.range - u.ARRIVE
@@ -124,10 +128,14 @@ local function turret_plan(group, parts, live_hp, turret)
       local proto = prototypes.entity[worm.name]
       local per_round = tools.per_hit(turret.round, proto)
       local reach = group[1].e.reach_distance or 10
-      local inside = numbers.reach(worm.name) + threat.WORM_MARGIN - off - reach
+      local inside = threat.structure_reach(worm.name, group[1].e) - off - reach
       local walk = walk_seconds(group, inside)
-      if per_round <= 0 or not survives(group, parts, worm, off + reach, walk) then
-        return nil
+      if per_round <= 0 then
+        return nil, nil, "turret: its rounds do not hurt " .. worm.name .. " (ammo)"
+      end
+      if not survives(group, parts, worm, off + reach, walk) then
+        local text = "turret: placing them at %s takes a member below the reserve (armour)"
+        return nil, nil, string.format(text, worm.name)
       end
       local hp = live_hp(worm)
       local fire = fire_at(parts, worm, off, on_turret(turret))
@@ -196,32 +204,55 @@ local function turrets_short(holder, plan)
   return string.format("turret: #%d needs %d gun turrets, holds %d", holder.cid, plan.turrets, turrets)
 end
 
-function M.judge(group, parts, live_hp, gun_why)
-  local force = group[1].e.force
-  local grenade = usable(group, tools.GRENADE) and tools.grenade(force)
-  local plan = grenade and grenade_plan(group, parts, live_hp, grenade)
-  if plan then
-    local why = grenades_short(group, plan)
-    return not why and plan or nil, why
+-- The grenade technique's plan, ready (its grenades held) or nil and why; nil and nil when no
+-- grenade is usable; the third value the cause it covers the worms not.
+local function grenade_technique(group, parts, live_hp)
+  local grenade = usable(group, tools.GRENADE) and tools.grenade(group[1].e.force)
+  if not grenade then
+    return nil, nil, nil, false
   end
+  local plan, cause = grenade_plan(group, parts, live_hp, grenade)
+  if not plan then
+    return nil, nil, cause, true
+  end
+  local why = grenades_short(group, plan)
+  return not why and plan or nil, why, nil, true
+end
+
+-- The turret creep's plan, as grenade_technique.
+local function turret_technique(group, parts, live_hp)
   local ammo = group[1].kit.ammo
-  local turret = usable(group, tools.TURRET) and tools.turret(force, ammo)
-  local spot_why
-  if turret then
-    plan, spot_why = turret_plan(group, parts, live_hp, turret)
+  local turret = usable(group, tools.TURRET) and tools.turret(group[1].e.force, ammo)
+  if not turret then
+    return nil, nil, nil, false
   end
-  if plan then
-    local holder = holder_of(group)
-    plan.ammo, plan.holder = ammo, holder.cid
-    local why = turrets_short(holder, plan)
-    return not why and plan or nil, why
+  local plan, spot_why, cause = turret_plan(group, parts, live_hp, turret)
+  if not plan then
+    return nil, spot_why, cause, true
   end
-  if spot_why then
-    return nil, spot_why
+  local holder = holder_of(group)
+  plan.ammo, plan.holder = ammo, holder.cid
+  local why = turrets_short(holder, plan)
+  return not why and plan or nil, why, nil, true
+end
+
+function M.judge(group, parts, live_hp, gun_why)
+  local plan, why, grenade_cause, grenade = grenade_technique(group, parts, live_hp)
+  if plan or why then
+    return plan, why
   end
-  local tried = (grenade or turret) and "no technique covers it"
-    or "no technique researched (gun turret, grenade)"
-  return nil, string.format("worm: %s; %s", gun_why, tried)
+  local turret_cause, turret
+  plan, why, turret_cause, turret = turret_technique(group, parts, live_hp)
+  if plan or why then
+    return plan, why
+  end
+  if not (grenade or turret) then
+    return nil, string.format("worm: %s; no technique researched (gun turret, grenade)", gun_why)
+  end
+  local causes = {}
+  causes[#causes + 1] = grenade_cause
+  causes[#causes + 1] = turret_cause
+  return nil, string.format("worm: %s; no technique covers it (%s)", gun_why, table.concat(causes, "; "))
 end
 
 return M

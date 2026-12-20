@@ -6,14 +6,16 @@
 -- set at their range kill it while she spends as little time as she can in its range -- and inside
 -- it she never moves in a constant direction (combat_dodge.circle) nor stands in its acid.
 -- What:
+-- - stand_off(order, e): the tiles off its worm her technique's step stands at;
 -- - move(order, cid, e, target): her move against the worm `target` ({entity, distance}), nil when
---   the order has no technique or `target` is no worm (the guns' fight then), false and why when
---   the order cannot go on;
---   grenades -- out of the worm's reach + WORM_MARGIN she heals to HEAL_SHARE first; then in, to
---   the grenade's range less her walk's arrival, never nearer than its blast's radius plus that
---   arrival, throws one (the capsule's own use from her inventory, LuaItemStack.use_capsule: a
---   throw counts only when a grenade left her or the use made something) and goes out of its
---   reach at once; a member with none left keeps out, the order ends when no member holds one;
+--   `target` is no worm (the guns' fight then), false and why when the order cannot go on -- a worm
+--   with no technique too (a worm is never a gun fight);
+--   grenades -- out of the worm's keep-off (combat_threat.structure_reach) she heals to
+--   HEAL_SHARE first; then in, to the grenade's range less her walk's arrival, never nearer than
+--   its blast's radius plus that arrival, throws one (the capsule's own use from her inventory,
+--   LuaItemStack.use_capsule: a throw counts only when a grenade left her or the use made
+--   something) and goes out of its reach at once; a member with none left keeps out, the order
+--   ends when no member holds one;
 --   turret creep -- the holder walks to her reach of each of the worm's spots (chosen when the
 --   order was judged, commands/nest_turret_spots.lua), fells the trees and rocks on one (P7),
 --   places a turret from her inventory (taken first, given back when it cannot stand) and fills
@@ -28,7 +30,7 @@
 --   order.worm_state[cid] = {out, ready, misses}; order.acted = true at each throw or placing (the
 --   order's deadline is renewed).
 local u = require("commands.init")
-local numbers = require("commands.combat_numbers")
+local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local dodge = require("commands.combat_dodge")
@@ -57,7 +59,7 @@ end
 -- Her move to `goal`: a walk out of the worm's reach (to its edge when `goal` lies inside -- her
 -- walk's arrival into it), steps in turns inside it.
 local function go(cid, e, worm, goal)
-  local reach = numbers.reach(worm.name) + threat.WORM_MARGIN
+  local reach = threat.structure_reach(worm.name, e)
   if u.distance(e.position, worm.position) <= reach then
     return dodge.circle(cid, e, goal)
   end
@@ -69,7 +71,7 @@ end
 
 -- Her move out of the worm's reach (straight away from it, in turns), else none.
 local function out_of(cid, e, worm)
-  local reach = numbers.reach(worm.name) + threat.WORM_MARGIN
+  local reach = threat.structure_reach(worm.name, e)
   if u.distance(e.position, worm.position) > reach then
     return nil
   end
@@ -274,7 +276,7 @@ local function turret_move(order, cid, e, worm)
   local reach = (e.reach_distance or 10) - 0.5
   for i, spot in ipairs(row.spots) do
     if not placed_at(order, worm, i) then
-      local out = u.distance(e.position, worm.position) > numbers.reach(worm.name) + threat.WORM_MARGIN
+      local out = u.distance(e.position, worm.position) > threat.structure_reach(worm.name, e)
       if out and e.health < threat.HEAL_SHARE * e.max_health then
         return { stand = true } -- (healed before she goes in, as a thrower)
       end
@@ -292,13 +294,26 @@ end
 
 function M.move(order, cid, e, target)
   local technique, worm = order.technique, target.entity
-  if not technique or worm.type ~= "turret" then
+  if worm.type ~= "turret" then
     return nil
+  end
+  if not technique then
+    return false, "worm: " .. worm.name .. " is fought only by turret creep or grenades (no technique)"
   end
   if technique.kind == "grenade" then
     return grenade_move(order, cid, e, worm, target.distance)
   end
   return turret_move(order, cid, e, worm)
+end
+
+-- Tiles off its worm the order's technique stands at for her body `e` (the judge's stand,
+-- commands/nest_technique.lua): the grenade's range, or the turrets' range plus her reach, less
+-- her walk's arrival.
+function M.stand_off(order, e)
+  if order.technique.kind == "grenade" then
+    return tools.grenade(e.force).range - u.ARRIVE
+  end
+  return tools.turret(e.force, order.technique.ammo).range - u.ARRIVE + (e.reach_distance or 10)
 end
 
 function M.pending(order)
@@ -346,7 +361,7 @@ end
 -- The first placed turret whose worm is dead and still stands, or nil.
 local function due(order)
   for _, rec in ipairs(order.placed or {}) do
-    local worm = game.get_entity_by_unit_number(rec.worm)
+    local worm = nest_book.entity_of(rec.worm)
     if rec.turret.valid and not (worm and worm.valid) then
       return rec.turret
     end

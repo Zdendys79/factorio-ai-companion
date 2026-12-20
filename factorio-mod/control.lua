@@ -305,6 +305,7 @@ require("commands.reserved_tiles")
 require("commands.inserter_circuit")
 require("commands.splitter_set")
 require("commands.combat")
+require("commands.nest_plan_read")
 require("commands.enemies")
 require("commands.help")
 require("commands.base_map_query")
@@ -342,27 +343,10 @@ local function update_companion_markers()
   end
 end
 
--- Run one tick subsystem defensively: a runtime error (e.g. an invalid
--- prototype-type filter) must NEVER propagate out of on_nth_tick, or it would
--- crash the whole scheduler / the game. Errors are recorded and printed
--- throttled (once per ~5s) instead.
-local function guard_tick(name, fn, tick)
-  local ok, err = pcall(fn)
-  if not ok then
-    -- 2026-07-11: was storage.errors[name] = {...} -- a STRING key into the SAME table
-    -- init.lua's u.log_error appends to via table.insert (numeric/array keys). Mixing
-    -- string and numeric keys in one Lua table makes helpers.table_to_json emit a JSON
-    -- OBJECT instead of an array, so /fac_get_errors could come back as a dict (keys like
-    -- "1", "harvest") instead of the list every caller expects, crashing any code that
-    -- calls .get() on an entry expecting {context,error,tick}. Also silently overwrote
-    -- the previous error for the same handler name instead of accumulating history.
-    -- Route through the shared u.log_error so this uses the SAME array-style ring buffer
-    -- (with its own 50-entry cap) as every other error site in the mod.
-    u.log_error(tostring(err), name)
-    if tick % 300 == 0 then
-      game.print("[AI Companion] " .. name .. " tick error: " .. tostring(err), u.print_color(u.COLORS.error))
-    end
-  end
+-- One tick handler run on its own: an error of it never leaves the tick (it would stop the game),
+-- it is a [FAULT] (u.fault: logged, counted, in the run log) and the other handlers run on.
+local function guard_tick(name, fn)
+  u.guarded(name, fn)
 end
 
 -- a chest with a role gone: its role goes with it (commands/chest_roles.lua); a building
@@ -377,7 +361,7 @@ script.on_event(defines.events.on_script_path_request_finished, walk_path.on_pat
 
 -- a fighting companion's walking and shooting states, renewed every tick (commands/combat_loop.lua)
 script.on_event(defines.events.on_tick, function()
-  guard_tick("combat_renew", combat_loop.renew_all, game.tick)
+  guard_tick("combat_renew", combat_loop.renew_all)
 end)
 
 -- TARGET-WALKABILITY FIX (2026-07-24, Zdendys, live discussion: confirmed real gap --
@@ -407,7 +391,7 @@ local function check_target(cid, q, e)
     return
   end
   q.target_checked = true
-  local ok, corrected = pcall(function()
+  local ok, corrected = u.guarded("walk_target", function()
     return e.surface.find_non_colliding_position("character", q.target, WALK_TARGET_WALKABLE_RADIUS, 0.5)
   end)
   if ok and corrected and u.distance(corrected, q.target) > 0.1 then
@@ -477,6 +461,15 @@ local function walk_one(cid, q)
     storage.walking_queues[cid] = nil
     return
   end
+  if q.target and not u.finite_point(q.target) then
+    -- (a walk set to no point -- an average over none, a direction of no length -- is a fault of
+    -- its setter: named, the walk dropped, never handed to the game)
+    local text = "walk target (%s,%s) of #%d is no finite point, set by %s -- the walk dropped"
+    u.fault(string.format(text, tostring(q.target.x), tostring(q.target.y), cid, q.by or "an unnamed walk"),
+      "walk_target")
+    storage.walking_queues[cid] = nil
+    return
+  end
   walk_end.note_taken(cid, q)
   if not walk_target(cid, q) then
     return
@@ -530,33 +523,33 @@ script.on_nth_tick(5, function(ev)
   end
   -- the freeplay crash site at the map's start, not at the first join (one decision
   -- per save -- commands/crash_site_start.lua)
-  guard_tick("crash_site", crash_site_start.tick, ev.tick)
+  guard_tick("crash_site", crash_site_start.tick)
   -- Process all tick-based queues (each guarded so one failure can't kill the rest)
-  guard_tick("harvest", queues.tick_harvest_queues, ev.tick)
-  guard_tick("gather", queues.tick_gather_queues, ev.tick)
-  guard_tick("fuel", queues.tick_fuel_queues, ev.tick)
-  guard_tick("craft", queues.tick_craft_queues, ev.tick)
-  guard_tick("build", queues.tick_build_queues, ev.tick)
-  guard_tick("walking", process_walking_queues, ev.tick)
+  guard_tick("harvest", queues.tick_harvest_queues)
+  guard_tick("gather", queues.tick_gather_queues)
+  guard_tick("fuel", queues.tick_fuel_queues)
+  guard_tick("craft", queues.tick_craft_queues)
+  guard_tick("build", queues.tick_build_queues)
+  guard_tick("walking", process_walking_queues)
   -- never standing still on a belt or a rail (commands/stand_spot.lua)
-  guard_tick("stand_spot", stand_spot.tick, ev.tick)
-  guard_tick("orphan_mining", queues.tick_orphan_mining_cleanup, ev.tick)
-  guard_tick("task_pool", task_pool.tick, ev.tick)
+  guard_tick("stand_spot", stand_spot.tick)
+  guard_tick("orphan_mining", queues.tick_orphan_mining_cleanup)
+  guard_tick("task_pool", task_pool.tick)
   -- the pole route searches (commands/pole_route.lua): not tied to a companion
-  guard_tick("pole_route", pole_route.tick, ev.tick)
+  guard_tick("pole_route", pole_route.tick)
   -- the mod's own fuel upkeep (upkeep.lua): after the pool's tick, so its reservations
   -- of newly mined coal come first; its tasks enter the pool for the next tick
-  guard_tick("upkeep", upkeep.tick, ev.tick)
+  guard_tick("upkeep", upkeep.tick)
   -- the base map's rolling sweep (commands/base_map.lua)
-  guard_tick("base_map", base_map.tick, ev.tick)
+  guard_tick("base_map", base_map.tick)
   -- the map the companions and the radars saw (commands/seen_map.lua)
-  guard_tick("seen_map", seen_map.tick, ev.tick)
+  guard_tick("seen_map", seen_map.tick)
   -- the enemy structures of the chunks newly seen (commands/nest_book.lua)
-  guard_tick("nest_book", nest_book.tick, ev.tick)
+  guard_tick("nest_book", nest_book.tick)
   -- the companions' combat loop, before the spiral (commands/combat_loop.lua)
-  guard_tick("combat", combat_loop.tick, ev.tick)
+  guard_tick("combat", combat_loop.tick)
   -- the scout's spiral, walked by the mod itself (commands/scout_spiral.lua)
-  guard_tick("scout_spiral", scout_spiral.tick, ev.tick)
+  guard_tick("scout_spiral", scout_spiral.tick)
   -- last: after every queue had its turn this tick (commands/activity.lua)
-  guard_tick("activity", activity.tick, ev.tick)
+  guard_tick("activity", activity.tick)
 end)

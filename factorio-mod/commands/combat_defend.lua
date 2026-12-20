@@ -7,13 +7,33 @@
 -- the game did not name (attack_book's "unknown") is judged by the engage rule once in her sight.
 -- Her answer is bounded: the attack's last hit + its hot span + WALK_SLACK x her run, set when
 -- she first answers it; past it the attack is refused.
---   goal(cid, e, nums) -- the attack she answers now ({x, y, spread, id, deadline}), or nil
+-- A camp sitting in the base (commands/roam_book.lua: its danger holds a building of ours), or a
+-- wave at it she does not answer (beyond her gun, refused, past her answer's deadline), calls her
+-- home -- her spiral held, she walks to the base (its spawn, or the nearest point off the danger:
+-- off_danger) until the camp is cleared with her (P28: they clear together, commands/nest_clear.lua)
+-- or gone and the wave rests; the home goal's deadline is renewed at every look of that walk. Her
+-- charting bound home (commands/scout_spiral.lua bound "home", set by the controller while a nest
+-- within the base's reach stands; P28) calls her home the same way, to the spawn itself, and so
+-- does the controller's call of any member, guard or not (`/fac_home_call <cid> on|off`: a member
+-- named in a clearing's way refusal, src/rl/chart_bound.py recall) -- a member no guard answers
+-- no attack, only the call. Home is a
+-- place, not a fight: while she stands in the base (`in_base`, read live from her place: a
+-- building of ours within her watch, threat.WATCH -- or at the goal itself) and off the danger
+-- that called her, she is home (`at_home`) and free for her tasks (the clearing's kit first);
+-- only a threat makes her fight, and a task that takes her out of the base calls her back.
+--   goal(cid, e, nums, guard) -- the attack a guard answers now ({x, y, spread, id, deadline}),
+--                         else her home ({..., home = true}), or nil
+--   called(cid)        -- whether the controller calls her home
+--   storage.combat_home_call[cid] = true while the controller calls her home
+--   in_base(e)         -- whether `e` stands in the base (above), read live
+--   at_home(e, goal)   -- whether she is home for the home goal `goal` (above), read live
 --   refuse(cid, id)    -- attack `id` not answered again by her
 --   storage.combat_defend_off[cid] = id; storage.combat_defend_until[cid] = {id, deadline}
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
 local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
+local roam_book = require("commands.roam_book")
 
 local M = {}
 
@@ -35,26 +55,99 @@ local function deadline_of(cid, e, rec, x, y)
   if kept and kept.id == rec.id then
     return kept.deadline
   end
-  local run = u.distance(e.position, { x = x, y = y }) / prototypes.entity[e.name].running_speed
+  local run = u.distance(e.position, { x = x, y = y }) / threat.run_speed(e)
   local deadline = rec.last + attack_book.HOT_TICKS + math.ceil(threat.WALK_SLACK * run)
   storage.combat_defend_until[cid] = { id = rec.id, deadline = deadline }
   return deadline
 end
 
-function M.goal(cid, e, nums)
+-- Whether a building of ours (a player-force entity no character) stands within `radius` of `p`.
+local function ours_within(surface, p, radius)
+  local ours = { force = "player", position = { x = p.x, y = p.y }, radius = radius }
+  local people = { type = "character", position = ours.position, radius = radius }
+  return surface.count_entities_filtered(ours) > surface.count_entities_filtered(people)
+end
+
+-- The danger that calls her home ({x, y, radius, id}): a camp whose danger holds a building of
+-- ours (the base's), else the wave `rec` she does not answer (its spread and her watch round its
+-- centre); nil when neither is.
+local function home_danger(surface, rec)
+  for _, camp in ipairs(roam_book.camps(surface.index)) do
+    if ours_within(surface, camp, camp.radius) then
+      -- (the camp's record id: kept while its group drifts, its place is no identity)
+      return { x = camp.x, y = camp.y, radius = camp.radius, id = string.format("camp:%d", camp.id) }
+    end
+  end
+  if not rec then
+    return nil
+  end
+  local spread = math.sqrt((rec.x2 - rec.x1) ^ 2 + (rec.y2 - rec.y1) ^ 2) / 2
+  local x, y = (rec.x1 + rec.x2) / 2, (rec.y1 + rec.y2) / 2
+  return { x = x, y = y, radius = spread + threat.WATCH, id = string.format("wave:%d", rec.id) }
+end
+
+-- The base's spawn, or -- inside the danger -- the nearest point past its edge on the line from
+-- its centre through the spawn (through her when the two are one).
+local function off_danger(camp, spawn, her)
+  local away = u.distance(camp, spawn) > 0 and spawn or her
+  local d = u.distance(camp, away)
+  if u.distance(camp, spawn) > camp.radius + u.ARRIVE or d == 0 then
+    return spawn
+  end
+  local k = (camp.radius + u.ARRIVE) / d
+  return { x = camp.x + (away.x - camp.x) * k, y = camp.y + (away.y - camp.y) * k }
+end
+
+-- Whether her charting is bound home (scout_spiral's bound "home": a nest within the base's
+-- reach stands -- she guards the base).
+local function charting_home(cid)
+  local s = storage.scout_spiral and storage.scout_spiral[cid]
+  return s ~= nil and s.on and s.bound == "home"
+end
+
+function M.called(cid)
+  return storage.combat_home_call ~= nil and storage.combat_home_call[cid] == true
+end
+
+-- Her home goal while a camp sits in the base, a wave she does not answer is at it, her charting
+-- is bound home or the controller calls her (module header), or nil.
+local function home(cid, e, rec)
+  local base = e.force.get_spawn_position(e.surface)
+  local danger = home_danger(e.surface, rec)
+  if not danger and not charting_home(cid) and not M.called(cid) then
+    return nil
+  end
+  danger = danger or { x = base.x, y = base.y, radius = 0, id = "call:home" }
+  local spawn = danger.radius > 0 and off_danger(danger, base, e.position) or base
+  local run = u.distance(e.position, spawn) / threat.run_speed(e)
+  return {
+    id = danger.id,
+    x = spawn.x,
+    y = spawn.y,
+    spread = 0,
+    deadline = game.tick + math.ceil(threat.WALK_SLACK * run) + 2 * threat.LOOK_TICKS,
+    home = true,
+    avoid = danger.radius > 0 and danger or nil,
+  }
+end
+
+function M.goal(cid, e, nums, guard)
+  if not guard then
+    return M.called(cid) and home(cid, e, nil) or nil
+  end
   if not nums then
     return nil
   end
   local rec = attack_book.hot(e.surface.index)
   local off = storage.combat_defend_off and storage.combat_defend_off[cid]
   if not rec or rec.id == off or beyond_her(rec, nums, e) then
-    return nil
+    return home(cid, e, rec)
   end
   local x, y = (rec.x1 + rec.x2) / 2, (rec.y1 + rec.y2) / 2
   local deadline = deadline_of(cid, e, rec, x, y)
   if game.tick > deadline then
     M.refuse(cid, rec.id)
-    return nil
+    return home(cid, e, rec)
   end
   return {
     id = rec.id,
@@ -65,9 +158,36 @@ function M.goal(cid, e, nums)
   }
 end
 
+function M.in_base(e)
+  return ours_within(e.surface, e.position, threat.WATCH)
+end
+
+function M.at_home(e, goal)
+  if not (goal and goal.home) then
+    return false
+  end
+  local off = not goal.avoid or u.distance(e.position, goal.avoid) > goal.avoid.radius
+  return u.distance(e.position, goal) <= u.ARRIVE or (off and M.in_base(e))
+end
+
 function M.refuse(cid, id)
   storage.combat_defend_off = storage.combat_defend_off or {}
   storage.combat_defend_off[cid] = id
 end
+
+commands.add_command("fac_home_call", nil, function(cmd)
+  u.safe_command(function()
+    local w = u.words(cmd.parameter)
+    local cid = tonumber(w[1])
+    local known = cid and storage.companions and storage.companions[cid]
+    if not (known and (w[2] == "on" or w[2] == "off")) then
+      u.json_response({ error = "usage: /fac_home_call <cid> on|off" })
+      return
+    end
+    storage.combat_home_call = storage.combat_home_call or {}
+    storage.combat_home_call[cid] = w[2] == "on" or nil
+    u.json_response({ cid = cid, called = M.called(cid) })
+  end)
+end)
 
 return M

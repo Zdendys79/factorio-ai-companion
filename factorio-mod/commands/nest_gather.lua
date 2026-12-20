@@ -1,0 +1,260 @@
+-- Where the companions gather before a clearing, and whether each can come there (factorio-ai
+-- docs/combat.md 3.5; commands/nest_clear.lua's orders: a nest's and a camp's).
+--   point(si, parts, base, back, e)   -- a nest's gather point (below), or nil
+--   camp_point(si, camp, base, back, e) -- a camp's: off its centre toward the base by its
+--                                        danger's radius and u.ARRIVE, the same walk on
+--   order_point(order, e)              -- an order's gather point moved back: its camp's or nest's
+--   party(group, ways, cannot, why, judge) -- the members with a way, when they win without the
+--                                        others (judge); else why not
+--   reroute(order, group)              -- the order's ways renewed to its moved gather point
+--   ways(group, base, gather)         -- each member's way to the gather point (straight, round
+--                                        one danger, or home first), who has none, and why
+--                                        (every one of them named, joined by M.ALSO)
+--   move(cid, e, order)                -- a member's gather move along her way, or nil and why
+local u = require("commands.init")
+local nest_book = require("commands.nest_book")
+local threat = require("commands.combat_threat")
+local flight_way = require("commands.combat_flight")
+
+local M = {}
+
+M.ALSO = "; also: " -- between the reasons of two members with no way (src/rl/clear_refusal.py)
+
+-- The first point `off` tiles from (cx, cy) toward `base`, moved on toward the base by u.ARRIVE
+-- while any seen structure's keep-off (`keep`) holds it -- never farther from the base than
+-- (cx, cy) by `back` > 0's bound (below) --, or nil.
+local function toward_base(si, cx, cy, off, base, back, e, keep)
+  local dx, dy = base.x - cx, base.y - cy
+  local length = math.sqrt(dx * dx + dy * dy)
+  dx, dy = length > 0 and dx / length or 1, length > 0 and dy / length or 0
+  -- (never farther from the base than the nest; a point moved back never beyond the base)
+  local bound = (back or 0) > 0 and length or 2 * length
+  if (back or 0) > 0 and off > bound then
+    return nil
+  end
+  repeat
+    local point = { x = cx + dx * off, y = cy + dy * off }
+    if not nest_book.within(si, point, keep, threat.widest_reach(e) + u.ARRIVE) then
+      return point
+    end
+    off = off + u.ARRIVE
+  until off > bound
+  return nil
+end
+
+-- The structure keep-off her body `e` takes, plus u.ARRIVE (she counts as there within that).
+local function keeper(e)
+  return function(rec)
+    return threat.structure_reach(rec.name, e) + u.ARRIVE
+  end
+end
+
+-- The gather point of the nest `parts` on surface `si`: off the box's centre toward `base` by the
+-- parts' keep-off (combat_threat.structure_reach for her body `e`: what her look keeps off, +
+-- u.ARRIVE) and the box's half diagonal (its corners' reach), then on toward the base by u.ARRIVE
+-- while any seen structure's keep-off holds it -- past the base too (a nest whose danger reaches
+-- it), but never farther from the base than the nest; nil when no such point is out of every
+-- danger. `back`: tiles farther toward the base (units met on the way to the last point), never
+-- beyond it: a point moved back past the base is nil. The first point of an order not moved back
+-- is tried whatever the bound (a nest by the base still has one).
+function M.point(si, parts, base, back, e)
+  if #parts == 0 then
+    return nil -- (no part: no box, no centre)
+  end
+  local keep = keeper(e)
+  local x1, y1, x2, y2, danger = math.huge, math.huge, -math.huge, -math.huge, 0
+  for _, rec in ipairs(parts) do
+    x1, y1, x2, y2 = math.min(x1, rec.x), math.min(y1, rec.y), math.max(x2, rec.x), math.max(y2, rec.y)
+    danger = math.max(danger, keep(rec))
+  end
+  local off = danger + u.ARRIVE + math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / 2 + (back or 0)
+  return toward_base(si, (x1 + x2) / 2, (y1 + y2) / 2, off, base, back, e, keep)
+end
+
+function M.camp_point(si, camp, base, back, e)
+  local off = camp.radius + u.ARRIVE + (back or 0)
+  return toward_base(si, camp.x, camp.y, off, base, back, e, keeper(e))
+end
+
+M.DETOUR_STEPS = 4 -- widths of her watch a waypoint is tried off a danger on her way, each side
+
+-- The gather point of `order` (moved back by order.back) for her body `e`: a camp's, or a nest's;
+-- nil when none (never a nest's point for a camp, which has no parts).
+function M.order_point(order, e)
+  if order.camp then
+    return M.camp_point(order.si, order.camp, order.base, order.back, e)
+  end
+  return M.point(order.si, order.parts, order.base, order.back, e)
+end
+
+-- Why the straight leg `a` -> `b` of member `m` is refused, or nil: it comes nearer to a seen
+-- structure or camp within its keep-off (the one it enters is the second answer); or, from a
+-- member farther from the base than her watch beyond the gather point (`far`), it crosses a seen
+-- nest's danger or unseen ground.
+local function leg_why(m, a, b, far)
+  local rec = flight_way.way_enters(m.e, { a, b })
+  if rec then
+    local text = "way: #%d at (%.0f,%.0f): her way enters the reach of %s at (%.0f,%.0f)"
+    return string.format(text, m.cid, a.x, a.y, rec.name, rec.x, rec.y), rec
+  end
+  if far and not flight_way.way_clear(m.e, b, a) then
+    local text = "far: #%d at (%.0f,%.0f): her way crosses a seen nest's danger or unseen ground"
+    return string.format(text, m.cid, a.x, a.y)
+  end
+  return nil
+end
+
+-- A waypoint off the danger `rec` on the leg `a` -> `b` from which both legs are clear: tried
+-- across the leg on both sides of `rec`, her watch farther each step; or nil.
+local function detour(m, a, b, rec, far)
+  local dx, dy = b.x - a.x, b.y - a.y
+  local length = math.sqrt(dx * dx + dy * dy)
+  if length == 0 then
+    return nil
+  end
+  local nx, ny = -dy / length, dx / length
+  for k = 1, M.DETOUR_STEPS do
+    for _, side in ipairs({ 1, -1 }) do
+      local off = side * k * threat.WATCH
+      local w = { x = rec.x + nx * off, y = rec.y + ny * off }
+      if flight_way.known(m.e, w) and not leg_why(m, a, w, far) and not leg_why(m, w, b, far) then
+        return w
+      end
+    end
+  end
+  return nil
+end
+
+-- The waypoints of member `m`'s way from `a` to `b`: none (the straight leg is clear), one off
+-- the danger it enters; or nil and why not.
+local function way(m, a, b, far)
+  local why, rec = leg_why(m, a, b, far)
+  if not why then
+    return {}
+  end
+  local w = rec and detour(m, a, b, rec, far)
+  if not w then
+    return nil, why
+  end
+  return { w }
+end
+
+-- The waypoints of member `m`'s way to the gather point, the gather point last: straight or round
+-- one danger (way), else home first (the base, each leg so) -- or nil and why not.
+local function member_way(m, base, gather)
+  local p = m.e.position
+  local far = u.distance(p, base) > u.distance(gather, base) + threat.WATCH
+  local points, why = way(m, p, gather, far)
+  if points then
+    points[#points + 1] = gather
+    return points
+  end
+  local home = way(m, p, base, far)
+  local on = home and way(m, base, gather, false)
+  if not on then
+    return nil, why
+  end
+  home[#home + 1] = base
+  for _, w in ipairs(on) do
+    home[#home + 1] = w
+  end
+  home[#home + 1] = gather
+  return home
+end
+
+-- Each member's way to the gather point (cid -> its waypoints, the gather point last), the
+-- members who have none, and all their reasons (one a member, joined by M.ALSO).
+function M.ways(group, base, gather)
+  local ways, cannot, whys = {}, {}, {}
+  for _, m in ipairs(group) do
+    local points, why = member_way(m, base, gather)
+    if points then
+      ways[m.cid] = points
+    else
+      cannot[#cannot + 1] = m
+      whys[#whys + 1] = why
+    end
+  end
+  return ways, cannot, #whys > 0 and table.concat(whys, M.ALSO) or nil
+end
+
+-- Who goes on a clearing: the members of `group` with a way (`ways`, `cannot`, `why`:
+-- M.ways'), when `judge(members)` -- nil, or why not, then its answers -- finds them winning
+-- without the others. {group, ways} and the judge's answers, or nil and why not.
+function M.party(group, ways, cannot, why, judge)
+  local coming = {}
+  for _, m in ipairs(group) do
+    if ways[m.cid] then
+      coming[#coming + 1] = m
+    end
+  end
+  if #coming == 0 then
+    return nil, why
+  end
+  local refused, first, second = judge(coming)
+  if refused then
+    return nil, #cannot > 0 and string.format("%s; without them: %s", why, refused) or refused
+  end
+  return { group = coming, ways = ways }, first, second
+end
+
+-- The order's ways renewed to its gather point (moved back) for its members `group`: nil, or why
+-- one of them has none.
+function M.reroute(order, group)
+  local members = {}
+  for _, m in ipairs(group) do
+    if order.members[m.cid] then
+      members[#members + 1] = m
+    end
+  end
+  local ways, cannot, why = M.ways(members, order.base, order.gather)
+  if #cannot > 0 then
+    return why
+  end
+  order.ways = ways
+  return nil
+end
+
+-- Why her walk's route to her next waypoint is refused, or nil: the pathfinder's route (its
+-- waypoints left, from where she stands) comes nearer to a seen structure or camp within its
+-- keep-off (combat_flight.way_enters) -- the game's pathfinder takes no keep-off, so no other
+-- route is asked. Each route of the walk is looked at once.
+local function route_why(cid, e, goal)
+  local q = storage.walking_queues and storage.walking_queues[cid]
+  local route = q and q.path
+  local to_goal = route and q.target and u.distance(q.target, goal) < u.ARRIVE
+  if not to_goal or q.checked_path == route then
+    return nil
+  end
+  q.checked_path = route
+  local points = { e.position }
+  for i = q.path_idx or 1, #route do
+    points[#points + 1] = route[i].position
+  end
+  local rec = flight_way.way_enters(e, points)
+  if not rec then
+    return nil
+  end
+  local text = "way: #%d at (%.0f,%.0f): her route to the gather point enters the reach of %s at (%.0f,%.0f)"
+  return string.format(text, cid, e.position.x, e.position.y, rec.name, rec.x, rec.y)
+end
+
+-- Member `cid`'s move in the gather phase of `order`: along her waypoints (order.ways, each
+-- dropped once reached) to the gather point, standing there; or nil and why her route is refused.
+function M.move(cid, e, order)
+  local points = order.ways and order.ways[cid] or {}
+  while #points > 1 and u.distance(e.position, points[1]) <= u.ARRIVE do
+    table.remove(points, 1)
+  end
+  local goal = #points > 1 and points[1] or order.gather
+  local refused = route_why(cid, e, goal)
+  if refused then
+    return nil, refused
+  end
+  if goal == order.gather and u.distance(e.position, goal) <= u.ARRIVE then
+    return { stand = true }
+  end
+  return { walk = goal }
+end
+
+return M

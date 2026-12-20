@@ -42,9 +42,9 @@ local function contents(src)
   return out
 end
 
--- `fn(e, r)` under a pcall; a failure goes into r.errors as `what: message`.
+-- `fn(e, r)` guarded (u.guarded); a failure goes into r.errors as `what: message`.
 local function part(e, r, what, fn)
-  local ok, err = pcall(fn, e, r)
+  local ok, err = u.guarded("tile_info/" .. what, fn, e, r)
   if not ok then
     r.errors = r.errors or {}
     r.errors[#r.errors + 1] = what .. ": " .. tostring(err)
