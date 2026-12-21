@@ -14,6 +14,7 @@ local Stores = require("commands.supply_stores")
 local Policy = require("commands.hand_craft_policy")
 local Waits = require("commands.task_pool_ensure_waits")
 local Surplus = require("commands.stock_surplus")
+local Claims = require("commands.task_pool_claims")
 
 local M = {}
 
@@ -104,7 +105,8 @@ end
 -- tasks have reserved and what another build's fetched stock holds (controller_hold.held_stock,
 -- the task's own build's stock -- t.stock_owners, named by its submit -- left out: a build
 -- short of its stock keeps what it gathered for its next try, factorio-ai build_stock_ops)
--- -- theirs is not this task's (review: an upkeep task's reserved coal
+-- and what the short tasks ranked above it claim (task_pool_claims: the plates of the top-ranked
+-- build go to it first) -- theirs is not this task's (review: an upkeep task's reserved coal
 -- made a build's "ensure coal" pass, and its fuel step then never got ready until the
 -- 6000-tick give-up); used by every check of start_ensure_item_action (the raw gather's
 -- deficit, the smelt pull, the craft's ingredients -- a second review: the first fix
@@ -121,7 +123,10 @@ local function held_counter(inv, t, need)
     -- used up already (ledger.consume took that out of storage.reserved)
     local own = ((t.reserved or {})[item] or 0) - ((t.consumed or {})[item] or 0)
     local others = R.get(t.cid, item) - math.max(0, own)
-    return inv.get_item_count(item) - math.max(0, others) - Hold.held_stock(t.cid, item, t.stock_owners)
+    return inv.get_item_count(item)
+      - math.max(0, others)
+      - Hold.held_stock(t.cid, item, t.stock_owners)
+      - Claims.above(t, item, inv)
   end
 end
 

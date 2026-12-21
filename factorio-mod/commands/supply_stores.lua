@@ -3,9 +3,10 @@
 -- of it can be had -- too few drills or stocks: more are built). Shared by the fuel
 -- upkeep's getting coal (commands/upkeep_fetch.lua), a build's ensure_item
 -- (commands/task_pool_ensure_item.lua) and the furnace feed (commands/upkeep_feed.lua):
--- - can_be_had(c, item): a drill of her force within RADIUS of her mining `item` now
---   (working, at low power, or its output full) into a plain chest that is a store of
---   it (upkeep_feeds.is_store) -- read again after RECHECK_TICKS or a RECHECK_MOVE walk;
+-- - can_be_had(c, item): a drill of her force within RADIUS of her, out of every seen nest's and
+--   camp's danger, mining `item` now (working, at low power, or its output full) into a plain
+--   chest that is a store of it (upkeep_feeds.is_store) -- read again after RECHECK_TICKS or a
+--   RECHECK_MOVE walk;
 -- - drill_mines(cid, c, item): the same for a drill dropping anywhere (a furnace, a belt);
 -- - report(cid, item, short, mining): a shortage for the controller (no store holds
 --   enough although such a drill stands -- nothing is mined then -- or, mining = true,
@@ -14,6 +15,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 
 local M = {}
 
@@ -51,7 +53,9 @@ local function drill_mining(surface, force, pos, item, into_store)
       force = force,
     })
   do
-    if d.valid and MINING[d.status] and F.mines_item(d, item) then
+    -- (a drill in a seen nest's or a camp's danger gives her nothing: P4, she is never sent there)
+    local safe = d.valid and not hold_refusal.place_danger(surface.index, d.position)
+    if safe and MINING[d.status] and F.mines_item(d, item) then
       if not into_store then
         return true
       end

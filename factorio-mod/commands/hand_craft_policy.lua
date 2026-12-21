@@ -13,8 +13,9 @@
 --   of it can stand yet, or one of P3's exceptions: not in Python's verdicts), "build_first"
 --   (its production can stand and is built first: from the stores first, crafted only for a
 --   need due now, never for stock; Python gives its production priority), "waits" (combat
---   ammo the research's packs starve of the input of: taken from the stores only, never
---   crafted -- factorio-ai src/rl/ammo_wait.py) -- or nil: its production stands, the craft
+--   ammo whose input a starving production needs first -- the research's packs, or the rebuild
+--   of a plate with no living maker: taken from the stores only, never crafted -- factorio-ai
+--   src/rl/ammo_wait.py) -- or nil: its production stands, the craft
 --   makes up its shortfall;
 -- - note(item, pieces, why): a hand craft booked -- a shortfall (why nil, logged
 --   [HAND_SHORT], at most once per LOG_TICKS per item) or a far one ("far": the store
@@ -68,7 +69,7 @@ end
 function M.refusal(item)
   local verdict = book().rule[item]
   if verdict == "waits" then
-    return "hand-craft rule (P3): " .. item .. " waits -- the research's packs starve of its input"
+    return "hand-craft rule (P3): " .. item .. " waits -- its input goes to a starving production first"
   end
   return "hand-craft rule (P3): the production of "
     .. item

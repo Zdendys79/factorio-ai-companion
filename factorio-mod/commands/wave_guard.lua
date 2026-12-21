@@ -6,6 +6,7 @@
 --   blocks(cid, e, pos) -- the wave on her way to `pos` (logged with [WHY] once per wave), or nil;
 --                          she is held from the pool RECHECK ticks
 --   waiting(cid)        -- whether she is held from the pool now
+--   on_way(e, pos)      -- the wave on her way to `pos`, or nil (read-only: blocks' test)
 local attack_book = require("commands.attack_book")
 local threat = require("commands.combat_threat")
 
@@ -13,8 +14,14 @@ local M = {}
 
 M.RECHECK = 60 -- ticks between two looks at a held companion's next step
 
+-- The wave at the base on `e`'s way to `pos` (its place or her straight way to it), or nil --
+-- read-only.
+function M.on_way(e, pos)
+  return pos and attack_book.wave_on_way(e.surface.index, e.position, pos, threat.WATCH) or nil
+end
+
 function M.blocks(cid, e, pos)
-  local wave = pos and attack_book.wave_on_way(e.surface.index, e.position, pos, threat.WATCH)
+  local wave = M.on_way(e, pos)
   storage.wave_wait = storage.wave_wait or {}
   if not wave then
     storage.wave_wait[cid] = nil

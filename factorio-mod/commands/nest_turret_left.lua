@@ -1,20 +1,24 @@
 -- The turret creep's turrets an order left standing (factorio-ai docs/combat.md 3.5;
--- commands/nest_worm_fight.lua places them, commands/nest_clear.lua ends the orders).
+-- commands/nest_worm_fight.lua places them, commands/nest_clear.lua ends the orders), and a stand's
+-- turrets once its fight is over (3.4; commands/combat_stand.lua).
 --
 -- Why: an order that ends before its worms are dead (a stalemate, a flight, a stop, a member gone)
--- must leave no turret of hers behind: they are her items, made of the base's plates.
+-- and a fight beside her turrets must leave no turret of hers behind: they are her items, made of
+-- the base's plates (P6).
 -- What:
--- - book(placed, holder): the order's turrets still standing ({turret, worm} records) booked with
---   the companion who placed them (storage.nest_turrets_left);
+-- - book(placed, holder): the turrets still standing ({turret, worm} records; a stand's have no
+--   worm) booked with the companion who placed them (storage.nest_turrets_left);
 -- - adopt(units): the booked turrets of the worms `units` ({[unit] = true}) handed to a new order
 --   on their nest (its placed list) and dropped from the book;
--- - sweep(): each booked turret gone is dropped; one whose worm is dead and that stands off every
---   seen nest's keep-off (combat_flight.in_danger: her walk to it is no fight) becomes a pick-up task
---   of her own ("remove": her mining, its magazines with it -- task_pool_remove.lua) at the
---   dismantling's priority, tried again RETRY_TICKS after one that ended with the turret still
---   standing or was refused, at most TRIES times -- then a fault logged and the turret given up
---   as lost.
+-- - sweep(): each booked turret gone is dropped; one whose worm is dead (or none) and that stands
+--   off every seen nest's keep-off and every wave's area (combat_flight.in_danger: her walk to it
+--   is no fight) becomes a pick-up task of her own ("remove": her mining, its magazines with it --
+--   task_pool_remove.lua) at the dismantling's priority, tried again RETRY_TICKS after one that
+--   ended with the turret still standing or was refused, at most TRIES times -- then a fault
+--   logged and the turret given up as lost (a stand's no longer marked short-lived: a guard of the
+--   base while it stands).
 local tools = require("commands.combat_tools")
+local turret_place = require("commands.turret_place")
 local flight_way = require("commands.combat_flight")
 local nest_book = require("commands.nest_book")
 -- (at load: the game allows require only while control.lua is parsed)
@@ -67,7 +71,7 @@ local function submit(rec)
   rec.task, rec.retry, rec.tries = r.task_id, game.tick + M.RETRY_TICKS, (rec.tries or 0) + 1
   log(
     string.format(
-      "[ai-companion] nest turrets: the turret at (%.1f,%.1f) left by an order -- pick-up %s",
+      "[ai-companion] nest turrets: the turret at (%.1f,%.1f) left by an order or a stand -- pick-up %s",
       p.x,
       p.y,
       r.task_id and ("task " .. r.task_id) or ("not submitted: " .. tostring(r.error))
@@ -81,9 +85,9 @@ local function body(rec)
   return c and c.entity and c.entity.valid and c.entity or nil
 end
 
--- Whether a pick-up of `rec` is due now: its worm dead, its place off every seen nest's keep-off
--- for her body (none: the submit refuses it, counted as a try), no task of it open and its retry
--- passed.
+-- Whether a pick-up of `rec` is due now: its worm dead (a stand's: none), its place off every seen
+-- nest's keep-off and wave's area for her body (none: the submit refuses it, counted as a try), no
+-- task of it open and its retry passed.
 local function due(rec)
   local worm = nest_book.entity_of(rec.worm)
   local e = body(rec)
@@ -93,8 +97,10 @@ local function due(rec)
     and game.tick >= (rec.retry or 0)
 end
 
--- The turret of `rec` given up as lost after TRIES pick-ups (a fault).
+-- The turret of `rec` given up as lost after TRIES pick-ups (a fault); a stand's is unmarked, so
+-- that, standing on, it counts as a guard of the base (turret_place.marked_near).
 local function lost(rec)
+  turret_place.unmark(rec.turret)
   local p = rec.turret.position
   log(
     string.format(

@@ -85,6 +85,14 @@ function M.task_aged(t)
   return p, t.created_tick and (game.tick - t.created_tick) or 0
 end
 
+-- A task's rank for her held items: its base priority (a defence build's above the other builds,
+-- factorio-ai src/rl/build_queue.py REQUEST_PRIORITY), else its kind's.
+-- @param t table the task
+-- @return number
+function M.task_rank(t)
+  return t.priority or M.base(t.kind) or 0
+end
+
 -- Tiles that count as one unit of distance in the nearness root (Zdendys: the nearness was too
 -- strong: a task 100 tiles away lost to every near one whatever its age). With 25 a step 25 tiles
 -- away has the root 1/2, 100 tiles away 1/5 (was 1/26 and 1/101).

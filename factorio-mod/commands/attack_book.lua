@@ -17,13 +17,14 @@
 --                               controller holds open: always answered; gone: those asked the
 --                               book no longer keeps, past RING); over: GAP passed since its
 --                               last hit; ruins: those not standing again; turrets: the players'
---                               ammo turrets within GUARD_RADIUS of its first hit; base: the
+--                               ammo turrets within GUARD_RADIUS of its first hit (a stand's
+--                               short-lived ones left out: turret_place.marked_near); base: the
 --                               players' force's spawn;
 --                               polluted_nests: the seen nests' chunks of surface 1 the pollution
 --                               reaches or nears within FRONT tiles (a wave is coming); fronts:
 --                               one {x, y, ex, ey, turrets} each -- the nest, the base's building
 --                               nearest it (ex, ey: the edge a wave comes at) and the players' ammo
---                               turrets within GUARD_RADIUS of that edge
+--                               turrets within GUARD_RADIUS of that edge (a stand's left out)
 --
 -- wave_at(si, p, margin)        -> of the attacks with a hit within HOT_TICKS whose area plus
 --                                  `margin` holds point p on surface si, the one whose centre is
@@ -33,6 +34,7 @@
 -- hot(si)                       -> the attack record hitting surface si now, the newest, or nil
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local turret_place = require("commands.turret_place")
 
 local M = {}
 
@@ -261,6 +263,18 @@ function M.ruin(e)
   }
 end
 
+-- The players' ammo turrets within GUARD_RADIUS of `p` -- a stand's short-lived ones left out (they
+-- are picked up after her fight: no guard).
+local function guards_at(surface, p)
+  local count = surface.count_entities_filtered({
+    type = "ammo-turret",
+    force = "player",
+    position = { x = p.x, y = p.y },
+    radius = M.GUARD_RADIUS,
+  })
+  return count - turret_place.marked_near(surface, p, M.GUARD_RADIUS)
+end
+
 -- The ruins of the attack `rec` not standing again, and the players' ammo turrets guarding it.
 local function after(rec)
   local surface = game.surfaces[rec.surface]
@@ -273,13 +287,7 @@ local function after(rec)
       fallen[#fallen + 1] = ruin
     end
   end
-  local guards = surface.count_entities_filtered({
-    type = "ammo-turret",
-    force = "player",
-    position = { x = rec.hx, y = rec.hy },
-    radius = M.GUARD_RADIUS,
-  })
-  return fallen, guards
+  return fallen, guards_at(surface, { x = rec.hx, y = rec.hy })
 end
 
 -- The attacks whose last hit came after tick `since`, oldest first.
@@ -373,13 +381,7 @@ local function front_of(surface, x, y)
   if not edge then
     return nil
   end
-  local turrets = surface.count_entities_filtered({
-    type = "ammo-turret",
-    force = "player",
-    position = { x = edge.x, y = edge.y },
-    radius = M.GUARD_RADIUS,
-  })
-  return { x = x, y = y, ex = edge.x, ey = edge.y, turrets = turrets }
+  return { x = x, y = y, ex = edge.x, ey = edge.y, turrets = guards_at(surface, edge) }
 end
 
 -- The seen nests' chunks of surface 1 the pollution reaches or nears within FRONT (a wave is

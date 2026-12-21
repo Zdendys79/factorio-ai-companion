@@ -12,13 +12,24 @@
 --   and an insert of them, at upkeep_carry.ARMS_PRIORITY (above every build: armed first);
 -- - a task that failed holds its turret off FAIL_BACKOFF_TICKS, doubled while it repeats up to
 --   x16, logged with [WHY];
--- - kept_magazines(): the magazines the base keeps -- the companions' keeps and the turrets' fill
---   (the production plan's demand, read by the controller through fac_companions.watch);
+-- - a turret whose belt runs (an inserter dropping into it holds a magazine or picks from a belt
+--   carrying one: a guard ring's ammo belt, factorio-ai docs/combat.md 3.8) is belt-fed and not
+--   filled by hand (P28: fed from the magazines' production); read at every scan from the
+--   inserter cached per turret (searched again only after FEEDER_SEARCH_TICKS while none is found),
+--   a belt-fed turret counted dry only once its belt stayed dry DRY_SCANS scan intervals of the
+--   upkeep's SCAN_TICKS (configure(cfg): the upkeep's settings) from its first dry reading
+--   (ticks, not scans: every companion scans; a thin belt is no flip), then filled by hand again;
+-- - kept_magazines(): the magazines the base keeps -- the companions' keeps and the hand fill of
+--   the turrets no belt feeds (the production plan's demand and the magazine store's size, read by
+--   the controller through fac_companions.watch);
+-- - any_dry(e): whether a turret wants a fill she can give now (the other fills yield to the arms
+--   then);
 -- - status(cid), stop(cid, acting), has_tasks(cid): the upkeep's part interface.
 local ledger = require("commands.task_pool_ledger")
 local base_map = require("commands.base_map")
 local Carry = require("commands.upkeep_carry")
 local ArmsKeep = require("commands.arms_keep")
+local Feeds = require("commands.upkeep_feeds")
 
 local M = {}
 
@@ -27,13 +38,23 @@ M.KEEP = 20 -- magazines a turret is filled to (docs/combat.md 3.6)
 M.LOW_SHARE = 0.5 -- under this share of KEEP: a fill
 local FAIL_BACKOFF_TICKS = 3600
 local MAX_BACKOFF_DOUBLINGS = 4 -- x16
+local DRY_SCANS = 3 -- scan intervals with no magazine at its inserter: a belt-fed turret is dry
+local dry_ticks -- DRY_SCANS of the upkeep's scan intervals (configure)
+local FEEDER_SEARCH_TICKS = 3600 -- a turret with no inserter dropping into it searched again after
+
+-- The upkeep's settings (`cfg`: the upkeep module, which requires this one): the dry span.
+function M.configure(cfg)
+  dry_ticks = DRY_SCANS * cfg.SCAN_TICKS
+end
 
 function M.init()
   -- storage.upkeep.turret = {tasks = {[cid] = task_id}, turret = {[cid] = unit_number},
-  --   backoff = {[unit_number] = {until_tick, n}}}
+  --   backoff = {[unit_number] = {until_tick, n}}, belted = {[unit_number] = true},
+  --   feeder = {[unit_number] = {entity = inserter} | {searched = tick}},
+  --   dry = {[unit_number] = tick of the first dry reading}}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.turret or {}
-  for _, k in ipairs({ "tasks", "turret", "backoff" }) do
+  for _, k in ipairs({ "tasks", "turret", "backoff", "belted", "feeder", "dry" }) do
     s[k] = s[k] or {}
   end
   storage.upkeep.turret = s
@@ -44,6 +65,74 @@ end
 local function held(turret)
   local inv = turret.get_inventory(defines.inventory.turret_ammo)
   return inv and inv.get_item_count(M.AMMO) or 0
+end
+
+-- Whether a belt holds a magazine on any of its lanes.
+local function carries_ammo(belt)
+  for i = 1, belt.get_max_transport_line_index() do
+    if belt.get_transport_line(i).get_item_count(M.AMMO) > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+-- The inserter dropping into `turret`: the cached one while it is valid and still drops into it,
+-- else one entity search (none found: not searched again for FEEDER_SEARCH_TICKS).
+local function feeder(s, turret)
+  local unit = turret.unit_number
+  local known = s.feeder[unit] or {}
+  local cached = known.entity
+  if cached and cached.valid and cached.drop_target == turret then
+    return cached
+  end
+  if known.searched and game.tick - known.searched < FEEDER_SEARCH_TICKS then
+    return nil
+  end
+  local inserters = turret.surface.find_entities_filtered({
+    position = turret.position,
+    radius = 3,
+    type = "inserter",
+    force = turret.force,
+  })
+  for _, inserter in ipairs(inserters) do
+    if inserter.drop_target == turret then
+      s.feeder[unit] = { entity = inserter }
+      return inserter
+    end
+  end
+  s.feeder[unit] = { searched = game.tick }
+  return nil
+end
+
+-- Whether `turret`'s inserter holds a magazine or picks from a belt that carries one.
+local function belt_runs(s, turret)
+  local inserter = feeder(s, turret)
+  if not inserter then
+    return false
+  end
+  local hand = inserter.held_stack
+  if hand and hand.valid_for_read and hand.name == M.AMMO then
+    return true
+  end
+  local belt = inserter.pickup_target
+  return belt ~= nil and belt.valid and Feeds.BELT_TYPES[belt.type] ~= nil and carries_ammo(belt)
+end
+
+-- Whether `turret` is fed by its belt (module header: dry only after DRY_SCANS scan intervals of
+-- dry readings), booked in s.belted; a change logged.
+local function belted(s, turret)
+  local unit = turret.unit_number
+  local was = s.belted[unit] == true
+  local runs = belt_runs(s, turret)
+  s.dry[unit] = not runs and (s.dry[unit] or game.tick) or nil
+  local fed = runs or (was and game.tick - s.dry[unit] < dry_ticks)
+  if fed ~= was then
+    local told = fed and "is fed by its belt -- no hand fill" or "has no running belt -- hand fill"
+    log(string.format("[ai-companion] upkeep turret: turret %d %s", unit, told))
+  end
+  s.belted[unit] = fed or nil
+  return fed
 end
 
 -- `turret` (its unit number) held off after a fill that failed (`why`), logged.
@@ -94,24 +183,32 @@ local function taken(s, cid)
   return out
 end
 
--- The turret nearest to her that wants a fill (module header), or nil; the back-offs of turrets
--- no longer standing on her surface dropped.
-local function wanting(s, cid, c)
-  local e = c.entity
-  local busy = taken(s, cid)
-  local turrets = base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })
+-- Every book of a turret no longer standing on her surface (`turrets`) dropped.
+local function forget_gone(s, turrets)
   local standing = {}
   for _, turret in ipairs(turrets) do
     standing[turret.unit_number] = true
   end
-  for unit in pairs(s.backoff) do
-    s.backoff[unit] = standing[unit] and s.backoff[unit] or nil
+  for _, book in ipairs({ s.backoff, s.belted, s.feeder, s.dry }) do
+    for unit in pairs(book) do
+      book[unit] = standing[unit] and book[unit] or nil
+    end
   end
+end
+
+-- The turret nearest to her that wants a fill (module header), or nil; the books of turrets no
+-- longer standing on her surface dropped.
+local function wanting(s, cid, c)
+  local e = c.entity
+  local busy = taken(s, cid)
+  local turrets = base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })
+  forget_gone(s, turrets)
   local best, best_d
   for _, turret in ipairs(turrets) do
     local off = s.backoff[turret.unit_number]
     local free = not busy[turret.unit_number] and not (off and game.tick < off.until_tick)
-    if free and held(turret) < M.LOW_SHARE * M.KEEP then
+    local fed = belted(s, turret) -- (every turret: kept_magazines counts the unfed ones)
+    if free and not fed and held(turret) < M.LOW_SHARE * M.KEEP then
       local d = (turret.position.x - e.position.x) ^ 2 + (turret.position.y - e.position.y) ^ 2
       if not best_d or d < best_d then
         best, best_d = turret, d
@@ -144,9 +241,37 @@ function M.scan(cid, c, _acting, _log_once)
   s.tasks[cid], s.turret[cid] = r.task_id, turret.unit_number
 end
 
--- The magazines the base keeps, read only: every companion's keep (arms_keep.known) and every gun
--- turret's fill on the companions' surfaces -- the production plan's demand for them (factorio-ai
--- P25, P27: the mall's magazine cell; remote fac_companions.watch).
+-- Whether `e` can arm a turret now: she holds a magazine or can hand-craft one from what she holds.
+local function can_arm(e)
+  local inv = e.get_main_inventory()
+  return (inv and inv.get_item_count(M.AMMO) or 0) > 0 or e.get_craftable_count(M.AMMO) > 0
+end
+
+-- Whether a turret of `e`'s force on its surface wants a fill she can give now: an open fill task
+-- of any companion, or a turret no belt feeds holding under LOW_SHARE of KEEP (the last scan's
+-- s.belted) -- the other upkeep fills rank below the arms then (upkeep_lab_fill). With no magazine
+-- she holds or can craft, no fill goes, and nothing yields to one that cannot.
+function M.any_dry(e)
+  if not can_arm(e) then
+    return false
+  end
+  local s = storage.upkeep and storage.upkeep.turret
+  if s and next(s.tasks) then
+    return true
+  end
+  local fed = s and s.belted or {}
+  for _, turret in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })) do
+    if not fed[turret.unit_number] and held(turret) < M.LOW_SHARE * M.KEEP then
+      return true
+    end
+  end
+  return false
+end
+
+-- The magazines the base keeps, read only: every companion's keep (arms_keep.known) and the fill of
+-- every gun turret on the companions' surfaces no belt feeds (the last scan's s.belted) -- the
+-- production plan's demand for them and the magazine store's size (factorio-ai P25, P27, P9;
+-- remote fac_companions.watch).
 function M.kept_magazines()
   local n, surfaces = 0, {}
   for _, c in pairs(storage.companions or {}) do
@@ -156,8 +281,11 @@ function M.kept_magazines()
       surfaces[e.surface.index] = e
     end
   end
+  local fed = storage.upkeep and storage.upkeep.turret and storage.upkeep.turret.belted or {}
   for _, e in pairs(surfaces) do
-    n = n + M.KEEP * #base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })
+    for _, turret in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })) do
+      n = n + (fed[turret.unit_number] and 0 or M.KEEP)
+    end
   end
   return n
 end

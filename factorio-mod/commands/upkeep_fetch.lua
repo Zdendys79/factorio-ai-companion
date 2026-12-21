@@ -52,6 +52,7 @@ local ledger = require("commands.task_pool_ledger")
 local priority = require("commands.priority")
 local F = require("commands.upkeep_feeds")
 local Stores = require("commands.supply_stores")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 
 local M = {}
 
@@ -100,8 +101,9 @@ local function book(cid)
   return b
 end
 
--- The coal store within SOURCE_RADIUS of her to fetch from (`fills`: the keys of the
--- fuel chests the upkeep fills, `bad`: stores a take failed at -- never a source): the
+-- The coal store within SOURCE_RADIUS of her, out of every seen nest's and camp's danger, to fetch
+-- from (`fills`: the keys of the fuel chests the upkeep fills, `bad`: stores a take failed at --
+-- never a source): the
 -- nearest whose store share covers `full`, else the one with the largest share of at
 -- least `least` (review: the nearest with a few coal its drill had just refilled made
 -- a trip every few seconds); the chest, its share and the candidates nearest first (the
@@ -119,7 +121,9 @@ local function nearest_store(c, item, least, full, fills, bad)
       force = c.entity.force,
     })
   do
-    local key = chest.valid and key_of(chest)
+    -- (a store in a seen nest's or a camp's danger is no source: P4, her coal comes from elsewhere)
+    local key = chest.valid and not hold_refusal.place_danger(chest.surface.index, chest.position)
+      and key_of(chest)
     if key and chest.get_item_count(item) >= least and not fills[key] then
       if bad[key] and game.tick < bad[key] then
         -- (by its store share -- review: a drill's chest at its keep is no store either)

@@ -217,6 +217,24 @@ local function keep_stock_owners(result, raw)
   storage.tasks[result.task_id].stock_owners = owners
 end
 
+-- The items a submit's build makes ("makes": the plates of a plate line, factorio-ai
+-- BuildRequest.plates), kept on the task: no claim of a higher-ranked task on such an item holds
+-- it (task_pool_claims -- it raises the supply the claim waits for).
+-- @param result table the submit_task reply
+-- @param raw any the parsed JSON
+local function keep_makes(result, raw)
+  if not (result.task_id and type(raw) == "table" and type(raw.makes) == "table") then
+    return
+  end
+  local items = {}
+  for _, item in ipairs(raw.makes) do
+    if type(item) == "string" then
+      items[#items + 1] = item
+    end
+  end
+  storage.tasks[result.task_id].makes = items
+end
+
 -- A team task no body is named for (no primary, no stock of one helper's) is kept so: an idle
 -- helper on its `surface` may take it while it has not started (team.hand_over).
 -- @param result table the submit_task reply
@@ -249,7 +267,8 @@ end
 -- KIND: build (the default), relocate, dismantle -- the task's base priority
 -- (commands/priority.lua). An optional "priority": p beside "kind" (kind build only; a
 -- finite number, clamped to [2, 2.9], commands/priority.lua build_request) raises a
--- build above the plain build; anything else is refused. Echoed by fac_task_status.
+-- build above the plain build; anything else is refused. Echoed by fac_task_status. An optional
+-- "makes": [item, ...] names what the build makes (keep_makes).
 -- json_step_list is a JSON array of step objects, e.g.
 --   [{"type":"find_patch","resource":"iron-ore"},
 --    {"type":"verify_tile","resource":"iron-ore"},
@@ -311,6 +330,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     local result = task_pool.submit_task(id, steps, kind, build_p)
     keep_name_anchor(result, name, anchor)
     keep_stock_owners(result, raw)
+    keep_makes(result, raw)
     keep_team_task(result, args[1] == team.WORD and not primary and not raw.stock_owners, surface)
     result.id = id
     u.json_response(result)

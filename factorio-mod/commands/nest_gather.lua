@@ -11,13 +11,29 @@
 --                                        one danger, or home first), who has none, and why
 --                                        (every one of them named, joined by M.ALSO)
 --   move(cid, e, order)                -- a member's gather move along her way, or nil and why
+--   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
+--                                        #cid flees" -- units or a wave, not a structure's
+--                                        keep-off -- or fights, "busy: #cid has N units in her
+--                                        watch" beyond the target's own), or nil: it waits
+--   nest_area(parts, x, y)             -- the nest's own units' area: its farthest structure plus
+--                                        her watch ({x, y, radius})
+--   busy(group, target)                -- unsafe bounded: "busy" for BUSY_BOUND_TICKS, past it
+--                                        "unsafe: ..." with a [FAULT] line once
+--   its_units(order, group)            -- whether `group` (a flight's threat) is units met within her
+--                                        watch of the order's nest's or camp's danger: its own
+--   fight_now(order)                   -- the order's gather over: its fight starts, its deadline
+--                                        the fight's span
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
+local numbers = require("commands.combat_numbers")
 
 local M = {}
 
+-- the longest a clearing order waits for its members to be safe ("busy") before each refusal is
+-- a failed order ("unsafe"): five game minutes, the run's no-progress window
+M.BUSY_BOUND_TICKS = 18000
 M.ALSO = "; also: " -- between the reasons of two members with no way (src/rl/clear_refusal.py)
 
 -- The first point `off` tiles from (cx, cy) toward `base`, moved on toward the base by u.ARRIVE
@@ -178,6 +194,76 @@ function M.ways(group, base, gather)
   return ways, cannot, #whys > 0 and table.concat(whys, M.ALSO) or nil
 end
 
+-- The nest at (x, y) as the area its own units keep to: round its farthest structure of `parts`,
+-- her watch beyond it ({x, y, radius}: unsafe's target).
+function M.nest_area(parts, x, y)
+  local reach = 0
+  for _, rec in ipairs(parts) do
+    reach = math.max(reach, u.distance(rec, { x = x, y = y }))
+  end
+  return { x = x, y = y, radius = reach + threat.WATCH }
+end
+
+-- The states of her combat loop an order never takes her out of (commands/combat_loop.lua).
+local FIGHTING = { flee = true, engage = true }
+
+function M.unsafe(group, target)
+  for _, m in ipairs(group) do
+    local rec = storage.combat_loop and storage.combat_loop[m.cid]
+    -- (off a structure's keep-off -- "nest" -- she steps aside; the order's ways keep off them)
+    local off_nest = rec and rec.flight and rec.flight.why == "nest"
+    if rec and FIGHTING[rec.state] and not off_nest then
+      return string.format("busy: #%d %s", m.cid, rec.state == "flee" and "flees" or "fights")
+    end
+    local count, own = 0, math.max(threat.WATCH, target.radius or 0)
+    local near = { position = m.e.position, radius = threat.WATCH, type = "unit", force = "enemy" }
+    for _, unit in pairs(m.e.surface.find_entities_filtered(near)) do
+      if u.distance(unit.position, target) > own then -- (the target's own units: the judge's)
+        count = count + 1
+      end
+    end
+    if count > 0 then
+      return string.format("busy: #%d has %d units in her watch", m.cid, count)
+    end
+  end
+  return nil
+end
+
+-- Why the group is not safe to take an order of `target` now (unsafe), bounded: refused "busy"
+-- since its first refusal for that target (storage.clear_busy, keyed by the target: a camp's id,
+-- a nest's place) for BUSY_BOUND_TICKS, past it "unsafe: ..." -- a failed order the controller
+-- counts -- with a [FAULT] line once; a target's entry drops once every member is safe for it,
+-- and any entry past four bounds.
+function M.busy(group, target)
+  local why = M.unsafe(group, target)
+  local books = storage.clear_busy
+  if type(books) ~= "table" or books.since ~= nil then
+    books = {} -- (an older book of one shared entry: started afresh)
+    storage.clear_busy = books
+  end
+  for k, entry in pairs(books) do
+    if game.tick - entry.since > 4 * M.BUSY_BOUND_TICKS then
+      books[k] = nil
+    end
+  end
+  local key = target.id and ("camp#" .. target.id) or string.format("%.0f,%.0f", target.x, target.y)
+  if not why then
+    books[key] = nil
+    return nil
+  end
+  books[key] = books[key] or { since = game.tick, told = false }
+  local book = books[key]
+  local held = game.tick - book.since
+  if held < M.BUSY_BOUND_TICKS then
+    return why
+  end
+  if not book.told then
+    book.told = true
+    log(string.format("[ai-companion] [FAULT] clearing: %s past its bound (%d ticks)", why, held))
+  end
+  return string.format("unsafe: %s past its bound (%d ticks)", why, held)
+end
+
 -- Who goes on a clearing: the members of `group` with a way (`ways`, `cannot`, `why`:
 -- M.ways'), when `judge(members)` -- nil, or why not, then its answers -- finds them winning
 -- without the others. {group, ways} and the judge's answers, or nil and why not.
@@ -255,6 +341,22 @@ function M.move(cid, e, order)
     return { stand = true }
   end
   return { walk = goal }
+end
+
+function M.its_units(order, group)
+  if not (group and group.units and #group.units > 0 and group.x) then
+    return false
+  end
+  local reach = order.camp and order.camp.radius or 0
+  for _, rec in ipairs(order.parts) do
+    reach = math.max(reach, numbers.danger(rec.name))
+  end
+  return u.distance(group, order) <= reach + threat.WATCH
+end
+
+
+function M.fight_now(order)
+  order.phase, order.deadline, order.fought = "fight", game.tick + order.span, game.tick
 end
 
 return M

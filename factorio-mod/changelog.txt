@@ -1,4 +1,77 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.345
+  Changes:
+    - /fac_site_danger <margin> <x,y> ...: the tiles of a planned site that lie in a seen nest's, a camp's or
+      a fled group's danger (the one predicate place_danger), at most a capped number per call; the guard
+      ring sites its stretches with it.
+    - Claims of the short tasks ranked above a task (task_pool_claims): what an open task of her helper
+      ranked above another still misses and can run now (ready, its place in no wave) -- of the item what
+      she holds free (never a task's own reservation), for the rest its hand recipe's ingredients level by
+      level -- is left to it by the lower task's ensure_item step and by a part made ahead for her stock, so
+      the top-ranked build gets the plates first; a task whose submit names the item in its new "makes" (a
+      plate line) is held by no claim on it. Her upkeep's tasks claim nothing. Worked out once a tick and
+      reservation epoch (storage.claims_cache).
+    - /fac_ore_edge takes the sites a caller refused ("x,y;x,y" after the margin): the ground within the
+      margin of each is passed over.
+    - /fac_task_status tells "turn_taken": the task is ready and waits only for its turn while her time
+      goes to another step, a walk, another queue's job, a fight or a wave's hold.
+    - A stand beside her turrets (combat_stand, its judge combat_stand_judge): a group she cannot kill alone,
+      while she carries gun turrets and magazines a turret fires, is fought beside one or two of them set down
+      within 8 tiles on her side away from the group, off every seen nest's danger -- every spot found, from
+      a whole-tile start, before any is set down -- and loaded with her real magazine stacks, a half-used one
+      as it is (turret_place, shared with the turret creep; both booked in the base map) -- only when the
+      judge, the turrets' damage, HP and rounds counted in (a placed turret's load only for its own share),
+      says the group falls first; a bigger group is fled as before. Every refusal is logged once a fight with
+      its reason; after the fight her stand's turrets are booked for her pick-up (nest_turret_left, bounded
+      by its tries; one given up as lost is unmarked and guards the base); the attack book's guard counts
+      leave a stand's turrets out.
+    - Belt-fed turrets (upkeep_turret): a turret whose inserter (cached per turret, checked valid) drops
+      magazines from an ammo belt is no longer filled by hand; the hand fill comes back once the belt reads
+      dry for a span of scan intervals (counted in ticks, so several companions do not shorten it). Its scan
+      interval is passed in at load (Turret.configure), no require inside a function.
+    - Flights never lead into a base under a wave (one wave_safe predicate for the goal, the haven and
+      off_mass; a turret haven too); a hold never engages; a held stand ends on any health loss or after a
+      few looks and searches again; the ammo check runs before the stand; a defend needs rounds for the
+      wave's units.
+    - One danger test for a step's place and a new line's site (task_pool_hold_refusal.place_danger: a seen
+      nest's danger or a camp's); /fac_ore_edge takes a margin and passes over the edge tiles whose ground
+      within it lies in that danger.
+    - A flight from a group that outnumbered her turns on the units left in her watch when they outrun her
+      (their prototype speed above her run) and her gun and ammo kill them (combat_engage_rule.turns_on).
+    - No clearing order while a member flees units or a wave, fights, or has units in her watch beyond the
+      target's own -- a nest's: round its farthest structure plus her watch -- ("busy: ..."; nest_gather
+      .busy): the order waits until she is safe, at most BUSY_BOUND_TICKS; past it "unsafe: ..." and a
+      [FAULT] line once.
+    - A flight's goal never lies on the units' side of her (combat_flight toward_units, in the goal and in
+      the kept goal's check), and a renewed flight keeps its last goal while that stays safe.
+    - A task step a fight held is resumed first once she is free (task_pool_dispatch.hold), before any
+      other step or command, while its task is still hers and its needs are met.
+    - A clearing's "clear" state ends with its order: a member's flight that ended the order no longer
+      leaves the others standing in it, a unit in their watch holding them for good.
+    - The hand-craft rule's "waits" refusal names any starving production first (the research's packs or the
+      rebuild of a plate with no living maker), not only the packs.
+    - A pole route takes no spot in a seen nest's or a camp's danger (place_danger): it goes round them.
+    - A camp at the base whose units come at a member while the group gathers, with no gather point farther
+      back, is fought there (the fight its judge counted) instead of ending the order; a member's flight
+      turns on the order's expected fight once it fights.
+    - No material comes from inside a seen nest's or a camp's danger: a store there is no source of a fetch
+      or of the fuel upkeep, a drill there is no drill to be had (she mines elsewhere instead of waiting).
+    - A pole route search counts the spots a danger excluded (its status' "danger"): a route none was found
+      for names that cause.
+    - A clearing's expected fight counts only the members within reach of it (her watch of the units'
+      centre plus their spread): a member far off adds no gun and no health.
+    - The bound of a "busy" clearing refusal is kept per target (a camp's id, a nest's place): an old
+      refusal of another target never makes a new order "unsafe" at once.
+    - Hand mining's danger test is the one point_danger (task_pool_hold_refusal), no copy of its own.
+    - The science packs she holds go into a lab by her own upkeep (upkeep_lab_fill): one insert task into
+      the powered lab with room that holds the most packs (the nearest on a tie), at the put-away's doubling
+      priority from 3 (below the arms' fill), counted from when her packs first found such a lab and never
+      reset while they do, so it wins over every other step within a bound -- but held at 3 while a wave
+      hits the base or a turret wants ammo she holds or can craft (upkeep_turret.any_dry: a turret fill
+      that waits for magazines she cannot give holds the lab fill back no longer); a failed fill holds its
+      lab off. A pack
+      is what the lab's prototype takes (lab_inputs): in Factorio 2.1 the science packs are plain items.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.344
   Changes:
     - Caught tick errors are faults: every guard (the tick guard, the upkeep's part guard, the pole route's
@@ -19,7 +92,9 @@ Version: 0.16.344
       first, both companions together; a refused camp is a front; a step in a camp's danger is refused at once
       (task_pool_hold_refusal.lua). Each camp carries its record's id in /fac_nests, kept while the group
       drifts within its danger.
-    - A flight moves at once, before its route arrives; its reserve covers leaving the worms' range.
+    - A flight moves at once, before its route arrives; its reserve covers leaving the worms' range. A flight
+      never leads into the base a wave is at nor deeper into a wave; a hold never engages the group she fled
+      from (a haven, else off its densest side); a defend needs the rounds of the wave's units at the base.
     - Magazines are not hand-crafted while a science pack's machines starve of iron, except during an attack or
       with an unguarded front (a bounded hold, logged).
     - Open put-away deposits, walked-to ones too, are capped at every scan to what may go and cancelled at none

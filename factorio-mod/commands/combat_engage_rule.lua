@@ -3,6 +3,9 @@
 --   aim(rec, group, gun_range)       -- rec.target: the nearest unit within her gun's range, or nil
 --   killable(e, group, kit, nums)    -- whether she kills `group` before it takes her below
 --                                       RESERVE_SHARE, and the seconds it takes
+--   turns_on(e, flight, group, kit, nums) -- whether a flight from a group that outnumbered her
+--                                       turns on the units in her watch (they outrun her, she
+--                                       kills them)
 --   engage_ticks(e, group, nums, seconds) -- ticks an engagement may last from now
 --   in_reach(e, group, nums, look_ticks) -- whether its nearest unit is within her gun's range plus
 --                                       one look's run (on a clearing's walk a fight starts
@@ -53,6 +56,17 @@ function M.killable(e, group, kit, nums)
   end
   local seconds = group.rounds / nums.rate
   return seconds * group.dps < e.health - threat.RESERVE_SHARE * e.max_health, seconds
+end
+
+-- Whether a flight from a group she was outnumbered by turns on the units now in her watch: they
+-- outrun her (combat_flight.escapes: their speed against her run, the prototypes') and her gun
+-- and ammo kill them (killable) -- running from what is faster cannot succeed; a flight for any
+-- other cause (a stalemate, a wave, a nest, unarmed) never turns.
+function M.turns_on(e, flight, group, kit, nums)
+  return flight.why == "outnumbered"
+    and #group.units > 0
+    and not flight_way.escapes(e, group)
+    and (M.killable(e, group, kit, nums))
 end
 
 -- Ticks an engagement may last from now: ENGAGE_SLACK x its time to kill plus WALK_SLACK x her

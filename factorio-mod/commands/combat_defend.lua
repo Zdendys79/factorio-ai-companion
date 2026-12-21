@@ -2,7 +2,8 @@
 -- she keeps the base safe). An attack hitting the base (commands/attack_book.lua hot) pulls an
 -- armed guard out of a fight's calm back to it -- the combat loop's "defend" state, her spiral
 -- and her clearing held -- when every attacker kind is one she kills by the engage rule
--- (nest_safety.too_strong); once its units are in her sight the loop's engage rule decides on the
+-- (nest_safety.too_strong) and her rounds cover the units standing at it now (rounds_for: no
+-- defend runs her out of ammo); once its units are in her sight the loop's engage rule decides on the
 -- group itself, and a flight from it leaves that attack to the turrets (`refuse`). An attacker
 -- the game did not name (attack_book's "unknown") is judged by the engage rule once in her sight.
 -- Her answer is bounded: the attack's last hit + its hot span + WALK_SLACK x her run, set when
@@ -37,13 +38,33 @@ local roam_book = require("commands.roam_book")
 
 local M = {}
 
--- Why her gun does not answer the attack `rec` (her `nums`), or nil.
+-- The rounds of her ammo (her `nums`) the attack `rec`'s units take: those standing within its
+-- spread and her watch round its centre now (at the base: the base sees them).
+local function rounds_for(rec, nums, e)
+  local spread = math.sqrt((rec.x2 - rec.x1) ^ 2 + (rec.y2 - rec.y1) ^ 2) / 2
+  local centre = { x = (rec.x1 + rec.x2) / 2, y = (rec.y1 + rec.y2) / 2 }
+  local near = { position = centre, radius = spread + threat.WATCH, force = "enemy", type = "unit" }
+  local total = 0
+  for _, unit in pairs(e.surface.find_entities_filtered(near)) do
+    local row = nums.by_name[unit.name]
+    total = total + (row and row.rounds or 0)
+  end
+  return total
+end
+
+-- Why her gun does not answer the attack `rec` (her `nums`), or nil: a kind too strong for her, or
+-- too few rounds on her for its units (no defend runs her out of ammo).
 local function beyond_her(rec, nums, e)
   for name in pairs(rec.kinds or {}) do
     local why = prototypes.entity[name] and safety.too_strong(name, nums, e.max_health)
     if why then
       return why
     end
+  end
+  local kit = threat.loadout(e)
+  local need = rounds_for(rec, nums, e)
+  if not kit or kit.rounds < need then
+    return string.format("ammo: its units take %d rounds, she holds %d", need, kit and kit.rounds or 0)
   end
   return nil
 end

@@ -226,7 +226,13 @@ end
 -- Thin re-exports below so external callers (require("commands.task_pool").
 -- submit_task/.get_task_status) keep working unchanged.
 M.submit_task = ledger.submit_task
-M.get_task_status = ledger.get_task_status
+-- A task's status (ledger.get_task_status) with "turn_taken": it waits only for its turn while
+-- her time goes to other work (dispatch.turn_taken; nil otherwise).
+function M.get_task_status(task_id)
+  local status = ledger.get_task_status(task_id)
+  status.turn_taken = dispatch.turn_taken(task_id, storage.tasks[task_id]) or nil
+  return status
+end
 
 -- Withdraw a task its submitter no longer waits for (/fac_task_cancel: Python gave up
 -- on it -- left in the pool, it would still run later, unseen). Status "cancelled",
@@ -317,9 +323,10 @@ local function drop_step(cid, c, active, t)
 end
 
 -- A fight of hers (commands/combat_loop.lua; docs/combat.md 3.7) holds her step: it stops, the
--- task keeps its cursor and the step starts afresh once she is idle again (the dispatch waits
--- for that: task_pool_dispatch.busy_elsewhere) -- its ensure state cleared, so no wait or
--- attempt bound of it counts the fight, but the step's own deadline (ensure_since) kept: a step
+-- task keeps its cursor and the step starts afresh once she is idle again, before any other
+-- (the dispatch waits for that: task_pool_dispatch.busy_elsewhere, then .hold's resume) -- its
+-- ensure state cleared, so no wait or attempt bound of it counts the fight, but the step's own
+-- deadline (ensure_since) kept: a step
 -- held again and again still ends (P8); her flight's walk is kept. A build that already ended
 -- is booked by its own poll first (placed: consumed and the step done -- never placed twice).
 -- A step whose place lies in a seen nest's danger, or one fights held HOLD_LIMIT times, is
@@ -344,6 +351,7 @@ local function hold_for_fight(cid, c, active, t, step)
     t.ctx.ensure_since = since
   end
   combat_loop.keep_flight(cid)
+  dispatch.hold(cid, active.task_id)
   log(string.format("[ai-companion] [combat] #%d holds task %d at step %d", cid, active.task_id, t.cursor))
 end
 

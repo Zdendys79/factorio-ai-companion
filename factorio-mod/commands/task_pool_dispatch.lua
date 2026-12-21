@@ -1,6 +1,9 @@
 -- The task pool's idle dispatch (task_pool.lua tick): which companions are free for a
 -- step -- not held by a step, a walk, a job of another queue or the controller's walk just
 -- ended -- and the start of the step (or the controller's queued command) picked for them.
+-- A step a fight held (M.hold, storage.held_step[cid] = task id) is resumed first, before any
+-- other step or command, once she is free -- while its task is still hers and active and its
+-- needs are met; a wave on its way lets the next best go meanwhile, the hold kept.
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local requests = require("commands.controller_requests")
@@ -149,10 +152,40 @@ local function start_step(cid, c, task_id)
   return true
 end
 
--- The idle companion `cid` gets the best step, or the controller's queued command, started;
--- a step a wave at the base holds back gives way to the next best (WAVE_SKIPS at most), so
--- work off the wave goes on while it lasts.
+-- The step a fight held for companion `cid`: noted for its resume (module header).
+function M.hold(cid, task_id)
+  storage.held_step = storage.held_step or {}
+  storage.held_step[cid] = task_id
+end
+
+-- The held step resumed (module header): whether it started; a hold whose task is no longer
+-- hers and active is dropped.
+local function resume_held(cid, c)
+  local task_id = storage.held_step and storage.held_step[cid]
+  if not task_id then
+    return false
+  end
+  local t = storage.tasks[task_id]
+  if not (t and t.status == "active" and t.cid == cid and t.cursor <= #t.steps) then
+    storage.held_step[cid] = nil
+    return false
+  end
+  if not targeting.task_ready(t) or not start_step(cid, c, task_id) then
+    return false -- (its needs, or a wave on its way: the next best meanwhile, the hold kept)
+  end
+  storage.held_step[cid] = nil
+  log(string.format("[ai-companion] [combat] #%d resumes task %d at step %d", cid, task_id, t.cursor))
+  return true
+end
+
+-- The idle companion `cid` gets the held step (resume_held), else the best step or the
+-- controller's queued command, started; a step a wave at the base holds back gives way to the
+-- next best (WAVE_SKIPS at most), so work off the wave goes on while it lasts.
 local function dispatch(cid, c)
+  if resume_held(cid, c) then
+    note_controller_hold(cid, true)
+    return
+  end
   local blocked = {}
   -- (the pool had its turn: an unbroken hold of the controller's walks starts anew)
   note_controller_hold(cid, true)
@@ -217,6 +250,23 @@ function M.dispatch_idle()
       dispatch(cid, c)
     end
   end
+end
+
+-- Whether task `t` (id `task_id`) waits only for its turn: active and ready, its step not the
+-- one running, while its helper's time goes to other work -- another task's step (her upkeep's
+-- chores too), a walk, a job of another queue, a fight or a wave's hold (factorio-ai
+-- build_queue_pump: such a wait is no stuck task; the pick's ageing gives it its turn).
+function M.turn_taken(task_id, t)
+  if not (t and t.status == "active" and t.cursor <= #t.steps and targeting.task_ready(t)) then
+    return false
+  end
+  local cid = t.cid
+  local active = storage.active_step[cid]
+  if active then
+    return active.task_id ~= task_id
+  end
+  local walking = (storage.walking_queues or {})[cid] ~= nil
+  return walking or busy_elsewhere(cid) or wave_guard.waiting(cid)
 end
 
 M.holds_pool = holds_pool

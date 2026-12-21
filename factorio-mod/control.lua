@@ -309,6 +309,7 @@ require("commands.nest_plan_read")
 require("commands.enemies")
 require("commands.help")
 require("commands.base_map_query")
+require("commands.site_danger_read")
 
 -- Update companion map markers
 local function update_companion_markers()

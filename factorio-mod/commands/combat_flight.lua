@@ -2,7 +2,8 @@
 -- away from the threat, towards her haven -- in the haven order: her force's gun turrets, then a
 -- guard (for a builder: one not fighting), then her base (her spiral's centre, else her force's
 -- spawn); of the first kind with one, the nearest that lies off every seen nest's reach along a
--- way clear of them (a guard or the base off every wave too; a turret is where a wave is fought)
+-- way clear of them, off every wave's area (wave_safe; the way to a guard or the base off every
+-- wave too)
 -- -- none: away only; turned off every seen nest's reach (P28: the nest book and the structures in
 -- her sight now -- never the unseen map), never farther than the flight's reach; a goal within any
 -- such structure's keep-off (combat_threat.structure_reach) is never picked, not even as the least
@@ -35,8 +36,11 @@
 --                               cost; the flight's `turn` (one that made no progress: its count
 --                               of turns) -- straight away from the group turned by
 --                               TURNS[turn + 1], no haven blended; `unarmed` -- blended towards
---                               her haven, else her base (never away into the unknown); never
---                               within her sight of a place of its fight's `failed` list;
+--                               her haven, else her base (never away into the unknown) -- no
+--                               base a wave is at, and never a goal deeper into a wave; never
+--                               within her sight of a place of its fight's `failed` list, never
+--                               on the group's side of her (toward_units: no goal flips back
+--                               across the threats);
 --                               one rule for every goal: of its candidate ways (TURNS round that
 --                               direction, then straight to her base) the first safe one -- on
 --                               known ground, off every seen nest and wave, no unit of the group
@@ -44,9 +48,19 @@
 --                               threatened (she holds there)
 --   leg_goal(cid, e, flight, group, may_join, left) -- the goal of a flight's next leg: nil under
 --                               LEG_MIN left (at the flight's bound); its goal kept while not
---                               reached, its way crossing no seen nest's reach and no more
---                               threatened (cost) than when it was picked; else a new one (goal)
+--                               reached, its way crossing no seen nest's reach, not on the
+--                               group's side of her and no more threatened (cost) than when it
+--                               was picked -- a renewed flight is given its last goal to keep
+--                               the same way (combat_loop.renew_flight); else a new one (goal)
 --                               `left` tiles away, kept
+--   off_mass(e, units, reach) -- a free spot `reach` tiles from her away from the densest side of
+--                               `units` (their mean place; turned up to 90 degrees to known
+--                               ground off a seen nest's reach, wave_safe), or nil: where a
+--                               flight with no safe way on goes
+--   wave_safe(e, q, from)    -- whether point `q` is safe from the waves at the base: off every
+--                               wave's area and her watch round it, or -- `from` within that same
+--                               wave -- farther from its centre than `from` (a way out of it); the
+--                               one wave test of a goal, a haven and an escape spot
 --   escaped(e, flight, group) -- whether the flight went its bounds (the group's pursuit distance
 --                               and time) with no unit left in her watch and no worm in reach
 --   known(e, q)              -- whether every chunk within the largest worm keep-off of q was seen
@@ -69,6 +83,7 @@ M.TURNS = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 }
 M.LEG_MIN = 2 -- tiles: a flight leg shorter than this is not walked (she is at its bound)
 M.TRAIL_GAP = threat.SIGHT -- tiles between two points of her trail (each within her sight of the last)
 M.TRAIL_POINTS = 4 -- points of her trail kept: her last 128 tiles (TRAIL_GAP x 4)
+M.SIDE_EPSILON = 1e-6 -- the cosine a way at right angles to the group's side counts as (no float noise)
 M.SPOT_PRECISION = 0.5 -- tiles: the step of the search for a free goal (a character's body: 0.4)
 M.SAMPLE_STEP = 16 -- tiles between two points of a way checked against the seen nests (under
 -- the smallest reach: a small worm's 25 + 2)
@@ -267,11 +282,31 @@ local function failed_at(q, failed)
   return false
 end
 
--- Whether point `q` is a safe haven from where she stands: off every seen nest's reach -- and,
--- `waves`, every wave's area -- the straight way to it clear of them and brings her nearer to no
--- unit of `units` (her fight's), and off her fight's `failed` places.
+function M.wave_safe(e, q, from)
+  local wave = attack_book.wave_at(e.surface.index, q, threat.WATCH)
+  if not wave then
+    return true
+  end
+  local inside = from and attack_book.wave_at(e.surface.index, from, threat.WATCH)
+  return inside ~= nil and inside.wave == wave.wave and u.distance(q, wave) > u.distance(from, wave)
+end
+
+-- Whether `q` lies on the side of her (at `p`) the group's units are on: its way toward their
+-- centre (a group with no units has no side).
+local function toward_units(p, q, group)
+  if not (group.units and #group.units > 0 and group.x) then
+    return false
+  end
+  local dot = (q.x - p.x) * (group.x - p.x) + (q.y - p.y) * (group.y - p.y)
+  return dot > M.SIDE_EPSILON * u.distance(p, q) * u.distance(p, group)
+end
+
+-- Whether point `q` is a safe haven from where she stands: off every seen nest's reach and every
+-- wave's area (wave_safe: a gun turret in a base a wave is at is no haven either), the straight
+-- way to it clear of them (`waves`: of the waves too) and bringing her nearer to no unit of
+-- `units` (her fight's), and off her fight's `failed` places.
 local function safe(e, q, waves, units, failed)
-  local danger = nest_at(e, q) or (waves and attack_book.wave_at(e.surface.index, q, threat.WATCH))
+  local danger = nest_at(e, q) or not M.wave_safe(e, q)
   return not danger and not failed_at(q, failed) and threat_to(e, q, units, waves) == 0
 end
 
@@ -282,8 +317,8 @@ local function home_of(cid, e)
 end
 
 -- The places she may run to (module header), in the haven order, each kind {points, waves}: her
--- force's gun turrets within `reach` (a wave is fought there), the guards `may_join` allows, her
--- base.
+-- force's gun turrets within `reach` (their way may cross a wave: a wave is fought there -- the
+-- turret itself never stands in one, safe), the guards `may_join` allows, her base.
 local function havens(cid, e, reach, may_join, base)
   local turrets, guards = {}, {}
   local found = e.surface.find_entities_filtered({
@@ -351,37 +386,45 @@ function M.note_trail(cid, e)
   end
 end
 
--- The ways a flight may take (module header): unarmed or stuck, her trail back first; away from
--- the group's centre blended towards her haven -- with none safe, away only (unarmed: her base) --
--- turned by each of TURNS, then straight to her base (unless she stands there), each {dx, dy,
--- length}.
-local function candidates(cid, e, group, may_join, reach, flight)
-  local p = e.position
-  local turn = flight.turn
-  local haven_q = not turn and haven(cid, e, reach, may_join, true, group.units, flight.failed) or nil
-  if not turn and flight.unarmed then
-    haven_q = haven_q or home_of(cid, e)
-  end
+-- The flight's direction from where she stands (module header): away from the group's centre
+-- (turned by the flight's `turn`), blended towards her haven `haven_q` when there is one.
+local function heading(p, group, turn, haven_q)
   local ax, ay = unit(p.x - group.x, p.y - group.y)
   if turn then
     ax, ay = turned(ax, ay, M.TURNS[turn % #M.TURNS + 1])
   end
-  local home = home_of(cid, e)
-  local dx, dy = ax, ay
-  if haven_q then
-    local bx, by = unit(haven_q.x - p.x, haven_q.y - p.y)
-    dx, dy = unit(ax + bx, ay + by)
-    if dx == 0 and dy == 0 then
-      dx, dy = ax, ay
-    end
+  if not haven_q then
+    return ax, ay
   end
+  local bx, by = unit(haven_q.x - p.x, haven_q.y - p.y)
+  local dx, dy = unit(ax + bx, ay + by)
+  if dx == 0 and dy == 0 then
+    return ax, ay
+  end
+  return dx, dy
+end
+
+-- The ways a flight may take (module header): unarmed or stuck, her trail back first; away from
+-- the group's centre blended towards her haven -- with none safe, away only (unarmed: her base) --
+-- turned by each of TURNS, then straight to her base (unless she stands there), each {dx, dy,
+-- length}. A base a wave is at is no haven and no way: never into the attack.
+local function candidates(cid, e, group, may_join, reach, flight)
+  local p = e.position
+  local turn = flight.turn
+  local home = home_of(cid, e)
+  local home_hot = not M.wave_safe(e, home)
+  local haven_q = not turn and haven(cid, e, reach, may_join, true, group.units, flight.failed) or nil
+  if not turn and flight.unarmed and not home_hot then
+    haven_q = haven_q or home
+  end
+  local dx, dy = heading(p, group, turn, haven_q)
   local out = (flight.unarmed or turn) and trail_ways(cid, p, reach) or {}
   for _, degrees in ipairs(M.TURNS) do
     local tx, ty = turned(dx, dy, degrees)
     out[#out + 1] = { tx, ty, reach }
   end
   local to_home = u.distance(p, home)
-  if to_home > u.ARRIVE then
+  if to_home > u.ARRIVE and not home_hot then
     local hx, hy = unit(home.x - p.x, home.y - p.y)
     out[#out + 1] = { hx, hy, math.min(reach, to_home) }
   end
@@ -401,14 +444,18 @@ local function free_end(e, p, way)
 end
 
 -- The flee goal (module header): the first candidate way that is safe (way_threat 0), else the
--- least threatened one; nil when every way is threatened and she stands at her base -- she holds
--- there.
+-- least threatened one -- never a goal in a wave unless it leads out of it (wave_safe) nor in a
+-- worm's range; nil
+-- when every way is threatened and she stands at her base -- she holds there.
 function M.goal(cid, e, group, may_join, reach, flight)
   local p = e.position
   local best, least = nil, math.huge
   for _, way in ipairs(candidates(cid, e, group, may_join, reach, flight)) do
     local q = free_end(e, p, way)
-    q = q and not failed_at(q, flight.failed) and not nest_at(e, q) and q or nil -- (never in a worm's range)
+    local barred = q
+      and (failed_at(q, flight.failed) or nest_at(e, q) or not M.wave_safe(e, q, p)
+        or toward_units(p, q, group))
+    q = not barred and q or nil
     local cost = q and threat_to(e, q, group.units, true)
     if cost == 0 then
       return q, 0
@@ -443,6 +490,8 @@ end
 local function keeps(e, flight, goal, group)
   return u.distance(e.position, goal) > u.ARRIVE
     and not crosses_nest(e, goal)
+    and not toward_units(e.position, goal, group)
+    and not failed_at(goal, flight.failed)
     and M.cost(e, goal, group) <= flight.goal_cost
 end
 
@@ -461,6 +510,31 @@ end
 function M.escaped(e, flight, group)
   local far = u.distance(e.position, flight.from) >= flight.distance
   return far and game.tick - flight.started >= flight.ticks and #group.units + #group.worms == 0
+end
+
+function M.off_mass(e, units, reach)
+  local sx, sy, n = 0, 0, 0
+  for _, one in ipairs(units or {}) do
+    if one.entity.valid then
+      sx, sy, n = sx + one.entity.position.x, sy + one.entity.position.y, n + 1
+    end
+  end
+  if n == 0 then
+    return nil
+  end
+  local p = e.position
+  local dx, dy = unit(p.x - sx / n, p.y - sy / n)
+  if dx == 0 and dy == 0 then
+    dx = 1
+  end
+  for _, degrees in ipairs({ 0, 30, -30, 60, -60, 90, -90 }) do
+    local tx, ty = turned(dx, dy, degrees)
+    local q = free_end(e, p, { tx, ty, reach })
+    if q and M.known(e, q) and not nest_at(e, q) and M.wave_safe(e, q, p) then
+      return q
+    end
+  end
+  return nil
 end
 
 function M.haven(cid, e, reach, may_join, units, failed)

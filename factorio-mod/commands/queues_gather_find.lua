@@ -2,17 +2,20 @@
 -- resource (seen, not mined out, not built on, away from seen spawners, out of every seen nest's
 -- danger and every group she fled from -- P4: no step walks her into a danger she met --,
 -- standable), and the walk to it started.
---   /fac_ore_edge <resource> <x> <y> -> {x, y} the tile a gather from (x, y) takes (an edge tile
---   where one is near), or {why} -- read-only (factorio-ai src/rl/bootstrap_site.py: a plate
---   line started anew where the enemy is not)
+--   /fac_ore_edge <resource> <x> <y> [margin [refused]] -> {x, y} the tile a gather from (x, y) takes (an
+--   edge tile where one is near) -- with `margin`, one whose ground within that many tiles lies
+--   in no danger of a new site (task_pool_hold_refusal.site_danger: a seen nest's, a camp's or a
+--   group's she fled from), the tiles failing it passed over (at most SITE_TRIES), and with
+--   `refused` ("x,y;x,y") the ground within the margin of each of those spots passed over too
+--   (sites the caller's queue refused) --, or {why} -- read-only
+--   (factorio-ai src/rl/bootstrap_site.py: a plate line started anew where the enemy is not)
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 local core = require("commands.queues_core")
 local mine_diag = require("commands.queues_gather_diag")
 local base_map = require("commands.base_map")
 local stand_spot = require("commands.stand_spot")
-local nest_book = require("commands.nest_book")
-local roam_book = require("commands.roam_book")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 
 local _tile_key = core.tile_key
 
@@ -60,9 +63,9 @@ local function near_spawner(surf, p)
   return false
 end
 
--- Whether point `p` on surface `si` lies in a seen nest's danger or a fled group's.
+-- Whether point `p` on surface `si` lies in a seen nest's, a camp's or a fled group's danger.
 local function in_danger(si, p)
-  return nest_book.danger_at(si, p) ~= nil or roam_book.at(si, p) ~= nil
+  return hold_refusal.point_danger(si, p) ~= nil
 end
 
 -- Whether the resource entity `e` is one she may gather (`blacklist`: tile keys skipped).
@@ -261,6 +264,44 @@ function M.tick(cid, q, c, surf, inv)
   mine_diag.reset(cid)
 end
 
+-- the tiles a site search with a margin passes over at most (each a new search)
+local SITE_TRIES = 64
+
+-- The tiles within `margin` of each spot of `refused` ("x,y;x,y": the caller's sites refused
+-- before) as a passed-over set: a site search never returns to them.
+local function refused_tiles(refused, margin)
+  local passed = {}
+  for sx, sy in string.gmatch(refused or "", "(-?[%d.]+),(-?[%d.]+)") do
+    local cx, cy = math.floor(tonumber(sx)), math.floor(tonumber(sy))
+    for dx = -margin, margin do
+      for dy = -margin, margin do
+        passed[_tile_key({ x = cx + dx + 0.5, y = cy + dy + 0.5 })] = true
+      end
+    end
+  end
+  return passed
+end
+
+-- The edge tile of `resource` from `from` whose ground within `margin` lies in no danger, off
+-- the `refused` sites' ground, or nil and why (the last tile passed over and its danger).
+local function safe_site(surf, from, resource, margin, refused)
+  local passed, last = refused_tiles(refused, margin), nil
+  for _ = 1, SITE_TRIES do
+    local e, why = find_reachable_resource(surf, from, resource, passed)
+    if not e then
+      return nil, last or why
+    end
+    local danger = hold_refusal.site_danger(surf.index, e.position, margin)
+    if not danger then
+      return e
+    end
+    passed[_tile_key(e.position)] = true
+    local text = "the tile (%.1f,%.1f) within %d tiles of %s"
+    last = string.format(text, e.position.x, e.position.y, margin, danger)
+  end
+  return nil, last
+end
+
 commands.add_command("fac_ore_edge", nil, function(cmd)
   u.safe_command(function()
     local w = u.words(cmd.parameter)
@@ -270,7 +311,13 @@ commands.add_command("fac_ore_edge", nil, function(cmd)
       return
     end
     local surf = game.surfaces[1]
-    local e, why = find_reachable_resource(surf, { x = x, y = y }, w[1], nil)
+    local margin = tonumber(w[4])
+    local e, why
+    if margin then
+      e, why = safe_site(surf, { x = x, y = y }, w[1], margin, w[5])
+    else
+      e, why = find_reachable_resource(surf, { x = x, y = y }, w[1], nil)
+    end
     if not e then
       u.json_response({ why = why })
       return

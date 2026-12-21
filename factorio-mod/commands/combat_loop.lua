@@ -4,9 +4,9 @@
 -- combat_threat.ROLES -- a guard reads her whole sight and walks a spiral, which is held while she
 -- is in any state but idle and resumes from its kept point (commands/scout_spiral.lua); a builder
 -- (a companion of no role: Nyara) answers what comes within her gun's range (her whole sight
--- unarmed). A fight holds her task step, which starts afresh once she is idle again (task_pool.lua).
--- Her shooting and stepping are renewed every tick (renew_all). Every change is logged
--- (commands/combat_log.lua).
+-- unarmed). A fight holds her task step, which starts afresh, before any other, once she is idle
+-- again (task_pool.lua, task_pool_dispatch.hold). A clearing's state ends with its order (look).
+-- Her shooting and stepping are renewed every tick (renew_all); every change logged (combat_log.lua).
 -- Every enemy number comes from the prototypes (commands/combat_threat.lua,
 -- commands/combat_numbers.lua); the shares and margins below are the design's.
 --   idle    -- no record; any threat read starts engage or flee (never on a peaceful surface)
@@ -17,13 +17,17 @@
 --              .keep), else closes in on the nearest unit beyond her gun's range; the group gone
 --              -> heal or idle; its deadline (time to kill and her run to range) renewed while
 --              the group's rounds to kill fall, past it with none falling (a stalemate) -> flee
---   flee    -- not killable, health below RESERVE or no ammo: she walks away from the group's
+--   flee    -- not killable -- nor with turrets she carries set down beside her (combat_stand.lua) --,
+--              health below RESERVE or no ammo: she walks away from the group's
 --              centre towards her haven (commands/combat_flight.lua) until she is the units'
 --              pursuit distance from where the flight began, their pursuit time has passed and
 --              none is in sight; she shoots the nearest unit on the way; each leg keeps the
---              flight's goal while it is as safe as when picked. Past its deadline -> heal; with a
+--              flight's goal while it is as safe as when picked; units in her watch that outrun her
+--              and that she kills (a flight from a group that outnumbered her), or her clearing's
+--              expected fight (nest_clear.expects) -> engage. Past its deadline -> heal; with a
 --              unit in her watch -- then, at its bound, with no goal or stuck -- a new flight (at
---              most RENEWALS a fight; spent, or no goal: she holds -- engages, unarmed to a haven)
+--              most RENEWALS a fight; spent, or no goal: she holds -- never engages: to a haven,
+--              else away from the group's densest side)
 --   heal    -- she stands while no unit is within her watch (combat_threat.WATCH) until health >=
 --              HEAL_SHARE -- after a flight from a group she could not kill, also until no unit
 --              was within her watch for QUIET_TICKS (she resumes only once it is gone); a unit
@@ -45,6 +49,7 @@ local check = require("commands.combat_flight_check")
 local unseen = require("commands.combat_unseen")
 local renewal = require("commands.combat_renew")
 local roam_book = require("commands.roam_book")
+local stand = require("commands.combat_stand")
 local aim, killable, engage_ticks = rule.aim, rule.killable, rule.engage_ticks
 
 local M = {}
@@ -145,6 +150,7 @@ local function leave(cid, e, why)
     queues[cid] = nil -- (her flight's or errand's walk ends with it)
   end
   records()[cid] = nil
+  stand.release(cid) -- (her stand's turrets picked up: combat_stand.lua)
   e.shooting_state = { state = defines.shooting.not_shooting }
   e.walking_state = { walking = false }
 end
@@ -162,17 +168,18 @@ end
 
 local decide -- (defined below: a flight that reached its refuge decides there)
 
--- Whether an armed flight to a refuge reached it with the group still on her.
-local function arrived(e, flight, group, kit)
-  return flight.refuge ~= nil
-    and kit ~= nil
-    and #group.units > 0
-    and u.distance(e.position, flight.refuge) <= M.STAND
+-- Whether her flight turns into a fight: an armed flight at its refuge with the group still on
+-- her, chasers she cannot outrun and kills (rule.turns_on), or her clearing's expected fight.
+local function turns(cid, e, flight, group, kit, nums)
+  local refuge = flight.refuge ~= nil and kit ~= nil and #group.units > 0
+  return (refuge and u.distance(e.position, flight.refuge) <= M.STAND)
+    or rule.turns_on(e, flight, group, kit, nums)
+    or nest_clear.expects(cid, e, group, kit)
 end
 
 -- A new flight from `group`: its record entered (bounds, deadline; a group she cannot outrun:
 -- her refuge, a gun turret or an armed guard, to fight there).
-local function new_flight(cid, e, group, why, turn)
+local function new_flight(cid, e, group, why, turn, kept)
   local was = records()[cid]
   if was and was.state == "defend" then
     defend.refuse(cid, was.wave) -- (that attack is the turrets')
@@ -199,6 +206,9 @@ local function new_flight(cid, e, group, why, turn)
     failed = rec.failed,
     refuge = not turn and caught and flight_way.refuge(cid, e, limit, may_arm) or nil,
   }
+  if kept then -- (a renewed flight keeps its last goal while that stays safe: leg_goal)
+    rec.flight.goal, rec.flight.goal_cost = kept.goal, kept.cost
+  end
   return rec, rec.flight
 end
 
@@ -212,12 +222,13 @@ end
 -- A flight (or its next leg) started: her walk to her refuge, else to the flee goal, never
 -- farther than the flight's reach (combat_flight.reach) from where the fight began; at that bound
 -- she stands (flee_on: with units in her watch, never for long). A new flight's `turn`: the
--- count of turns off straight away (a flight renewed because she was stuck; no refuge).
-local function flee(cid, e, group, why, turn)
+-- count of turns off straight away (a flight renewed because she was stuck; no refuge); `kept`:
+-- a renewed flight's last {goal, cost}.
+local function flee(cid, e, group, why, turn, kept)
   local rec = records()[cid]
   local flight = rec and rec.state == "flee" and rec.flight
   if not flight then
-    rec, flight = new_flight(cid, e, group, why, turn)
+    rec, flight = new_flight(cid, e, group, why, turn, kept)
   end
   rec.step = nil
   if flight.refuge then
@@ -301,65 +312,83 @@ local function land(cid, e, rec, flight, group)
   heal(cid, e, group)
 end
 
--- She holds (booked "hold"; held for the rest of the fight, bounded: HOLD_BOUND): armed, she
--- engages the group by the rule (its deadline and stalemate); unarmed, she walks to her nearest
--- haven on known safe ground (a gun turret, an armed guard, her base -- combat_flight.haven),
--- looked at again in QUIET_TICKS; only with none she stands.
-local function hold(cid, e, rec, group, kit, nums)
+-- She holds (booked "hold"; held for the rest of the fight, bounded: HOLD_BOUND): no safe way on,
+-- yet never a fight with a group she would flee from -- she walks to her nearest haven on known
+-- safe ground (a gun turret, an armed guard -- armed: one that may join her --, her base off every
+-- wave: combat_flight.haven), else away from the densest side of the group (combat_flight
+-- .off_mass), looked at again in QUIET_TICKS; only with neither she stands -- held standing
+-- (rec.held.stand: no new hold, log line or search until the threats' count or her place changes,
+-- she loses health or STAND_LOOKS looks passed -- combat_flight_check.standing).
+local function hold(cid, e, rec, group, kit)
   count(cid, "hold")
   combat_log.change(cid, e, "hold", combat_log.about(group), "no safe way on, or RENEWALS spent")
   rec.held = rec.held or { since = game.tick }
-  if kit then
-    engage(cid, e, group, nums, group.rounds / nums.rate)
-    return
-  end
   local flight = rec.flight
-  flight.unarmed = true
-  local haven = flight_way.haven(cid, e, flight.limit, may_arm, group.units, rec.failed)
-  flight.refuge = haven and u.distance(e.position, haven) > u.ARRIVE and haven or nil
+  flight.unarmed = kit == nil
+  local haven = flight_way.haven(cid, e, flight.limit, kit and may_join or may_arm, group.units, rec.failed)
+  local far = haven and u.distance(e.position, haven) > u.ARRIVE and haven or nil
+  flight.refuge = far
+  local away = not far and flight_way.off_mass(e, group.units, flight.limit) or nil
+  if away then
+    flight.goal, flight.goal_cost = away, math.huge -- (kept until reached: away is the way on)
+  end
   rec.deadline = game.tick + M.QUIET_TICKS
-  if flight.refuge then
-    leg(cid, flight, flight.refuge)
+  rec.held.stand = nil
+  if far or away then
+    leg(cid, flight, far or away)
     return
   end
+  local p = e.position
+  rec.held.stand = { units = #group.units, x = p.x, y = p.y, health = e.health, since = game.tick }
   flight.queue = nil
   stop_walk(cid, e)
 end
 
 -- A flight that cannot go on among units in her watch (`about` why; stuck: `turn`, its turns): a
 -- new flight bounded from where she stands, at most RENEWALS a fight; spent, or no goal: hold.
-local function renew_flight(cid, e, rec, group, kit, nums, about, turn)
+local function renew_flight(cid, e, rec, group, kit, about, turn)
   if game.tick > rec.deadline then
     count(cid, "late")
   end
   rec.renewals = (rec.renewals or 0) + 1
   if rec.renewals > M.RENEWALS then
-    hold(cid, e, rec, group, kit, nums)
+    hold(cid, e, rec, group, kit)
     return
   end
-  local why = rec.flight.why
+  local why, last = rec.flight.why, rec.flight
   check.remember_failed(rec, about, rec.flight, M.RENEWALS + 1)
   rec.flight = nil
   combat_log.change(cid, e, "flee", combat_log.about(group), about .. ", units in her watch")
-  flee(cid, e, group, why, turn)
+  -- (one way kept: a renewal that was not stuck goes on to the goal it had while that is safe)
+  local kept = not turn and last.goal and { goal = last.goal, cost = last.goal_cost } or nil
+  flee(cid, e, group, why, turn, kept)
   local flight = records()[cid].flight
   if not (flight.refuge or flight.queue) then
-    hold(cid, e, records()[cid], group, kit, nums)
+    hold(cid, e, records()[cid], group, kit)
   end
 end
 
--- Whether the flight was renewed (renewal, renew_flight); else a walk under PROGRESS_SHARE turns.
--- Out of ammo in flight, her goal is picked again at once.
-local function replanned(cid, e, rec, flight, group, kit, nums)
+-- Whether the flight was renewed (renewal, renew_flight) or she stands held with nothing changed
+-- (check.standing: her deadline kept ahead -- no heal among them --, no new hold, no search); else
+-- a walk under PROGRESS_SHARE turns. Out of ammo in flight, her goal is picked again at once.
+local function replanned(cid, e, rec, flight, group, kit)
   if not kit and not flight.unarmed then
     -- (towards her base, an armed guard or along her trail: combat_flight.goal's `unarmed`)
     flight.goal, flight.refuge, flight.queue = nil, nil, false
     stop_walk(cid, e)
+    if rec.held then
+      rec.held.stand = nil -- (armed she stood; unarmed her havens differ: searched again)
+    end
+  end
+  if check.standing(rec, group, e) then
+    rec.deadline = math.max(rec.deadline, game.tick + M.EVERY)
+    flight.check = nil -- (her progress measured afresh once she moves again)
+    return true
   end
   local moved, could = check.progress(cid, e, rec, flight, group)
-  local about, turn = check.renewal(rec, flight, group, kit, moved)
+  local about, turn = check.renewal(rec, flight, group, moved)
   if about then
-    renew_flight(cid, e, rec, group, kit, nums, about, turn)
+    renew_flight(cid, e, rec, group, kit, about, turn)
     return true
   end
   if moved and flight.queue ~= nil and moved < check.PROGRESS_SHARE * could then
@@ -378,11 +407,11 @@ end
 local function flee_on(cid, e, rec, group, nums, kit)
   local flight = rec.flight
   aim(rec, group, nums and nums.range)
-  if arrived(e, flight, group, kit) then
-    decide(cid, e, group, kit, nums) -- (at her refuge: she fights there)
+  if turns(cid, e, flight, group, kit, nums) then
+    decide(cid, e, group, kit, nums) -- (at her refuge, chasers she cannot outrun, her order's fight)
     return
   end
-  if replanned(cid, e, rec, flight, group, kit, nums) then
+  if replanned(cid, e, rec, flight, group, kit) then
     return
   end
   -- (a flight off a wave ends her sight beyond the margin it began at: no flip at its edge)
@@ -436,7 +465,8 @@ local function at_refuge(cid, e, group)
   return refuge ~= nil
 end
 
--- Engage a group she kills (or one she cannot outrun, at a refuge; or held: no way off it), else
+-- Engage a group she kills (or one she cannot outrun, at a refuge; or held: no way off it; or one
+-- that falls to her and the turrets she carries, set down beside her: combat_stand.ready), else
 -- flee from it (a fight that outnumbered her is marked so: she resumes only once it is gone).
 decide = function(cid, e, group, kit, nums)
   local can, seconds = killable(e, group, kit, nums)
@@ -451,7 +481,7 @@ decide = function(cid, e, group, kit, nums)
     engage(cid, e, group, nums, seconds)
     return
   end
-  if kit and ((rec and rec.held) or at_refuge(cid, e, group)) then
+  if kit and (at_refuge(cid, e, group) or stand.ready(cid, e, group, kit, nums, M.STAND)) then
     engage(cid, e, group, nums, group.rounds / nums.rate)
     return
   end
@@ -462,13 +492,7 @@ decide = function(cid, e, group, kit, nums)
 end
 
 -- What a guard's errand (commands/combat_errand.lua) uses of the loop.
-M.errand_loop = {
-  enter = enter,
-  leave = leave,
-  flee = flee,
-  stop_walk = stop_walk,
-  guards = M.guards,
-}
+M.errand_loop = { enter = enter, leave = leave, flee = flee, stop_walk = stop_walk, guards = M.guards }
 
 -- The order's structures her look skips (nest_clear.fighting): its worms only on her technique's
 -- own step (her errand's state), never while she engages.
@@ -509,6 +533,10 @@ local function look(cid, c)
   local kit = threat.loadout(e)
   local nums = kit and numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
   local rec = records()[cid]
+  if rec and rec.state == "clear" and not nest_clear.owns(cid) then
+    leave(cid, e, "its clearing ended") -- (a member's flight ended the order: her walk ends too)
+    rec = nil
+  end
   local kinds = nums and nums.by_name
   local group, wide, found = threat.read(e, kinds, reach(c, nums, rec), skipped(cid, rec))
   -- (judged on every unit that joins the fight: a spawner's call for help of one of its units)
@@ -559,6 +587,7 @@ end
 
 -- The loop stopped for `cid` (her stop command, or no fight possible any more).
 function M.stop(cid, e)
+  stand.release(cid)
   nest_clear.interrupt(cid, storage.companions and storage.companions[cid], "stopped")
   if M.busy(cid) and e and e.valid then
     leave(cid, e, "stopped")

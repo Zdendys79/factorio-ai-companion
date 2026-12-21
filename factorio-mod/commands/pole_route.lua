@@ -12,8 +12,9 @@
 -- cost and pole count that no other beats in both, so max_poles never loses a route);
 -- a hop within the wire reach of both poles (prototype get_max_wire_distance, less
 -- HOP_MARGIN); a spot where the pole can be placed (can_place_entity), never an
--- avoided, reserved (commands/reserved_tiles.lua; a prepared pole place excepted) or kept-off
--- tile; a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
+-- avoided, reserved (commands/reserved_tiles.lua; a prepared pole place excepted), kept-off
+-- or endangered tile (a seen nest's or a camp's danger: task_pool_hold_refusal.place_danger);
+-- a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
 -- generator's network with room for a wire (fewer than the prototype's
 -- auto_connect_up_to_n_wires copper connections; a full one may still cover a supply
 -- goal itself), or one named pole. Done when a pole spot is within `reach` of the goal
@@ -29,7 +30,8 @@
 --   shorter deadline, at most DEADLINE_UNITS)} -> {id} or {error}
 -- /fac_pole_route_status <id> -> {id, status = "running"|"done", worked (passes),
 --   units (budget units got: starts seeded, nodes expanded, dead labels popped), expanded,
---   route = {{x, y}, ...} (an empty route comes as the JSON {}), start = {x, y},
+--   route = {{x, y}, ...} (an empty route comes as the JSON {}), start = {x, y}, danger (the
+--   spots a danger excluded),
 --   reason = "ok"|"no_route"|"node_cap"|
 --   "deadline"|"no_start" (the named pole missing or full, no plant pole with room)|
 --   "error" (the mod failed, logged)|"cancelled"} or {error = "unknown id"}
@@ -42,6 +44,7 @@ local reserved = require("commands.reserved_tiles")
 local State = require("commands.pole_route_state")
 local keep_off = require("commands.keep_off")
 local build_area = require("commands.build_area")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 
 local M = {}
 
@@ -227,8 +230,9 @@ local function placeable(surf, s, tx, ty, ctx)
   v = not footprint_barred(s, tx, ty, ctx)
   local cx, cy = tx + off, ty + off
   -- (never outside the build area but in the oil reach, off its rail corridor: build_area)
-  if v then
-    v = not build_area.outside(s.name, { x = cx, y = cy }, nil)
+  v = v and not build_area.outside(s.name, { x = cx, y = cy }, nil)
+  if v and hold_refusal.place_danger(surf.index, { x = cx, y = cy }) then
+    v, s.danger = false, (s.danger or 0) + 1 -- (counted: a route none was found for names it)
   end
   if v then
     v = surf.can_place_entity { name = s.name, position = { cx, cy }, force = "player" }
@@ -559,6 +563,7 @@ commands.add_command("fac_pole_route_status", nil, function(cmd)
       route = s.route,
       start = s.start,
       reason = s.reason,
+      danger = s.danger,
     })
   end)
 end)

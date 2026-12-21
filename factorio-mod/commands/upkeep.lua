@@ -77,6 +77,7 @@ local Relief = require("commands.upkeep_relief")
 local SideFeed = require("commands.upkeep_side_feed")
 local Carry = require("commands.upkeep_carry")
 local Turret = require("commands.upkeep_turret")
+local LabFill = require("commands.upkeep_lab_fill")
 local Regs = require("commands.upkeep_feed_regs")
 local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
@@ -86,6 +87,7 @@ local ScanTasks = require("commands.upkeep_scan_tasks")
 local M = {}
 
 M.SCAN_TICKS = 120
+Turret.configure(M) -- (the turrets' dry span is counted in these scan intervals)
 M.TARGET_S = 300 -- the target stock, in seconds of a burner's consumption
 M.MAX_TASKS = 3
 -- the task slots a plant need that is not dark may hold (a dark one takes any slot): the
@@ -152,6 +154,7 @@ function M.init()
   Relief.init()
   Carry.init()
   Turret.init()
+  LabFill.init()
   Regs.init()
 end
 
@@ -215,6 +218,7 @@ local UNREACHABLE = "could not reach"
 
 -- the parts the scan runs after the burners' tasks, in order, each guarded on its own
 local SCAN_PARTS = {
+  { "lab_fill", LabFill },
   { "feed", Feed },
   { "stock", Stock },
   { "surplus", Surplus },
@@ -331,7 +335,8 @@ local function scan(cid, c)
   -- feeding the productions no belt feeds, keeping her stock, putting her surplus into the
   -- stores, topping up the mall's side-feed chests and keeping what she carries beyond her
   -- plates (commands/upkeep_feed.lua, upkeep_stock.lua, upkeep_surplus.lua,
-  -- upkeep_side_feed.lua, upkeep_carry.lua) and filling the gun turrets (upkeep_turret.lua)
+  -- upkeep_side_feed.lua, upkeep_carry.lua), filling the gun turrets (upkeep_turret.lua) and putting
+  -- the science packs she holds into a lab (upkeep_lab_fill.lua)
   for _, part in ipairs(SCAN_PARTS) do
     guarded(part[1], part[2].scan, cid, c, acting, log_once)
   end
@@ -346,6 +351,7 @@ local PARTS = {
   side_feed = SideFeed,
   carry = Carry,
   turret = Turret,
+  lab_fill = LabFill,
 }
 
 -- Whether a task id is the one her active step acts on (fixed at the call).
@@ -452,6 +458,9 @@ function M.set_enabled(cid, on)
       return active and active.task_id == task_id
     end)
     Turret.stop(cid, function(task_id)
+      return active and active.task_id == task_id
+    end)
+    LabFill.stop(cid, function(task_id)
       return active and active.task_id == task_id
     end)
     for key, task_id in pairs(storage.upkeep.tasks[cid] or {}) do

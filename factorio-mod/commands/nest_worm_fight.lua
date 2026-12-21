@@ -18,9 +18,10 @@
 --   ends when no member holds one;
 --   turret creep -- the holder walks to her reach of each of the worm's spots (chosen when the
 --   order was judged, commands/nest_turret_spots.lua), fells the trees and rocks on one (P7),
---   places a turret from her inventory (taken first, given back when it cannot stand) and fills
---   it with what of its magazines fits (only what went in taken from her), then goes out of the
---   worm's reach; the others keep out of it; the guns of every member shoot the units that come;
+--   places a turret from her inventory (turret_place.lua: taken first, given back when it cannot
+--   stand) and fills it with what of its magazines fits (only what went in taken from her), then
+--   goes out of the worm's reach; the others keep out of it; the guns of every member shoot the
+--   units that come;
 -- - pickup(order, cid, e): the holder's move picking up the placed turrets whose worm is dead (her
 --   own mining, at her reach); each pick-up checked -- the turret and its magazines back in her
 --   inventory, else a fault logged; nil when none is due;
@@ -35,7 +36,7 @@ local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local dodge = require("commands.combat_dodge")
 local spots = require("commands.nest_turret_spots")
-local base_map = require("commands.base_map")
+local turret_place = require("commands.turret_place")
 
 local M = {}
 
@@ -158,36 +159,6 @@ local function grenade_move(order, cid, e, worm, distance)
   return out_of(cid, e, worm) or { stand = true }
 end
 
--- Her magazines of `ammo` put into `turret`: what fits of `magazines`, only that taken from her.
-local function fill(main, turret, ammo, magazines)
-  local count = math.min(magazines, main.get_item_count(ammo))
-  if count <= 0 then
-    return
-  end
-  local put = turret.insert({ name = ammo, count = count })
-  if put > 0 then
-    main.remove({ name = ammo, count = put })
-  end
-end
-
--- One turret placed at `spot` from her inventory and filled; the turret, or nil and why. The
--- turret is taken from her first and given back when it cannot stand.
-local function place(e, spot, ammo, magazines)
-  local main = e.get_main_inventory()
-  if main.remove({ name = tools.TURRET, count = 1 }) < 1 then
-    return nil, "turret: none left in her inventory"
-  end
-  local surface, spec = e.surface, { name = tools.TURRET, position = spot, force = e.force }
-  local turret = surface.can_place_entity(spec) and surface.create_entity(spec)
-  if not turret then
-    main.insert({ name = tools.TURRET, count = 1 })
-    return nil, string.format("turret: it cannot stand at (%.1f,%.1f)", spot.x, spot.y)
-  end
-  base_map.add(turret)
-  fill(main, turret, ammo, magazines)
-  return turret
-end
-
 -- The plan's row of `worm` (its count, magazines and spots), or nil.
 local function row_of(order, worm)
   for _, row in ipairs(order.technique.worms) do
@@ -255,7 +226,7 @@ local function at_spot(order, cid, e, worm, row, i)
   end
   local turret, why
   if ready then
-    turret, why = place(e, spot, order.technique.ammo, row.magazines)
+    turret, why = turret_place.place(e, spot, order.technique.ammo, row.magazines)
   end
   if not turret then
     local moved, none = next_spot(order, e, worm, row, i)

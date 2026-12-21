@@ -8,13 +8,14 @@
 -- What:
 -- - order(x, y): the nest at (x, y) ordered to every companion (nest_safety.members) when the
 --   group is safe there, else why not -- "far: ..." (a member far off the base whose way to the
---   gather point is not safe: no kit made for her), "gun: ...", "arms: ...", "ammo: ...",
---   "unarmed: #cid", "peaceful",
---   "no nest", "no companion", "no gather point: ...";
+--   gather point is not safe: no kit made for her), "gun: ...", "arms: ...", "ammo: ...", "unarmed:
+--   #cid", "busy: ..." / past its bound "unsafe: ..." (a member not safe: nest_gather.busy),
+--   "peaceful", "no nest", "no companion", "no gather point: ...";
 -- - the order's phases: "gather" -- every member walks to the gather point (its fight's parts'
 --   keep-off, combat_threat.structure_reach, off their box, on the side of the base, out of every
---   seen structure's keep-off); once
---   every one stands within her walk's arrival (u.ARRIVE) of it, none in flight, "fight"; past the gather
+--   seen structure's keep-off); once every one stands within her walk's arrival (u.ARRIVE) of it,
+--   none in flight -- or a camp's units came at a member with no gather point farther back (a camp
+--   on the base's ground: the fight its judge counted) --, "fight"; past the gather
 --   deadline (WALK_SLACK x the farthest member's run) it ends "not gathered"; "fight" -- each
 --   member: healed to HEAL_SHARE first, then the worms one by one, the nearest to her first,
 --   then the spawners: she walks to her stand off it (nest_safety.stand_off) and shoots it; below
@@ -169,6 +170,10 @@ function M.order(x, y)
     return nil, refused -- (before the judge: no kit is made for a member who cannot come)
   end
   local surface, parts, gather, base = plan.surface, plan.parts, plan.gather, plan.base
+  local busy = gathering.busy(plan.group, gathering.nest_area(parts, x, y))
+  if busy then
+    return nil, busy -- (it waits until every member is safe)
+  end
   local evo = game.forces.enemy.get_evolution_factor(surface)
   local party, seconds, technique = gathering.party(plan.group, plan.ways, plan.cannot, plan.way_why,
     function(group)
@@ -201,6 +206,10 @@ function M.order_camp(x, y)
   local camp = roam_book.camp_at(surface.index, { x = x, y = y })
   if surface.peaceful_mode or not camp then
     return nil, surface.peaceful_mode and "peaceful" or "no camp"
+  end
+  local busy = gathering.busy(group, camp)
+  if busy then
+    return nil, busy -- (it waits until every member is safe)
   end
   local base = first.e.force.get_spawn_position(surface)
   local gather = gathering.camp_point(surface.index, camp, base, nil, first.e)
@@ -239,29 +248,19 @@ function M.interrupt(cid, _c, why)
   end
 end
 
--- Whether `group` (a flight's threat) is units met within her watch of the nest's danger: its own.
-local function its_units(order, group)
-  if not (group and group.units and #group.units > 0 and group.x) then
-    return false
-  end
-  local reach = order.camp and order.camp.radius or 0
-  for _, rec in ipairs(order.parts) do
-    reach = math.max(reach, numbers.danger(rec.name))
-  end
-  return u.distance(group, order) <= reach + threat.WATCH
-end
-
 function M.fled(cid, c, why, group)
   local order = orders()[cid]
-  if
-    not (order and current(order) and order.phase == "gather" and order.parts and its_units(order, group))
-  then
+  local own = order and order.parts and gathering.its_units(order, group)
+  if not (own and current(order) and order.phase == "gather") then
     M.interrupt(cid, c, why)
     return
   end
   order.back = (order.back or 0) + threat.WATCH
   local point = gathering.order_point(order, c.entity)
-  if not point then
+  if not point and order.camp then -- (a camp at the base: its units came, the fight judged starts)
+    gathering.fight_now(order)
+    return combat_log.change(cid, c.entity, "clear", "camp fight", why .. ": no point farther back")
+  elseif not point then
     M.interrupt(cid, c, why .. "; no gather point farther back")
     return
   end
@@ -308,12 +307,15 @@ local function defenders(order)
   return safety.defenders(parts)
 end
 
--- Whether the order's members, as they stand now, outlast `group` while their guns kill it
--- (nest_safety.swarm_damage against their HP above the reserve: every unit in touch).
+-- Whether the order's members within reach of the fight (her watch of `group`'s centre plus its
+-- spread), as they stand now, outlast `group` while their guns kill it (nest_safety.swarm_damage
+-- against their HP above the reserve: every unit in touch).
 local function withstood(order, group)
   local members, rate = {}, 0
+  local reach = threat.WATCH + (group.spread or 0)
   for _, m in ipairs(safety.members()) do
-    if order.members[m.cid] and m.nums then
+    local near = not group.x or u.distance(m.e.position, group) <= reach
+    if order.members[m.cid] and m.nums and near then
       members[#members + 1] = m
       rate = rate + m.nums.rate
     end
@@ -402,7 +404,7 @@ local function settle(order)
   end
   if order.phase == "gather" then
     if gathered(order) then
-      order.phase, order.deadline, order.fought = "fight", game.tick + order.span, game.tick
+      gathering.fight_now(order)
     elseif game.tick > order.deadline then
       finish(order, "interrupted", "not gathered")
       return nil

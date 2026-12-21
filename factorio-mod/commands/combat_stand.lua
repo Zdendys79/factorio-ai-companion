@@ -1,0 +1,185 @@
+-- The stand beside her turrets (factorio-ai docs/combat.md 3.4; P28: she fights and flees from
+-- large numbers; P6: her own pieces are picked up again).
+--
+-- Why: a group she cannot kill alone made her flee again and again while she carried gun turrets
+-- and magazines -- a player in that spot sets a turret or two down, loads them and fights beside
+-- them. Placing what she carries is no cheating.
+-- What:
+-- - ready(cid, e, group, kit, nums, reach): whether she fights `group` beside her turrets now
+--   (commands/combat_loop.lua asks it when she cannot kill the group alone). Her turrets of this
+--   fight within `reach` of her are counted; while the judge (commands/combat_stand_judge.lua)
+--   refuses, one more she carries is counted, up to MAX_TURRETS less the fight's turrets standing
+--   farther off; the first count it passes is set down -- every new turret's spot found first
+--   (none set down unless all are): free ground within `reach` of her, on her side away from the
+--   group's centre (off the units' way to her), off every seen nest's danger, SPOT_GAP apart --
+--   and loaded from her magazines as real stacks (commands/turret_place.lua: her main inventory
+--   first, then her ammo slot), the stand logged ("[combat] #cid stand"). Every refusal
+--   is logged once a fight with its reason ("[combat] #cid stand-refused": no turret carried, her
+--   ammo not a turret's, the judge's "gun", "ammo" or "strong", no ground, the fight's turrets
+--   spent farther off);
+-- - release(cid): her fight over -- its turrets still standing booked for her pick-up
+--   (commands/nest_turret_left.lua: her own mining as a task of hers once their place is off every
+--   seen nest's and wave's danger, at most its TRIES, then a fault); the record dropped.
+-- storage.combat_stand[cid] = {turrets = {{turret}}, told = {[kind] = true}}
+local u = require("commands.init")
+local tools = require("commands.combat_tools")
+local flight_way = require("commands.combat_flight")
+local combat_log = require("commands.combat_log")
+local spots = require("commands.nest_turret_spots")
+local turret_place = require("commands.turret_place")
+local turrets_left = require("commands.nest_turret_left")
+local judge = require("commands.combat_stand_judge")
+
+local M = {}
+
+local function stands()
+  storage.combat_stand = storage.combat_stand or {}
+  return storage.combat_stand
+end
+
+-- The refusal `why` of `kind` logged once in her fight; false (she does not stand).
+local function refuse(cid, e, st, group, kind, why)
+  if not st.told[kind] then
+    st.told[kind] = true
+    combat_log.change(cid, e, "stand-refused", combat_log.about(group), why)
+  end
+  return false
+end
+
+-- Her turrets of this fight standing within `reach` of her, and how many stand farther off.
+local function beside(st, e, reach)
+  local out, off = {}, 0
+  for _, rec in ipairs(st.turrets) do
+    if rec.turret.valid and u.distance(rec.turret.position, e.position) <= reach then
+      out[#out + 1] = rec.turret
+    elseif rec.turret.valid then
+      off = off + 1
+    end
+  end
+  return out, off
+end
+
+-- The judge's stand: the healths of `near` and of carried turrets up to `guns`, the rounds in each
+-- of `near`.
+local function counted(near, guns, turret, ammo)
+  local stand = { healths = {}, loads = {} }
+  for _, one in ipairs(near) do
+    stand.healths[#stand.healths + 1] = one.health
+    stand.loads[#stand.loads + 1] = one.get_item_count(ammo) * turret.magazine
+  end
+  for _ = #near + 1, guns do
+    stand.healths[#stand.healths + 1] = turret.health
+  end
+  return stand
+end
+
+local function whole(p)
+  return { x = math.floor(p.x + 0.5), y = math.floor(p.y + 0.5) }
+end
+
+-- Whether `at` suits a new turret (module header): within `reach` of her, farther from the group's
+-- centre than she is, off every seen nest's danger, free now and SPOT_GAP off every spot `taken`.
+local function suits(e, group, reach, at, taken)
+  local p = e.position
+  if u.distance(at, p) > reach or u.distance(at, group) <= u.distance(p, group) then
+    return false
+  end
+  for _, other in ipairs(taken) do
+    if u.distance(at, other) < spots.SPOT_GAP then
+      return false
+    end
+  end
+  return not flight_way.nest_danger(e, at)
+    and e.surface.can_place_entity({ name = tools.TURRET, position = at, force = e.force })
+end
+
+-- `count` spots for new turrets (module header), all found before any is set down, or nil. The
+-- search starts SPOT_GAP behind her, then that far to either side in turn, each start a whole
+-- tile (a gun turret's centre), at most TRIES x `count` starts.
+local function spots_for(e, group, reach, count)
+  local p, gap = e.position, spots.SPOT_GAP
+  local dx, dy = p.x - group.x, p.y - group.y
+  local length = math.sqrt(dx * dx + dy * dy)
+  if length == 0 then
+    dx, dy, length = 1, 0, 1
+  end
+  dx, dy = dx / length, dy / length
+  local out = {}
+  for i = 0, spots.TRIES * count - 1 do
+    local side = ((i % 2 == 0) and i / 2 or -(i + 1) / 2) * gap
+    local start = whole({ x = p.x + dx * gap - dy * side, y = p.y + dy * gap + dx * side })
+    local found = e.surface.find_non_colliding_position(tools.TURRET, start, reach - gap, 1)
+    found = found and whole(found)
+    if found and suits(e, group, reach, found, out) then
+      out[#out + 1] = found
+      if #out == count then
+        return out
+      end
+    end
+  end
+  return nil
+end
+
+-- `new` turrets set down -- every spot found first -- and loaded with `magazines` each; true, or a
+-- refusal.
+local function set_down(cid, e, st, group, kit, plan, new, reach)
+  local found = spots_for(e, group, reach, new)
+  if not found then
+    local why = "no free ground off the units' way within %d tiles for %d turret(s)"
+    return refuse(cid, e, st, group, "ground", string.format(why, reach, new))
+  end
+  local sources = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
+  for _, at in ipairs(found) do
+    local turret, why = turret_place.place(e, at, kit.ammo, plan.magazines, sources)
+    if not turret then
+      return refuse(cid, e, st, group, "ground", why) -- (the spot was free a moment ago)
+    end
+    turret_place.mark(turret)
+    st.turrets[#st.turrets + 1] = { turret = turret }
+    combat_log.change(
+      cid,
+      e,
+      "stand",
+      string.format("turret=(%.1f,%.1f) magazines=%d", at.x, at.y, plan.magazines),
+      string.format("%d units fall in %.1f s to her and her turrets", #group.units, plan.seconds)
+    )
+  end
+  return true
+end
+
+function M.ready(cid, e, group, kit, nums, reach)
+  local st = stands()[cid] or { turrets = {}, told = {} }
+  stands()[cid] = st
+  local main = e.get_main_inventory()
+  local carried = main and main.get_item_count(tools.TURRET) or 0
+  local near, off = beside(st, e, reach)
+  if #near + carried == 0 then
+    return refuse(cid, e, st, group, "none", "she carries no gun turret")
+  end
+  local turret = judge.fires(kit.ammo) and tools.turret(e.force, kit.ammo)
+  if not turret then
+    return refuse(cid, e, st, group, "fires", "a gun turret does not fire " .. kit.ammo)
+  end
+  -- (a fight's turrets standing anywhere count towards MAX_TURRETS: her kiting scatters none)
+  local most = math.min(judge.MAX_TURRETS - off, #near + carried)
+  local why = string.format("spent: %d turret(s) of this fight stand beyond %d tiles", off, reach)
+  for guns = math.max(1, #near), most do
+    local ok, plan = judge.judge(e, group, kit, nums, turret, counted(near, guns, turret, kit.ammo))
+    if ok then
+      return set_down(cid, e, st, group, kit, plan, guns - #near, reach)
+    end
+    why = plan
+  end
+  return refuse(cid, e, st, group, why:match("^%a+"), why)
+end
+
+function M.release(cid)
+  local st = storage.combat_stand and storage.combat_stand[cid]
+  if not st then
+    return
+  end
+  storage.combat_stand[cid] = nil
+  turrets_left.book(st.turrets, cid)
+end
+
+return M

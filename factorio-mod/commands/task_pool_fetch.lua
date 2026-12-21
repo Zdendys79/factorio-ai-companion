@@ -16,8 +16,9 @@
 -- fetch books when the step ends -- task_pool_ledger.clear_ensure_ctx, done or a failed
 -- optional step); a place whose walks ran past their deadline STORE_MISSES times is left out
 -- of every step's fetch for UNREACHABLE_TICKS (storage.fetch_unreachable; a walk stopped from
--- outside counts nothing), and GIVE_UP_WALKS such walks in a row -- or fewer once every place
--- holding the item is left out -- tell the step it has no path (no_path: a raw material's
+-- outside counts nothing), a place in a seen nest's or a camp's danger is no source, and
+-- GIVE_UP_WALKS such walks in a row -- or fewer once every place holding the item is left out --
+-- tell the step it has no path (no_path: a raw material's
 -- fetch gives up). Never more than fits her inventory (a full one fetches nothing -- review: she
 -- walked to every holder taking 0), never from a furnace output a stock task of the
 -- upkeep is about to take from (upkeep_stock.claimed). While no place holds it, the
@@ -30,6 +31,7 @@ local Stock = require("commands.upkeep_stock")
 local inv_watch = require("commands.inventory_watch")
 local Policy = require("commands.hand_craft_policy")
 local stand_spot = require("commands.stand_spot")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 
 local M = {}
 
@@ -102,9 +104,13 @@ local function unreachable_book()
 end
 
 -- Whether the place `e` may be picked for `item`: valid, not given up by this step, not in
--- the book of places no walk reached (`out`).
+-- the book of places no walk reached (`out`), not in a seen nest's or a camp's danger (P4: no
+-- step walks her into it -- task_pool_hold_refusal.place_danger; her mining goes elsewhere).
 local function open_place(e, item, tried, out)
-  return e.valid and not given_up(tried, tried_key(e, item)) and not out[pos_key(e)]
+  return e.valid
+    and not given_up(tried, tried_key(e, item))
+    and not out[pos_key(e)]
+    and not hold_refusal.place_danger(e.surface.index, e.position)
 end
 
 -- Whether a place holding at least `least` of `item` stands in the book of places no walk

@@ -64,11 +64,7 @@ local task_ready = targeting.task_ready
 -- moment ANY inventory change makes them satisfiable, well before this ceiling).
 local TASK_NEEDS_UNMET_GIVEUP_TICKS = 6000 -- 100 game-seconds @ 60 ticks/s
 
--- A task's rank for her held items: its base priority (a defence build's above the other builds,
--- factorio-ai src/rl/build_queue.py REQUEST_PRIORITY), else its kind's.
-local function rank_of(t)
-  return t.priority or priority.base(t.kind) or 0
-end
+local rank_of = priority.task_rank
 
 -- The active tasks with outstanding needs, the highest rank first, the older on a tie (what she
 -- holds goes to the task that ranks first: when plates are short, a defence's parts first).

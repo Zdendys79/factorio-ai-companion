@@ -5,10 +5,21 @@
 --   (roam_book.camp_at): at once;
 -- - fights held it HOLD_LIMIT times (counted per task and step, with the places she stood at:
 --   t.fight_holds[cursor]) -- named by the danger those places lay in, judged on the way she
---   really walked: a seen nest's (nest_book.danger_at) or a group she fled from (roam_book). A
+--   really walked: a seen nest's, a camp's or a group's she fled from (the point test of
+--   site_danger). A
 --   hold by the group's clearing order (`ordered`: commands/nest_clear.lua) is not counted: the
 --   order holds every step she has, none of them met a danger on its way.
 --   why(e, t, place, ordered)  -- the cause, the hold counted when none
+--   place_danger(si, place)    -- the danger `place` lies in, as words (a seen nest's or a camp's),
+--                                 or nil: the one test of a step's place
+--   point_danger(si, p)        -- the danger point `p` lies in: place_danger's, or a group she
+--                                 fled from (its pursuit danger) -- or nil: the one test of a
+--                                 place she is sent to (a new site's points, a tile she mines)
+--   site_danger(si, p, margin) -- the danger a new site's ground within `margin` of `p` lies in (its
+--                                 centre and eight points on that circle): place_danger's, or a
+--                                 group she fled from (a site is built there over minutes: a
+--                                 roaming group's pursuit danger counts) -- or nil: the one test of
+--                                 a new site (queues_gather_find /fac_ore_edge, /fac_site_danger)
 local nest_book = require("commands.nest_book")
 local roam_book = require("commands.roam_book")
 
@@ -16,16 +27,45 @@ local M = {}
 
 M.HOLD_LIMIT = 3 -- holds of one step by fights before it is refused
 
+function M.place_danger(si, place)
+  local nest = nest_book.danger_at(si, place)
+  if nest then
+    return string.format("the danger of the seen %s at (%.0f,%.0f)", nest.name, nest.x, nest.y)
+  end
+  local camp = roam_book.camp_at(si, place)
+  if camp then
+    return string.format("the danger of the camp of %d units at (%.0f,%.0f)", camp.units or 0, camp.x, camp.y)
+  end
+  return nil
+end
+
+function M.point_danger(si, p)
+  local why = M.place_danger(si, p)
+  if why then
+    return why
+  end
+  local group = roam_book.at(si, p)
+  return group and string.format("a group fled from at (%.0f,%.0f)", group.x, group.y)
+end
+
 -- The danger the places she was held at lie in, as words, or nil.
 local function met(si, places)
   for _, p in ipairs(places) do
-    local nest = nest_book.danger_at(si, p)
-    if nest then
-      return string.format("the danger of the seen %s at (%.0f,%.0f)", nest.name, nest.x, nest.y)
+    local why = M.point_danger(si, p)
+    if why then
+      return why
     end
-    local group = roam_book.at(si, p)
-    if group then
-      return string.format("a group fled from at (%.0f,%.0f)", group.x, group.y)
+  end
+  return nil
+end
+
+function M.site_danger(si, p, margin)
+  for i = 0, 8 do
+    local a = i * math.pi / 4
+    local r = i == 8 and 0 or margin
+    local why = M.point_danger(si, { x = p.x + r * math.cos(a), y = p.y + r * math.sin(a) })
+    if why then
+      return why
     end
   end
   return nil
@@ -33,15 +73,9 @@ end
 
 function M.why(e, t, place, ordered)
   local si = e.surface.index
-  local nest = place and nest_book.danger_at(si, place)
-  if nest then
-    local text = "its place (%.0f,%.0f) lies in the danger of the seen %s at (%.0f,%.0f)"
-    return string.format(text, place.x, place.y, nest.name, nest.x, nest.y)
-  end
-  local camp = place and roam_book.camp_at(si, place)
-  if camp then
-    local text = "its place (%.0f,%.0f) lies in the danger of the camp of %d units at (%.0f,%.0f)"
-    return string.format(text, place.x, place.y, camp.units or 0, camp.x, camp.y)
+  local lies_in = place and M.place_danger(si, place)
+  if lies_in then
+    return string.format("its place (%.0f,%.0f) lies in %s", place.x, place.y, lies_in)
   end
   if ordered then
     return nil
