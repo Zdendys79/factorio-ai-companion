@@ -31,7 +31,7 @@
 -- /fac_pole_route_status <id> -> {id, status = "running"|"done", worked (passes),
 --   units (budget units got: starts seeded, nodes expanded, dead labels popped), expanded,
 --   route = {{x, y}, ...} (an empty route comes as the JSON {}), start = {x, y}, danger (the
---   spots a danger excluded),
+--   spots a danger excluded), danger_at = {x, y} (the first of them),
 --   reason = "ok"|"no_route"|"node_cap"|
 --   "deadline"|"no_start" (the named pole missing or full, no plant pole with room)|
 --   "error" (the mod failed, logged)|"cancelled"} or {error = "unknown id"}
@@ -233,6 +233,7 @@ local function placeable(surf, s, tx, ty, ctx)
   v = v and not build_area.outside(s.name, { x = cx, y = cy }, nil)
   if v and hold_refusal.place_danger(surf.index, { x = cx, y = cy }) then
     v, s.danger = false, (s.danger or 0) + 1 -- (counted: a route none was found for names it)
+    s.danger_at = s.danger_at or { x = cx, y = cy } -- (where: its danger's end frees it, P28)
   end
   if v then
     v = surf.can_place_entity { name = s.name, position = { cx, cy }, force = "player" }
@@ -564,6 +565,7 @@ commands.add_command("fac_pole_route_status", nil, function(cmd)
       start = s.start,
       reason = s.reason,
       danger = s.danger,
+      danger_at = s.danger_at,
     })
   end)
 end)

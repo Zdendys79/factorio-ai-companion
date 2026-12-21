@@ -15,7 +15,8 @@
 --                                tick), pollution, units (its structures'
 --                                unit numbers, ascending: the nest's identity while any stands)}},
 --                                camps = the groups camped on one place (roam_book.camps: {id,
---                                x, y, radius, units, names, looks}), stranded = the members
+--                                x, y, radius, units, names, looks}), camps_gone = the ids of the
+--                                camps destroyed lately (roam_book.gone), stranded = the members
 --                                stranded out of the base (combat_stranded.lua: {cid, since,
 --                                bound, x, y, name of the structure barring her way home})}
 -- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
@@ -314,7 +315,14 @@ commands.add_command("fac_nests", nil, function(cmd)
     local si = tonumber(u.words(cmd.parameter)[1]) or 1
     local nests, count = M.nests(si)
     local camps = roam_book.camps(si)
-    u.json_response({ surface = si, structures = count, nests = nests, camps = camps, stranded = stranded() })
+    u.json_response({
+      surface = si,
+      structures = count,
+      nests = nests,
+      camps = camps,
+      camps_gone = roam_book.gone(si),
+      stranded = stranded(),
+    })
   end)
 end)
 

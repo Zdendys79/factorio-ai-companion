@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.347
+  Changes:
+    - The ground of a destroyed camp or nest is ordinary ground again (factorio-ai P28): roam_book.gone(si)
+      lists the camps destroyed lately (cleared, or a look that saw the whole place empty; never one whose
+      time ran out or that the full ring dropped) and /fac_nests reports them as camps_gone;
+      /fac_pole_route_status names where a danger refused a pole (danger_at), so the controller frees
+      exactly the memories that danger left.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.346
   Changes:
     - No member stranded out of the base (factorio-ai P28, B2): the scout's spiral walks her only to a point from

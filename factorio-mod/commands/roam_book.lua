@@ -22,8 +22,13 @@
 --   camp_at(si, p)    -- the camp whose danger holds point `p`, or nil
 --   fight(si, p, on)  -- that camp marked fought or not
 --   cleared(surface, p) -- whether that camp has no unit left in its danger (then dropped)
+--   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
+--                        that saw its whole place empty -- never one whose time ran out or that
+--                        the full ring dropped: its units may still stand there), newest last:
+--                        Python frees their ground (factorio-ai src/rl/ground_freed.py, P28)
 -- storage.roam_book = {{si, x, y, radius, ends, spread, looks, units, names, sight, pursue,
--- empty_since, id}, ...}; storage.roam_book_ids = the last id given
+-- empty_since, id}, ...}; storage.roam_book_ids = the last id given; storage.roam_book_gone =
+-- {{si, id}, ...} the destroyed camps' ids (the newest GONE_KEPT)
 -- (newest last)
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
@@ -35,10 +40,25 @@ M.CAMP_PURSUITS = 30 -- pursuit times a camp stays a danger after the last fligh
 M.RING = 32 -- groups kept
 M.CAMP_LOOKS = 2 -- flights from one place that make its group a camp
 M.EMPTY_PURSUITS = 1 -- pursuit times a camp's place is seen empty before it is gone
+M.GONE_KEPT = 32 -- destroyed camps' ids kept for Python's read (it reads them every 600 ticks)
 
 local function book()
   storage.roam_book = storage.roam_book or {}
   return storage.roam_book
+end
+
+-- The camp `rec` destroyed (no unit of it left where it was seen): its id booked for gone(), when
+-- Python was told of it (an id is given when the camps are read).
+local function destroyed(rec)
+  if not rec.id then
+    return
+  end
+  storage.roam_book_gone = storage.roam_book_gone or {}
+  local list = storage.roam_book_gone
+  list[#list + 1] = { si = rec.si, id = rec.id }
+  while #list > M.GONE_KEPT do
+    table.remove(list, 1)
+  end
 end
 
 local function is_camp(rec)
@@ -150,6 +170,7 @@ function M.look(si, p, units)
         rec.empty_since = rec.empty_since or game.tick
         if game.tick - rec.empty_since >= M.EMPTY_PURSUITS * (rec.pursue or 1) then
           table.remove(list, i)
+          destroyed(rec)
         end
       end
     end
@@ -178,6 +199,7 @@ function M.cleared(surface, p)
         return false
       end
       table.remove(list, i)
+      destroyed(rec)
       return true
     end
   end
@@ -191,6 +213,16 @@ local function id_of(rec)
     rec.id = storage.roam_book_ids
   end
   return rec.id
+end
+
+function M.gone(si)
+  local out = {}
+  for _, rec in ipairs(storage.roam_book_gone or {}) do
+    if rec.si == si then
+      out[#out + 1] = rec.id
+    end
+  end
+  return out
 end
 
 function M.camps(si)
