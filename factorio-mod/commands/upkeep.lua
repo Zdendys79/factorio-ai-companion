@@ -59,8 +59,12 @@
 --   FEEDS_RECHECK_TICKS (every line-fed burner passes the low gate; a chest-fed one's
 --   chest is kept with it and judged at every scan).
 -- At most MAX_TASKS upkeep tasks per companion, the highest p' (nearer first on a tie;
--- one is replaced only by a need REPLACE_MARGIN higher, so ties do not churn); none
--- with coal submitted while another task waits for coal (its need comes first). A task
+-- one is replaced only by a need REPLACE_MARGIN higher, so ties do not churn). While
+-- another task's required steps wait for coal (task_pool_claims.short_of: a dead plate's
+-- restart -- P25, the broken production first) a burner with fuel left gets no coal and
+-- its open top-up yields its coal; the plant's fuel (P15) and a burner about to go dry
+-- (upkeep_scan_tasks.first) still get coal, lent from what the waiting tasks hold reserved.
+-- A task
 -- no longer needed (and not being acted on) is cancelled quietly; ended upkeep tasks
 -- are removed from storage.tasks (nothing polls them). Coal comes from her inventory;
 -- burners she has no free coal for are listed as "short" in the status and logged, and
@@ -68,6 +72,7 @@
 -- a coal drill's chest too -- or, while no drill with a chest can be had, mining).
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
+local Claims = require("commands.task_pool_claims")
 local Fetch = require("commands.upkeep_fetch")
 local N = require("commands.upkeep_need")
 local Feed = require("commands.upkeep_feed")
@@ -162,19 +167,6 @@ end
 -- a fill that brought less than full goes on past the low mark.
 function M.burner_need(e, filling)
   return N.burner_need(e, M.TARGET_S, M.FUEL, filling)
-end
-
--- Whether another active task of the companion still waits for coal: its required
--- steps ahead need more than its own unused reservation (ledger.required_short -- a
--- build plan's fills are best effort, they do not hold the upkeep's coal back;
--- 0.16.173 reviews).
-local function coal_wanted_elsewhere(cid)
-  for _, t in pairs(storage.tasks) do
-    if t.cid == cid and t.status == "active" and t.kind ~= "upkeep" and ledger.required_short(t, M.FUEL) then
-      return true
-    end
-  end
-  return false
 end
 
 -- Whether a task of the controller's stands at an ensure_item step for the fuel itself
@@ -292,16 +284,19 @@ end
 -- (commands/upkeep_scan_tasks.lua).
 local function burner_tasks(cid, c, needs, fill, acting)
   local mine = storage.upkeep.tasks[cid]
-  -- another task waiting for coal comes first: no new upkeep task with coal (logged
-  -- once; review: wood takes it no coal)
-  local blocked = coal_wanted_elsewhere(cid)
-  if blocked and #needs > 0 then
+  -- the coal her other tasks' required steps still miss comes first: no upkeep task with
+  -- coal for a burner with fuel left meanwhile, its open top-ups yield to it (logged once;
+  -- review: wood takes it no coal) -- task_pool_claims.short_of, P25
+  local claimed, claimers = Claims.short_of(cid, M.FUEL)
+  if claimed > 0 and #needs > 0 then
     log_once(
       "blocked",
       cid,
       "coal",
       SHORT_LOG_TICKS,
-      "upkeep: another task waits for coal -- no new upkeep task with coal meanwhile"
+      "upkeep: another task waits for "
+        .. claimed
+        .. " coal -- no coal for a burner with fuel left meanwhile"
     )
   end
   ScanTasks.run(M, {
@@ -311,7 +306,8 @@ local function burner_tasks(cid, c, needs, fill, acting)
     fill = fill,
     mine = mine,
     acting = acting,
-    blocked = blocked,
+    claimed = claimed,
+    claimers = claimers,
     awaited = coal_awaited_by_step(cid),
   })
 end

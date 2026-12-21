@@ -1,8 +1,56 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.346
+  Changes:
+    - No member stranded out of the base (factorio-ai P28, B2): the scout's spiral walks her only to a point from
+      which a way home, straight or round one danger, keeps off every seen keep-off (nest_gather.way_back); called
+      home with no safe way anyway, she holds bounded (combat_stranded.lua, told once as "[WHY] stranded"), past
+      the bound takes the least exposed way home (combat_flight.exposure; "[FAULT] stranded"), and /fac_nests
+      lists her stranding with the structure barring her way, for the controller's hold and clearing order.
+      Her stranded way home crosses a keep-off on purpose (no nest-ahead flight, no step off it before her
+      errand); the stranding ends with the home call or a clearing's order too; a spiral point with no way home
+      is counted as no_way_home.
+    - A spitter's or worm's acid splash counts in its damage to her (combat_numbers burn: the fire prototype's
+      damage a tick, copied by data-final-fixes.lua), and a caught flight turns only when she outlives the
+      chasers with one more attack of each kept (combat_engage_rule.survives).
+    - A dead production's restart comes before topping up burners that still burn (factorio-ai P25): the coal
+      her other tasks' required steps still miss (task_pool_claims.short_of) -- claimed only while the task can
+      run now and for at most the pool's own unmet-needs bound -- holds back every upkeep coal task of a burner
+      with fuel left, and her open top-ups yield their coal to it, the least urgent first; the plant's fuel
+      (P15) and a burner about to go dry (its fuel lasting at most the upkeep's urgent bound at its full
+      consumption) still get coal, lent from what the waiting tasks hold reserved -- never the task she is
+      acting on (task_pool_claims.lend, task_pool_ledger.unreserve) -- and her coal fetch goes on for them.
+    - A camp on the base is cleared (factorio-ai P28): a flight from the target's own units makes no clearing
+      order wait (nest_gather.unsafe) -- a flight from units (outnumbered, unarmed, stalemate) keeps their
+      centre (flight.threat, combat_threat.units_fled); a wave, a hit or acid keeps none and still makes it wait.
+    - A camp in the base holds the guard's spiral whatever the charting's bound (combat_defend.camp_in_base):
+      her spiral no longer walks her out while the defence calls her home; its start told in the spiral's
+      status (camp_since) for the controller's bounded hold.
+    - A furnace in a seen nest's or a camp's danger is not fed by hand (upkeep_feed, place_danger): its open
+      feed cancelled -- the plate's bootstrap sites a new line out of the danger.
+    - A step waiting for an item (an ensure_item's smelt, raw or room wait) gives way to a ready task of its
+      helper that makes that item (its submit's "makes": a dead plate's restart), whatever its rank (factorio-ai
+      P25: the first failing link first; task_pool_pick.wait_preempted, task_pool_claims.makes).
+    - A task's status names what holds her while it waits only for its turn ("turn_holder": the task whose
+      step runs and its kind, or a walk, a fight, another queue's job, a wave; task_pool_dispatch.turn_holder):
+      at its bound factorio-ai makes the request holding her yield, or tells why it cannot; the holder's base
+      priority too ("priority": priority.task_rank).
+    - Her upkeep chores and the submitted tasks share one ranking (factorio-ai P25, point C): /fac_task_turn
+      <task_id> marks a task whose turn its submitter found waiting past its bound; until its step starts (or its
+      cursor moves) every upkeep chore of a lower base priority goes only when nothing else is ready
+      (task_pool_pick.mark_turn_due, below_due) -- a chore ranked as high or higher still goes first, and a fuel
+      need that comes first (the plant's fuel, a burner with 120 s or less: t.comes_first, upkeep_scan_tasks) is
+      never held. A stream of near hand-mining feeds no longer holds a far build's turn for good.
+    - A fuel step whose burner already holds a full slot of its fuel succeeds (nothing to add; a wrong fuel is
+      swapped out first when the step asks): a dead plate's restart no longer fails on a fuelled furnace.
+    - A wait does not give way back to a task whose wait gave way to it while that task has not moved
+      (t.yielded_to; task_pool_pick.gave_way_to): two waits never pass her back and forth.
+    - No coal is lent to a burner about to go dry from a task past its gather of it (task_pool_claims.lend).
+    - Reserved less consumed read in one place (reservations.own_unused).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.345
   Changes:
     - /fac_site_danger <margin> <x,y> ...: the tiles of a planned site that lie in a seen nest's, a camp's or
-      a fled group's danger (the one predicate place_danger), at most a capped number per call; the guard
+      a fled group's danger (the one predicate site_danger), at most a capped number per call; the guard
       ring sites its stretches with it.
     - Claims of the short tasks ranked above a task (task_pool_claims): what an open task of her helper
       ranked above another still misses and can run now (ready, its place in no wave) -- of the item what
@@ -24,7 +72,20 @@ Version: 0.16.345
       says the group falls first; a bigger group is fled as before. Every refusal is logged once a fight with
       its reason; after the fight her stand's turrets are booked for her pick-up (nest_turret_left, bounded
       by its tries; one given up as lost is unmarked and guards the base); the attack book's guard counts
-      leave a stand's turrets out.
+      leave a stand's turrets out. A stand that stands fights on while the judge holds (it asks no new ground).
+    - A flight caught by units that outrun her turns on them whatever it began for (a wave, a hit, a group;
+      not a stalemate or a worm: combat_engage_rule.caught) when her gun kills them or her stand beats them.
+    - A flight's goal is one whose straight way her body can walk for the first progress check's run
+      (combat_way_walk.blocked: her collision box along it); a blocked way only when no walkable one is left.
+      The goals are ranked by threat and the ways looked at lazily: the best first, none after the first
+      walkable one.
+    - A fight is judged on every member of a unit group (a wave) a unit in her watch marches in, beyond her
+      watch too (combat_threat.joined): a wave is judged whole, not by its front.
+    - A flight's turn only checks the stand (combat_stand.check); the decision sets it down (combat_stand.ready).
+      The flight's turn rule moved to combat_engage_rule.turns.
+    - A caught flight turns on chasers she outlives (combat_engage_rule.survives: their damage over her time to
+      kill them below her whole health, not above her reserve -- a flight from faster units only adds bites);
+      once she fled the fight, her decision engages them (cornered).
     - Belt-fed turrets (upkeep_turret): a turret whose inserter (cached per turret, checked valid) drops
       magazines from an ammo belt is no longer filled by hand; the hand fill comes back once the belt reads
       dry for a span of scan intervals (counted in ticks, so several companions do not shorten it). Its scan

@@ -227,10 +227,13 @@ end
 -- submit_task/.get_task_status) keep working unchanged.
 M.submit_task = ledger.submit_task
 -- A task's status (ledger.get_task_status) with "turn_taken": it waits only for its turn while
--- her time goes to other work (dispatch.turn_taken; nil otherwise).
+-- her time goes to other work, and "turn_holder": what holds her (dispatch.turn_holder; both
+-- nil otherwise).
 function M.get_task_status(task_id)
   local status = ledger.get_task_status(task_id)
-  status.turn_taken = dispatch.turn_taken(task_id, storage.tasks[task_id]) or nil
+  local holder = dispatch.turn_holder(task_id, storage.tasks[task_id])
+  status.turn_taken = holder ~= nil or nil
+  status.turn_holder = holder
   return status
 end
 

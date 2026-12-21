@@ -27,6 +27,7 @@
 --   called(cid)        -- whether the controller calls her home
 --   storage.combat_home_call[cid] = true while the controller calls her home
 --   in_base(e)         -- whether `e` stands in the base (above), read live
+--   camp_in_base(e)    -- whether a camp sits in the base on `e`'s surface (its spiral holds for it)
 --   at_home(e, goal)   -- whether she is home for the home goal `goal` (above), read live
 --   refuse(cid, id)    -- attack `id` not answered again by her
 --   storage.combat_defend_off[cid] = id; storage.combat_defend_until[cid] = {id, deadline}
@@ -177,6 +178,10 @@ function M.goal(cid, e, nums, guard)
     spread = math.sqrt((rec.x2 - rec.x1) ^ 2 + (rec.y2 - rec.y1) ^ 2) / 2,
     deadline = deadline,
   }
+end
+
+function M.camp_in_base(e)
+  return home_danger(e.surface, nil) ~= nil
 end
 
 function M.in_base(e)

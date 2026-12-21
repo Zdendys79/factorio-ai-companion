@@ -152,8 +152,15 @@ end
 -- hand-fed boiler ran dry); the task keeps its cursor and its ctx (the
 -- wait's deadline), the next pick starts the other one.
 local function on_wait(cid, c, active, t)
-  if game.tick % pick.PREEMPT_CHECK_TICKS == 0 and pick.wait_preempted(cid, c, active) then
+  if game.tick % pick.PREEMPT_CHECK_TICKS ~= 0 then
+    return
+  end
+  local yields, to = pick.wait_preempted(cid, c, active)
+  if yields then
     storage.active_step[cid] = nil
+    -- (the task given way to, at its cursor now: no wait of it gives way back before it moves)
+    local other = to and storage.tasks[to]
+    t.yielded_to = other and { task = to, cursor = other.cursor } or nil
     -- (held out of the picks WAIT_YIELD_TICKS: else its full priority picked it
     -- again at once and the other step never started)
     t.wait_held_until = game.tick + WAIT_YIELD_TICKS

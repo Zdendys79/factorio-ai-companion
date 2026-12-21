@@ -20,10 +20,11 @@ local u = require("commands.init")
 local combat_log = require("commands.combat_log")
 local flight_way = require("commands.combat_flight")
 local threat = require("commands.combat_threat")
+local way_walk = require("commands.combat_way_walk")
 
 local M = {}
 
-M.PROGRESS_TICKS = 120 -- a flight's progress looked at this often
+M.PROGRESS_TICKS = way_walk.CHECK_TICKS -- a flight's progress looked at this often
 M.PROGRESS_SHARE = 0.5 -- under this share of the run she could have made: the flight turns
 M.STUCK_TILES = 1 -- under this moved over a check with units in her watch: she is stuck
 M.FLIGHT_TOLD = 300 -- ticks between two progress lines of a flight

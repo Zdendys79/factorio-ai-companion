@@ -13,6 +13,7 @@ local team = require("commands.team")
 local ledger = require("commands.task_pool_ledger")
 local stand_spot = require("commands.stand_spot")
 local wave_guard = require("commands.wave_guard")
+local priority = require("commands.priority")
 
 local M = {}
 
@@ -149,6 +150,7 @@ local function start_step(cid, c, task_id)
       step_start_walked = activity.walked(cid),
     }
   end
+  t.turn_due = nil -- (its turn taken: task_pool_pick.mark_turn_due)
   return true
 end
 
@@ -252,21 +254,50 @@ function M.dispatch_idle()
   end
 end
 
--- Whether task `t` (id `task_id`) waits only for its turn: active and ready, its step not the
--- one running, while its helper's time goes to other work -- another task's step (her upkeep's
--- chores too), a walk, a job of another queue, a fight or a wave's hold (factorio-ai
--- build_queue_pump: such a wait is no stuck task; the pick's ageing gives it its turn).
-function M.turn_taken(task_id, t)
+-- The turn_holder record of the task `task_id` whose step holds her: its id, kind and base
+-- priority (the one ranking of her upkeep and the submitted tasks).
+local function step_holder(task_id)
+  local holder = storage.tasks[task_id]
+  if not holder then
+    return { task = task_id, kind = "task" }
+  end
+  return { task = task_id, kind = holder.kind or "task", priority = priority.task_rank(holder) }
+end
+
+-- What holds the helper of task `t` (id `task_id`) while it waits only for its turn -- active
+-- and ready, its step not the one running: another task's step ({task = its id, kind = its
+-- kind, priority = its base priority}; her upkeep's chores too), else {kind = "walk"}, a fight
+-- ("fight"), a job of another queue or the controller's walk ("job") or a wave's hold ("wave");
+-- nil when it does not wait for its turn. Why: factorio-ai build_queue_cancel -- such a wait is
+-- no stuck task, and at its bound the request holding her is made to yield, or an upkeep chore
+-- ranked below it is ranked below it (/fac_task_turn), or the holder named as why it cannot.
+function M.turn_holder(task_id, t)
   if not (t and t.status == "active" and t.cursor <= #t.steps and targeting.task_ready(t)) then
-    return false
+    return nil
   end
   local cid = t.cid
   local active = storage.active_step[cid]
   if active then
-    return active.task_id ~= task_id
+    if active.task_id == task_id then
+      return nil
+    end
+    return step_holder(active.task_id)
   end
-  local walking = (storage.walking_queues or {})[cid] ~= nil
-  return walking or busy_elsewhere(cid) or wave_guard.waiting(cid)
+  if (storage.walking_queues or {})[cid] ~= nil then
+    return { kind = "walk" }
+  elseif (storage.combat_loop or {})[cid] ~= nil then
+    return { kind = "fight" }
+  elseif busy_elsewhere(cid) then
+    return { kind = "job" }
+  elseif wave_guard.waiting(cid) then
+    return { kind = "wave" }
+  end
+  return nil
+end
+
+-- Whether task `t` (id `task_id`) waits only for its turn (M.turn_holder).
+function M.turn_taken(task_id, t)
+  return M.turn_holder(task_id, t) ~= nil
 end
 
 M.holds_pool = holds_pool

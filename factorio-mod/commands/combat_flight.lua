@@ -66,7 +66,7 @@
 --   known(e, q)              -- whether every chunk within the largest worm keep-off of q was seen
 --   known_margin(e)          -- that keep-off (combat_threat.widest_reach of the worms)
 --   way_clear(e, q, from)    -- whether her straight way (from `from`) to q is known ground off
---                               every seen nest
+--                               every seen nest; exposure(e, q, from): how much of it is not
 --   way_enters(e, points)    -- the seen structure the way through `points` comes nearer to within
 --                               its keep-off, or nil
 local u = require("commands.init")
@@ -75,6 +75,7 @@ local nest_book = require("commands.nest_book")
 local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
 local seen_map = require("commands.seen_map")
+local way_walk = require("commands.combat_way_walk")
 
 local M = {}
 
@@ -230,7 +231,13 @@ end
 -- Whether the straight way from where she stands -- or `from` -- to `q` is safe ground off every
 -- seen nest (a wave's area aside: a guard walks to it -- commands/combat_errand.lua's defence).
 function M.way_clear(e, q, from)
-  return threat_to(e, q, nil, false, from) == 0
+  return M.exposure(e, q, from) == 0
+end
+
+-- The exposure of that way: its points on unseen ground or in a seen nest's or camp's danger
+-- (way_threat; a stranded member's least exposed way home, commands/combat_stranded.lua).
+function M.exposure(e, q, from)
+  return threat_to(e, q, nil, false, from)
 end
 
 -- The seen structure or camp the way through `points` comes nearer to within its keep-off for
@@ -443,31 +450,34 @@ local function free_end(e, p, way)
   return e.surface.find_non_colliding_position(e.name, q, way[3] / 2, M.SPOT_PRECISION)
 end
 
--- The flee goal (module header): the first candidate way that is safe (way_threat 0), else the
--- least threatened one -- never a goal in a wave unless it leads out of it (wave_safe) nor in a
--- worm's range; nil
--- when every way is threatened and she stands at her base -- she holds there.
+-- The flee goal (module header): of the candidate ways' goals, the least threatened (way_threat),
+-- the candidate order breaking ties -- never a goal in a wave unless it leads out of it (wave_safe)
+-- nor in a worm's range; the first of them in that order whose straight way her body walks in its
+-- first stretch (combat_way_walk.blocked, looked at lazily: the best first, none after the first
+-- walkable), else the best; nil when every way is threatened and she stands at her base -- she
+-- holds there.
 function M.goal(cid, e, group, may_join, reach, flight)
   local p = e.position
-  local best, least = nil, math.huge
-  for _, way in ipairs(candidates(cid, e, group, may_join, reach, flight)) do
+  local goals = {}
+  for i, way in ipairs(candidates(cid, e, group, may_join, reach, flight)) do
     local q = free_end(e, p, way)
-    local barred = q
-      and (failed_at(q, flight.failed) or nest_at(e, q) or not M.wave_safe(e, q, p)
-        or toward_units(p, q, group))
-    q = not barred and q or nil
-    local cost = q and threat_to(e, q, group.units, true)
-    if cost == 0 then
-      return q, 0
-    end
-    if cost and cost < least then
-      best, least = q, cost
+    local barred = not q or failed_at(q, flight.failed) or nest_at(e, q) or not M.wave_safe(e, q, p)
+    if not (barred or toward_units(p, q, group)) then
+      goals[#goals + 1] = { q = q, cost = threat_to(e, q, group.units, true), order = i }
     end
   end
-  if not best or u.distance(p, home_of(cid, e)) <= u.ARRIVE then
+  table.sort(goals, function(a, b)
+    return a.cost < b.cost or (a.cost == b.cost and a.order < b.order)
+  end)
+  if #goals == 0 or (goals[1].cost > 0 and u.distance(p, home_of(cid, e)) <= u.ARRIVE) then
     return nil
   end
-  return best, least
+  for _, one in ipairs(goals) do
+    if not way_walk.blocked(e, p, one.q) then
+      return one.q, one.cost
+    end
+  end
+  return goals[1].q, goals[1].cost
 end
 
 -- Whether her straight way to `q` crosses a seen nest's reach (a nest seen since the goal was

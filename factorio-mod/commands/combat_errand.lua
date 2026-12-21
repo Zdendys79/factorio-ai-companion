@@ -16,6 +16,7 @@ local combat_log = require("commands.combat_log")
 local nest_clear = require("commands.nest_clear")
 local defend = require("commands.combat_defend")
 local gathering = require("commands.nest_gather")
+local stranded = require("commands.combat_stranded")
 
 local M = {}
 
@@ -41,9 +42,9 @@ local function way_to(cid, e, goal)
     return kept.order
   end
   local base = e.force.get_spawn_position(e.surface)
-  local ways = gathering.ways({ { cid = cid, e = e } }, base, goal)
+  local ways, _, why = gathering.ways({ { cid = cid, e = e } }, base, goal)
   if not ways[cid] then
-    return nil
+    return nil, why
   end
   local order = { ways = ways, gather = { x = goal.x, y = goal.y } }
   storage.combat_defend_way[cid] = { id = goal.id, order = order }
@@ -53,19 +54,26 @@ end
 -- The base's defence: she walks to the attack hitting it (combat_defend.goal) -- or home while a
 -- camp sits in the base or her charting is bound home, free for her tasks once there
 -- (combat_defend.at_home) -- by a way a flight may take (way_to: known ground off
--- every seen nest and camp, round one danger or by the base); its units in her sight are the
+-- every seen nest and camp, round one danger or by the base; with none home, a bounded hold and
+-- then the least exposed way: commands/combat_stranded.lua); its units in her sight are the
 -- engage rule's. Whether she has one.
 local function defend_errand(cid, e, nums, loop, guard)
   local wave = defend.goal(cid, e, nums, guard)
   if not wave or defend.at_home(e, wave) then
+    stranded.clear(cid)
     return false -- (home reached: a place, not a fight -- she is free for her tasks)
   end
   if not wave.home and u.distance(e.position, wave) <= wave.spread + u.ARRIVE then
     defend.refuse(cid, wave.id) -- (at its area with no unit in sight: nothing left to answer)
     return false
   end
-  local order = way_to(cid, e, wave)
+  local order, refused = way_to(cid, e, wave)
   local move = order and gathering.move(cid, e, order)
+  if order or not wave.home then
+    stranded.clear(cid)
+  else
+    move = stranded.move(cid, e, wave, refused) -- (no safe way home: a bounded hold)
+  end
   if not move then
     return false -- (no safe way from here: looked at again as she moves)
   end
@@ -112,8 +120,11 @@ function M.run(cid, c, e, rec, nums, loop)
   -- (the defence is a guard's own, the controller's home call any member's; a clearing is every
   -- member's -- the group's trip first)
   local guard = loop.guards(c)
-  local defends = (guard or defend.called(cid)) and not nest_clear.owns(cid)
-    and defend_errand(cid, e, nums, loop, guard)
+  local home_bound = (guard or defend.called(cid)) and not nest_clear.owns(cid)
+  if not home_bound then
+    stranded.clear(cid) -- (the call ended, or a clearing owns her: no stranding of hers stands)
+  end
+  local defends = home_bound and defend_errand(cid, e, nums, loop, guard)
   if defends or clear_errand(cid, c, e, nums, loop) then
     return true
   end

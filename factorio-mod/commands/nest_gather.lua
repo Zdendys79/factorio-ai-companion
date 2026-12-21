@@ -9,12 +9,15 @@
 --   reroute(order, group)              -- the order's ways renewed to its moved gather point
 --   ways(group, base, gather)         -- each member's way to the gather point (straight, round
 --                                        one danger, or home first), who has none, and why
+--   way_back(cid, e, from, to)         -- whether her way from `from` to `to` is straight or
+--                                        round one danger, off every seen keep-off
 --                                        (every one of them named, joined by M.ALSO)
 --   move(cid, e, order)                -- a member's gather move along her way, or nil and why
 --   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
 --                                        #cid flees" -- units or a wave, not a structure's
---                                        keep-off -- or fights, "busy: #cid has N units in her
---                                        watch" beyond the target's own), or nil: it waits
+--                                        keep-off nor the target's own units -- or fights, "busy:
+--                                        #cid has N units in her watch" beyond the target's own),
+--                                        or nil: it waits
 --   nest_area(parts, x, y)             -- the nest's own units' area: its farthest structure plus
 --                                        her watch ({x, y, radius})
 --   busy(group, target)                -- unsafe bounded: "busy" for BUSY_BOUND_TICKS, past it
@@ -155,6 +158,13 @@ local function way(m, a, b, far)
   return { w }
 end
 
+-- Whether member `cid`'s body `e` has a way from `from` to `to`, straight or round one danger, off
+-- every seen structure's and camp's keep-off (way) -- the scout's charting walks only to a point
+-- she can walk back home from (commands/scout_spiral.lua).
+function M.way_back(cid, e, from, to)
+  return way({ cid = cid, e = e }, from, to, false) ~= nil
+end
+
 -- The waypoints of member `m`'s way to the gather point, the gather point last: straight or round
 -- one danger (way), else home first (the base, each leg so) -- or nil and why not.
 local function member_way(m, base, gather)
@@ -207,21 +217,43 @@ end
 -- The states of her combat loop an order never takes her out of (commands/combat_loop.lua).
 local FIGHTING = { flee = true, engage = true }
 
+-- Whether her loop's record `rec` holds her in a fight the order waits for: a flight or an
+-- engagement -- but a step aside off a structure's keep-off ("nest": the order's ways keep off
+-- them) or a flight from the target's own units (the group she fled from stood within `own` of
+-- the target: the units the order's judge counts -- a camp on the base is fled from at every step
+-- near it, and its clearing never waits for that).
+local function fights(rec, target, own)
+  if not (rec and FIGHTING[rec.state]) then
+    return false
+  end
+  local flight = rec.state == "flee" and rec.flight
+  if flight and flight.why == "nest" then
+    return false
+  end
+  local from = flight and flight.threat
+  return not (from and u.distance(from, target) <= own)
+end
+
+-- The units in member `m`'s watch beyond `own` of the target (the target's own: the judge's).
+local function outside_units(m, target, own)
+  local count = 0
+  local near = { position = m.e.position, radius = threat.WATCH, type = "unit", force = "enemy" }
+  for _, unit in pairs(m.e.surface.find_entities_filtered(near)) do
+    if u.distance(unit.position, target) > own then
+      count = count + 1
+    end
+  end
+  return count
+end
+
 function M.unsafe(group, target)
+  local own = math.max(threat.WATCH, target.radius or 0)
   for _, m in ipairs(group) do
     local rec = storage.combat_loop and storage.combat_loop[m.cid]
-    -- (off a structure's keep-off -- "nest" -- she steps aside; the order's ways keep off them)
-    local off_nest = rec and rec.flight and rec.flight.why == "nest"
-    if rec and FIGHTING[rec.state] and not off_nest then
+    if fights(rec, target, own) then
       return string.format("busy: #%d %s", m.cid, rec.state == "flee" and "flees" or "fights")
     end
-    local count, own = 0, math.max(threat.WATCH, target.radius or 0)
-    local near = { position = m.e.position, radius = threat.WATCH, type = "unit", force = "enemy" }
-    for _, unit in pairs(m.e.surface.find_entities_filtered(near)) do
-      if u.distance(unit.position, target) > own then -- (the target's own units: the judge's)
-        count = count + 1
-      end
-    end
+    local count = outside_units(m, target, own)
     if count > 0 then
       return string.format("busy: #%d has %d units in her watch", m.cid, count)
     end

@@ -13,9 +13,10 @@
 -- ahead of her). A waypoint on seen water, a seen cliff's tile, within a seen enemy structure's
 -- keep-off (the nest book, commands/nest_book.lua; combat_flight.in_danger: the one keep-off of
 -- combat_threat.structure_reach; P28: the unseen map is never read)
--- or whose straight way from her crosses one is moved OUTWARD (away from the centre) to the
+-- or whose straight way from her crosses one, or from which no way home (straight or round one
+-- danger: nest_gather.way_back) keeps off every known one, is moved OUTWARD (away from the centre) to the
 -- first free ground with a clear way; with none the spiral's next point is taken (counted:
--- water, nest). A fight holds the spiral at its waypoint; after a
+-- water, nest, no_way_home). A fight holds the spiral at its waypoint; after a
 -- flight that waypoint is skipped (counted: fled, logged) -- never the same flight twice in a
 -- row from one waypoint.
 -- A walk past its time goes on while she still covers ground. A walk given up (no path, stalled)
@@ -27,17 +28,22 @@
 -- the controller, src/rl/chart_bound.py): "none" -- the spiral goes on; "hold" -- a seen nest
 -- inside the ring waits to be cleared: no new waypoint, the spiral kept where it is until the
 -- bound lifts; "home" -- a nest within the base's reach stands: held the same, and her combat
--- loop's defence calls her home to guard the base (commands/combat_defend.lua).
+-- loop's defence calls her home to guard the base (commands/combat_defend.lua). A camp sitting in
+-- the base holds it the same whatever the bound (combat_defend.camp_in_base: the defence calls her
+-- home for it, and a spiral walking her out again would turn that call on and off at every look).
 --
 -- /fac_scout_spiral <cid> on [cx cy]  -> her spiral on (kept where it was; the centre once)
 -- /fac_scout_spiral <cid> bound <none|hold|home> -> the charting's bound set
 -- /fac_scout_spiral <cid> off         -> off, her walk stopped (the controller's own errand)
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
---                                         late, water, nest, fled, out, target, bound}
+--                                         late, water, nest, no_way_home, fled, out, target, bound,
+--                                         camp_since: a base camp holds it since that tick}
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 local combat_loop = require("commands.combat_loop")
+local defend = require("commands.combat_defend")
 local flight_way = require("commands.combat_flight")
+local gathering = require("commands.nest_gather")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -205,15 +211,24 @@ local function lead_point(e, s, k)
   return p, hold
 end
 
+-- Whether she can walk home from `p` (her base, the force's spawn): a way off every seen
+-- structure's and camp's keep-off, as they are known now (nest_gather.way_back) -- the charting
+-- never walks her where she cannot come back from.
+local function home_from(cid, e, p)
+  return gathering.way_back(cid, e, p, e.force.get_spawn_position(e.surface))
+end
+
 -- Her next waypoint: the spiral's point, moved outward to the first free ground.
 local function next_waypoint(cid, e, s)
   local surface = e.surface
-  local nest = false
+  local why = nil -- (the first seen danger a point was dropped for: its count)
   for k = 0, M.OUT_TRIES do
     local p, hold = lead_point(e, s, k)
     local g = ground(e, p)
     if g == "free" and crosses_nest(e, e.position, p) then
       g = "nest" -- (her way there crosses one: the point farther out, else the next)
+    elseif g == "free" and not home_from(cid, e, p) then
+      g = "no_way_home" -- (no way back home from it: the same)
     end
     if g == "free" then
       s.hold = hold
@@ -230,9 +245,9 @@ local function next_waypoint(cid, e, s)
       end
       return
     end
-    nest = nest or g == "nest"
+    why = (g == "nest" or g == "no_way_home") and (why or g) or why
   end
-  skip(s, nest and "nest" or "water")
+  skip(s, why or "water")
 end
 
 -- After a flight: the waypoint she fled at skipped, the spiral on to its next point.
@@ -285,6 +300,17 @@ local function yield_walk(cid, c, s)
   s.target, s.queue = nil, nil
 end
 
+-- Whether a camp in the base holds her spiral (module header); the tick it began held in
+-- s.camp_since while it lasts (her status: the controller's bounded hold of it).
+local function camp_hold(c, s)
+  if not defend.camp_in_base(c.entity) then
+    s.camp_since = nil
+    return false
+  end
+  s.camp_since = s.camp_since or game.tick
+  return true
+end
+
 function M.tick()
   if game.tick % M.EVERY ~= 0 or not storage.scout_spiral then
     return
@@ -299,6 +325,9 @@ function M.tick()
         s.fled_here = s.fled_here or combat_loop.state(cid) == "flee"
       elseif has_task(cid) then
         yield_walk(cid, c, s)
+      elseif camp_hold(c, s) then
+        yield_walk(cid, c, s) -- (held as by the bound "home": module header)
+        s.hold = true
       else
         step(cid, c, s)
       end
@@ -319,11 +348,13 @@ local function status(cid, s)
     detours = s.detours or 0,
     water = s.water or 0,
     nest = s.nest or 0,
+    no_way_home = s.no_way_home or 0,
     fled = s.fled or 0,
     ungenerated = s.ungenerated or 0,
     out = s.out or 0,
     target = s.target,
     bound = s.bound or "none",
+    camp_since = s.camp_since,
   }
 end
 

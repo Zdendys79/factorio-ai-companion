@@ -63,6 +63,7 @@ local task_ready = targeting.task_ready
 -- see the reservation_epoch mechanism just below, which re-evaluates needs the
 -- moment ANY inventory change makes them satisfiable, well before this ceiling).
 local TASK_NEEDS_UNMET_GIVEUP_TICKS = 6000 -- 100 game-seconds @ 60 ticks/s
+M.UNMET_GIVEUP_TICKS = TASK_NEEDS_UNMET_GIVEUP_TICKS -- (the bound of a claim on her upkeep too)
 
 local rank_of = priority.task_rank
 

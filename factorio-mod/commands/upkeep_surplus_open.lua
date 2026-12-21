@@ -34,7 +34,7 @@ end
 -- reservations and the task's own), its need of it set to what `allowed` still lacks.
 local function release_above(t, item, allowed)
   t.reserved = t.reserved or {}
-  local own = math.max(0, (t.reserved[item] or 0) - ((t.consumed or {})[item] or 0))
+  local own = R.own_unused(t, item)
   if own > allowed then
     R.add(t.cid, item, allowed - own)
     t.reserved[item] = (t.reserved[item] or 0) - (own - allowed)

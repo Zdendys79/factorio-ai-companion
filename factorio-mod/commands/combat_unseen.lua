@@ -16,11 +16,14 @@
 --                                  else, `hit` and none of `skip` in her watch, the place just
 --                                  ahead of her on her way (her last trail point behind her: the
 --                                  way back is her trail, a turned flight's first ways), fled
---                                  beyond any enemy turret's range
+--                                  beyond any enemy turret's range; none while she walks her
+--                                  least exposed way home (combat_stranded.walking: she walks
+--                                  away, and the units she meets on it are her group's flight)
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local dodge = require("commands.combat_dodge")
+local stranded = require("commands.combat_stranded")
 
 local M = {}
 
@@ -96,6 +99,9 @@ end
 
 function M.threat(cid, e, skip, hit, found)
   local seen, owned = structure_ahead(cid, e, skip, found)
+  if stranded.walking(cid) then
+    seen, owned = nil, true -- (her least exposed way home crosses a keep-off on purpose)
+  end
   if seen or owned or not hit then
     return seen -- (a hit by her clearing's own nest in sight is its fight's: nest_clear.lua)
   end

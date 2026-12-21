@@ -3,20 +3,23 @@
 -- newer game changes them by itself. Per enemy kind (every unit, spawner and worm prototype):
 --   rounds  -- her rounds of `ammo` to kill one (its resistances, the force's ammo-damage bonus);
 --   per_round -- the damage one of her rounds does to it (rounds for another health: health / it);
---   dps     -- the damage a second it does to her (its attack against her armour's resistances).
+--   dps     -- the damage a second it does to her (its attack against her armour's resistances,
+--              plus `burn`: the damage a second of the fire its hit leaves, an acid splash, while
+--              she stands in it -- data-final-fixes.lua copies a fire's damage into FIRES).
 -- A worm's rate is set by its start- and end-attack animations, which the run-time API does not
 -- expose: data-final-fixes.lua copies their cycle into the mod-data CYCLES.
 --
 -- /fac_combat_numbers [gun ammo [armor]]  (default: pistol firearm-magazine, no armour)
 --   -> {gun, ammo, armor, round (damage a round, per type), rate (rounds a second), range, magazine,
 --       kinds = {{name, type, hp, rounds, magazines, seconds, hit, per_second, dps, range,
---       speed, unread}}}  (rounds nil: her ammo cannot hurt it; unread: a delivery whose damage
+--       speed, burn, unread}}}  (rounds nil: her ammo cannot hurt it; unread: a delivery whose damage
 --       the run-time API does not expose -- its share is missing from hit)
 local u = require("commands.init")
 
 local M = {}
 
 M.CYCLES = "ai-companion-turret-attack-cycles"
+M.FIRES = "ai-companion-fire-damage" -- a fire's damage a tick (data-final-fixes.lua)
 M.ENEMY_TYPES = { "unit", "unit-spawner", "turret" }
 local MAX_DEPTH = 4 -- nested triggers followed (a stream's own action is one level)
 
@@ -31,6 +34,8 @@ local function add_effects(effects, scale, out, depth)
       out.damage[kind] = (out.damage[kind] or 0) + effect.damage.amount * times
     elseif effect.type == "nested-result" then
       add_triggers(effect.action, times, out, depth + 1)
+    elseif effect.type == "create-fire" and effect.entity_name then
+      out.fires[effect.entity_name] = true
     end
   end
 end
@@ -58,9 +63,10 @@ add_triggers = function(triggers, scale, out, depth)
   end
 end
 
--- The damage one shot of `ammo_type` does ({damage = {[type] = amount}, unread}), times `scale`.
+-- The damage one shot of `ammo_type` does ({damage = {[type] = amount}, fires = {[name] = true}
+-- (the fires it leaves), unread}), times `scale`.
 function M.shot_damage(ammo_type, scale)
-  local out = { damage = {} }
+  local out = { damage = {}, fires = {} }
   add_triggers(ammo_type and ammo_type.action, scale, out, 0)
   return out
 end
@@ -92,6 +98,19 @@ local function attack_interval(proto, attack)
   local cycles = prototypes.mod_data[M.CYCLES]
   local cycle = cycles and cycles.data[proto.name] or 0
   return math.max(attack.cooldown, cycle)
+end
+
+-- The damage a second of the fires `fires` leaves where it hits, to her (`resistances`): she
+-- stands in a fresh splash while it attacks her (it outlasts the attack's cooldown in the base
+-- game), one fire of each kind at a time.
+local function burn(fires, resistances)
+  local table_of = prototypes.mod_data[M.FIRES]
+  local total = 0
+  for name in pairs(fires) do
+    local per_tick = table_of and table_of.data[name]
+    total = total + (per_tick and M.hit_against(per_tick, resistances) * 60 or 0)
+  end
+  return total
 end
 
 -- Her gun and ammo: {round = {[type] = amount}, rate, magazine, category} or nil, error.
@@ -142,7 +161,8 @@ function M.kind(proto, shot, resistances)
     local hit = M.shot_damage(attack.ammo_type, attack.damage_modifier)
     row.hit = M.hit_against(hit.damage, resistances)
     row.per_second = 60 / attack_interval(proto, attack)
-    row.dps = row.hit * row.per_second
+    row.burn = burn(hit.fires, resistances)
+    row.dps = row.hit * row.per_second + row.burn
     row.range = attack.range
     row.unread = hit.unread
   end

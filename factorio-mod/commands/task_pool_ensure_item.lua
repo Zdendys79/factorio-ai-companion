@@ -121,8 +121,7 @@ local function held_counter(inv, t, need)
     end
     -- this task's own part of storage.reserved: its reservation less what its steps
     -- used up already (ledger.consume took that out of storage.reserved)
-    local own = ((t.reserved or {})[item] or 0) - ((t.consumed or {})[item] or 0)
-    local others = R.get(t.cid, item) - math.max(0, own)
+    local others = R.get(t.cid, item) - R.own_unused(t, item)
     return inv.get_item_count(item)
       - math.max(0, others)
       - Hold.held_stock(t.cid, item, t.stock_owners)

@@ -14,8 +14,12 @@
 --                        units of her watch within a spawner's call for help, which join a
 --                        fight that near; the structures `skip` holds by unit number (a nest
 --                        clearing's: commands/nest_clear.lua) left out
+--   units_fled(group, why) -- the centre {x, y} of the units a flight for `why` flees from (a
+--                        flight from units: FROM_UNITS, with units in the group), else nil (a
+--                        wave, a hit, acid, a structure's keep-off, a renewal's own start)
 --   joined(e, group, wide, kinds) -- both with the units that join their fight: those within
---                        the call for help of a spawner whose call reaches a unit of her watch
+--                        the call for help of a spawner whose call reaches a unit of her watch,
+--                        and every member of a unit group (a wave) a unit of her watch marches in
 --   keep(e, threat, gun_range, look_ticks) -- the distance she keeps from one threat
 --   run_speed(e)      -- her running speed now (her modifiers, exoskeletons, tile, stickers)
 --   look_run(e)       -- the tiles she runs between two looks (a structure's keep-off is that
@@ -233,6 +237,16 @@ function M.read(e, kinds, radius, skip)
   return close(group), close(wide), all
 end
 
+-- The flights whose cause is the units of their group (combat_loop's whys).
+local FROM_UNITS = { outnumbered = true, unarmed = true, stalemate = true }
+
+function M.units_fled(group, why)
+  if not (FROM_UNITS[why] and group.units and #group.units > 0) then
+    return nil
+  end
+  return { x = group.x, y = group.y }
+end
+
 -- Whether `p` lies within `call` tiles of one of `group`'s units.
 local function in_call(group, p, call)
   for _, one in ipairs(group.units) do
@@ -243,8 +257,30 @@ local function in_call(group, p, call)
   return false
 end
 
+-- The units marching with the units of `wide` in one unit group (a wave's attack, a group sent
+-- out: LuaEntity.commandable's parent_group and its members), beyond her watch too -- a wave is
+-- judged whole, never by its front in her watch -- added to `out` once (`taken`).
+local function marching(wide, out, taken)
+  local grouped = {} -- (the units whose group was read: each group read once)
+  for _, one in ipairs(wide.units) do
+    local own = not grouped[one.entity.unit_number] and one.entity.commandable
+    local wave = own and own.parent_group
+    for _, member in ipairs(wave and wave.members or {}) do
+      local unit = member.valid and member.unit_number
+      if unit and not taken[unit] then
+        taken[unit] = true
+        out[#out + 1] = member
+      end
+      if unit then
+        grouped[unit] = true
+      end
+    end
+  end
+end
+
 -- The units that join a fight round her: those within the call for help of every spawner whose
--- call reaches a unit of `wide` (her watch's), found once.
+-- call reaches a unit of `wide` (her watch's), and those marching in one group with a unit of
+-- `wide` (marching), found once.
 local function joiners(e, wide)
   if #wide.units == 0 then
     return {}
@@ -273,6 +309,7 @@ local function joiners(e, wide)
       end
     end
   end
+  marching(wide, out, taken)
   return out
 end
 

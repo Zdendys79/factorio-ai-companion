@@ -16,12 +16,25 @@
 -- submit's "makes": a plate line) is held by no claim on it: it raises the very supply the claims
 -- wait for. The claims of one helper above one rank are worked out once a tick and reservation
 -- epoch (storage.claims_cache).
+-- Against her upkeep (P25: the most fundamental broken production first -- a dead plate's
+-- restart before topping up burners that still burn): `short_of(cid, item)` -- what her tasks
+-- other than the upkeep's still miss of `item` in their required steps ahead (a dead line's
+-- first furnace fuelled; a build plan's best-effort fills claim nothing), and those claimers;
+-- only a task that can run now claims (as above), and only for UNMET_GIVEUP_TICKS from its
+-- first claim (task_pool_needs: the pool's own bound on a task whose needs stay unmet -- the
+-- burners are not held back longer for a task the pool would give up). The upkeep gives no
+-- coal to a burner with fuel left while it stands and yields its open top-ups to it
+-- (upkeep_scan_tasks). A burner about to go dry is about to break and comes first:
+-- `lend(cid, item, n, claimers)` gives it what those claimers hold reserved and cannot use
+-- yet -- never the one she is acting on (a restart walking to its furnace keeps its coal).
 local u = require("commands.init")
+local ledger = require("commands.task_pool_ledger")
 local R = require("commands.reservations")
 local priority = require("commands.priority")
 local Surplus = require("commands.stock_surplus")
 local targeting = require("commands.task_pool_targeting")
 local wave_guard = require("commands.wave_guard")
+local Needs = require("commands.task_pool_needs")
 
 local M = {}
 
@@ -37,6 +50,7 @@ local function makes(t, item)
   end
   return false
 end
+M.makes = makes
 
 -- The hand recipe of `item`: its ingredients and its yield, or nil when it is no hand craft.
 local function hand_recipe(item)
@@ -143,6 +157,87 @@ local function claims_of(cid, rank, inv)
     cache.by[key] = book.claims
   end
   return cache.by[key]
+end
+
+-- What task `t` of helper `cid` claims of `item` against her upkeep (module header): what
+-- its required steps ahead still miss, while it can run now and its claim is younger than
+-- UNMET_GIVEUP_TICKS (t.claim_since[item]: the tick it was first claimed, cleared once
+-- nothing is missing); 0 otherwise.
+local function upkeep_claim(t, cid, item)
+  if not (t.cid == cid and t.status == "active" and t.kind ~= priority.UPKEEP_KIND) then
+    return 0
+  end
+  local missing = ledger.required_missing(t, item)
+  if missing <= 0 then
+    if t.claim_since then
+      t.claim_since[item] = nil
+    end
+    return 0
+  end
+  if t.cursor > #t.steps or not can_run(t) then
+    return 0
+  end
+  t.claim_since = t.claim_since or {}
+  t.claim_since[item] = t.claim_since[item] or game.tick
+  if game.tick - t.claim_since[item] >= Needs.UNMET_GIVEUP_TICKS then
+    return 0
+  end
+  return missing
+end
+
+-- What helper `cid`'s tasks other than the upkeep's claim of `item` (module header), and the
+-- claimers [{task_id, missing}], the lowest rank first, the newer on a tie (the last to be
+-- served lends first) -- worked out once a scan, the claimers handed to lend.
+function M.short_of(cid, item)
+  local out, total = {}, 0
+  for task_id, t in pairs(storage.tasks) do
+    local missing = upkeep_claim(t, cid, item)
+    if missing > 0 then
+      out[#out + 1] = { task_id = task_id, missing = missing }
+      total = total + missing
+    end
+  end
+  table.sort(out, function(a, b)
+    local ra = priority.task_rank(storage.tasks[a.task_id])
+    local rb = priority.task_rank(storage.tasks[b.task_id])
+    if ra ~= rb then
+      return ra < rb
+    end
+    return a.task_id > b.task_id
+  end)
+  return total, out
+end
+
+-- Whether task `t` is past its gather of `item`: an ensure_item step of it lies behind its
+-- cursor (what it holds of it was gathered for its next steps, not to be lent).
+local function gathered(t, item)
+  for i = 1, math.min(t.cursor - 1, #t.steps) do
+    local step = t.steps[i]
+    if step.type == "ensure_item" and step.item == item then
+      return true
+    end
+  end
+  return false
+end
+
+-- Up to `n` of `item` the claimers `short` (short_of's) of helper `cid` hold reserved given back to
+-- her free stock for a burner about to go dry (module header) -- the task she is acting on and
+-- a task past its gather of the item (a restart waiting for its turn keeps its coal) excepted;
+-- each owes it again as its need. Returns how many.
+function M.lend(cid, item, n, short)
+  local active = storage.active_step and storage.active_step[cid]
+  local lent = 0
+  for _, claimer in ipairs(short or {}) do
+    if lent >= n then
+      break
+    end
+    local t = storage.tasks[claimer.task_id]
+    local acting = active and active.task_id == claimer.task_id
+    if t and not acting and not gathered(t, item) then
+      lent = lent + ledger.unreserve(t, item, n - lent)
+    end
+  end
+  return lent
 end
 
 -- What the short tasks ranked above task `t` claim of `item` (module header); `inv`: her main

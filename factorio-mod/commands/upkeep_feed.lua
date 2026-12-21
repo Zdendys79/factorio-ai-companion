@@ -47,6 +47,8 @@
 --   every other scan). A task that brings less than full (a chunk of ore, the plates
 --   she has) marks the furnace filling: its next feeds go on past half a stack until
 --   it is full (review: chunks of 20 left an ore furnace at ~40 of 50 for good);
+-- - a furnace in a seen nest's or a camp's danger (task_pool_hold_refusal.place_danger) is not
+--   fed: every walk there is a flight (P4), its open task cancelled -- the clearing frees it;
 -- - a wrong item in its output (one its recipe does not make: the furnace is stuck): a
 --   clear task -- a take_out of it when her inventory has room, priority log2(target)
 --   (a stuck furnace makes nothing: as one with no input left).
@@ -68,6 +70,7 @@ local Need = require("commands.upkeep_feed_need")
 local Regs = require("commands.upkeep_feed_regs")
 local Stores = require("commands.supply_stores")
 local Fetch = require("commands.task_pool_fetch")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 
 local M = {}
 
@@ -284,7 +287,11 @@ local function collect(k)
       end
       seen_pos[pos_key(e)] = true
       local need = Need.need_of(e, k.b, k.seen, k.c, k.inv, k.unknown, k.owned)
-      if need then
+      local danger = need and hold_refusal.place_danger(k.surface.index, e.position)
+      if danger then -- (P4: no feed walks her into a danger; its open task is cancelled)
+        k.log_once("noline", k.cid, need.key .. "|danger", HAND_KEEP_TICKS,
+          string.format("upkeep feed: the %s at %s is not fed: it lies in %s", e.name, need.key, danger))
+      elseif need then
         by_key[need.key] = need
         needs[#needs + 1] = need
       end

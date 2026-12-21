@@ -15,7 +15,9 @@
 --                                tick), pollution, units (its structures'
 --                                unit numbers, ascending: the nest's identity while any stands)}},
 --                                camps = the groups camped on one place (roam_book.camps: {id,
---                                x, y, radius, units, names, looks})}
+--                                x, y, radius, units, names, looks}), stranded = the members
+--                                stranded out of the base (combat_stranded.lua: {cid, since,
+--                                bound, x, y, name of the structure barring her way home})}
 -- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
 -- entity_of(unit)              -> the booked structure `unit` as it stands in the game now (a fresh
@@ -289,11 +291,30 @@ function M.nests(si)
   return nests, count
 end
 
+-- The members stranded out of the base (storage.combat_stranded, owned by
+-- commands/combat_stranded.lua), each living one's record without her way points.
+local function stranded()
+  local list = {}
+  for cid, rec in pairs(storage.combat_stranded or {}) do
+    local c = storage.companions and storage.companions[cid]
+    if c and c.entity and c.entity.valid then
+      local at = { cid = cid, since = rec.since, bound = rec.bound }
+      at.x, at.y, at.name = rec.x, rec.y, rec.name
+      list[#list + 1] = at
+    end
+  end
+  table.sort(list, function(a, b)
+    return a.cid < b.cid
+  end)
+  return list
+end
+
 commands.add_command("fac_nests", nil, function(cmd)
   u.safe_command(function()
     local si = tonumber(u.words(cmd.parameter)[1]) or 1
     local nests, count = M.nests(si)
-    u.json_response({ surface = si, structures = count, nests = nests, camps = roam_book.camps(si) })
+    local camps = roam_book.camps(si)
+    u.json_response({ surface = si, structures = count, nests = nests, camps = camps, stranded = stranded() })
   end)
 end)
 

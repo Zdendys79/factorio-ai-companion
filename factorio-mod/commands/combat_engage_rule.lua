@@ -3,9 +3,20 @@
 --   aim(rec, group, gun_range)       -- rec.target: the nearest unit within her gun's range, or nil
 --   killable(e, group, kit, nums)    -- whether she kills `group` before it takes her below
 --                                       RESERVE_SHARE, and the seconds it takes
---   turns_on(e, flight, group, kit, nums) -- whether a flight from a group that outnumbered her
---                                       turns on the units in her watch (they outrun her, she
---                                       kills them)
+--   caught(e, flight, group)         -- whether units in her watch outrun her flight (not one
+--                                       from a stalemate or a worm)
+--   survives(e, group, kit, nums)    -- whether she outlives `group` in a fight she cannot run
+--                                       from (her whole health, not the reserve)
+--   cornered(rec, e, group, kit, nums) -- whether units that outrun her, once she fled the fight,
+--                                       are fought since she survives them (combat_loop's decide)
+--   turns_on(e, flight, group, kit, nums) -- whether a caught flight turns on the units in her
+--                                       watch (she survives them)
+--   turns(cid, e, flight, group, kit, nums, stand_tiles) -- whether her flight turns into a fight:
+--                                       an armed flight within `stand_tiles` of its refuge with
+--                                       the group on her, a caught one she wins alone (turns_on)
+--                                       or beside the turrets she carries (combat_stand.check: a
+--                                       check only, nothing set down), or her clearing's expected
+--                                       fight (nest_clear.expects)
 --   engage_ticks(e, group, nums, seconds) -- ticks an engagement may last from now
 --   in_reach(e, group, nums, look_ticks) -- whether its nearest unit is within her gun's range plus
 --                                       one look's run (on a clearing's walk a fight starts
@@ -20,6 +31,8 @@ local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local attack_book = require("commands.attack_book")
+local nest_clear = require("commands.nest_clear")
+local stand = require("commands.combat_stand")
 
 local M = {}
 
@@ -58,15 +71,55 @@ function M.killable(e, group, kit, nums)
   return seconds * group.dps < e.health - threat.RESERVE_SHARE * e.max_health, seconds
 end
 
--- Whether a flight from a group she was outnumbered by turns on the units now in her watch: they
--- outrun her (combat_flight.escapes: their speed against her run, the prototypes') and her gun
--- and ammo kill them (killable) -- running from what is faster cannot succeed; a flight for any
--- other cause (a stalemate, a wave, a nest, unarmed) never turns.
+-- The flights that never turn on their chasers: from a stalemate she fought (the same fight
+-- again) and off a worm (never a gun fight in its range).
+local NEVER_TURNS = { stalemate = true, nest = true }
+
+-- Whether units in her watch caught her flight: they outrun her (combat_flight.escapes: their
+-- speed against her run, the prototypes') -- running from what is faster cannot succeed, whatever
+-- the flight began for (a group, a wave at the base, a hit) but NEVER_TURNS.
+function M.caught(e, flight, group)
+  return not NEVER_TURNS[flight.why] and #group.units > 0 and not flight_way.escapes(e, group)
+end
+
+-- Whether she outlives `group` in a fight she cannot run from: her ammo holds its rounds and its
+-- damage over her time to kill it, plus one more attack of each of its units (one cooldown: a unit
+-- still bites between her last round and its death), stays below her health. The reserve of
+-- killable is the bar for a fight she may decline; from chasers that outrun her a flight only adds
+-- their bites, so the bar is her life less that one cooldown.
+function M.survives(e, group, kit, nums)
+  if not kit or group.immune or group.rounds > kit.rounds then
+    return false
+  end
+  local last = 0
+  for _, unit in ipairs(group.units or {}) do
+    local row = unit.row or {}
+    last = last + (row.hit or 0) + (row.burn or 0) * (row.per_second and 1 / row.per_second or 0)
+  end
+  return group.rounds / nums.rate * group.dps + last < e.health
+end
+
+-- Whether she fights `group` though she may not kill it above her reserve: she fled this fight
+-- already (`rec`, her loop's record: in flight, or marked outnumbered), its units outrun her
+-- (combat_flight.escapes) and she outlives them (survives) -- a flight would only add their bites.
+function M.cornered(rec, e, group, kit, nums)
+  local fled = rec ~= nil and (rec.state == "flee" or rec.outnumbered == true)
+  return fled and #group.units > 0 and not flight_way.escapes(e, group) and M.survives(e, group, kit, nums)
+end
+
+-- Whether a caught flight turns on the units in her watch: she outlives the fight (survives).
 function M.turns_on(e, flight, group, kit, nums)
-  return flight.why == "outnumbered"
-    and #group.units > 0
-    and not flight_way.escapes(e, group)
-    and (M.killable(e, group, kit, nums))
+  return M.caught(e, flight, group) and M.survives(e, group, kit, nums)
+end
+
+-- Whether her flight turns into a fight (module header).
+function M.turns(cid, e, flight, group, kit, nums, stand_tiles)
+  local refuge = flight.refuge ~= nil and kit ~= nil and #group.units > 0
+  local beside = kit ~= nil and M.caught(e, flight, group)
+  return (refuge and u.distance(e.position, flight.refuge) <= stand_tiles)
+    or M.turns_on(e, flight, group, kit, nums)
+    or (beside and stand.check(cid, e, group, kit, nums, stand_tiles) ~= false)
+    or nest_clear.expects(cid, e, group, kit)
 end
 
 -- Ticks an engagement may last from now: ENGAGE_SLACK x its time to kill plus WALK_SLACK x her

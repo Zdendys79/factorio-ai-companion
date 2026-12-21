@@ -18,6 +18,7 @@ local targeting = require("commands.task_pool_targeting")
 local priority = require("commands.priority")
 local requests = require("commands.controller_requests")
 local picklog = require("commands.task_pool_pick_log")
+local claims = require("commands.task_pool_claims")
 
 local M = {}
 
@@ -77,14 +78,48 @@ local function cand_row(task_id, t, c, eff, held)
   }
 end
 
--- The best ready task of `cid` and the best of those held out (t.wait_held_until): their ids,
--- effective priorities and positions; each candidate into `cands` when that is a table.
+-- Whether task `t`'s turn is due: its submitter found it waiting for its turn past its bound
+-- (/fac_task_turn, M.mark_turn_due) and its step has not started since.
+local function turn_due(t)
+  return t.turn_due ~= nil and t.turn_due == t.cursor
+end
+
+-- The highest base priority (priority.task_rank) of the ready tasks of `cid` whose turn is due,
+-- or nil when none is.
+local function due_rank(cid, exclude)
+  local rank = nil
+  for task_id, t in pairs(storage.tasks) do
+    if turn_due(t) and ready_for(task_id, t, cid, exclude) then
+      rank = math.max(rank or -math.huge, priority.task_rank(t))
+    end
+  end
+  return rank
+end
+
+-- Why: her upkeep's chores and the submitted tasks share one ranking (the base priorities,
+-- factorio-ai P25 and point C), and a stream of chores, each fresh and near her, would hold a
+-- task's turn for good by nearness and age alone. What: whether task `t` is an upkeep chore
+-- ranked below a task whose turn is due (`rank`: due_rank) -- it then goes only when nothing
+-- else is ready. Never a fuel need that comes first (t.comes_first, upkeep_scan_tasks: the
+-- plant's fuel, P15, or a burner about to go dry, P25).
+local function below_due(t, rank)
+  return rank ~= nil
+    and t.kind == priority.UPKEEP_KIND
+    and not t.comes_first
+    and priority.task_rank(t) < rank
+end
+
+-- The best ready task of `cid` and the best of those held out (t.wait_held_until, or an upkeep
+-- chore below a task whose turn is due: below_due): their ids, effective priorities and
+-- positions; each candidate into `cands` when that is a table.
 local function scan(cid, c, exclude, cands)
   local best_task_id, best_eff, best_pos = nil, -math.huge, nil
   local held_id, held_eff, held_pos = nil, -math.huge, nil
+  local rank = due_rank(cid, exclude)
   for task_id, t in pairs(storage.tasks) do
     local ready = ready_for(task_id, t, cid, exclude)
-    local held = ready and t.wait_held_until and game.tick < t.wait_held_until
+    local held = ready
+      and ((t.wait_held_until and game.tick < t.wait_held_until) or below_due(t, rank))
     if ready then
       local eff = task_eff(t, c)
       if cands then
@@ -160,28 +195,77 @@ function M.walk_preempted(cid, c, active, t)
   return best_eff > task_eff(t, c) * PREEMPT_MARGIN
 end
 
+-- Task `task_id`'s turn marked due (/fac_task_turn: its submitter found it waiting for its turn
+-- past its bound) until its step starts or its cursor moves. Returns whether it was marked (an
+-- active task with a step left).
+function M.mark_turn_due(task_id)
+  local t = storage.tasks[task_id]
+  if not (t and t.status == "active" and t.cursor <= #t.steps) then
+    return false
+  end
+  t.turn_due = t.cursor
+  return true
+end
+
+-- A ready task of `cid` that makes `item` (its submit's "makes": a dead plate's restart), of
+-- those not in `exclude` (a set of task ids) and not held out after its own wait gave way
+-- (t.wait_held_until: no turn passed round a ring of waits), or nil.
+local function maker_ready(cid, item, exclude)
+  for id, other in pairs(storage.tasks) do
+    local held = other.wait_held_until and game.tick < other.wait_held_until
+    if not held and ready_for(id, other, cid, exclude) and claims.makes(other, item) then
+      return id
+    end
+  end
+  return nil
+end
+
+-- Task `task_id` and the tasks whose waits gave way to it while it has not moved since
+-- (t.yielded_to: the task given way to and its cursor then): left out of its own wait's
+-- takeover, so two waits never pass her back and forth.
+local function gave_way_to(task_id)
+  local out = { [task_id] = true }
+  local t = storage.tasks[task_id]
+  for id, other in pairs(storage.tasks) do
+    local mark = other.yielded_to
+    if t and mark and mark.task == task_id and mark.cursor == t.cursor then
+      out[id] = true
+    end
+  end
+  return out
+end
+
 -- Whether a step waiting (an ensure_item's smelt, raw or room wait -- it does nothing until a
--- furnace, the drills or a free slot come) gives way to the best other ready step: the
+-- furnace, the drills or a free slot come) gives way: to a ready task that makes the item it
+-- waits for, whatever its rank (factorio-ai P25: the first failing link first -- a restart of a
+-- dead plate is what the wait waits for), else to the best other ready step: the
 -- controller's direct command, a step with a position of its own (one doing real work), a
 -- step of a higher effective priority than the waiting one's (a position-less one too: an
 -- upkeep's hand mining of coal), and any step at all when the wait is a stock top-up's (the
 -- option `stock`: a part made ahead never holds her from other work, factorio-ai P8). A
 -- position-less step of no higher priority does not take a wait over: two waits of equal rank
--- would only pass her between them.
+-- would only pass her between them; nor does a wait give way to a task whose wait gave way to it
+-- while it has not moved since (gave_way_to). Returns whether it gives way, and to which task
+-- (nil: the controller's command).
 function M.wait_preempted(cid, c, active)
-  local best_id, best_eff, best_pos = pick_next(cid, c, nil, active.task_id)
+  local t = storage.tasks[active.task_id]
+  local exclude = gave_way_to(active.task_id)
+  local stack = t and t.ctx and t.ctx.ensure_stack
+  local need = stack and stack[#stack]
+  local maker = need and need.item and maker_ready(cid, need.item, exclude)
+  if maker then
+    return true, maker
+  end
+  local best_id, best_eff, best_pos = pick_next(cid, c, nil, exclude)
   if best_id == nil then
     return false
   end
-  if best_id == M.CONTROLLER or best_pos ~= nil then
-    return true
-  end
-  local t = storage.tasks[active.task_id]
-  if not t then
-    return true
+  local to = best_id ~= M.CONTROLLER and best_id or nil
+  if best_id == M.CONTROLLER or best_pos ~= nil or not t then
+    return true, to
   end
   local step = t.steps[t.cursor]
-  return (step ~= nil and step.stock == true) or best_eff > task_eff(t, c)
+  return (step ~= nil and step.stock == true) or best_eff > task_eff(t, c), to
 end
 
 return M

@@ -9,14 +9,20 @@
 -- goes to its own companion.
 local M = {}
 
+-- What of `item` task `t` holds reserved and has not used yet (its own unused part; never
+-- below 0): the one reading of reserved less consumed.
+function M.own_unused(t, item)
+  return math.max(0, ((t.reserved or {})[item] or 0) - ((t.consumed or {})[item] or 0))
+end
+
 local function book()
   if not storage.reserved_by then
     local by = {}
     for _, t in pairs(storage.tasks or {}) do
       if t.cid and t.reserved then
         by[t.cid] = by[t.cid] or {}
-        for item, n in pairs(t.reserved) do
-          local left = n - ((t.consumed or {})[item] or 0)
+        for item in pairs(t.reserved) do
+          local left = M.own_unused(t, item)
           if left > 0 then
             by[t.cid][item] = (by[t.cid][item] or 0) + left
           end

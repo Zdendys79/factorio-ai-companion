@@ -7,14 +7,29 @@ local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
 local Fetch = require("commands.upkeep_fetch")
 local B = require("commands.upkeep_batch")
+local Claims = require("commands.task_pool_claims")
 local Logs = require("commands.upkeep_logs")
 
 local M = {}
 
 local log_once = Logs.log_once
 -- a need with no more than this many seconds of fuel is urgent: it gets coal even while
--- a step of another task awaits coal (upkeep.lua coal_awaited_by_step)
+-- another task awaits coal (upkeep.lua coal_awaited_by_step, task_pool_claims.short_of)
 local URGENT_FUEL_S = 120
+
+-- Whether need n comes before another task's coal: the plant's fuel (P15: the plant before
+-- every other coal consumer), or a burner about to go dry -- its fuel lasting URGENT_FUEL_S
+-- or less at its full consumption (upkeep_need.fuel_seconds): about to break (P25).
+local function first(n)
+  return n.plant or (n.t or math.huge) <= URGENT_FUEL_S
+end
+
+-- Whether need n gets no coal now: another task waits for coal (its required steps miss
+-- some, s.claimed; or its ensure_item step gets coal, s.awaited) and n does not come first
+-- (P25: a dead plate's restart before topping up burners that still burn).
+local function held_back(s, n)
+  return ((s.claimed or 0) > 0 or s.awaited) and not first(n)
+end
 
 -- The needs sorted by rank (the highest p first, nearer first on a tie), by key.
 local function rank(needs)
@@ -43,7 +58,7 @@ local function choose(cfg, s, n, extra)
     n,
     extra or {},
     s.inv,
-    s.blocked or (s.awaited and (n.t or math.huge) > URGENT_FUEL_S),
+    held_back(s, n),
     free_coal(cfg, s),
     s.cid
   )
@@ -109,6 +124,9 @@ local function submit(cfg, s, n, amount, item, swap)
   local r = ledger.submit_task(s.cid, { step }, "upkeep", n.p)
   if r.task_id then
     s.mine[n.key] = r.task_id
+    -- (one that comes first is never ranked below a build whose turn is due:
+    -- task_pool_pick.below_due)
+    storage.tasks[r.task_id].comes_first = first(n) or nil
     -- (a burner given less than its room, a fuel chest less than its 4 stacks -- her
     -- coal or wood short: the fill goes on past the low mark until full -- reviews of
     -- 0.16.177)
@@ -127,8 +145,23 @@ local function submit(cfg, s, n, amount, item, swap)
   end
 end
 
+-- A need that comes first (`first`) while other tasks wait for coal: the coal it takes that
+-- she holds not free lent to it from what those tasks hold reserved (task_pool_claims.lend;
+-- what it does not take goes back to them at the pool's next reservation pass).
+local function lend_if_first(cfg, s, n)
+  if (s.claimed or 0) <= 0 or not first(n) then
+    return
+  end
+  local want = B.wanted(n.e, n, cfg.FUEL)
+  local missing = want - math.max(0, free_coal(cfg, s))
+  if missing > 0 then
+    Claims.lend(s.cid, cfg.FUEL, missing, s.claimers)
+  end
+end
+
 -- A need given a free task slot: submitted, or -- no free coal for it -- listed short.
 local function place_free(cfg, s, n)
+  lend_if_first(cfg, s, n)
   local item, amount, coal_short, swap = choose(cfg, s, n)
   if amount >= 1 then
     submit(cfg, s, n, amount, item, swap)
@@ -163,6 +196,7 @@ local function place_replacing(cfg, s, n)
     return
   end
   local old = storage.tasks[mine[wk]]
+  lend_if_first(cfg, s, n)
   local _, amount = choose(cfg, s, n, old and old.reserved)
   if amount >= 1 then
     ledger.cancel_task(mine[wk], "upkeep: replaced by a bigger need")
@@ -175,6 +209,39 @@ local function place_replacing(cfg, s, n)
   end
 end
 
+-- The coal her open top-ups (burners with fuel left, not the plant's, not being acted on)
+-- hold reserved given up to the coal other tasks claim -- the least urgent first, until what
+-- they gave up covers it (P25; upkeep.lua's header).
+local function yield_top_ups(cfg, s)
+  local claimed = s.claimed or 0
+  if claimed <= 0 then
+    return
+  end
+  local top_ups = {}
+  for key, task_id in pairs(s.mine) do
+    local t, n = storage.tasks[task_id], s.by_key[key]
+    if t and n and not first(n) and not s.acting(task_id) then
+      local own = R.own_unused(t, cfg.FUEL)
+      if own > 0 then
+        top_ups[#top_ups + 1] = { key = key, task_id = task_id, p = n.p, own = own }
+      end
+    end
+  end
+  table.sort(top_ups, function(a, b)
+    return a.p < b.p
+  end)
+  local given = 0
+  for _, top_up in ipairs(top_ups) do
+    if given >= claimed then
+      break
+    end
+    ledger.cancel_task(top_up.task_id, "upkeep: its coal yielded to a task waiting for coal")
+    storage.tasks[top_up.task_id] = nil
+    s.mine[top_up.key] = nil
+    given = given + top_up.own
+  end
+end
+
 -- the open tasks: their priority kept up to date, those no longer needed cancelled
 local function refresh_open(s)
   local mine = s.mine
@@ -182,6 +249,7 @@ local function refresh_open(s)
     local t = storage.tasks[task_id]
     if s.by_key[key] and t then
       t.priority = s.by_key[key].p
+      t.comes_first = first(s.by_key[key]) or nil
     elseif not s.acting(task_id) then
       ledger.cancel_task(task_id, "upkeep: no longer needed")
       storage.tasks[task_id] = nil
@@ -190,35 +258,39 @@ local function refresh_open(s)
   end
 end
 
--- getting the coal she lacks (not while another task waits for coal: its own
--- ensure_item gets it, and a fetch under way is not withdrawn meanwhile)
+-- getting the coal she lacks (while another task waits for coal only for a need that comes
+-- first: the waiting task's own ensure_item gets its coal, and a fetch under way is not
+-- withdrawn meanwhile)
 local function fetch(cfg, s)
-  local urgent = false
+  local any_first = false
   for _, n in ipairs(s.needs) do
-    if (n.t or math.huge) <= URGENT_FUEL_S then
-      urgent = true
+    if first(n) then
+      any_first = true
       break
     end
   end
-  if not s.blocked and not (s.awaited and not urgent) then
+  if any_first or not ((s.claimed or 0) > 0 or s.awaited) then
     local fills = {}
     for _, n in ipairs(s.needs) do
       if n.into then
         fills[n.key] = true
       end
     end
-    Fetch.update(s.cid, s.c, cfg.FUEL, s.short, free_coal(cfg, s), fills, s.acting, log_once, cfg.TARGET_S)
+    local free = free_coal(cfg, s)
+    Fetch.update(s.cid, s.c, cfg.FUEL, s.short, free, fills, s.acting, log_once, cfg.TARGET_S)
   else
     Fetch.clear_short(s.cid)
   end
 end
 
 -- The scan's needs made into tasks. `s`: {cid, c, needs, fill (her filling book), mine
--- (her open upkeep tasks by key), acting (task_id -> being acted on), blocked (another
--- task waits for coal), awaited (a step of another task awaits coal)}.
+-- (her open upkeep tasks by key), acting (task_id -> being acted on), claimed (the coal
+-- her other tasks claim, task_pool_claims.short_of), claimers (theirs, for lend), awaited
+-- (a step of another task awaits coal)}.
 function M.run(cfg, s)
   s.by_key = rank(s.needs)
   s.inv = s.c.entity.get_main_inventory()
+  yield_top_ups(cfg, s)
   -- the needs in rank order: a free slot takes the next one; with all MAX_TASKS slots
   -- open, a need replaces the weakest open task only when it is REPLACE_MARGIN higher
   -- AND can be submitted (its fuel, counting what the replaced task releases) --

@@ -83,7 +83,7 @@ end
 --
 -- mode (0.16.173): nil -- every step (the reservation bookkeeping: an optional fill's
 -- item is reserved for it too); "required" -- an OPTIONAL fuel / insert step (a build
--- plan's fills) left out (required_short: the upkeep need not hold coal back for it);
+-- plan's fills) left out (required_missing: the upkeep need not hold coal back for it);
 -- "places" -- only the place / remove steps (task_ready: their entities' cumulative
 -- count against the cumulative reservation; a fuel / insert step is judged by its own
 -- unused reservation instead -- one that put in less than its count left the
@@ -107,6 +107,8 @@ local function derive_needs(steps, upto, mode)
   return needs
 end
 
+local own_unused = R.own_unused
+
 -- A task's step used up `n` of `item` (a fuel step's coal, a place step's entity): it
 -- leaves the shared reservations at once (review: a task's used items stayed reserved
 -- until it ended, so upkeep / ensure_item saw less free than she held). t.reserved stays
@@ -118,8 +120,7 @@ function M.consume(t, item, n)
     return
   end
   t.consumed = t.consumed or {}
-  local still = (t.reserved and t.reserved[item] or 0) - (t.consumed[item] or 0)
-  local take = math.min(n, math.max(0, still))
+  local take = math.min(n, own_unused(t, item))
   if take > 0 then
     R.add(t.cid, item, -take)
     t.consumed[item] = (t.consumed[item] or 0) + take
@@ -127,9 +128,8 @@ function M.consume(t, item, n)
 end
 
 local function release_reservations(t)
-  for item, count in pairs(t.reserved or {}) do
-    local left = count - ((t.consumed or {})[item] or 0)
-    R.add(t.cid, item, -left)
+  for item in pairs(t.reserved or {}) do
+    R.add(t.cid, item, -own_unused(t, item))
   end
   t.reserved = {}
   t.consumed = {}
@@ -485,7 +485,7 @@ end
 -- (its fills come last); when the reservations exceed what she holds, the other tasks'
 -- go first.
 local function free_count(t, item, held)
-  local own = math.max(0, ((t.reserved or {})[item] or 0) - ((t.consumed or {})[item] or 0))
+  local own = own_unused(t, item)
   local others = math.max(0, R.get(t.cid, item) - own)
   return held - others, others
 end
@@ -511,8 +511,7 @@ local function step_passed(t, step)
   end
   local item = step.item
   local ahead = derive_needs(steps_ahead(t))[item] or 0
-  local own = ((t.reserved or {})[item] or 0) - ((t.consumed or {})[item] or 0)
-  own = math.max(0, own)
+  local own = own_unused(t, item)
   if own > ahead then
     M.consume(t, item, own - ahead)
     -- (freed while it stays in her inventory: the other tasks' needs are looked at again
@@ -525,20 +524,38 @@ local function step_passed(t, step)
   t.needs[item] = deficit > 0 and deficit or nil
 end
 
--- Whether the steps still ahead that are NOT optional need more of `item` than the
--- task's own unused reservation holds -- it waits for more (a fill does not: the upkeep
--- need not hold its coal back for it; 0.16.173 reviews -- a task whose required step was
--- covered and only its fill short held the upkeep's coal back too).
-local function required_short(t, item)
-  local own = math.max(0, ((t.reserved or {})[item] or 0) - ((t.consumed or {})[item] or 0))
-  return (derive_needs(steps_ahead(t), nil, "required")[item] or 0) > own
+-- How much more of `item` the steps still ahead that are NOT optional need than the task's
+-- own unused reservation holds -- what it waits for (a fill does not: the upkeep need not
+-- hold its coal back for it; 0.16.173 reviews -- a task whose required step was covered and
+-- only its fill short held the upkeep's coal back too).
+local function required_missing(t, item)
+  local own = own_unused(t, item)
+  return math.max(0, (derive_needs(steps_ahead(t), nil, "required")[item] or 0) - own)
+end
+
+-- Up to `n` of task `t`'s own unused reservation of `item` given back to her free stock and
+-- owed again as its need (a short task lends what it cannot use yet to a burner about to go
+-- dry -- task_pool_claims.lend); the others look again (reservation_epoch). Returns how many.
+local function unreserve(t, item, n)
+  local own = own_unused(t, item)
+  local back = math.min(own, math.max(0, n))
+  if back <= 0 then
+    return 0
+  end
+  t.reserved[item] = t.reserved[item] - back
+  R.add(t.cid, item, -back)
+  t.needs = t.needs or {}
+  t.needs[item] = (t.needs[item] or 0) + back
+  storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+  return back
 end
 
 M.derive_needs = derive_needs
 M.clear_ensure_ctx = clear_ensure_ctx
 M.free_count = free_count
 M.step_passed = step_passed
-M.required_short = required_short
+M.required_missing = required_missing
+M.unreserve = unreserve
 M.fail_task = fail_task
 M.cancel_task = cancel_task
 M.complete_task = complete_task

@@ -5,8 +5,12 @@
 -- and magazines -- a player in that spot sets a turret or two down, loads them and fights beside
 -- them. Placing what she carries is no cheating.
 -- What:
--- - ready(cid, e, group, kit, nums, reach): whether she fights `group` beside her turrets now
---   (commands/combat_loop.lua asks it when she cannot kill the group alone). Her turrets of this
+-- - check(cid, e, group, kit, nums, reach): the judge's plan for a stand against `group` now
+--   ({seconds, rounds, magazines, new}: `new` turrets still to set down), or false -- nothing set
+--   down (a flight's turn asks it: combat_engage_rule.turns);
+-- - ready(cid, e, group, kit, nums, reach): whether she fights `group` beside her turrets now --
+--   check's plan carried out (commands/combat_loop.lua's decide, when she cannot kill the group
+--   alone). Her turrets of this
 --   fight within `reach` of her are counted; while the judge (commands/combat_stand_judge.lua)
 --   refuses, one more she carries is counted, up to MAX_TURRETS less the fight's turrets standing
 --   farther off; the first count it passes is set down -- every new turret's spot found first
@@ -123,6 +127,9 @@ end
 -- `new` turrets set down -- every spot found first -- and loaded with `magazines` each; true, or a
 -- refusal.
 local function set_down(cid, e, st, group, kit, plan, new, reach)
+  if new == 0 then
+    return true -- (her turrets stand: she fights on beside them while the judge holds)
+  end
   local found = spots_for(e, group, reach, new)
   if not found then
     local why = "no free ground off the units' way within %d tiles for %d turret(s)"
@@ -147,7 +154,7 @@ local function set_down(cid, e, st, group, kit, plan, new, reach)
   return true
 end
 
-function M.ready(cid, e, group, kit, nums, reach)
+function M.check(cid, e, group, kit, nums, reach)
   local st = stands()[cid] or { turrets = {}, told = {} }
   stands()[cid] = st
   local main = e.get_main_inventory()
@@ -166,11 +173,17 @@ function M.ready(cid, e, group, kit, nums, reach)
   for guns = math.max(1, #near), most do
     local ok, plan = judge.judge(e, group, kit, nums, turret, counted(near, guns, turret, kit.ammo))
     if ok then
-      return set_down(cid, e, st, group, kit, plan, guns - #near, reach)
+      plan.new = guns - #near
+      return plan
     end
     why = plan
   end
   return refuse(cid, e, st, group, why:match("^%a+"), why)
+end
+
+function M.ready(cid, e, group, kit, nums, reach)
+  local plan = M.check(cid, e, group, kit, nums, reach)
+  return plan and set_down(cid, e, stands()[cid], group, kit, plan, plan.new, reach) or false
 end
 
 function M.release(cid)

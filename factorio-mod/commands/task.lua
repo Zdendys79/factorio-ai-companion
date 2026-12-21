@@ -10,6 +10,7 @@ local room = require("commands.upkeep_room")
 local upkeep_status = require("commands.upkeep_status")
 local team = require("commands.team")
 local enemies = require("commands.enemies")
+local pick = require("commands.task_pool_pick")
 
 -- Usage: /fac_upkeep <id> [on|off] -- the mod's own upkeep for the companion
 -- (commands/upkeep.lua: fuel, feed, stock): switched on / off, or (no argument) its
@@ -387,6 +388,22 @@ commands.add_command("fac_task_cancel", nil, function(cmd)
       return
     end
     u.json_response(task_pool.cancel_task(task_id))
+  end)
+end)
+
+-- Usage: /fac_task_turn <task_id> -- the task waited for its turn past its submitter's bound:
+-- her upkeep chores ranked below it go only when nothing else is ready, until its step starts
+-- (task_pool_pick.mark_turn_due; factorio-ai build_queue_cancel). {turn_due = true}, or
+-- {turn_due = false} for a task that is not active.
+commands.add_command("fac_task_turn", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%d+)$", cmd.parameter)
+    local task_id = tonumber(args[1])
+    if not task_id then
+      u.error_response("Usage: fac_task_turn <task_id>")
+      return
+    end
+    u.json_response({ turn_due = pick.mark_turn_due(task_id) })
   end)
 end)
 

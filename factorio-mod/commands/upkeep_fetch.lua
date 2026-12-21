@@ -49,6 +49,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
+local R = require("commands.reservations")
 local priority = require("commands.priority")
 local F = require("commands.upkeep_feeds")
 local Stores = require("commands.supply_stores")
@@ -250,7 +251,7 @@ local function outranks_fetch(t, pos, item, p)
   if not (t and t.status == "active" and t.reserved and s and s.x and s.y) then
     return false
   end
-  if (t.reserved[item] or 0) - ((t.consumed or {})[item] or 0) <= 0 then
+  if R.own_unused(t, item) <= 0 then
     return false
   end
   return effective_from(t, s, pos) >= p

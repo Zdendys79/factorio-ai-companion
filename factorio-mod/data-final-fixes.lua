@@ -48,3 +48,24 @@ for name, projectile in pairs(data.raw.projectile or {}) do
   areas[name] = area_of(projectile)
 end
 data:extend({ { type = "mod-data", name = "ai-companion-projectile-areas", data = areas } })
+
+-- A fire's damage a tick to what stands in it, for the combat numbers (commands/combat_numbers.lua:
+-- a spitter's or worm's acid splash burns on after its hit): its damage_per_tick and the instant
+-- damage of its on_damage_tick_effect ({[type] = amount}), which the run-time API does not expose.
+local function fire_damage(fire)
+  local damage = {}
+  local own = fire.damage_per_tick
+  if own and own.amount > 0 then
+    damage[own.type] = own.amount
+  end
+  for _, trigger in ipairs(listed(fire.on_damage_tick_effect)) do
+    add_area_damage(trigger, damage)
+  end
+  return next(damage) and damage or nil
+end
+
+local fires = {}
+for name, fire in pairs(data.raw.fire or {}) do
+  fires[name] = fire_damage(fire)
+end
+data:extend({ { type = "mod-data", name = "ai-companion-fire-damage", data = fires } })

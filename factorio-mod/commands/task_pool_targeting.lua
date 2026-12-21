@@ -5,6 +5,7 @@
 -- task_pool.lua).
 
 local ledger = require("commands.task_pool_ledger")
+local R = require("commands.reservations")
 
 local M = {}
 
@@ -223,7 +224,7 @@ function M.task_ready(t)
   end
   local step = t.steps[t.cursor]
   if step and (step.type == "fuel" or step.type == "insert") and not step.optional then
-    local own = (t.reserved[step.item] or 0) - ((t.consumed or {})[step.item] or 0)
+    local own = R.own_unused(t, step.item)
     if own < (step.count or 1) then
       return false
     end
