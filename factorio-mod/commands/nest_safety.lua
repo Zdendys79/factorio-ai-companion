@@ -14,11 +14,13 @@
 --   parts only with a worm technique and its items in hand (below: never a gun fight in a worm's
 --   range); every unit kind the spawners spawn at the enemy's evolution now, all the
 --   nest's defenders of it at once, takes the group no lower than its reserve while its guns kill
---   them one by one (swarm_damage, above_reserve); the fight's seconds -- each structure at its
---   live max health, each spawner's owned and owned defensive units of its dearest kind, and the
---   units its spawn cooldown at that evolution adds while they fight -- held by each member's
---   rounds at her rate; a member short of them has her keep raised to that (arms_keep
---   .for_clearing) and the nest waits ("ammo: ..."); every worm part is judged by the worm
+--   them one by one (swarm_damage, above_reserve) -- the turret creep's turrets standing armed at
+--   the nest now fighting them too (nest_technique.beside: their fire counted, the swarm shared
+--   with them, none of them destroyed, their rounds holding their share); the fight's seconds --
+--   each structure at its live max health, each spawner's owned and owned defensive units of its
+--   dearest kind, and the units its spawn cooldown at that evolution adds while they fight --
+--   held by each member's rounds at her rate; a member short of them has her keep raised to that
+--   (arms_keep.for_clearing) and the nest waits ("ammo: ..."); every worm part is judged by the worm
 --   techniques (commands/nest_technique.lua): judge returns the technique third, or their needs
 --   as why ("grenade: ...", "turret: ...", "worm: ...") -- the missing items go into her keep;
 -- - swarm_damage(dps, seconds, count): the damage `count` units dealing `dps` together do while
@@ -51,6 +53,7 @@ local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local ArmsKeep = require("commands.arms_keep")
 local technique_rule = require("commands.nest_technique")
+local tools = require("commands.combat_tools")
 
 local M = {}
 
@@ -115,26 +118,51 @@ local function spawned(name, evo)
   return out
 end
 
--- Seconds the group's guns take to kill `hp` of kind `name` -- whole rounds of their mean damage
--- a round, at their summed rate -- or nil when none hurts it.
-local function seconds_to_kill(group, name, hp)
+-- The health of kind `name` to kill: `hp` when given (a structure's live health), else its
+-- numbers' (combat_numbers: the prototype's), else its prototype's; or nil and why, logged -- an
+-- unknown health is never a fight of no seconds.
+local function health_of(group, name, hp)
+  local row = group[1].nums.by_name[name]
+  local proto = prototypes.entity[name]
+  hp = hp or (row and row.hp) or (proto and proto.get_max_health())
+  if hp then
+    return hp
+  end
+  local why = "numbers: no health known for " .. name
+  log("[ai-companion] [FAULT] clearing judge: " .. why)
+  return nil, why
+end
+
+-- Seconds the group's guns -- and the turrets `beside` it (nest_technique.beside), when given --
+-- take to kill `hp` (nil: its kind's, health_of) of kind `name` (whole rounds of their mean damage
+-- a round, at their summed rate), or nil and why: none hurts it, or its health is unknown.
+local function seconds_to_kill(group, name, hp, beside)
+  local health, unknown = health_of(group, name, hp)
+  if not health then
+    return nil, unknown
+  end
   local damage, rate = 0, 0
   for _, m in ipairs(group) do
     local row = m.nums.by_name[name] or {}
     damage = damage + m.nums.rate * (row.per_round or 0)
     rate = rate + m.nums.rate
   end
-  if damage <= 0 then
-    return nil
+  local turrets = 0
+  if beside then
+    turrets = beside.count * beside.turret.rate
+    damage = damage + turrets * tools.per_hit(beside.turret.round, prototypes.entity[name])
   end
-  return math.ceil((hp or 0) / (damage / rate) - 1e-9) / rate
+  if damage <= 0 then
+    return nil, "gun: the group's ammo cannot hurt " .. name
+  end
+  rate = rate + turrets
+  return math.ceil(health / (damage / rate) - 1e-9) / rate
 end
 
--- A structure's live max health (evolution raises it), else its prototype's.
+-- A structure's live max health (evolution raises it), else its kind's (health_of).
 local function live_hp(rec, group)
   local entity = nest_book.entity_of(rec.unit)
-  local row = group[1].nums.by_name[rec.name] or {}
-  return entity and entity.valid and entity.max_health or row.hp
+  return entity and entity.valid and entity.max_health or health_of(group, rec.name)
 end
 
 -- Her stand off a structure: her gun's range less her walk's arrival (u.ARRIVE).
@@ -156,30 +184,70 @@ function M.above_reserve(group, health)
   return least or 0
 end
 
--- Why the nest's defenders of a kind its spawners spawn -- all of them (M.defenders) at once, in
--- touch from the first second (kiting outruns no biter: they run faster than her) -- take the
--- group below its reserve while its guns kill them one by one, or nil.
-local function units_too_strong(group, parts, evo)
-  local count = M.defenders(parts)
+-- Why the turrets `beside` the fight fall to `count` units of `name` while the fight's `seconds`
+-- (each turret's share of their swarm, as the stand's judge shares it), or nil.
+local function turret_falls(beside, name, count, seconds)
+  local dps = beside.on_turret({ name = name }) * count
+  local on_each = M.swarm_damage(dps, seconds * count, count) / (1 + beside.count)
+  if on_each < beside.turret.health then
+    return nil
+  end
+  local text = "gun: %d %s destroy a gun turret of the creep (%.0f damage, %.0f HP)"
+  return string.format(text, count, name, on_each, beside.turret.health)
+end
+
+-- Why `count` defenders of kind `name` -- all at once, in touch from the first second (kiting
+-- outruns no biter: they run faster than her) -- take the group below its reserve while its guns
+-- (and the turrets `beside` it, sharing the swarm) kill them one by one, or nil and the fight's
+-- seconds against them.
+local function kind_too_strong(group, name, count, beside)
+  local seconds, why = seconds_to_kill(group, name, nil, beside)
+  if not seconds then
+    return why
+  end
+  local dps = 0
+  for _, m in ipairs(group) do
+    dps = math.max(dps, (m.nums.by_name[name] or {}).dps or 0)
+  end
+  local share = beside and 1 / (1 + beside.count) or 1
+  local damage = M.swarm_damage(dps * count, seconds * count, count) * share
+  local hp = M.above_reserve(group)
+  if damage >= hp then
+    local text = "gun: %d %s kill the group first (%.0f damage in %.1f s, %.0f HP above the reserve)"
+    return string.format(text, count, name, damage, seconds * count, hp)
+  end
+  return beside and turret_falls(beside, name, count, seconds) or nil, seconds
+end
+
+-- Why the nest's defenders of the kinds its spawners spawn -- all of them (M.defenders) at once --
+-- are too strong for the group and the turrets `beside` it (kind_too_strong), or nil; and the
+-- rounds the turrets fire (the dearest kind's).
+local function defenders_why(group, parts, evo, beside)
+  local count, turret_seconds = M.defenders(parts), 0
   for _, rec in ipairs(parts) do
     for _, name in ipairs(rec.type == "unit-spawner" and spawned(rec.name, evo) or {}) do
-      local seconds = seconds_to_kill(group, name, (group[1].nums.by_name[name] or {}).hp)
-      if not seconds then
-        return "gun: the group's ammo cannot hurt " .. name
+      local why, seconds = kind_too_strong(group, name, count, beside)
+      if why then
+        return why
       end
-      local dps = 0
-      for _, m in ipairs(group) do
-        dps = math.max(dps, (m.nums.by_name[name] or {}).dps or 0)
-      end
-      local damage = M.swarm_damage(dps * count, seconds * count, count)
-      local hp = M.above_reserve(group)
-      if damage >= hp then
-        local text = "gun: %d %s kill the group first (%.0f damage in %.1f s, %.0f HP above the reserve)"
-        return string.format(text, count, name, damage, seconds * count, hp)
-      end
+      turret_seconds = math.max(turret_seconds, count * seconds)
     end
   end
-  return nil
+  return nil, beside and turret_seconds * beside.count * beside.turret.rate or 0
+end
+
+-- Why the nest's defenders are too strong for the group (defenders_why), or nil: with the turret
+-- creep's turrets standing armed at the nest now (nest_technique.beside) while their rounds hold
+-- their share, else with the group's guns alone.
+local function units_too_strong(group, parts, evo)
+  local beside = technique_rule.beside(group, parts)
+  if beside then
+    local why, rounds = defenders_why(group, parts, evo, beside)
+    if not why and rounds <= beside.rounds then
+      return nil
+    end
+  end
+  return (defenders_why(group, parts, evo, nil))
 end
 
 -- A spawner's spawn cooldown (ticks) at evolution `evo`: its prototype's, linear from min at 0 to
@@ -204,16 +272,33 @@ function M.defenders(parts)
   return count
 end
 
--- The seconds of the whole fight (module header), or nil when the spawners spawn faster than the
--- group kills.
+-- The seconds the guns take to kill kind `name` (`hp`: as seconds_to_kill) -- 0 for one they do
+-- not hurt (a worm: its technique's seconds count it) --, or nil and why its health is unknown.
+local function gun_seconds(group, name, hp)
+  local seconds, why = seconds_to_kill(group, name, hp)
+  if seconds or not why:find("^numbers:") then
+    return seconds or 0
+  end
+  return nil, why
+end
+
+-- The seconds of the whole fight (module header), or nil and why: the spawners spawn faster than
+-- the group kills, or a kind's health is unknown.
 local function fight_seconds(group, parts, evo)
   local seconds, respawn = 0, 0
   for _, rec in ipairs(parts) do
-    seconds = seconds + (seconds_to_kill(group, rec.name, live_hp(rec, group)) or 0)
+    local own, why = gun_seconds(group, rec.name, live_hp(rec, group))
+    if not own then
+      return nil, why
+    end
+    seconds = seconds + own
     if rec.type == "unit-spawner" then
       local dearest = 0
       for _, unit in ipairs(spawned(rec.name, evo)) do
-        local one = seconds_to_kill(group, unit, (group[1].nums.by_name[unit] or {}).hp) or 0
+        local one, unknown = gun_seconds(group, unit, nil)
+        if not one then
+          return nil, unknown
+        end
         dearest = math.max(dearest, one)
       end
       local proto = prototypes.entity[rec.name]
@@ -223,7 +308,10 @@ local function fight_seconds(group, parts, evo)
     end
   end
   -- (the seconds the respawns add each second of the fight: the fight's own length)
-  return respawn < 1 and seconds / (1 - respawn) or nil
+  if respawn >= 1 then
+    return nil, "gun: the nest spawns faster than the group kills"
+  end
+  return seconds / (1 - respawn)
 end
 
 -- Why a member's rounds do not hold the fight (her keep raised), or nil; the turret creep's
@@ -439,9 +527,9 @@ function M.judge(group, parts, evo)
   if why then
     return arms_short(group, why) or why
   end
-  local seconds = fight_seconds(group, parts, evo)
+  local seconds, unwon = fight_seconds(group, parts, evo)
   if not seconds then
-    return "gun: the nest spawns faster than the group kills"
+    return unwon
   end
   seconds = seconds * measured(parts)
   why = ammo_short(group, seconds, technique)
@@ -461,9 +549,9 @@ end
 local function camp_fight(group, names)
   local count, seconds, dps = 0, 0, 0
   for name, n in pairs(names) do
-    local one = seconds_to_kill(group, name, (group[1].nums.by_name[name] or {}).hp)
+    local one, why = seconds_to_kill(group, name, nil)
     if not one then
-      return "gun: the group's ammo cannot hurt " .. name
+      return why
     end
     local most = 0
     for _, m in ipairs(group) do

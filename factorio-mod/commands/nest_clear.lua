@@ -35,17 +35,18 @@
 --   last move a worm technique's: order.technique_step[cid]) -- its target and each worm whose
 --   range covers the step's stand, the fire the judge counted (nest_technique); every other live
 --   worm's keep-off holds;
---   the order's deadline (ENGAGE_SLACK x the
---   fight's seconds) renewed at every structure killed and while a member's health rises as she
---   heals, past it with neither it ends "stalemate" (the fight it measured booked for the next
---   judge: nest_safety.note_stalemate); a member gone ends it; a worm the guns cannot
---   clear is fought by the order's technique (nest_safety's judge, commands/nest_worm_fight.lua:
---   grenades or turret creep, circling in its range), the turrets picked up before the order ends
+--   the order's deadline (ENGAGE_SLACK x the judge's seconds of the fight and its technique)
+--   moved on by each step -- a kill or a planned technique act -- to that step's share of it for
+--   every step left (commands/clear_progress.lua), past it it ends "stalemate" (the fight it measured
+--   booked for the next judge: nest_safety.note_stalemate); a member gone ends it; a worm the
+--   guns cannot clear is fought by the order's technique (nest_safety's judge,
+--   commands/nest_worm_fight.lua: grenades or turret creep, circling in its range), the turrets
+--   picked up before the order ends
 --   (an order ending earlier books them for a pick-up of their own: commands/nest_turret_left.lua;
 --   a member under the reserve flees before any pick-up);
 -- - step(cid, c, nums): her next move ({walk}, {stand}, {target}, {flee}), nil with no order; on
---   the walk to the gather point each route the pathfinder gives her is checked, and one that comes
---   nearer to a seen structure within its keep-off ends the order ("way: ...");
+--   the walk to the gather point a route into a seen structure's keep-off is walked round, with
+--   no way round it ends the order ("way: ...": nest_gather.move);
 -- - sweep(): every open order's bounds kept at each look of the loop (combat_loop.tick), whether or
 --   not a member reaches her errand; migrate(): what an older version saved in another shape
 --   dropped (on_configuration_changed and every sweep);
@@ -53,9 +54,9 @@
 --   c, why), fled(cid, c, why), expects(cid, e, group, kit), fighting(cid, stepping) (above: the
 --   loop reads them as the step's, not as threats to keep off -- on the walk and at the gather
 --   point each is a threat like any other);
--- - storage.nest_clear[cid] = the group's order {x, y, units, members, phase, gather, left, health,
---   span, deadline} (one table, every member's key); storage.nest_cleared = {outcome =
---   done|interrupted, why, x, y, tick} (the last order's end).
+-- - storage.nest_clear[cid] = the group's order {x, y, units, members, phase, gather, left, done, acts,
+--   span, deadline, killed} (one table, every member's key); storage.nest_cleared = {outcome =
+--   done|interrupted, why, x, y, tick, killed} (the last order's end; killed: what it killed).
 --
 -- /fac_clear <x> <y> | stop | status -> {ok, why} | {stopped} | {order, last}
 local u = require("commands.init")
@@ -69,6 +70,7 @@ local worm_fight = require("commands.nest_worm_fight")
 local turrets_left = require("commands.nest_turret_left")
 local gathering = require("commands.nest_gather")
 local roam_book = require("commands.roam_book")
+local clear_progress = require("commands.clear_progress")
 
 local M = {}
 
@@ -84,7 +86,8 @@ end
 
 -- The group's order `order` ended (`outcome`, `why`) for every member, their clearing keeps dropped.
 local function finish(order, outcome, why)
-  storage.nest_cleared = { outcome = outcome, why = why, x = order.x, y = order.y, tick = game.tick }
+  storage.nest_cleared =
+    { outcome = outcome, why = why, x = order.x, y = order.y, tick = game.tick, killed = order.killed or 0 }
   if order.camp then
     roam_book.fight(order.si, order.camp, false)
   end
@@ -160,7 +163,7 @@ local function start(order, group, seconds, about, ways)
     combat_log.change(m.cid, m.e, "clear", about, "ordered")
   end
   order.span = math.ceil(threat.ENGAGE_SLACK * seconds * 60)
-  order.deadline = game.tick + math.ceil(threat.WALK_SLACK * run)
+  order.started, order.deadline = game.tick, game.tick + math.ceil(threat.WALK_SLACK * run)
   return true
 end
 
@@ -190,7 +193,8 @@ function M.order(x, y)
   end
   order.placed = turrets_left.adopt(order.units) -- (an earlier order's turrets on this nest)
   local about = string.format("nest=(%.0f,%.0f) parts=%d", x, y, #parts)
-  return start(order, party.group, seconds, about, party.ways)
+  local technique_seconds = technique and technique.seconds or 0 -- (a nest with no worm: none)
+  return start(order, party.group, seconds + technique_seconds, about, party.ways)
 end
 
 -- The clearing of the camp holding (x, y) (roam_book: a group fled from again and again on one
@@ -382,18 +386,6 @@ local function gathered(order)
   return true
 end
 
--- Whether the fight's deadline is renewed now: a structure killed, a member's health rising, or a
--- technique's act (a grenade thrown, a turret placed: nest_worm_fight).
-local function progress(order, left, members)
-  local health = 0
-  for _, body in ipairs(members) do
-    health = health + body.health
-  end
-  local moved = left < order.left or health > (order.health or math.huge) or order.acted
-  order.left, order.health, order.acted = left, health, nil
-  return moved
-end
-
 -- The order's phase moved on and its bounds kept (module header): its members' characters, or
 -- nil when it ended -- a member gone, every structure killed, or past its deadline.
 local function settle(order)
@@ -402,6 +394,7 @@ local function settle(order)
     finish(order, "interrupted", "a member is gone")
     return nil
   end
+  clear_progress.away(order, members)
   if order.phase == "gather" then
     if gathered(order) then
       gathering.fight_now(order)
@@ -411,20 +404,21 @@ local function settle(order)
     end
     return members
   end
-  local left = order.left
+  local left, killed
   if order.camp and roam_book.cleared(game.surfaces[order.si], order.camp) then
     finish(order, "done", "the camp is gone")
     return nil
-  elseif not order.camp then
+  elseif order.camp then
+    left, killed = clear_progress.camp(order)
+  else
     left = select(2, standing(order, members[1]))
+    killed = #order.parts - left
   end
   if left == 0 and not order.camp and not worm_fight.pending(order) then
     finish(order, "done", "every structure killed")
     return nil
   end
-  if progress(order, left, members) then
-    order.deadline = game.tick + order.span
-  end
+  clear_progress.renewed(order, left, killed)
   if game.tick > order.deadline then
     safety.note_stalemate(order, left) -- (the next judge counts the fight it measured)
     finish(order, "interrupted", "stalemate")
@@ -526,14 +520,17 @@ function M.step(cid, c, nums)
 end
 
 -- What an older version saved and this one cannot carry on, dropped: an order of another shape
--- (each member's keep released) and a last end of another shape.
+-- (each member's keep released) and a last end of another shape; an order it carries on without
+-- its start (order.started: clear_progress.away) started now.
 function M.migrate()
   local cleared = storage.nest_cleared
   if cleared ~= nil and (type(cleared) ~= "table" or cleared.outcome == nil) then
     storage.nest_cleared = nil
   end
   for cid, order in pairs(orders()) do
-    if not current(order) then
+    if current(order) then
+      order.started = order.started or game.tick
+    else
       orders()[cid] = nil
       local c = storage.companions and storage.companions[cid]
       if c then

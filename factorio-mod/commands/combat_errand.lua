@@ -11,6 +11,7 @@
 -- An errand's walk is a walking queue (rec.walk), set again only once its goal moved farther than
 -- her walk's arrival (u.ARRIVE: a nearer move ends the walk at the same place).
 -- storage.combat_defend_way[cid] = {id, order}: her way to the defence's goal (way_to).
+--   migrate() -- a way kept by an older version dropped (looked for again at the next look)
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
 local nest_clear = require("commands.nest_clear")
@@ -46,7 +47,7 @@ local function way_to(cid, e, goal)
   if not ways[cid] then
     return nil, why
   end
-  local order = { ways = ways, gather = { x = goal.x, y = goal.y } }
+  local order = { ways = ways, base = { x = base.x, y = base.y }, gather = { x = goal.x, y = goal.y } }
   storage.combat_defend_way[cid] = { id = goal.id, order = order }
   return order
 end
@@ -88,6 +89,12 @@ local function defend_errand(cid, e, nums, loop, guard)
     rec.walk = nil
   end
   return true
+end
+
+-- A way kept by an older version may lack a field nest_gather.move reads (its order's base): every
+-- kept way dropped on a mod change, found again by way_to at her next look.
+function M.migrate()
+  storage.combat_defend_way = {}
 end
 
 -- A nest clearing's next move (nest_clear.step). Whether she has one.

@@ -405,8 +405,7 @@ local function flee_on(cid, e, rec, group, nums, kit)
   if replanned(cid, e, rec, flight, group, kit) then
     return
   end
-  -- (a flight off a wave ends her sight beyond the margin it began at: no flip at its edge)
-  local danger = flight_way.in_danger(e, e.position, flight.why == "wave" and threat.SIGHT or nil)
+  local danger = flight_way.in_danger(e, e.position)
   if (flight_way.escaped(e, flight, group) and not danger) or game.tick > rec.deadline then
     land(cid, e, rec, flight, group)
     return
@@ -417,17 +416,20 @@ local function flee_on(cid, e, rec, group, nums, kit)
   end
 end
 
--- No threat round her: she heals where she stands, or -- within a seen nest's reach, a wave's
--- area or an acid puddle -- flees off it first.
+-- No threat round her: in a fight she heals where she stands, or -- within a seen nest's reach or
+-- an acid puddle -- flees off it first. A wave's area with no unit in her read is no flight (no
+-- threat near her: her steps are wave_guard's, the wave's units her loop's when they come).
 local function calm(cid, e, rec, group)
+  if not rec then
+    return
+  end
   local danger, why = dodge.unsafe(e)
-  if not (rec or (danger and danger.wave)) then
-    return -- (out of a fight only a wave at the base moves her: she waits off it)
+  if danger and danger.wave then
+    local puddle = dodge.acid_at(e)
+    danger, why = puddle and puddle.position, "acid"
   end
   if danger then
-    -- (off a wave: beyond its area, her watch and her sight -- combat_flight.reach)
-    local spread = danger.wave and danger.spread + threat.SIGHT or 0 -- (a nest, a puddle: her sight)
-    flee(cid, e, { x = danger.x, y = danger.y, pursue_distance = 0, pursue_ticks = 0, spread = spread }, why)
+    flee(cid, e, { x = danger.x, y = danger.y, pursue_distance = 0, pursue_ticks = 0, spread = 0 }, why)
   else
     heal(cid, e, group)
   end

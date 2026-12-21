@@ -12,12 +12,17 @@
 --   way_back(cid, e, from, to)         -- whether her way from `from` to `to` is straight or
 --                                        round one danger, off every seen keep-off
 --                                        (every one of them named, joined by M.ALSO)
---   move(cid, e, order)                -- a member's gather move along her way, or nil and why
+--   move(cid, e, order)                -- a member's gather move along her way (a route the
+--                                        pathfinder gives into a danger walked round), or nil and
+--                                        why
 --   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
 --                                        #cid flees" -- units or a wave, not a structure's
 --                                        keep-off nor the target's own units -- or fights, "busy:
 --                                        #cid has N units in her watch" beyond the target's own),
---                                        or nil: it waits
+--                                        or her research packs go into a lab first ("busy: #cid
+--                                        fills a lab": her lab fill her active step, within its
+--                                        walk's bound -- a clearing never holds the base's
+--                                        research), or nil: it waits
 --   nest_area(parts, x, y)             -- the nest's own units' area: its farthest structure plus
 --                                        her watch ({x, y, radius})
 --   busy(group, target)                -- unsafe bounded: "busy" for BUSY_BOUND_TICKS, past it
@@ -96,6 +101,7 @@ function M.camp_point(si, camp, base, back, e)
 end
 
 M.DETOUR_STEPS = 4 -- widths of her watch a waypoint is tried off a danger on her way, each side
+M.REROUTES = 4 -- routes into a danger one member walks round in one order before it ends
 
 -- The gather point of `order` (moved back by order.back) for her body `e`: a camp's, or a nest's;
 -- nil when none (never a nest's point for a camp, which has no parts).
@@ -246,9 +252,30 @@ local function outside_units(m, target, own)
   return count
 end
 
+-- Whether member `cid` is filling a lab now: her lab fill (the research packs she carries a
+-- powered lab has room for) is her active step, not held by a fight, within its walk's own bound
+-- (its approach deadline; an insert acts at once) -- the packs go in before she leaves on a
+-- clearing; a fill not running now holds no clearing. The fill's record
+-- (storage.upkeep.lab_fill.tasks, commands/upkeep_lab_fill.lua) is read, not its module: that one
+-- carries the whole upkeep.
+local function fills_lab(cid)
+  local fills = storage.upkeep and storage.upkeep.lab_fill
+  local task_id = fills and fills.tasks[cid]
+  local step = task_id and storage.active_step and storage.active_step[cid]
+  if not (step and step.task_id == task_id) or (storage.held_step and storage.held_step[cid] == task_id) then
+    return false
+  end
+  local task = storage.tasks and storage.tasks[task_id]
+  return task ~= nil and task.status == "active"
+    and not (step.state == "walking" and game.tick > step.approach_deadline)
+end
+
 function M.unsafe(group, target)
   local own = math.max(threat.WATCH, target.radius or 0)
   for _, m in ipairs(group) do
+    if fills_lab(m.cid) then
+      return string.format("busy: #%d fills a lab with her research packs first", m.cid)
+    end
     local rec = storage.combat_loop and storage.combat_loop[m.cid]
     if fights(rec, target, own) then
       return string.format("busy: #%d %s", m.cid, rec.state == "flee" and "flees" or "fights")
@@ -335,8 +362,8 @@ end
 
 -- Why her walk's route to her next waypoint is refused, or nil: the pathfinder's route (its
 -- waypoints left, from where she stands) comes nearer to a seen structure or camp within its
--- keep-off (combat_flight.way_enters) -- the game's pathfinder takes no keep-off, so no other
--- route is asked. Each route of the walk is looked at once.
+-- keep-off (combat_flight.way_enters; the second answer the one it enters) -- the game's
+-- pathfinder takes no keep-off. Each route of the walk is looked at once.
 local function route_why(cid, e, goal)
   local q = storage.walking_queues and storage.walking_queues[cid]
   local route = q and q.path
@@ -354,20 +381,44 @@ local function route_why(cid, e, goal)
     return nil
   end
   local text = "way: #%d at (%.0f,%.0f): her route to the gather point enters the reach of %s at (%.0f,%.0f)"
-  return string.format(text, cid, e.position.x, e.position.y, rec.name, rec.x, rec.y)
+  return string.format(text, cid, e.position.x, e.position.y, rec.name, rec.x, rec.y), rec
+end
+
+-- A refused route is a pause of her walk, never its end (P28: a begun destruction is finished): a
+-- waypoint off the danger it enters (detour, from where she stands) put before her next one, at
+-- most REROUTES times an order; true, or false when none is found or they are spent.
+local function rerouted(cid, e, order, points, goal, rec)
+  order.detours = order.detours or {}
+  local used = order.detours[cid] or 0
+  if used >= M.REROUTES then
+    return false
+  end
+  local far = u.distance(e.position, order.base) > u.distance(order.gather, order.base) + threat.WATCH
+  local w = detour({ cid = cid, e = e }, e.position, goal, rec, far)
+  if not w then
+    return false
+  end
+  order.detours[cid] = used + 1
+  table.insert(points, 1, w)
+  return true
 end
 
 -- Member `cid`'s move in the gather phase of `order`: along her waypoints (order.ways, each
--- dropped once reached) to the gather point, standing there; or nil and why her route is refused.
+-- dropped once reached) to the gather point, standing there -- a refused route walked round
+-- (rerouted); or nil and why her route is refused with no way round.
 function M.move(cid, e, order)
-  local points = order.ways and order.ways[cid] or {}
+  order.ways = order.ways or {}
+  order.ways[cid] = order.ways[cid] or { order.gather }
+  local points = order.ways[cid]
   while #points > 1 and u.distance(e.position, points[1]) <= u.ARRIVE do
     table.remove(points, 1)
   end
   local goal = #points > 1 and points[1] or order.gather
-  local refused = route_why(cid, e, goal)
-  if refused then
+  local refused, rec = route_why(cid, e, goal)
+  if refused and not (rec and rerouted(cid, e, order, points, goal, rec)) then
     return nil, refused
+  elseif refused then
+    return { walk = points[1] }
   end
   if goal == order.gather and u.distance(e.position, goal) <= u.ARRIVE then
     return { stand = true }

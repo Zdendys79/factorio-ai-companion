@@ -28,8 +28,8 @@
 -- - pending(order): whether a placed turret still stands; check(order): the last pick-up checked
 --   (the order's end: its turret gone before the holder's next look);
 -- - order.placed = {{turret, worm, spot}} every turret placed in this order, across its worms;
---   order.worm_state[cid] = {out, ready, misses}; order.acted = true at each throw or placing (the
---   order's deadline is renewed).
+--   order.worm_state[cid] = {out, ready, misses}; order.acts counts each throw or placing (a step of
+--   the order's progress: commands/clear_progress.lua).
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
@@ -155,7 +155,7 @@ local function grenade_move(order, cid, e, worm, distance)
   if not throw(e, worm.position) then
     return missed(st, cid, e, worm, stand)
   end
-  st.out, st.ready, st.misses, order.acted = true, game.tick + grenade.cooldown, 0, true
+  st.out, st.ready, st.misses, order.acts = true, game.tick + grenade.cooldown, 0, (order.acts or 0) + 1
   return out_of(cid, e, worm) or { stand = true }
 end
 
@@ -234,7 +234,7 @@ local function at_spot(order, cid, e, worm, row, i)
   end
   order.placed = order.placed or {}
   order.placed[#order.placed + 1] = { turret = turret, worm = worm.unit_number, spot = i }
-  order.acted = true
+  order.acts = (order.acts or 0) + 1
   return nil
 end
 

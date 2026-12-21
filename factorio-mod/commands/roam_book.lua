@@ -21,6 +21,8 @@
 --                        (Python keys its holds by it, not by the place)
 --   camp_at(si, p)    -- the camp whose danger holds point `p`, or nil
 --   fight(si, p, on)  -- that camp marked fought or not
+--   units(surface, p) -- the units standing in that camp's danger now (none with no camp there):
+--                        a camp fight tracks them, its progress their deaths
 --   cleared(surface, p) -- whether that camp has no unit left in its danger (then dropped)
 --   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
 --                        that saw its whole place empty -- never one whose time ran out or that
@@ -186,6 +188,21 @@ function M.fight(si, p, on)
   end
 end
 
+-- The query of the units standing in the camp `rec`'s danger (a fight's live read where she
+-- fights).
+local function in_danger(rec)
+  return { type = "unit", force = "enemy", position = { x = rec.x, y = rec.y }, radius = rec.radius }
+end
+
+local function units_in(surface, rec)
+  return surface.count_entities_filtered(in_danger(rec))
+end
+
+function M.units(surface, p)
+  local rec = M.camp_at(surface.index, p)
+  return rec and surface.find_entities_filtered(in_danger(rec)) or {}
+end
+
 -- Whether the camp on surface `surface` whose danger holds `p` is cleared: no enemy unit stands in
 -- its danger any more (a fight's live read where she fights) -- then it is dropped. A camp gone
 -- already counts as cleared.
@@ -193,9 +210,7 @@ function M.cleared(surface, p)
   local list = book()
   for i, rec in ipairs(list) do
     if rec.si == surface.index and is_camp(rec) and live(rec) and u.distance(rec, p) <= rec.radius then
-      local centre = { x = rec.x, y = rec.y }
-      local left = { type = "unit", force = "enemy", position = centre, radius = rec.radius }
-      if surface.count_entities_filtered(left) > 0 then
+      if units_in(surface, rec) > 0 then
         return false
       end
       table.remove(list, i)

@@ -1,23 +1,65 @@
 -- No step of hers goes into a wave at the base (factorio-ai docs/combat.md 3.6, 3.7): a step whose
 -- place, or her straight way to it, lies within a wave's area plus her watch (attack_book.wave_on_way:
 -- a hit there within HOT_TICKS) is not started, and one she walks to is held; she waits off the
--- wave (the combat loop moves her off it) until the area rests. The wait is bounded by the attack
--- itself: HOT_TICKS after its last hit.
+-- wave until the area rests -- HOT_TICKS after its last hit. The hold is bounded (B2: the defence
+-- comes first): waves that do not rest end only when the defence and the repairs stand, so once the
+-- base has had no rest for BOUND_TICKS her watch is no longer kept off it -- a [HOLD FAULT] logged
+-- once a restless span --: she works up to the wave's own area (the hits' box: the defence and the
+-- repairs on its safe side), never a step in it or a way through it, and the wave's units she meets
+-- are her combat loop's (fought as judged, or fled); the full hold comes back only once the area
+-- rested and a new wave hits.
 --   blocks(cid, e, pos) -- the wave on her way to `pos` (logged with [WHY] once per wave), or nil;
 --                          she is held from the pool RECHECK ticks
 --   waiting(cid)        -- whether she is held from the pool now
---   on_way(e, pos)      -- the wave on her way to `pos`, or nil (read-only: blocks' test)
+--   on_way(e, pos)      -- the wave on her way to `pos`, or nil (blocks' test; past the bound only
+--                          the wave's own area, without her watch round it)
+-- storage.wave_rest[si] = {since, seen, told}: the tick the base's waves began without rest, the
+-- last look that saw one, and whether the bound's fault was logged
 local attack_book = require("commands.attack_book")
 local threat = require("commands.combat_threat")
 
 local M = {}
 
 M.RECHECK = 60 -- ticks between two looks at a held companion's next step
+-- the longest span of waves without rest that holds her steps: five of a wave's hot spans
+M.BOUND_TICKS = 5 * attack_book.HOT_TICKS
 
--- The wave at the base on `e`'s way to `pos` (its place or her straight way to it), or nil --
--- read-only.
+-- Whether the base on surface `si` has had waves without rest past BOUND_TICKS (module header);
+-- a look that sees none, or none for a whole hot span, starts the span afresh.
+local function restless(si)
+  storage.wave_rest = storage.wave_rest or {}
+  local rest = storage.wave_rest[si]
+  if not attack_book.hot(si) then
+    storage.wave_rest[si] = nil
+    return false
+  end
+  if not rest or game.tick - rest.seen > attack_book.HOT_TICKS then
+    rest = { since = game.tick }
+    storage.wave_rest[si] = rest
+  end
+  rest.seen = game.tick
+  local held = game.tick - rest.since
+  if held <= M.BOUND_TICKS then
+    return false
+  end
+  if not rest.told then
+    rest.told = true
+    log(string.format("[ai-companion] [HOLD FAULT] wave: the base's waves held her steps %d ticks, past "
+      .. "their bound (%d): the steps go on, the defence and the repairs first", held, M.BOUND_TICKS))
+  end
+  return true
+end
+
+-- The wave at the base on `e`'s way to `pos` (its place or her straight way to it) -- within her
+-- watch of its area, only its area itself once the waves have held past their bound (restless) --,
+-- or nil.
 function M.on_way(e, pos)
-  return pos and attack_book.wave_on_way(e.surface.index, e.position, pos, threat.WATCH) or nil
+  local si = e.surface.index
+  local wave = pos and attack_book.wave_on_way(si, e.position, pos, threat.WATCH)
+  if not wave or not restless(si) then
+    return wave
+  end
+  return attack_book.wave_on_way(si, e.position, pos, 0)
 end
 
 function M.blocks(cid, e, pos)

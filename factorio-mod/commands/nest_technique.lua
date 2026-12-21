@@ -20,17 +20,22 @@
 --   worm's range when it allows, else her walk in counts as a throw's; they are picked up once
 --   the worm is dead; too few spots: "turret: no place for ...";
 -- - grenades first (no structure to place), else turrets; the technique is {kind, per worm
---   {unit, count}, grenades | turrets, magazines, ammo and holder}; short of its items: why
+--   {unit, count}, grenades | turrets, magazines, ammo and holder; acts: its throws or placings;
+--   seconds: each act's exposure and the healing of its fire, a turret creep's turrets' time to
+--   kill too -- the clearing's bound counts them}; short of its items: why
 --   ("grenade: #cid needs ..." -- every member throws, each holds her share -- | "turret: ...") and
 --   each short member's keep (arms_keep.for_items) raised to her share -- the turrets' magazines
 --   are the holder's ammo (nest_safety's ammo rule);
---   neither unlocked nor held: "worm: ..." (the controller wishes the research).
+--   neither unlocked nor held: "worm: ..." (the controller wishes the research);
+-- - beside(group, parts): the turret creep's turrets standing armed at the nest now, as guns of
+--   its defenders' fight (nest_safety's units rule).
 local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local ArmsKeep = require("commands.arms_keep")
 local spots = require("commands.nest_turret_spots")
+local turrets_left = require("commands.nest_turret_left")
 
 local M = {}
 
@@ -80,10 +85,29 @@ local function walk_seconds(group, tiles)
   return 2 * math.max(0, tiles) / speed
 end
 
+-- The seconds one act at a stand `off` tiles from `worm` takes the group: her exposure there
+-- (`exposed`) and her healing of the most fire a member takes in it (her prototype's healing, after
+-- its time in combat) before her next act.
+local function act_seconds(group, parts, worm, off, exposed)
+  local damage = 0
+  for _, m in ipairs(group) do
+    local fire = fire_at(parts, worm, off, function(other)
+      return (m.nums.by_name[other.name] or {}).dps or 0
+    end)
+    damage = math.max(damage, fire * exposed)
+  end
+  local proto = prototypes.entity[group[1].e.name]
+  local per_second = (proto.healing_per_tick or 0) * 60
+  if damage <= 0 or per_second <= 0 then
+    return exposed
+  end
+  return exposed + damage / per_second + (proto.ticks_to_stay_in_combat or 0) / 60
+end
+
 -- The grenades each worm takes, or nil and why when a grenade hurts it not or a throw is not
 -- survived.
 local function grenade_plan(group, parts, live_hp, grenade)
-  local plan, total = {}, 0
+  local plan, total, seconds = {}, 0, 0
   local stand = grenade.range - u.ARRIVE
   for _, worm in ipairs(parts) do
     if worm.type == "turret" then
@@ -98,9 +122,10 @@ local function grenade_plan(group, parts, live_hp, grenade)
       local count = math.ceil(live_hp(worm) / hit - 1e-9)
       plan[#plan + 1] = { unit = worm.unit, count = count }
       total = total + count
+      seconds = seconds + count * act_seconds(group, parts, worm, stand, exposed)
     end
   end
-  return { kind = "grenade", worms = plan, grenades = total }
+  return { kind = "grenade", worms = plan, grenades = total, acts = total, seconds = seconds }
 end
 
 -- The worms' damage a second against the gun turret (its resistances).
@@ -121,7 +146,7 @@ end
 -- The turrets, magazines and spots each worm takes; nil and why when too few spots stand; nil, nil
 -- and the cause when its rounds hurt it not or her walk in to place them is not survived.
 local function turret_plan(group, parts, live_hp, turret)
-  local plan, turrets, magazines, taken = {}, 0, 0, {}
+  local plan, turrets, magazines, taken, seconds = {}, 0, 0, {}, 0
   local off = turret.range - u.ARRIVE
   for _, worm in ipairs(parts) do
     if worm.type == "turret" then
@@ -158,9 +183,13 @@ local function turret_plan(group, parts, live_hp, turret)
       end
       plan[#plan + 1] = { unit = worm.unit, count = count, magazines = each, spots = at }
       turrets, magazines = turrets + count, magazines + count * each
+      local placing = count * act_seconds(group, parts, worm, off + reach, walk)
+      seconds = seconds + placing + rounds / (count * turret.rate)
     end
   end
-  return { kind = "turret", worms = plan, turrets = turrets, magazines = magazines }
+  local technique = { kind = "turret", worms = plan, turrets = turrets, magazines = magazines }
+  technique.acts, technique.seconds = turrets, seconds
+  return technique
 end
 
 -- Why a member lacks her share of the grenades (every member throws: each holds her share, her
@@ -234,6 +263,29 @@ local function turret_technique(group, parts, live_hp)
   plan.ammo, plan.holder = ammo, holder.cid
   local why = turrets_short(holder, plan)
   return not why and plan or nil, why, nil, true
+end
+
+-- The turret creep's turrets standing at the nest `parts` and armed now (an earlier order's, left
+-- for this one: nest_turret_left.armed) as guns of the defenders' fight -- the turrets an order
+-- places stand only for its worm step, so only these fight the defenders for certain:
+-- {count, turret, on_turret, rounds} (on_turret: a unit kind's damage a second to one of them;
+-- rounds: what they hold), or nil with none.
+function M.beside(group, parts)
+  local worms = {}
+  for _, rec in ipairs(parts) do
+    worms[rec.unit] = rec.type == "turret" or nil
+  end
+  local ammo = group[1].kit.ammo
+  local armed = turrets_left.armed(worms, ammo)
+  local turret = #armed > 0 and tools.turret(group[1].e.force, ammo)
+  if not turret then
+    return nil
+  end
+  local rounds = 0
+  for _, one in ipairs(armed) do
+    rounds = rounds + one.get_item_count(ammo) * turret.magazine
+  end
+  return { count = #armed, turret = turret, on_turret = on_turret(turret), rounds = rounds }
 end
 
 function M.judge(group, parts, live_hp, gun_why)

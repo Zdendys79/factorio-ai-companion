@@ -8,6 +8,8 @@
 -- What:
 -- - book(placed, holder): the turrets still standing ({turret, worm} records; a stand's have no
 --   worm) booked with the companion who placed them (storage.nest_turrets_left);
+-- - armed(units, ammo): the booked turrets of the worms `units` standing with `ammo` in them now
+--   (a new order's judge counts them in its fight: nest_technique.beside);
 -- - adopt(units): the booked turrets of the worms `units` ({[unit] = true}) handed to a new order
 --   on their nest (its placed list) and dropped from the book;
 -- - sweep(): each booked turret gone is dropped; one whose worm is dead (or none) and that stands
@@ -41,6 +43,17 @@ function M.book(placed, holder)
       list[#list + 1] = { turret = rec.turret, worm = rec.worm, holder = holder }
     end
   end
+end
+
+function M.armed(units, ammo)
+  local out = {}
+  for _, rec in ipairs(left()) do
+    local turret = rec.turret
+    if turret.valid and units[rec.worm] and not rec.task and turret.get_item_count(ammo) > 0 then
+      out[#out + 1] = turret
+    end
+  end
+  return out
 end
 
 function M.adopt(units)

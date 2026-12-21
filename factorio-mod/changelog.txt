@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.348
+  Changes:
+    - A begun clearing is finished (factorio-ai P28): its progress is the units of the camp's first look that
+      die in the fight's area (clear_progress.lua), and only kills and planned acts move its bound -- three times
+      the judge's time to win; a refused route on the walk is walked round (at most 4 times a member and order);
+      a camp is "begun" and comes back after its wait; only standing, armed turrets count against a nest's
+      defenders; an order saved by an older version is migrated, never dropped unfinished.
+    - No flight or step hold from a wave with no biter near her; the wave hold is bounded (6000 ticks, then a
+      [HOLD FAULT]) and past it she works up to the wave's box, never inside.
+    - The defend errand's way carries the base (it crashed in nest_gather.rerouted); no clearing starts while a
+      member's running lab fill holds her research packs; an order holding every companion past one window is a
+      [HOLD FAULT].
+---------------------------------------------------------------------------------------------------
 Version: 0.16.347
   Changes:
     - The ground of a destroyed camp or nest is ordinary ground again (factorio-ai P28): roam_book.gone(si)
