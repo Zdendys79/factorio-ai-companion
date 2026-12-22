@@ -261,7 +261,12 @@ local function step_holder(task_id)
   if not holder then
     return { task = task_id, kind = "task" }
   end
-  return { task = task_id, kind = holder.kind or "task", priority = priority.task_rank(holder) }
+  return {
+    task = task_id,
+    kind = holder.kind or "task",
+    priority = priority.task_rank(holder),
+    comes_first = holder.comes_first or nil,
+  }
 end
 
 -- What holds the helper of task `t` (id `task_id`) while it waits only for its turn -- active

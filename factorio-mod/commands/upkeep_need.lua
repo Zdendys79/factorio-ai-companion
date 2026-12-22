@@ -4,6 +4,7 @@
 -- (1 - 0.9 x fill) (Zdendys: a production's shortage in TIME left, by its reciprocal;
 -- products piling up need the supply less, a full output still leaves a little).
 local F = require("commands.upkeep_feeds")
+local priority = require("commands.priority")
 
 local M = {}
 
@@ -48,6 +49,36 @@ M.CHEST_LOW_STACKS = 2
 -- slot lasts (~111 s: at most 6.8), so a burner without fuel goes before it.
 M.PLANT_P = 16
 M.PLANT_DARK_S = 30
+
+-- a need with no more than this many seconds of fuel is a burner about to go dry: it gets
+-- coal even while another task awaits coal (upkeep_scan_tasks, task_pool_claims.short_of)
+M.URGENT_FUEL_S = 120
+
+-- Why: one rule decides which fuel comes before everything else, for the upkeep tasks and the
+-- coal fetch alike (priority.chore_below orders them). What: FIRST_PLANT for the plant's own
+-- fuel, FIRST_DRY for another burner whose fuel lasts URGENT_FUEL_S or less at its full
+-- consumption (upkeep_need.fuel_seconds), else nil. `n`: a need or a short entry ({t, plant}).
+function M.comes_first(n)
+  if n.plant then
+    return priority.FIRST_PLANT
+  end
+  return (n.t or math.huge) <= M.URGENT_FUEL_S and priority.FIRST_DRY or nil
+end
+
+-- The comes_first of a fetch serving the needs `short` (upkeep_batch.short_entry): FIRST_DRY
+-- when any of them is a burner about to go dry (it is never held), else FIRST_PLANT when any
+-- is the plant's, else nil.
+function M.fetch_first(short)
+  local out = nil
+  for _, n in ipairs(short) do
+    local first = M.comes_first(n)
+    if first == priority.FIRST_DRY then
+      return first
+    end
+    out = out or first
+  end
+  return out
+end
 
 -- statuses in which a burner needs no fuel now (a mined-out drill, nothing to smelt)
 M.NO_NEED = {

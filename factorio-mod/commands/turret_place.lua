@@ -1,7 +1,7 @@
 -- One gun turret set down from a companion's inventory and loaded with her magazines (factorio-ai
--- docs/combat.md 3.5 the turret creep, 3.4 the stand beside her turrets).
+-- docs/combat.md 3.5 the clearing's backline, 3.4 the stand beside her turrets).
 --
--- Why: the turret creep (commands/nest_worm_fight.lua) and the stand (commands/combat_stand.lua)
+-- Why: the backline (commands/nest_backline_place.lua) and the stand (commands/combat_stand.lua)
 -- both set down a turret she carries and fill it from what she holds -- never an item made from
 -- nothing (no cheating); one place does it for both. The stand's turrets stand only for one fight
 -- and are picked up after it, so no count of the base's guards may take one for a guard.
@@ -11,6 +11,8 @@
 --   drops it), then filled with up to `magazines` of `ammo` moved from `inventories` in their
 --   order (default: her main inventory) as real stacks, a half-used magazine as it is; the
 --   turret, or nil and why (the turret given back when it cannot stand);
+-- - fill(inventories, turret, ammo, magazines): a standing turret topped up the same way (the
+--   stand's turret below its share of a fight);
 -- - mark(turret): a stand's turret booked as short-lived (storage.stand_turrets, dropped once gone);
 --   unmark(turret): no longer (one given up as lost stays a turret of the base);
 -- - marked_near(surface, position, radius): how many of the marked turrets stand within `radius`
@@ -23,7 +25,7 @@ local M = {}
 
 -- Up to `magazines` of `ammo` moved into `turret` from `inventories` in order: the real stacks
 -- (LuaItemStack.transfer_stack), so a half-used magazine goes in as it is.
-local function fill(inventories, turret, ammo, magazines)
+function M.fill(inventories, turret, ammo, magazines)
   local target = turret.get_inventory(defines.inventory.turret_ammo)
   local left = magazines
   for _, inventory in ipairs(inventories) do
@@ -58,7 +60,7 @@ function M.place(e, spot, ammo, magazines, inventories)
     return nil, string.format("turret: it cannot stand at (%.1f,%.1f)", spot.x, spot.y)
   end
   base_map.add(turret)
-  fill(inventories or { main }, turret, ammo, magazines)
+  M.fill(inventories or { main }, turret, ammo, magazines)
   return turret
 end
 

@@ -336,11 +336,11 @@ function M.party(group, ways, cannot, why, judge)
   if #coming == 0 then
     return nil, why
   end
-  local refused, first, second = judge(coming)
+  local refused, first, second, third = judge(coming)
   if refused then
     return nil, #cannot > 0 and string.format("%s; without them: %s", why, refused) or refused
   end
-  return { group = coming, ways = ways }, first, second
+  return { group = coming, ways = ways }, first, second, third
 end
 
 -- The order's ways renewed to its gather point (moved back) for its members `group`: nil, or why

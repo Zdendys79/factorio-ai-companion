@@ -69,3 +69,51 @@ for name, fire in pairs(data.raw.fire or {}) do
   fires[name] = fire_damage(fire)
 end
 data:extend({ { type = "mod-data", name = "ai-companion-fire-damage", data = fires } })
+
+-- A worm's spit for the judge of her circling fight (commands/combat_dodge.lua hit_share): the
+-- speed the worm leads its aim for, its stream's speed and the radius its splash hits within --
+-- the run-time API exposes no stream. Per worm (a turret whose attack delivers a stream):
+-- {lead, speed, radius}, as every mod left them.
+local function stream_of(attack)
+  for _, trigger in ipairs(listed(attack and attack.ammo_type and attack.ammo_type.action)) do
+    for _, delivery in ipairs(listed(trigger.action_delivery)) do
+      if delivery.type == "stream" and delivery.stream then
+        return data.raw.stream and data.raw.stream[delivery.stream]
+      end
+    end
+  end
+  return nil
+end
+
+-- The largest area radius of the stream's actions.
+local function splash_radius(stream)
+  local radius = 0
+  for _, key in ipairs({ "initial_action", "action" }) do
+    for _, trigger in ipairs(listed(stream[key])) do
+      if trigger.type == "area" and trigger.radius then
+        radius = math.max(radius, trigger.radius)
+      end
+    end
+  end
+  return radius
+end
+
+-- One worm's spit ({lead, speed, radius}), or nil when it spits no stream.
+local function spit_of(turret)
+  local attack = turret.attack_parameters
+  local stream = stream_of(attack)
+  if not (stream and stream.particle_horizontal_speed and stream.particle_horizontal_speed > 0) then
+    return nil
+  end
+  return {
+    lead = attack.lead_target_for_projectile_speed or 0,
+    speed = stream.particle_horizontal_speed,
+    radius = splash_radius(stream),
+  }
+end
+
+local streams = {}
+for name, turret in pairs(data.raw.turret or {}) do
+  streams[name] = spit_of(turret)
+end
+data:extend({ { type = "mod-data", name = "ai-companion-worm-streams", data = streams } })

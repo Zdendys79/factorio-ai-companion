@@ -1,5 +1,5 @@
 -- Where a companion flees to (factorio-ai docs/combat.md 3.4, 3.7; commands/combat_loop.lua):
--- away from the threat, towards her haven -- in the haven order: her force's gun turrets, then a
+-- away from the threat, towards her haven -- in the haven order: her force's armed gun turrets, then a
 -- guard (for a builder: one not fighting), then her base (her spiral's centre, else her force's
 -- spawn); of the first kind with one, the nearest that lies off every seen nest's reach along a
 -- way clear of them, off every wave's area (wave_safe; the way to a guard or the base off every
@@ -24,6 +24,12 @@
 --   note_trail(cid, e)       -- her trail out of a fight and on a clearing's walk (TRAIL_POINTS
 --                               points TRAIL_GAP apart): an unarmed or stuck (turned) flight's
 --                               ways back along her way in come first
+--   turret_refuge(e, reach)  -- the nearest armed gun turret of hers within `reach` off every seen
+--                               nest's and wave's danger, whatever units stand round it or on the
+--                               way (from units that outrun her: P28, a flight goes to our
+--                               turrets -- a clearing's backline among them -- and circles them)
+--   caught_refuge(e, group, reach) -- turret_refuge when units of `group` outrun her, else nil
+--                               (every branch of a flight goes there while one exists)
 --   refuge(cid, e, reach, may_join) -- the nearest safe gun turret or guard that may join her
 --                               within `reach` (no base: a fight there, not a hiding place), or nil
 --   reach(e, group)          -- how far a flight from `group` goes: out of her watch of its
@@ -323,11 +329,9 @@ local function home_of(cid, e)
   return spiral and { x = spiral.cx, y = spiral.cy } or e.force.get_spawn_position(e.surface)
 end
 
--- The places she may run to (module header), in the haven order, each kind {points, waves}: her
--- force's gun turrets within `reach` (their way may cross a wave: a wave is fought there -- the
--- turret itself never stands in one, safe), the guards `may_join` allows, her base.
-local function havens(cid, e, reach, may_join, base)
-  local turrets, guards = {}, {}
+-- Her force's gun turrets within `reach` of her holding ammo (an empty one kills nothing).
+local function armed_turrets(e, reach)
+  local out = {}
   local found = e.surface.find_entities_filtered({
     position = e.position,
     radius = reach,
@@ -335,8 +339,19 @@ local function havens(cid, e, reach, may_join, base)
     type = "ammo-turret",
   })
   for _, turret in pairs(found) do
-    turrets[#turrets + 1] = turret.position
+    local ammo = turret.get_inventory(defines.inventory.turret_ammo)
+    if ammo and not ammo.is_empty() then
+      out[#out + 1] = turret.position
+    end
   end
+  return out
+end
+
+-- The places she may run to (module header), in the haven order, each kind {points, waves}: her
+-- force's armed gun turrets within `reach` (their way may cross a wave: a wave is fought there --
+-- the turret itself never stands in one, safe), the guards `may_join` allows, her base.
+local function havens(cid, e, reach, may_join, base)
+  local turrets, guards = armed_turrets(e, reach), {}
   for other, c in pairs(storage.companions or {}) do
     if other ~= cid and c.entity and c.entity.valid and may_join(other, c) then
       guards[#guards + 1] = c.entity.position
@@ -549,6 +564,24 @@ end
 
 function M.haven(cid, e, reach, may_join, units, failed)
   return haven(cid, e, reach, may_join, true, units, failed)
+end
+
+function M.turret_refuge(e, reach)
+  local best, best_distance = nil, math.huge
+  for _, q in ipairs(armed_turrets(e, reach)) do
+    local distance = u.distance(e.position, q)
+    if distance < best_distance and not nest_at(e, q) and M.wave_safe(e, q) then
+      best, best_distance = q, distance
+    end
+  end
+  return best
+end
+
+function M.caught_refuge(e, group, reach)
+  if not (group.units and #group.units > 0) or M.escapes(e, group) then
+    return nil
+  end
+  return M.turret_refuge(e, reach)
 end
 
 function M.refuge(cid, e, reach, may_join)

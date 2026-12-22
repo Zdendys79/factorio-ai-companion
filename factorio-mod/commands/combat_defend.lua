@@ -23,7 +23,8 @@
 -- that called her, she is home (`at_home`) and free for her tasks (the clearing's kit first);
 -- only a threat makes her fight, and a task that takes her out of the base calls her back.
 --   goal(cid, e, nums, guard) -- the attack a guard answers now ({x, y, spread, id, deadline}),
---                         else her home ({..., home = true}), or nil
+--                         else her home ({..., home = true, why}: a camp in the base, a wave she
+--                         does not answer, her charting bound home or the controller's call), or nil
 --   called(cid)        -- whether the controller calls her home
 --   storage.combat_home_call[cid] = true while the controller calls her home
 --   in_base(e)         -- whether `e` stands in the base (above), read live
@@ -139,6 +140,8 @@ local function home(cid, e, rec)
   if not danger and not charting_home(cid) and not M.called(cid) then
     return nil
   end
+  local why = danger and (danger.id:find("^camp:") and "a camp in the base" or "a wave she does not answer")
+    or (charting_home(cid) and "her charting bound home" or "the controller's call")
   danger = danger or { x = base.x, y = base.y, radius = 0, id = "call:home" }
   local spawn = danger.radius > 0 and off_danger(danger, base, e.position) or base
   local run = u.distance(e.position, spawn) / threat.run_speed(e)
@@ -149,6 +152,7 @@ local function home(cid, e, rec)
     spread = 0,
     deadline = game.tick + math.ceil(threat.WALK_SLACK * run) + 2 * threat.LOOK_TICKS,
     home = true,
+    why = why,
     avoid = danger.radius > 0 and danger or nil,
   }
 end

@@ -391,19 +391,27 @@ commands.add_command("fac_task_cancel", nil, function(cmd)
   end)
 end)
 
--- Usage: /fac_task_turn <task_id> -- the task waited for its turn past its submitter's bound:
--- her upkeep chores ranked below it go only when nothing else is ready, until its step starts
--- (task_pool_pick.mark_turn_due; factorio-ai build_queue_cancel). {turn_due = true}, or
--- {turn_due = false} for a task that is not active.
+-- Usage: /fac_task_turn <task_id> [over] -- the task waited for its turn past its submitter's
+-- bound: her upkeep chores below it in the one order (priority.chore_below; `over`: it goes over
+-- every chore but a burner about to go dry -- P23's power and lab) go only when nothing else is
+-- ready, until its step starts, and her running hand-mining chore below it is ended (what she
+-- mined she keeps; task_pool_pick; factorio-ai build_queue_cancel). {turn_due = true, ended =
+-- the ended chore's id or nil}, or {turn_due = false} for a task that is not active.
 commands.add_command("fac_task_turn", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%d+)$", cmd.parameter)
+    local args = u.parse_args("^(%d+)%s*(%a*)$", cmd.parameter)
     local task_id = tonumber(args[1])
-    if not task_id then
-      u.error_response("Usage: fac_task_turn <task_id>")
+    if not task_id or (args[2] ~= "" and args[2] ~= "over") then
+      u.error_response("Usage: fac_task_turn <task_id> [over]")
       return
     end
-    u.json_response({ turn_due = pick.mark_turn_due(task_id) })
+    local due = pick.mark_turn_due(task_id, args[2] == "over")
+    local ended = due and pick.mining_chore_below(task_id) or nil
+    if ended then
+      task_pool.cancel_task(ended)
+      log("[ai-companion] [WHY] task turn: hand-mining chore " .. ended .. " ended for task " .. task_id)
+    end
+    u.json_response({ turn_due = due, ended = ended })
   end)
 end)
 

@@ -1,0 +1,77 @@
+-- Her ammo made by hand in a fight that emptied it (factorio-ai docs/combat.md 3.7; P28: she fights
+-- the units that outrun her, never a long flight).
+--
+-- Why: units faster than her catch her on any run; with her magazines spent she cannot shoot
+-- back, and with no armed turret near nothing kills them (run 1221-0u: two small biters bit her
+-- across 5000 ticks of flights, 250 to 0 health, her iron plates unused).
+-- What:
+-- - craft(cid, e, units): while her gun has no ammo and her crafting queue is empty, the first
+--   enabled recipe of an ammo her gun fires that she can make from what she holds is begun by hand
+--   (LuaControl.begin_crafting): the magazines the health of `units` (the units in her watch)
+--   takes at its rounds' damage before resistances, at most what she can make -- the combat
+--   loop's arm puts each in her ammo slot as it is made; logged; the count begun, else nil.
+local combat_log = require("commands.combat_log")
+local numbers = require("commands.combat_numbers")
+
+local M = {}
+
+-- The magazines of `ammo` the health of `units` takes (at least one).
+local function magazines_for(ammo, units)
+  local health = 0
+  for _, one in ipairs(units) do
+    health = health + (one.entity.valid and one.entity.health or 0)
+  end
+  local item = prototypes.item[ammo]
+  local rounds = health / math.max(numbers.round_damage(ammo), 1e-6)
+  return math.max(1, math.ceil(rounds / (item.magazine_size or 1)))
+end
+
+-- The ammo categories her selected gun fires (empty with no gun).
+local function categories_of(e)
+  local guns = e.get_inventory(defines.inventory.character_guns)
+  local gun = guns and e.selected_gun_index and guns[e.selected_gun_index]
+  local out = {}
+  if not (gun and gun.valid_for_read) then
+    return out
+  end
+  for _, category in ipairs(prototypes.item[gun.name].attack_parameters.ammo_categories or {}) do
+    out[category] = true
+  end
+  return out
+end
+
+-- The enabled recipe of an ammo of `categories` she can make now, and how many, or nil.
+local function makeable(e, categories)
+  for name, recipe in pairs(e.force.recipes) do
+    local product = recipe.enabled and recipe.products and recipe.products[1]
+    local item = product and prototypes.item[product.name]
+    if item and item.type == "ammo" and categories[item.ammo_category.name] then
+      local count = e.get_craftable_count(name)
+      if count > 0 then
+        return name, count
+      end
+    end
+  end
+  return nil
+end
+
+function M.craft(cid, e, units)
+  local ammo = e.get_inventory(defines.inventory.character_ammo)
+  local slot = ammo and e.selected_gun_index and ammo[e.selected_gun_index]
+  if (slot and slot.valid_for_read) or e.crafting_queue_size > 0 then
+    return nil
+  end
+  local recipe, count = makeable(e, categories_of(e))
+  if not recipe then
+    return nil
+  end
+  local product = e.force.recipes[recipe].products[1]
+  local want = magazines_for(product.name, units) / (product.amount or 1)
+  local begun = e.begin_crafting({ recipe = recipe, count = math.min(count, math.ceil(want)) })
+  if begun > 0 then
+    combat_log.change(cid, e, "rearm", string.format("%d %s", begun, recipe), "her ammo spent in a fight")
+  end
+  return begun
+end
+
+return M

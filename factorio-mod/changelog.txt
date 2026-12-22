@@ -1,4 +1,23 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.349
+  Changes:
+    - A nest is cleared by his method (factorio-ai P28): a backline of at least three gun turrets (more for
+      more units), each spot 30 tiles from every part of the nest, filled at once and repaired with repair
+      packs before the fight and before their pick-up (nest_backline*.lua); the units lured to it from a
+      point out of every worm's reach whose run back the judge checks against the units' speed and attack
+      range; then the worms, fought on the move, then the spawners one by one (nest_fight.lua); the turret
+      creep is retired; a clearing needs its backline (no fight by the guns alone).
+    - A companion in a fight never stands still: engage, refuge and break-out move on arcs
+      (combat_breakout.lua); a flight from faster units goes to our nearest armed turret and circles it,
+      with none she turns on units she outlives or disengages out of their sight; every arc, circle and fight
+      hold is bounded, its start kept across a heal; steps keep out of an alerted wave and the groups a member
+      saw; only what a member, a radar or a player sees is read.
+    - Arming in the opening: the SMG and light then heavy armour kept by both helpers once researched
+      (arms_keep.UPGRADES, read by nest_safety); magazines kept from the first research on maps with enemies.
+    - One priority order for the mod's chores and Python's requests (priority.lua): the plant's own fuel,
+      then its build, repair and the first lab over every chore; a hand-mining chore ends at a request's turn.
+    - The mod loads with no require cycle (the death hook added by control.lua).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.348
   Changes:
     - A begun clearing is finished (factorio-ai P28): its progress is the units of the camp's first look that

@@ -1,26 +1,33 @@
--- How many magazines she keeps now (factorio-ai docs/combat.md 3.7: the carry table's keep of her
--- ammo, commands/upkeep_carry.lua), by the threat she has met.
+-- How many magazines she keeps now and which arms she carries (factorio-ai docs/combat.md 3.7 and
+-- "Arming in the opening": the carry table's keeps of her ammo and gear, commands/upkeep_carry.lua).
 --
--- Why: her magazines are a need above every build -- asked from the start they would take the
--- opening's plates on a map where nothing threatens her.
+-- Why: P28 -- the companions are the predators on the map; arming is part of the opening, not an
+-- answer to an attack: both carry their gun, ammo and armour before the first nest. Before the
+-- force's first research by labs the opening's plates are the builds' (P23: power, the lab and
+-- 'automation' first), so no keep competes with them then unless a threat is in sight.
 -- What: magazines(c, full) --
 -- - none on a peaceful surface;
--- - none before the force's first research by labs, unless a threat is in sight now -- or a nest
---   clearing asks for them once she met a threat or the base was attacked (its need is no stock:
---   the clearing waits for it; before any threat no combat keep competes with the opening);
--- - none until the base was attacked (the attack book) or she saw a threat -- an enemy unit within
---   her sight, or a seen nest structure she stands within its keep-off of -- latched per body
---   (storage.arms_keep.met, by her character's unit number): no combat keep before a threat;
--- - `full` (the carry table's keep) after that; while a nest clearing waits for her ammo
---   (commands/nest_clear.lua: its rounds x its margin), at least that (storage.arms_keep.clear) --
---   once a threat was met;
+-- - `full` (the carry table's keep) once the force researched a technology by labs (latched:
+--   storage.arms_keep.researched) -- she is armed, threat or none; before that only while a
+--   threat is in her sight -- an enemy unit within her sight, or a seen nest structure she stands
+--   within its keep-off of;
+-- - while a nest clearing waits for her ammo (commands/nest_clear.lua: its rounds x its margin),
+--   at least that (storage.arms_keep.clear) -- once she is armed, met a threat (latched per
+--   body: storage.arms_keep.met, by her character's unit number) or the base was attacked (the
+--   attack book);
 -- known(c, full): the same from the book alone, changing nothing (a threat in sight now aside);
--- armour(c): the one armour she wears (docs/combat.md step 5: light armour) once her keep by the
--- threat is full, else none; for_clearing(c, magazines): the magazines a clearing needs her to carry -- the
+-- UPGRADES: her arms in their order, each once its recipe is unlocked -- the submachine gun, light
+--   armour (none once she carries the heavy armour above it), heavy armour (nest_safety's refusal
+--   for the group's arms reads the same table);
+-- carries(e, item): whether her body `e` carries `item` anywhere -- her main inventory, her gun and
+--   armour slots (nest_safety's arms check reads the same);
+-- gear(c, item): 1 of an UPGRADES item once she is armed and its recipe is unlocked and no better
+--   one of it is carried, else 0; is_gear(item): whether `item` is one of them;
+-- for_clearing(c, magazines): the magazines a clearing needs her to carry -- the
 -- fewest of the nests refused for her ammo, the one she can clear first (nil: none);
--- for_items(c, items): a worm technique's items ({[item] = count}: grenades, gun turrets) a
+-- for_items(c, items): a clearing's items ({[item] = count}: grenades, the backline's turrets) a
 -- clearing needs her to carry, the fewest of the nests so refused per item (nil: none);
--- item(c, item): that count of `item` (0: none, and none before any threat); asked(c, item):
+-- item(c, item): that count of `item` (0: none, and none before a clearing may ask); asked(c, item):
 -- what a clearing asks her to carry of `item` (her magazines or a technique's item; 0: none) --
 -- the carry upkeep tops it up whole, not only under its low share.
 local nest_book = require("commands.nest_book")
@@ -60,24 +67,39 @@ local function base_attacked()
   return storage.attack_book ~= nil and #(storage.attack_book.order or {}) > 0
 end
 
--- Whether she met a threat (latched by body) or the base was attacked, read only.
-local function threatened(c)
-  local book = storage.arms_keep
-  return (book and book.met and book.met[c.entity.unit_number]) or base_attacked()
+M.UPGRADES = {
+  { item = "submachine-gun" },
+  { item = "light-armor", above = { "heavy-armor" } },
+  { item = "heavy-armor" },
+}
+
+local GEAR = {}
+for _, upgrade in ipairs(M.UPGRADES) do
+  GEAR[upgrade.item] = upgrade
 end
 
--- Her keep by the threat met alone, read only: `full` once she met a threat after the first
--- research, else none.
-local function threat_keep(c, full)
+-- Whether she keeps her arms by the book, read only: not on a peaceful surface, once the force
+-- researched by labs (P28: arming is part of the opening).
+local function armed(c)
   local book = storage.arms_keep
-  return book and book.researched and threatened(c) and full or 0
+  return not c.entity.surface.peaceful_mode and book ~= nil and book.researched == true
 end
 
--- The magazines a clearing asks her to carry, read only: none on a peaceful surface or before any
--- threat (a peaceful opening's plates are the builds').
+-- Whether a clearing may ask her to carry its items, read only: she is armed, she met a threat
+-- (latched by body) or the base was attacked -- before any of those an opening's plates are the
+-- builds'.
+local function askable(c)
+  if c.entity.surface.peaceful_mode then
+    return false
+  end
+  local book = storage.arms_keep
+  return armed(c) or (book and book.met and book.met[c.entity.unit_number]) or base_attacked()
+end
+
+-- The magazines a clearing asks her to carry, read only (askable).
 local function clearing_ask(c)
   local book = storage.arms_keep
-  if c.entity.surface.peaceful_mode or not threatened(c) then
+  if not askable(c) then
     return 0
   end
   return book and book.clear and book.clear[c.entity.unit_number] or 0
@@ -85,12 +107,8 @@ end
 
 -- Her keep as the book holds it, read only (`full`: the carry table's keep): the planned stock of
 -- the base's magazines (commands/upkeep_turret.lua kept_magazines) -- a threat in sight now aside.
--- An attack on the base counts for a companion whose own keep was never asked (the scout's).
 function M.known(c, full)
-  if c.entity.surface.peaceful_mode then
-    return 0
-  end
-  return math.max(threat_keep(c, full), clearing_ask(c))
+  return math.max(armed(c) and full or 0, clearing_ask(c))
 end
 
 -- The book (made, and its parts added, on first use: nil-safe for any older save).
@@ -101,8 +119,8 @@ local function book_of()
   return book
 end
 
--- Her level by the threat read afresh: 0 (peaceful, or no threat met) or `full` (the book latched).
-local function threat_level(c, full)
+-- Her level read afresh, the book latched: 0 (peaceful, or not armed) or `full`.
+local function arms_level(c, full)
   local e = c.entity
   if e.surface.peaceful_mode then
     return 0
@@ -111,18 +129,46 @@ local function threat_level(c, full)
   local now = threat_in_sight(e)
   book.researched = book.researched or researched(e.force)
   book.met[e.unit_number] = book.met[e.unit_number] or now or base_attacked()
-  return now and full or threat_keep(c, full)
+  return (now or armed(c)) and full or 0
 end
 
--- The magazines companion `c` keeps now (module header): the clearing's ask on top.
+-- The magazines companion `c` keeps now (module header): her own keep, a clearing's ask apart
+-- (asked).
 function M.magazines(c, full)
-  return math.max(threat_level(c, full), clearing_ask(c))
+  return arms_level(c, full)
 end
 
--- The armour she keeps worn (module header): one once her keep by the threat is full, else none
--- (a clearing's ask raises no armour).
-function M.armour(c)
-  return threat_level(c, 1) >= 1 and 1 or 0
+function M.is_gear(item)
+  return GEAR[item] ~= nil
+end
+
+function M.carries(e, item)
+  for _, kind in ipairs({
+    defines.inventory.character_main,
+    defines.inventory.character_guns,
+    defines.inventory.character_armor,
+  }) do
+    local inv = e.get_inventory(kind)
+    if inv and inv.get_item_count(item) > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+-- The count of the gear `item` she keeps now (module header; a clearing's ask raises none).
+function M.gear(c, item)
+  local upgrade = GEAR[item]
+  local recipe = upgrade and c.entity.force.recipes[item]
+  if not (recipe and recipe.enabled) or arms_level(c, 1) < 1 then
+    return 0
+  end
+  for _, better in ipairs(upgrade.above or {}) do
+    if M.carries(c.entity, better) then
+      return 0
+    end
+  end
+  return 1
 end
 
 function M.for_clearing(c, magazines)
@@ -151,7 +197,7 @@ function M.asked(c, item)
 end
 
 function M.item(c, item)
-  if c.entity.surface.peaceful_mode or not threatened(c) then
+  if not askable(c) then
     return 0
   end
   local book = storage.arms_keep

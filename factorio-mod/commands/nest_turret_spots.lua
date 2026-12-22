@@ -1,15 +1,17 @@
--- Where a clearing's turret creep sets its gun turrets round a worm (factorio-ai docs/combat.md
--- 3.5; commands/nest_technique.lua picks them when it judges, commands/nest_worm_fight.lua places
--- them).
+-- Where a clearing sets its gun turrets: the backline's arc round the nest and its turrets inside it
+-- (factorio-ai docs/combat.md 3.5; commands/nest_backline.lua picks them when it judges,
+-- commands/nest_backline_place.lua places them), a stand's beside her (combat_stand.lua).
 --
 -- Why: a fixed spot on a tree, a rock or water failed the order only after her walk in, and the
 -- next order failed the same way; a spot is chosen only where a turret can stand now, or where
 -- only trees and rocks stand that she fells first (P7: what stands in a build's way is felled).
 -- What:
--- - pick(surface, force, worm, toward, off, count, taken): `count` spots `off` tiles from the
---   worm's position `worm`, on the arc round it nearest the point `toward` (the base), SPOT_GAP
---   apart, none nearer than a turret's side to a spot of `taken` (other worms', the ones given up),
---   tried outward from the middle up to TRIES x `count` places; each {x, y}; nil when fewer stand;
+-- - pick(surface, force, centre, toward, off, count, taken, fits): `count` spots `off` tiles from
+--   `centre`, on the arc round it nearest the point `toward`, SPOT_GAP apart, none nearer than a
+--   turret's side to another of them or to a spot of `taken` (spots already given, the ones given
+--   up) -- their rounding to the grid may bring two arc places closer -- and each one
+--   `fits(spot)` accepts (nil: any), tried outward from the middle up to TRIES x `count` places;
+--   each {x, y}; nil when fewer stand;
 -- - blockers(surface, spot): the trees and rocks standing on a spot (her felling), {} when none;
 -- - state(surface, force, spot): "free", "fell" (only trees, rocks or a character on it) or nil.
 local u = require("commands.init")
@@ -54,10 +56,10 @@ function M.state(surface, force, spot)
 end
 
 -- The arc's place `k` steps from its middle (the side `toward`), snapped to a turret's grid.
-local function arc_place(worm, dx, dy, off, k)
+local function arc_place(centre, dx, dy, off, k)
   local a = k * M.SPOT_GAP / off
   local vx, vy = dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
-  return { x = math.floor(worm.x + vx * off + 0.5), y = math.floor(worm.y + vy * off + 0.5) }
+  return { x = math.floor(centre.x + vx * off + 0.5), y = math.floor(centre.y + vy * off + 0.5) }
 end
 
 -- Whether `spot` keeps a turret's side off every spot of `taken`.
@@ -70,17 +72,18 @@ local function apart(spot, taken)
   return true
 end
 
-function M.pick(surface, force, worm, toward, off, count, taken)
-  local length = u.distance(worm, toward)
+function M.pick(surface, force, centre, toward, off, count, taken, fits)
+  local length = u.distance(centre, toward)
   local dx, dy = 1, 0
   if length > 0 then
-    dx, dy = (toward.x - worm.x) / length, (toward.y - worm.y) / length
+    dx, dy = (toward.x - centre.x) / length, (toward.y - centre.y) / length
   end
   local out = {}
   for i = 0, M.TRIES * count - 1 do
     local k = (i % 2 == 0) and i / 2 or -(i + 1) / 2
-    local spot = arc_place(worm, dx, dy, off, k)
-    if apart(spot, taken or {}) and M.state(surface, force, spot) then
+    local spot = arc_place(centre, dx, dy, off, k)
+    local free = apart(spot, taken or {}) and apart(spot, out)
+    if free and (not fits or fits(spot)) and M.state(surface, force, spot) then
       out[#out + 1] = spot
       if #out == count then
         return out

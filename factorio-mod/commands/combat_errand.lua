@@ -3,8 +3,8 @@
 -- errand's: a guard's defence of the base first (commands/combat_defend.lua: she walks to the
 -- attack hitting it; its units in her sight are the engage rule's) unless the group's clearing
 -- holds her, then the group's nest clearing, every member's (commands/nest_clear.lua: her next
--- move -- walk to the gather point or her stand, shoot a structure, stand, flee, or a step in
--- turns in a worm's range: commands/nest_worm_fight.lua).
+-- move -- walk to the gather point or her stand, shoot a structure, wait, flee, or a step in
+-- turns in a worm's range: commands/nest_fight.lua; in the fight never standing: fight_step).
 --   run(cid, c, e, rec, nums, loop) -- whether she has one (done with none: the loop's record
 --                                      left); `loop`: the loop's enter, leave, flee, stop_walk
 --                                      and guards (combat_loop.errand_loop)
@@ -18,6 +18,9 @@ local nest_clear = require("commands.nest_clear")
 local defend = require("commands.combat_defend")
 local gathering = require("commands.nest_gather")
 local stranded = require("commands.combat_stranded")
+local dodge = require("commands.combat_dodge")
+local wave_guard = require("commands.wave_guard")
+local rule = require("commands.combat_engage_rule")
 
 local M = {}
 
@@ -34,10 +37,15 @@ local function walk_to(cid, rec, goal)
 end
 
 -- Her way to the defence's goal `goal` (nest_gather.ways: straight, round a danger, or by the
--- base), as a one-member order for nest_gather.move -- kept for that goal once found, looked for
--- again at every look while none is found; nil while she has none.
+-- base), as a one-member order for nest_gather.move -- kept for that goal while her errand goes
+-- on, looked for afresh when it begins again (after a flight, a heal or a task: a camp booked
+-- meanwhile is gone round) and at every look while none is found; nil while she has none.
 local function way_to(cid, e, goal)
   storage.combat_defend_way = storage.combat_defend_way or {}
+  local going = storage.combat_loop and storage.combat_loop[cid]
+  if not (going and going.state == "defend") then
+    storage.combat_defend_way[cid] = nil
+  end
   local kept = storage.combat_defend_way[cid]
   if kept and kept.id == goal.id then
     return kept.order
@@ -50,6 +58,20 @@ local function way_to(cid, e, goal)
   local order = { ways = ways, base = { x = base.x, y = base.y }, gather = { x = goal.x, y = goal.y } }
   storage.combat_defend_way[cid] = { id = goal.id, order = order }
   return order
+end
+
+-- The defence's walk `walk` set (none: hers stopped -- a walk `home` into a wave at the base waits
+-- off it, wave_guard's bound).
+local function defend_walk(cid, e, rec, loop, walk, home)
+  if walk and home and wave_guard.on_way(e, walk) then
+    walk = nil
+  end
+  if walk then
+    walk_to(cid, rec, walk)
+  elseif rec.walk then
+    loop.stop_walk(cid, e)
+    rec.walk = nil
+  end
 end
 
 -- The base's defence: she walks to the attack hitting it (combat_defend.goal) -- or home while a
@@ -79,15 +101,10 @@ local function defend_errand(cid, e, nums, loop, guard)
     return false -- (no safe way from here: looked at again as she moves)
   end
   local about = wave.home and wave.id or string.format("attack=%d", wave.id)
-  local why = wave.home and "a camp in the base" or "the base attacked"
+  local why = wave.home and wave.why or "the base attacked"
   local rec = loop.enter(cid, e, "defend", wave.deadline, about, why)
   rec.wave, rec.target, rec.step, rec.deadline = wave.id, nil, nil, wave.deadline
-  if move.walk then
-    walk_to(cid, rec, move.walk)
-  elseif rec.walk then
-    loop.stop_walk(cid, e)
-    rec.walk = nil
-  end
+  defend_walk(cid, e, rec, loop, move.walk, wave.home)
   return true
 end
 
@@ -95,6 +112,24 @@ end
 -- kept way dropped on a mod change, found again by way_to at her next look.
 function M.migrate()
   storage.combat_defend_way = {}
+end
+
+-- Her step in the clearing's fight where its move holds her place (a structure shot from range, a
+-- wait at the backline's home): on an arc round the target at her distance from it, else milling
+-- round where she stopped (rec.mill_at, within ARRIVE) -- P28, his word: she keeps moving in a
+-- fight, never holds a position. Out of the fight phase (gathering, placing) nil.
+local function fight_step(cid, e, rec, target)
+  if not nest_clear.fighting(cid, false) then
+    return nil
+  end
+  if target and target.valid then
+    local distance = math.max(u.distance(e.position, target.position), u.ARRIVE)
+    return dodge.orbit(cid, e, target.position, distance).step
+  end
+  if not rec.mill_at or u.distance(e.position, rec.mill_at) > 2 * u.ARRIVE then
+    rec.mill_at = { x = e.position.x, y = e.position.y }
+  end
+  return rule.mill(cid, e, rec.mill_at)
 end
 
 -- A nest clearing's next move (nest_clear.step). Whether she has one.
@@ -113,10 +148,14 @@ local function clear_errand(cid, c, e, nums, loop)
   rec.target, rec.step = target, move.step
   if move.walk then
     walk_to(cid, rec, move.walk)
-  elseif rec.walk then
+    rec.mill_at = nil
+    return true
+  end
+  if rec.walk then
     loop.stop_walk(cid, e)
     rec.walk = nil
   end
+  rec.step = rec.step or fight_step(cid, e, rec, target)
   return true
 end
 

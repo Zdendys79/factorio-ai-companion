@@ -9,19 +9,15 @@ local Fetch = require("commands.upkeep_fetch")
 local B = require("commands.upkeep_batch")
 local Claims = require("commands.task_pool_claims")
 local Logs = require("commands.upkeep_logs")
+local Need = require("commands.upkeep_need")
 
 local M = {}
 
 local log_once = Logs.log_once
--- a need with no more than this many seconds of fuel is urgent: it gets coal even while
--- another task awaits coal (upkeep.lua coal_awaited_by_step, task_pool_claims.short_of)
-local URGENT_FUEL_S = 120
-
--- Whether need n comes before another task's coal: the plant's fuel (P15: the plant before
--- every other coal consumer), or a burner about to go dry -- its fuel lasting URGENT_FUEL_S
--- or less at its full consumption (upkeep_need.fuel_seconds): about to break (P25).
+-- Whether need n comes before another task's coal (upkeep_need.comes_first: the plant's fuel,
+-- P15, or a burner about to go dry, P25).
 local function first(n)
-  return n.plant or (n.t or math.huge) <= URGENT_FUEL_S
+  return Need.comes_first(n) ~= nil
 end
 
 -- Whether need n gets no coal now: another task waits for coal (its required steps miss
@@ -126,7 +122,7 @@ local function submit(cfg, s, n, amount, item, swap)
     s.mine[n.key] = r.task_id
     -- (one that comes first is never ranked below a build whose turn is due:
     -- task_pool_pick.below_due)
-    storage.tasks[r.task_id].comes_first = first(n) or nil
+    storage.tasks[r.task_id].comes_first = Need.comes_first(n)
     -- (a burner given less than its room, a fuel chest less than its 4 stacks -- her
     -- coal or wood short: the fill goes on past the low mark until full -- reviews of
     -- 0.16.177)
@@ -249,7 +245,7 @@ local function refresh_open(s)
     local t = storage.tasks[task_id]
     if s.by_key[key] and t then
       t.priority = s.by_key[key].p
-      t.comes_first = first(s.by_key[key]) or nil
+      t.comes_first = Need.comes_first(s.by_key[key])
     elseif not s.acting(task_id) then
       ledger.cancel_task(task_id, "upkeep: no longer needed")
       storage.tasks[task_id] = nil

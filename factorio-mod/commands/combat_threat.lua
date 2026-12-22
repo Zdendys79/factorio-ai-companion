@@ -394,6 +394,17 @@ end
 -- The one keep-off of an enemy structure `name` for her body `e` -- her look reads it, a flight
 -- goal, a scout's waypoint, a clearing's gather point and a worm fight's walk-in stay beyond it:
 -- structure_keep + her run until her next look.
+-- Whether point `p` lies off the keep-off of every worm of `worms` (entities or part records:
+-- {name, position} or {name, x, y}) for her body `e`.
+function M.off_worms(e, p, worms)
+  for _, worm in ipairs(worms) do
+    if u.distance(p, worm.position or worm) <= M.structure_reach(worm.name, e) then
+      return false
+    end
+  end
+  return true
+end
+
 function M.structure_reach(name, e)
   return structure_keep(name) + M.look_run(e)
 end

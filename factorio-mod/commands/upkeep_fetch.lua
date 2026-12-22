@@ -54,6 +54,7 @@ local priority = require("commands.priority")
 local F = require("commands.upkeep_feeds")
 local Stores = require("commands.supply_stores")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local Need = require("commands.upkeep_need")
 
 local M = {}
 
@@ -405,11 +406,14 @@ local function no_source(b, cid, item, how, S, t_min, least, log_once)
   )
 end
 
--- The fetch task submitted and booked (`how` and `got`: fetch_steps; S, t_min, p: M.update).
-local function submit_fetch(b, cid, item, steps, how, got, S, t_min, p)
+-- The fetch task submitted and booked (`how` and `got`: fetch_steps; S, t_min, p: M.update;
+-- `first`: the comes_first of the needs it serves, upkeep_need.fetch_first).
+local function submit_fetch(b, cid, item, steps, how, got, S, t_min, p, first)
   local r = ledger.submit_task(cid, steps, "upkeep", p)
   if r.task_id then
     b.task_id, b.got = r.task_id, got
+    -- (the fuel that comes first, first in the one order: priority.chore_below)
+    storage.tasks[r.task_id].comes_first = first
     -- (mining by hand -- no drill of it to be had: a shortage Python is told of too)
     if how == "mine" then
       b.mined = { item = item, short = S, tick = game.tick }
@@ -457,8 +461,9 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   -- once, a trip every few seconds)
   local S = math.max(1, want - free)
   local p = math.log(S, 2) + math.log(target / math.max(1, t_min), 2)
+  local first = Need.fetch_first(short)
   if t then
-    t.priority = p
+    t.priority, t.comes_first = p, first
     return
   end
   if held_off(b) then
@@ -505,7 +510,7 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     no_source(b, cid, item, how, S, t_min, least, log_once)
     return
   end
-  submit_fetch(b, cid, item, steps, how, got, S, t_min, p)
+  submit_fetch(b, cid, item, steps, how, got, S, t_min, p, first)
 end
 
 -- The material cid is supply short of, for the status (Python plans more drills with

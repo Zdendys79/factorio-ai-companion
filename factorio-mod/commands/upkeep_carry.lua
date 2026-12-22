@@ -11,9 +11,11 @@
 --   most, a building BUILDING_KEEP, wood upkeep_fuel_keep.WOOD_STOCK while no production makes
 --   the small poles -- upkeep_fuel_keep.wood_keep -- else none; her magazines MAGAZINE_KEEP, for
 --   the combat loop's shooting back -- factorio-ai docs/combat.md 3.7; fewer or none while she
---   met no threat, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden;
---   one light armour, worn, once her magazine keep is full -- arms_keep.armour; the grenades and
---   gun turrets a nest clearing's worm technique needs, while it waits for them -- arms_keep.item);
+--   is armed, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden;
+--   one of each of her arms once its recipe is unlocked -- the submachine gun, light armour, heavy
+--   armour, the best worn and wielded by the combat loop -- arms_keep.gear; the grenades, gun
+--   turrets and repair packs a nest clearing's worm technique and backline need: no keep of
+--   their own, only a clearing's ask -- arms_keep.asked);
 --   what she carries of an item counts her gun, ammo and armour slots too (carried), a top-up fills her
 --   main inventory to the keep less them;
 -- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
@@ -21,11 +23,14 @@
 --   any need's) at ARMS_PRIORITY, above every build, so she is armed before her next errand --
 --   with `arms`: it never waits -- a furnace, the drills, room (above every build, a wait would
 --   hold her builds; it fails at once, held off and logged);
---   it is asked whenever its recipe is unlocked;
+--   it is asked whenever its recipe is unlocked; only her own keep is urgent -- what a clearing
+--   asks beyond it (arms_keep.asked: hundreds of magazines, grenades, turrets) is topped up at
+--   PRIORITY, below every build, giving way to a build ready (P23: arming never starves power,
+--   the lab and research; the clearing's kit request carries its own rank);
 -- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building)
---   but for her ARMS;
+--   but for her urgent ARMS;
 --   an item under LOW_SHARE of its keep -- or under what a nest clearing asks her to carry
---   (arms_keep.asked: the clearing waits for it whole) -- and not held off, the one furthest
+--   (arms_keep.asked: topped up to that count) -- and not held off, the one furthest
 --   below its keep first
 --   (an item whose recipe her force has not unlocked skipped) and that a top-up gets any of now
 --   (gets_any: wood, a place holding it, or a craft her surplus makes -- each ingredient her
@@ -73,14 +78,25 @@ M.KEEP = {
   ["stone-furnace"] = M.BUILDING_KEEP,
   ["wooden-chest"] = M.BUILDING_KEEP,
   ["firearm-magazine"] = M.MAGAZINE_KEEP,
-  ["light-armor"] = 1, -- (worn: arms_keep.armour)
+  ["submachine-gun"] = 1, -- (her arms: arms_keep.gear)
+  ["light-armor"] = 1,
+  ["heavy-armor"] = 1,
   grenade = 0, -- (a worm technique's: arms_keep.item while a clearing waits for them)
-  ["gun-turret"] = 0, -- (the turret creep's, the same)
+  ["gun-turret"] = 0, -- (the backline's, the same)
+  ["repair-pack"] = 0, -- (the backline's repair, the same)
 }
 
-M.ARMS = { ["firearm-magazine"] = true, ["light-armor"] = true, grenade = true, ["gun-turret"] = true }
--- the arms a clearing's worm technique asks for, kept only while it waits for them
-local TECHNIQUE_ITEMS = { grenade = true, ["gun-turret"] = true }
+M.ARMS = {
+  ["firearm-magazine"] = true,
+  ["submachine-gun"] = true,
+  ["light-armor"] = true,
+  ["heavy-armor"] = true,
+  grenade = true,
+  ["gun-turret"] = true,
+  ["repair-pack"] = true,
+}
+-- the arms a clearing's worm technique and backline ask for, kept only while it waits for them
+local TECHNIQUE_ITEMS = { grenade = true, ["gun-turret"] = true, ["repair-pack"] = true }
 M.LOW_SHARE = 0.5 -- under this share of its keep: a top-up
 M.PRIORITY = 0.4 -- below every upkeep need and the surplus put-away (upkeep_surplus.PRIORITY)
 M.ARMS_PRIORITY = priority.BASE.dismantle -- (above every build kind: armed first)
@@ -89,11 +105,11 @@ local MAX_BACKOFF_DOUBLINGS = 4 -- x16
 M.LOG_BOOKS = {}
 
 function M.init()
-  -- storage.upkeep.carry = {tasks = {[cid] = task_id}, item = {[cid] = item}, backoff =
-  --   {[cid] = {[item] = {until_tick, n}}}}
+  -- storage.upkeep.carry = {tasks = {[cid] = task_id}, item = {[cid] = item}, target =
+  --   {[cid] = {count, urgent}}, backoff = {[cid] = {[item] = {until_tick, n}}}}
   storage.upkeep = storage.upkeep or {}
   local s = storage.upkeep.carry or {}
-  for _, k in ipairs({ "tasks", "item", "backoff" }) do
+  for _, k in ipairs({ "tasks", "item", "target", "backoff" }) do
     s[k] = s[k] or {}
   end
   storage.upkeep.carry = s
@@ -101,16 +117,16 @@ function M.init()
 end
 
 -- The count of `item` she keeps now (wood: none once a production makes the small poles; her
--- ammo by the threat she has met, arms_keep).
+-- ammo and her arms once she is armed, arms_keep).
 function M.keep_of(c, item)
   if item == "wood" then
     return math.min(FuelKeep.WOOD_STOCK, FuelKeep.wood_keep(c))
   end
-  if item == "light-armor" then
-    return ArmsKeep.armour(c)
+  if ArmsKeep.is_gear(item) then
+    return ArmsKeep.gear(c, item)
   end
   if TECHNIQUE_ITEMS[item] then
-    return ArmsKeep.item(c, item)
+    return 0
   end
   if M.ARMS[item] then
     return ArmsKeep.magazines(c, M.KEEP[item])
@@ -200,7 +216,7 @@ local function prune(s, cid)
   if task_id then
     storage.tasks[task_id] = nil
   end
-  s.tasks[cid], s.item[cid] = nil, nil
+  s.tasks[cid], s.item[cid], s.target[cid] = nil, nil, nil
   return nil
 end
 
@@ -260,20 +276,31 @@ function M.gets_any(cid, c, item, want)
   return makes(cid, c, item, free_counter(cid, c), {})
 end
 
--- The items under LOW_SHARE of their keep (`arms_only`: of ARMS), not held off and obtainable,
--- the furthest below its keep first: {item, keep, share} records.
+-- The top-up `item` wants now: {item, keep, share, urgent} -- under LOW_SHARE of its keep (her
+-- arms urgent: ARMS), else under what a clearing asks (to that count, not urgent) -- or nil.
+local function want_of(c, item)
+  local keep = M.keep_of(c, item)
+  local have = carried(c, item)
+  if keep > 0 and have / keep < M.LOW_SHARE then
+    return { item = item, keep = keep, share = have / keep, urgent = M.ARMS[item] == true }
+  end
+  local ask = ArmsKeep.asked(c, item)
+  if have < ask then
+    return { item = item, keep = ask, share = have / ask, urgent = false }
+  end
+  return nil
+end
+
+-- The items a top-up is wanted for (want_of; `arms_only`: only her urgent arms), not held off
+-- and obtainable, the furthest below its keep first.
 local function wanted(s, cid, c, arms_only)
   local off = s.backoff[cid] or {}
   local out = {}
   for item in pairs(M.KEEP) do
-    local keep = M.keep_of(c, item)
     local held = off[item]
-    local asked = keep > 0 and not (arms_only and not M.ARMS[item])
-    if asked and not (held and game.tick < held.until_tick) and obtainable(c, item) then
-      local share = carried(c, item) / keep
-      if share < M.LOW_SHARE or carried(c, item) < ArmsKeep.asked(c, item) then
-        out[#out + 1] = { item = item, keep = keep, share = share }
-      end
+    local w = not (held and game.tick < held.until_tick) and obtainable(c, item) and want_of(c, item)
+    if w and (w.urgent or not arms_only) then
+      out[#out + 1] = w
     end
   end
   table.sort(out, function(a, b)
@@ -282,30 +309,31 @@ local function wanted(s, cid, c, arms_only)
   return out
 end
 
--- The first wanted item a top-up gets any of (gets_any): item, the count her main inventory is
--- filled to (its keep less her arms) -- or nil; each wanted one
--- that gets none held off (a task for it could only fail).
+-- The first wanted item a top-up gets any of (gets_any): its want_of record -- or nil; each
+-- wanted one that gets none held off (a task for it could only fail).
 local function most_wanted(s, cid, c, arms_only)
   for _, w in ipairs(wanted(s, cid, c, arms_only)) do
     if M.gets_any(cid, c, w.item, w.keep - carried(c, w.item)) then
-      return w.item, w.keep - in_arms(c, w.item)
+      return w
     end
     hold_off(s, cid, w.item, "gets none now (no place holds it, her surplus makes none)")
   end
   return nil
 end
 
--- One top-up task of `item` to `keep` submitted (module header); a refused submit logged.
-local function submit(s, cid, item, keep)
-  local arms = M.ARMS[item] == true
+-- One top-up task of the want `w` submitted (module header): her main inventory filled to its
+-- keep less her arms, at ARMS_PRIORITY when urgent, else at PRIORITY; a refused submit logged.
+local function submit(s, cid, c, w)
+  local arms = M.ARMS[w.item] == true
+  local count = w.keep - in_arms(c, w.item)
   local r = ledger.submit_task(cid, {
-    { type = "ensure_item", item = item, count = keep, stock = not arms or nil, arms = arms or nil },
-  }, "upkeep", arms and M.ARMS_PRIORITY or M.PRIORITY)
+    { type = "ensure_item", item = w.item, count = count, stock = not arms or nil, arms = arms or nil },
+  }, "upkeep", w.urgent and M.ARMS_PRIORITY or M.PRIORITY)
   if not r.task_id then
-    log("[ai-companion] upkeep carry: the top-up of " .. item .. " not submitted: " .. tostring(r.error))
+    log("[ai-companion] upkeep carry: the top-up of " .. w.item .. " not submitted: " .. tostring(r.error))
     return
   end
-  s.tasks[cid], s.item[cid] = r.task_id, item
+  s.tasks[cid], s.item[cid], s.target[cid] = r.task_id, w.item, { count = w.keep, urgent = w.urgent }
 end
 
 -- The carry scan of one companion (module header).
@@ -316,21 +344,21 @@ function M.scan(cid, c, acting, _log_once)
   local open = prune(s, cid)
   local building = Stock.building(cid)
   if open then
-    local item = s.item[cid]
-    local filled = item and carried(c, item) >= M.keep_of(c, item)
-    local gives_way = building and not M.ARMS[item] -- (her arms are no stock: a build waits)
+    local item, target = s.item[cid], s.target[cid] or {}
+    local filled = item and carried(c, item) >= (target.count or M.keep_of(c, item))
+    local gives_way = building and not target.urgent -- (her own arms are no stock: a build waits)
     if (gives_way or filled) and not acting(s.tasks[cid]) then
       local why = building and "upkeep carry: a build is ready" or "upkeep carry: filled"
       ledger.cancel_task(s.tasks[cid], why)
       storage.tasks[s.tasks[cid]] = nil
-      s.tasks[cid], s.item[cid] = nil, nil
+      s.tasks[cid], s.item[cid], s.target[cid] = nil, nil, nil
     end
     return
   end
-  -- (a build ready: only her arms are asked)
-  local item, keep = most_wanted(s, cid, c, building)
-  if item then
-    submit(s, cid, item, keep)
+  -- (a build ready: only her urgent arms are asked)
+  local w = most_wanted(s, cid, c, building)
+  if w then
+    submit(s, cid, c, w)
   end
 end
 
@@ -372,7 +400,7 @@ function M.stop(cid, acting)
   if task_id then
     storage.tasks[task_id] = nil
   end
-  s.tasks[cid], s.item[cid], s.backoff[cid] = nil, nil, nil
+  s.tasks[cid], s.item[cid], s.target[cid], s.backoff[cid] = nil, nil, nil, nil
 end
 
 return M

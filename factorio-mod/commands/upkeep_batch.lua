@@ -157,7 +157,8 @@ function M.coal(cfg, n, free, extra, swap)
 end
 
 -- A need she has no free coal for, as an entry of the fetch's short list
--- (commands/upkeep_fetch.lua): {want = the coal it wants, t, target}, or nil -- only a
+-- (commands/upkeep_fetch.lua): {want = the coal it wants, t, target, plant = the plant's own
+-- fuel}, or nil -- only a
 -- need whose fuel lasts under its target (min(TARGET_S, what its full slot / chest
 -- lasts)) sends her to get coal, ranked against that target (reviews of 0.16.177: a
 -- half slot of a stone furnace, ~1100 s, made a fetch that outranked every build; a
@@ -180,7 +181,7 @@ function M.short_entry(cfg, n)
   end
   local coal = prototypes.item[cfg.FUEL]
   want = math.min(want, math.ceil(math.max(0, n.target - n.t) * n.usage * 60 / coal.fuel_value))
-  return { want = math.min(math.max(want, least), room), t = n.t, target = n.target }
+  return { want = math.min(math.max(want, least), room), t = n.t, target = n.target, plant = n.plant }
 end
 
 -- What she may give of a fuel other than coal (`inv` her main inventory): wood above

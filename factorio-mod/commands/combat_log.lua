@@ -4,6 +4,7 @@
 -- the fights for the hold registry (B2), the deaths to end the run with their cause.
 --   change(cid, e, state, about, why) -- "[combat] #cid STATE tick=T at (x,y) ABOUT why=WHY"
 --   about(group)                      -- the target, or the count of the threats
+--   progress(cid, e, word, detail, moved, group) -- a fight's progress line (module body)
 --   on_died(ev)                       -- on_entity_died (events.lua): a companion's death booked
 --   watch()                           -- {fights = {[cid] = {state, why, until}},
 --                                        deaths = {[cid] = {tick, x, y, cause, force,
@@ -40,18 +41,23 @@ function M.about(group, target)
   return string.format("threats=%d units+%d worms", #group.units, #group.worms)
 end
 
--- A flight's progress line (every combat_loop.FLIGHT_TOLD ticks): her place, her goal, the tiles
--- she moved since the last line and the threats.
-function M.flight(cid, e, goal, moved, group)
+-- A fight's progress line (every combat_flight_check.FLIGHT_TOLD ticks of a flight or an
+-- engagement: no fight goes unseen between its changes): `word` (fleeing, engaged), her place,
+-- `detail` (a flight's goal, an engagement's why), the tiles she moved since the last line, her
+-- health and the threats.
+function M.progress(cid, e, word, detail, moved, group)
   log(
     string.format(
-      "[ai-companion] [combat] #%d fleeing tick=%d at (%.1f,%.1f) goal=%s moved=%.1f %s",
+      "[ai-companion] [combat] #%d %s tick=%d at (%.1f,%.1f) %s moved=%.1f health=%d/%d %s",
       cid,
+      word,
       game.tick,
       e.position.x,
       e.position.y,
-      goal and string.format("(%.1f,%.1f)", goal.x, goal.y) or "none",
+      detail,
       moved,
+      e.health,
+      e.max_health,
       M.about(group)
     )
   )

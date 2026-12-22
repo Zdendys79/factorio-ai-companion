@@ -380,6 +380,15 @@ function M.distance(a, b)
   return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
 end
 
+-- The point `off` tiles from `from` towards `to` (`from` itself when they coincide).
+function M.toward(from, to, off)
+  local length = M.distance(from, to)
+  if length == 0 then
+    return { x = from.x, y = from.y }
+  end
+  return { x = from.x + (to.x - from.x) / length * off, y = from.y + (to.y - from.y) / length * off }
+end
+
 -- Distance-scaled approach/walk deadline: 25 ticks/tile (~3.7x the expected walk speed)
 -- so a legitimately long walk is never aborted, but a companion genuinely STUCK on an
 -- obstacle (standable != path-reachable) bails fast instead of hanging indefinitely.

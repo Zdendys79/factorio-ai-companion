@@ -269,6 +269,19 @@ function M.in_sight(surface, x, y)
   return game.forces.player.is_chunk_visible(surface, { cx, cy })
 end
 
+-- the enemy units within `radius` of `p` on `surface` that stand in sight now (in_sight: a
+-- companion's, a radar's or a player's) -- never what no one sees (P28: no cheating)
+function M.seen_units(surface, p, radius)
+  local out = {}
+  local near = { position = p, radius = radius, force = "enemy", type = "unit" }
+  for _, unit in ipairs(surface.find_entities_filtered(near)) do
+    if M.in_sight(surface, unit.position.x, unit.position.y) then
+      out[#out + 1] = unit
+    end
+  end
+  return out
+end
+
 -- whether the chunk of tile (x, y) on surface `si` was seen
 function M.is_seen(si, x, y)
   local s = storage.seen_chunks and storage.seen_chunks[si]

@@ -18,6 +18,10 @@ M.BUILD_MAX = 2.9
 -- the mod's own upkeep tasks (commands/upkeep.lua): their priority is computed (the
 -- time a burner's fuel lasts, its output's fill) and kept up to date by the upkeep
 M.UPKEEP_KIND = "upkeep"
+-- what an upkeep chore's comes_first names (upkeep_need.comes_first): the plant's own fuel
+-- (P15) and a burner about to go dry (P25)
+M.FIRST_PLANT = "plant"
+M.FIRST_DRY = "dry"
 
 -- The base priority of a task kind (nil for an unknown kind).
 -- @param kind string|nil
@@ -91,6 +95,28 @@ end
 -- @return number
 function M.task_rank(t)
   return t.priority or M.base(t.kind) or 0
+end
+
+-- The one order of her upkeep chores against a task whose turn is due (/fac_task_turn: it waited
+-- for its turn past its submitter's bound; factorio-ai src/rl/power_first.py): first a burner
+-- about to go dry (t.comes_first "dry", P25) -- never held; then a task marked over the chores
+-- (t.turn_over_chores: P23's power, lab and first research -- the plant's build and repair, the
+-- first lab, the coal line that ends her hand-mining for the plant); then the plant's own fuel
+-- (t.comes_first "plant", P15) -- served first until such a task's wait reached its bound, one
+-- window of her time: past it a hand-mining that cannot keep the boilers up would hold the lab
+-- and the coal line, the real remedy, for good; then by base priority (task_rank). Whether
+-- `chore` is an upkeep chore that goes below the due task `due`.
+-- @param chore table the chore's task
+-- @param due table the task whose turn is due
+-- @return boolean
+function M.chore_below(chore, due)
+  if chore.kind ~= M.UPKEEP_KIND or chore.comes_first == M.FIRST_DRY then
+    return false
+  end
+  if due.turn_over_chores == true then
+    return true
+  end
+  return not chore.comes_first and M.task_rank(chore) < M.task_rank(due)
 end
 
 -- Tiles that count as one unit of distance in the nearness root (Zdendys: the nearness was too

@@ -44,6 +44,7 @@ local combat_loop = require("commands.combat_loop")
 local defend = require("commands.combat_defend")
 local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
+local wave_guard = require("commands.wave_guard")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -110,6 +111,9 @@ end
 -- Whether her straight way from `from` to `p` crosses a seen enemy base or its danger (nest_at),
 -- looked at every combat_flight.SAMPLE_STEP tiles; from within one (she is leaving it): no.
 local function crosses_nest(e, from, p)
+  if wave_guard.on_way(e, p) then
+    return true -- (a wave at the base, or its units, on her way: wave_guard)
+  end
   if nest_at(e, from) then
     return false
   end
@@ -226,7 +230,7 @@ local function next_waypoint(cid, e, s)
     local p, hold = lead_point(e, s, k)
     local g = ground(e, p)
     if g == "free" and crosses_nest(e, e.position, p) then
-      g = "nest" -- (her way there crosses one: the point farther out, else the next)
+      g = "nest" -- (her way there crosses one, or a wave at the base: the point farther out, else the next)
     elseif g == "free" and not home_from(cid, e, p) then
       g = "no_way_home" -- (no way back home from it: the same)
     end

@@ -1,19 +1,29 @@
 -- The engage rule's arithmetic (factorio-ai docs/combat.md 3.4; commands/combat_loop.lua): whether
 -- she kills a group, how long an engagement may last, where she aims and steps.
 --   aim(rec, group, gun_range)       -- rec.target: the nearest unit within her gun's range, or nil
+--   shoot(cid, e, rec, group, nums)  -- her shot in a flight (none once disengaged), ammo made
 --   killable(e, group, kit, nums)    -- whether she kills `group` before it takes her below
 --                                       RESERVE_SHARE, and the seconds it takes
 --   caught(e, flight, group)         -- whether units in her watch outrun her flight (not one
 --                                       from a stalemate or a worm)
---   survives(e, group, kit, nums)    -- whether she outlives `group` in a fight she cannot run
---                                       from (her whole health, not the reserve)
 --   cornered(rec, e, group, kit, nums) -- whether units that outrun her, once she fled the fight,
---                                       are fought since she survives them (combat_loop's decide)
+--                                       are fought (stands_ground; combat_loop's decide)
+--   taken(cid, rec, e, group, kit, nums) -- why she fights a group she does not kill above her reserve:
+--                                       "cornered" (cornered), "expected" (her clearing's fight,
+--                                       nest_clear.expects), or nil
+--   stands_ground(e, group, kit, nums) -- whether she fights units that outrun her: she outlives
+--                                       them (survives) and no armed gun turret of hers lies in
+--                                       a flight's reach (P28: a flight goes to our turrets; one
+--                                       there, she runs to it and fights only there; none and
+--                                       she would not outlive them: her flight turns in arcs)
+--   survives(e, group, kit, nums) -- whether she outlives `group` in a fight she cannot run
+--                                       from (her whole health, not the reserve)
 --   turns_on(e, flight, group, kit, nums) -- whether a caught flight turns on the units in her
---                                       watch (she survives them)
+--                                       watch (stands_ground)
 --   turns(cid, e, flight, group, kit, nums, stand_tiles) -- whether her flight turns into a fight:
 --                                       an armed flight within `stand_tiles` of its refuge with
---                                       the group on her, a caught one she wins alone (turns_on)
+--                                       the group on her, a caught one with no armed turret in
+--                                       reach (turns_on)
 --                                       or beside the turrets she carries (combat_stand.check: a
 --                                       check only, nothing set down), or her clearing's expected
 --                                       fight (nest_clear.expects)
@@ -21,7 +31,24 @@
 --   in_reach(e, group, nums, look_ticks) -- whether its nearest unit is within her gun's range plus
 --                                       one look's run (on a clearing's walk a fight starts
 --                                       only there)
---   engage_move(e, group, nums, look_ticks, held, skip) -- her step ("kite" away, "close" in -- never
+--   walks_on(cid, e, rec, group, nums, can, look_ticks) -- whether her clearing's walk goes on past
+--                                       `group` out of her reach: one she kills (`can`), any
+--                                       while she walks to lure the nest's units to its backline
+--                                       (nest_clear.luring), or -- her errand not yet begun too --
+--                                       before the fight the nest's own units at home
+--                                       (nest_clear.unroused)
+--   circling(cid, e, group, skip) / mill(cid, e, centre) -- her step on an arc round the nearest threat /
+--                                       round `centre` within ARRIVE (P28: never standing)
+--   round(cid, e, group, stand_tiles) -- her step round the turrets she fights beside: a clearing's
+--                                       backline (nest_clear.round), else -- `group` outruns her
+--                                       (P28: never a long run) -- her nearest armed gun turret
+--                                       within `stand_tiles` her flight may take as a refuge
+--                                       (combat_flight.refuge), circled at a turret spot's gap;
+--                                       nil with neither
+--   engage_move(cid, e, group, nums, look_ticks, held, skip, round) -- her step: `round` when
+--                                       given (her step round the turrets she fights beside:
+--                                       round), else ("kite" on an arc out of the deepest keep
+--                                       she stands in, combat_dodge.orbit; "close" in -- never
 --                                       `held`: she fights from where she stands; only on a unit
 --                                       within her gun's range plus one look's run or attacking
 --                                       the base (attack_book.wave_at), never on one
@@ -33,6 +60,9 @@ local flight_way = require("commands.combat_flight")
 local attack_book = require("commands.attack_book")
 local nest_clear = require("commands.nest_clear")
 local stand = require("commands.combat_stand")
+local dodge = require("commands.combat_dodge")
+local spots = require("commands.nest_turret_spots")
+local rearm = require("commands.combat_rearm")
 
 local M = {}
 
@@ -44,22 +74,29 @@ function M.aim(rec, group, gun_range)
   rec.target = nearest and gun_range and nearest.distance <= gun_range and nearest.entity or nil
 end
 
--- The step away from the threat she stands deepest within the keep of, or nil.
-local function step_away(e, group, gun_range, look_ticks)
-  local worst, depth = nil, 0
+-- Her shot in a flight (`rec`, her loop's record) at the nearest unit in her gun's range -- none
+-- once disengaged (a shot draws them on) -- and her spent ammo made by hand (combat_rearm).
+function M.shoot(cid, e, rec, group, nums)
+  M.aim(rec, group, not rec.disengaged and nums and nums.range or nil)
+  rearm.craft(cid, e, group.units)
+end
+
+-- Her step on an arc round the threat she stands deepest within the keep of -- out to its keep
+-- and along it (combat_dodge.orbit: circles and arcs, his base of every move in a fight) -- or nil.
+local function step_away(cid, e, group, gun_range, look_ticks)
+  local worst, depth, keep = nil, 0, 0
   for _, list in ipairs({ group.units, group.worms }) do
     for _, one in ipairs(list) do
       local inside = threat.keep(e, one, gun_range, look_ticks) - one.distance
       if inside > depth then
-        worst, depth = one, inside
+        worst, depth, keep = one, inside, inside + one.distance
       end
     end
   end
   if not worst then
     return nil
   end
-  local p, from = e.position, worst.entity.position
-  return u.get_direction(p, { x = 2 * p.x - from.x, y = 2 * p.y - from.y })
+  return dodge.orbit(cid, e, worst.entity.position, keep).step
 end
 
 -- Whether she kills `group` with `kit` before it takes her below RESERVE.
@@ -82,13 +119,37 @@ function M.caught(e, flight, group)
   return not NEVER_TURNS[flight.why] and #group.units > 0 and not flight_way.escapes(e, group)
 end
 
+-- Whether she fights `group` though she may not kill it above her reserve: she fled this fight
+-- already (`rec`, her loop's record: in flight, or marked outnumbered), its units outrun her
+-- (combat_flight.escapes) and no armed gun turret of hers lies within the flight's reach
+-- (stands_ground) -- a flight would only add their bites.
+function M.cornered(rec, e, group, kit, nums)
+  local fled = rec ~= nil and (rec.state == "flee" or rec.outnumbered == true)
+  local outrun = #group.units > 0 and not flight_way.escapes(e, group)
+  return fled and outrun and M.stands_ground(e, group, kit, nums)
+end
+
+function M.taken(cid, rec, e, group, kit, nums)
+  if M.cornered(rec, e, group, kit, nums) then
+    return "cornered"
+  end
+  return nest_clear.expects(cid, e, group, kit) and "expected" or nil
+end
+
+-- Whether she fights units that outrun her rather than run (P28: a flight from moving enemies goes
+-- to our armed turrets and circles them, never far): she outlives them (survives) and no armed gun
+-- turret of hers lies in a flight's reach (combat_flight.turret_refuge) -- one there, her flight
+-- holds until she reaches it; none, and a fight she would not outlive: her flight turns in arcs.
+function M.stands_ground(e, group, kit, nums)
+  return M.survives(e, group, kit, nums) and flight_way.turret_refuge(e, flight_way.reach(e, group)) == nil
+end
+
 -- Whether she outlives `group` in a fight she cannot run from: her ammo holds its rounds and its
 -- damage over her time to kill it, plus one more attack of each of its units (one cooldown: a unit
--- still bites between her last round and its death), stays below her health. The reserve of
--- killable is the bar for a fight she may decline; from chasers that outrun her a flight only adds
--- their bites, so the bar is her life less that one cooldown.
+-- still bites between her last round and its death), stays below her health -- her whole health:
+-- from chasers that outrun her a flight only adds their bites; the reserve is killable's bar.
 function M.survives(e, group, kit, nums)
-  if not kit or group.immune or group.rounds > kit.rounds then
+  if not (kit and nums) or group.immune or group.rounds > kit.rounds then
     return false
   end
   local last = 0
@@ -99,17 +160,9 @@ function M.survives(e, group, kit, nums)
   return group.rounds / nums.rate * group.dps + last < e.health
 end
 
--- Whether she fights `group` though she may not kill it above her reserve: she fled this fight
--- already (`rec`, her loop's record: in flight, or marked outnumbered), its units outrun her
--- (combat_flight.escapes) and she outlives them (survives) -- a flight would only add their bites.
-function M.cornered(rec, e, group, kit, nums)
-  local fled = rec ~= nil and (rec.state == "flee" or rec.outnumbered == true)
-  return fled and #group.units > 0 and not flight_way.escapes(e, group) and M.survives(e, group, kit, nums)
-end
-
--- Whether a caught flight turns on the units in her watch: she outlives the fight (survives).
+-- Whether a caught flight turns on the units in her watch (stands_ground).
 function M.turns_on(e, flight, group, kit, nums)
-  return M.caught(e, flight, group) and M.survives(e, group, kit, nums)
+  return M.caught(e, flight, group) and M.stands_ground(e, group, kit, nums)
 end
 
 -- Whether her flight turns into a fight (module header).
@@ -137,6 +190,14 @@ function M.in_reach(e, group, nums, look_ticks)
   return nearest ~= nil and nearest.distance <= nums.range + run
 end
 
+function M.walks_on(cid, e, rec, group, nums, can, look_ticks)
+  local walking = rec ~= nil and rec.state == "clear" and (can or nest_clear.luring(cid))
+  if not (walking or (nums and nest_clear.unroused(cid, e, group))) then
+    return false
+  end
+  return not M.in_reach(e, group, nums, look_ticks)
+end
+
 -- Whether she closes in on `nearest` (module header): beyond her gun's range by no more than one
 -- look's run -- an attacker of the base (in a wave's area) by any distance --, and off every seen
 -- nest's danger but the `skip` ones.
@@ -148,10 +209,51 @@ local function closes(e, nearest, nums, look_ticks, skip)
     and not flight_way.nest_danger(e, at, skip)
 end
 
--- Her move in an engagement: away from a threat whose keep she stands in ("kite"), else towards
--- the nearest unit while she closes on it ("close"; not `held`), else none.
-function M.engage_move(e, group, nums, look_ticks, held, skip)
-  local away = step_away(e, group, nums.range, look_ticks)
+function M.round(cid, e, group, stand_tiles)
+  local backline = nest_clear.round(cid, e, stand_tiles)
+  if backline or flight_way.escapes(e, group) then
+    return backline
+  end
+  local turret = flight_way.turret_refuge(e, stand_tiles)
+  return turret and dodge.orbit(cid, e, turret, spots.SPOT_GAP).step
+end
+
+-- Her step on an arc round the nearest threat of `group` at her distance from it -- never inside
+-- its attack's reach (its prototype's range plus ARRIVE: she steps out of it between its bites) --,
+-- off every seen nest's danger but the `skip` ones (the other way round, else milling), or nil
+-- with no threat (P28, his word: she keeps moving in a fight, never holds a position).
+function M.circling(cid, e, group, skip)
+  local nearest = group.nearest or (group.worms and group.worms[1])
+  if not nearest then
+    return nil
+  end
+  local function safe(q)
+    return flight_way.nest_danger(e, q, skip) == nil
+  end
+  local attack = prototypes.entity[nearest.entity.name].attack_parameters
+  local reach = (attack and attack.range or 0) + u.ARRIVE
+  local centre, radius = nearest.entity.position, math.max(nearest.distance, reach)
+  local step = dodge.orbit(cid, e, centre, radius, safe).step
+  if not step then -- (her way round it enters a nest's danger: the other way round, else she mills)
+    storage.orbit_sense[cid] = -storage.orbit_sense[cid]
+    step = dodge.orbit(cid, e, centre, radius, safe).step or M.mill(cid, e, e.position)
+  end
+  return step
+end
+
+-- Her step milling round `centre` within u.ARRIVE of it: where she stays, she keeps moving (P28).
+function M.mill(cid, e, centre)
+  return dodge.orbit(cid, e, centre, u.ARRIVE / 2).step
+end
+
+-- Her move in an engagement: round a clearing's backline (`round`), else away from a threat whose
+-- keep she stands in ("kite"), else towards the nearest unit while she closes on it ("close"; not
+-- `held`), else on an arc round the nearest threat ("circle": never standing, P28).
+function M.engage_move(cid, e, group, nums, look_ticks, held, skip, round)
+  if round then
+    return round, "round" -- (at a clearing's backline: round it, its turrets kill the units)
+  end
+  local away = step_away(cid, e, group, nums.range, look_ticks)
   if away then
     return away, "kite"
   end
@@ -159,7 +261,8 @@ function M.engage_move(e, group, nums, look_ticks, held, skip)
   if nearest and not held and closes(e, nearest, nums, look_ticks, skip) then
     return u.get_direction(e.position, nearest.entity.position), "close"
   end
-  return nil, nil
+  local arc = M.circling(cid, e, group, skip)
+  return arc, arc and "circle" or nil
 end
 
 return M

@@ -177,7 +177,7 @@ end
 -- ~36 coal, the deficit unchanged; [COALPUT] insert steps of the upkeep into one chest).
 -- A SOFT block: a need that is not urgent (more than URGENT_FUEL_S of fuel left) gets no
 -- coal from her meanwhile; an urgent one (a boiler about to die) still does
--- (URGENT_FUEL_S: commands/upkeep_scan_tasks.lua).
+-- (URGENT_FUEL_S: commands/upkeep_need.lua).
 local function coal_awaited_by_step(cid)
   for _, t in pairs(storage.tasks) do
     if t.cid == cid and t.status == "active" and t.kind ~= "upkeep" then

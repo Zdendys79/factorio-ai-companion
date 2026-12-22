@@ -1,6 +1,8 @@
 -- Clearing the trees and rocks in her way while she walks (control.lua's walking
 -- queues): which obstacle she mines (q.clearing_target), with the engine's own sustained
 -- mining, how long before she leaves it, and the obstacles a path waypoint is flagged for.
+-- A walk marked q.no_clearing (a combat flight: standing to mine among the units she flees kills
+-- her) mines nothing: its stuck steps are the steering's bypass and re-path.
 local u = require("commands.init")
 local queues_core = require("commands.queues_core")
 local inv_watch = require("commands.inventory_watch")
@@ -152,6 +154,9 @@ end
 -- "re-setting mining_state every tick" bug already caught and fixed in
 -- tick_gather_queues, 2026-07-03).
 function M.tick(q, e)
+  if q.no_clearing then
+    return -- (a walk that must not stop: a combat flight is never held by a tree)
+  end
   drop_finished_target(q, e)
   pick_target_ahead(q, e)
   time_target(q, e)
@@ -240,7 +245,7 @@ end
 -- q.clearing_target + mining_state mechanism (not a separate one-shot entity.mine{}
 -- -- same reasoning as above: mining_time is real, one-shot calls fail silently).
 function M.stuck_scan(q, e, moved)
-  if moved < 0.3 and not q.clearing_target then
+  if moved < 0.3 and not q.clearing_target and not q.no_clearing then
     local nearby = obstacles.find_clearable_obstacles(e.surface, e.position, 4)
     local near = obstacles.minable_ahead(e, q, nearby, e.position, obstacles.walk_heading(q), nil)
     if near then

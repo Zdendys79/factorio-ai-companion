@@ -7,14 +7,25 @@
 -- that damages a ground unit standing in it for up to its lifetime (1800 ticks); standing still
 -- in it to heal killed her (run 1220zj).
 --   acid_at(e)            -- the nearest enemy puddle within ACID_KEEP of her, or nil
---   circle(cid, e, goal)  -- her step towards `goal` in a worm's reach ({step = direction}): turned
---                            45 degrees off the straight line, to the other side at every look (a
---                            worm's spit, led for a constant direction, misses), the first of
---                            those, straight, or 90 degrees off whose next look's point lies off
---                            every acid puddle
---   unsafe(e)             -- where she must not stand still to heal, and why: a seen nest's reach
---                            (a clearing's own worms too -- a heal is no errand: "nest"), a
---                            wave's area ("wave"), an acid puddle ("acid"); nil when none
+--   circle(cid, e, goal, safe) -- her step towards `goal` in a worm's reach ({step = direction}):
+--                            turned 45 degrees off the straight line, to the other side at every
+--                            look (a worm's spit, led for a constant direction, misses), the
+--                            first of those, straight, or 90 degrees off whose next look's point
+--                            lies off every acid puddle (and `safe(q)` holds, when given: none
+--                            then is {step = nil})
+--   orbit(cid, e, centre, radius, safe) -- her step round `centre` at `radius` (the arcs and circles of
+--                            every movement in an attack, P28): towards the point one look's run
+--                            ahead on that circle, in her own sense of turning, by circle's turns
+--   hit_share(e, stream, distance) -- the share of a worm's spits (`stream`: combat_tools
+--                            .worm_stream) that hit her at `distance` while she moves by circle's
+--                            turns: each spit aimed where her heading at its shot would take her
+--                            in the time its aim leads for, a hit when she stands within its
+--                            splash radius of that point when the stream lands; every tick of
+--                            one period of her turns is a shot
+--   unsafe(e, skip)       -- where she must not stand still to heal, and why: a seen nest's reach
+--                            (a clearing's own worms too -- a heal is no errand: "nest"; the
+--                            structures of `skip`, her order's spawners, not), a wave's area
+--                            ("wave"), an acid puddle ("acid"); nil when none
 --   ACID_KEEP             -- tiles off a puddle's centre: the largest stream splash radius of the
 --                            game's worms (behemoth 2, enemy-constants.lua) -- the run-time API
 --                            gives no fire's extent
@@ -55,7 +66,7 @@ local function turned(dx, dy, degrees)
   return dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
 end
 
-function M.circle(cid, e, goal)
+function M.circle(cid, e, goal, safe)
   storage.dodge = storage.dodge or {}
   local side = -(storage.dodge[cid] or 1)
   storage.dodge[cid] = side
@@ -71,15 +82,55 @@ function M.circle(cid, e, goal)
     local vx, vy = turned(dx, dy, degrees)
     local q = { x = p.x + vx * ahead, y = p.y + vy * ahead }
     first = first or q
-    if not acid_near(e.surface, q) then
+    if not acid_near(e.surface, q) and (not safe or safe(q)) then
       return { step = u.get_direction(p, q) }
     end
   end
-  return { step = u.get_direction(p, first) }
+  return { step = not safe and u.get_direction(p, first) or nil }
 end
 
-function M.unsafe(e)
-  local danger = flight_way.in_danger(e, e.position)
+function M.orbit(cid, e, centre, radius, safe)
+  storage.orbit_sense = storage.orbit_sense or {}
+  local sense = storage.orbit_sense[cid] or 1
+  storage.orbit_sense[cid] = sense
+  local p = e.position
+  local length = u.distance(p, centre)
+  local dx, dy = 1, 0
+  if length > 0 then
+    dx, dy = (p.x - centre.x) / length, (p.y - centre.y) / length
+  end
+  local step = math.deg(sense * threat.look_run(e) / math.max(radius, 1))
+  local vx, vy = turned(dx, dy, step)
+  return M.circle(cid, e, { x = centre.x + radius * vx, y = centre.y + radius * vy }, safe)
+end
+
+-- Her place `t` ticks into her turns at `speed` tiles a tick (her line along x, each look's
+-- leg 45 degrees to the other side of it, the first to the left) and her velocity then.
+local function zigzag(t, speed, look)
+  local along, across = speed * math.cos(math.rad(45)), speed * math.sin(math.rad(45))
+  local leg = math.floor(t / look)
+  local into = t - leg * look
+  local side = leg % 2 == 0 and into or look - into
+  return { x = along * t, y = across * side }, { x = along, y = leg % 2 == 0 and across or -across }
+end
+
+function M.hit_share(e, stream, distance)
+  local speed, look = threat.run_speed(e), threat.LOOK_TICKS
+  local led = stream.lead > 0 and distance / stream.lead or 0
+  local flight = distance / stream.speed
+  local hits = 0
+  for shot = 0, 2 * look - 1 do
+    local at, velocity = zigzag(shot, speed, look)
+    local aim = { x = at.x + velocity.x * led, y = at.y + velocity.y * led }
+    if u.distance(zigzag(shot + flight, speed, look), aim) <= stream.radius then
+      hits = hits + 1
+    end
+  end
+  return hits / (2 * look)
+end
+
+function M.unsafe(e, skip)
+  local danger = flight_way.in_danger(e, e.position, nil, skip)
   if danger then
     return danger, danger.wave and "wave" or "nest"
   end

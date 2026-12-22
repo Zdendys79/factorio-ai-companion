@@ -18,7 +18,9 @@
 -- control.lua's (one handler per event): it calls base_map.on_destroyed too. The enemies' events
 -- feed the attack book (commands/attack_book.lua) and the nest book (commands/nest_book.lua); a
 -- death goes to the attack book, the base map and -- a companion's -- the combat log
--- (commands/combat_log.lua; the nest book learns of any destruction from on_object_destroyed).
+-- (commands/combat_log.lua; the nest book learns of any destruction from on_object_destroyed) --
+-- and every hook of M.died_hooks (a backline turret's under a pick-up: the clearing,
+-- commands/nest_backline_place.lua, its hook added by control.lua).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local attack_book = require("commands.attack_book")
@@ -26,6 +28,10 @@ local nest_book = require("commands.nest_book")
 local combat_log = require("commands.combat_log")
 
 local M = {}
+
+-- What else hears a death, added at load by control.lua: a module this one must not require (its
+-- requires lead back here: commands/nest_backline_place.lua).
+M.died_hooks = {}
 
 local BUILT_EVENTS = {
   "on_built_entity",
@@ -61,6 +67,9 @@ script.on_event(defines.events.on_entity_died, function(ev)
   attack_book.on_died(ev)
   base_map.on_removed(ev)
   combat_log.on_died(ev)
+  for _, hook in ipairs(M.died_hooks) do
+    hook(ev)
+  end
 end)
 script.on_event(defines.events.on_entity_damaged, attack_book.on_damaged, attack_book.DAMAGE_FILTERS)
 script.on_event(defines.events.on_biter_base_built, nest_book.on_base_built)

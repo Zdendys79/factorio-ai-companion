@@ -84,29 +84,28 @@ local function turn_due(t)
   return t.turn_due ~= nil and t.turn_due == t.cursor
 end
 
--- The highest base priority (priority.task_rank) of the ready tasks of `cid` whose turn is due,
--- or nil when none is.
-local function due_rank(cid, exclude)
-  local rank = nil
+-- The ready tasks of `cid` whose turn is due (a list), not in `exclude`.
+local function due_tasks(cid, exclude)
+  local out = {}
   for task_id, t in pairs(storage.tasks) do
     if turn_due(t) and ready_for(task_id, t, cid, exclude) then
-      rank = math.max(rank or -math.huge, priority.task_rank(t))
+      out[#out + 1] = t
     end
   end
-  return rank
+  return out
 end
 
--- Why: her upkeep's chores and the submitted tasks share one ranking (the base priorities,
--- factorio-ai P25 and point C), and a stream of chores, each fresh and near her, would hold a
--- task's turn for good by nearness and age alone. What: whether task `t` is an upkeep chore
--- ranked below a task whose turn is due (`rank`: due_rank) -- it then goes only when nothing
--- else is ready. Never a fuel need that comes first (t.comes_first, upkeep_scan_tasks: the
--- plant's fuel, P15, or a burner about to go dry, P25).
-local function below_due(t, rank)
-  return rank ~= nil
-    and t.kind == priority.UPKEEP_KIND
-    and not t.comes_first
-    and priority.task_rank(t) < rank
+-- Why: her upkeep's chores and the submitted tasks share one order (priority.chore_below), and a
+-- stream of chores, each fresh and near her, would hold a task's turn for good by nearness and
+-- age alone. What: whether task `t` is an upkeep chore below a task whose turn is due (`dues`:
+-- due_tasks) -- it then goes only when nothing else is ready.
+local function below_due(t, dues)
+  for _, due in ipairs(dues) do
+    if priority.chore_below(t, due) then
+      return true
+    end
+  end
+  return false
 end
 
 -- The best ready task of `cid` and the best of those held out (t.wait_held_until, or an upkeep
@@ -115,11 +114,11 @@ end
 local function scan(cid, c, exclude, cands)
   local best_task_id, best_eff, best_pos = nil, -math.huge, nil
   local held_id, held_eff, held_pos = nil, -math.huge, nil
-  local rank = due_rank(cid, exclude)
+  local dues = due_tasks(cid, exclude)
   for task_id, t in pairs(storage.tasks) do
     local ready = ready_for(task_id, t, cid, exclude)
     local held = ready
-      and ((t.wait_held_until and game.tick < t.wait_held_until) or below_due(t, rank))
+      and ((t.wait_held_until and game.tick < t.wait_held_until) or below_due(t, dues))
     if ready then
       local eff = task_eff(t, c)
       if cands then
@@ -196,15 +195,32 @@ function M.walk_preempted(cid, c, active, t)
 end
 
 -- Task `task_id`'s turn marked due (/fac_task_turn: its submitter found it waiting for its turn
--- past its bound) until its step starts or its cursor moves. Returns whether it was marked (an
+-- past its bound) until its step starts or its cursor moves; `over_chores`: it goes over her
+-- upkeep chores whatever their rank (priority.chore_below). Returns whether it was marked (an
 -- active task with a step left).
-function M.mark_turn_due(task_id)
+function M.mark_turn_due(task_id, over_chores)
   local t = storage.tasks[task_id]
   if not (t and t.status == "active" and t.cursor <= #t.steps) then
     return false
   end
   t.turn_due = t.cursor
+  t.turn_over_chores = over_chores or nil
   return true
+end
+
+-- Why: a fetch by hand-mining runs long (each chunk mined, then the next), and a task waiting
+-- for its turn past its bound must get her then. What: the id of her running step's task when it
+-- is an upkeep chore mining by hand (an ensure_item step with `raw`) that goes below the task
+-- `task_id` whose turn is due (priority.chore_below) -- the caller ends it -- or nil.
+function M.mining_chore_below(task_id)
+  local due = storage.tasks[task_id]
+  local active = due and storage.active_step[due.cid]
+  local chore = active and active.task_id ~= task_id and storage.tasks[active.task_id]
+  local step = chore and chore.steps[chore.cursor]
+  if not (step and step.type == "ensure_item" and step.raw) then
+    return nil
+  end
+  return priority.chore_below(chore, due) and active.task_id or nil
 end
 
 -- A ready task of `cid` that makes `item` (its submit's "makes": a dead plate's restart), of

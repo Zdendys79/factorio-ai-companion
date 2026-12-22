@@ -7,7 +7,9 @@
 -- What:
 -- - check(cid, e, group, kit, nums, reach): the judge's plan for a stand against `group` now
 --   ({seconds, rounds, magazines, new}: `new` turrets still to set down), or false -- nothing set
---   down (a flight's turn asks it: combat_engage_rule.turns);
+--   down (a flight's turn asks it: combat_engage_rule.turns); none in a clearing with a backline
+--   (nest_clear.lined: its turrets, kept for it and set beforehand off the trigger distance, are
+--   her refuge once armed);
 -- - ready(cid, e, group, kit, nums, reach): whether she fights `group` beside her turrets now --
 --   check's plan carried out (commands/combat_loop.lua's decide, when she cannot kill the group
 --   alone). Her turrets of this
@@ -17,7 +19,8 @@
 --   (none set down unless all are): free ground within `reach` of her, on her side away from the
 --   group's centre (off the units' way to her), off every seen nest's danger, SPOT_GAP apart --
 --   and loaded from her magazines as real stacks (commands/turret_place.lua: her main inventory
---   first, then her ammo slot), the stand logged ("[combat] #cid stand"). Every refusal
+--   first, then her ammo slot), a turret of hers beside her below its share of the fight topped
+--   up the same way, the stand logged ("[combat] #cid stand"). Every refusal
 --   is logged once a fight with its reason ("[combat] #cid stand-refused": no turret carried, her
 --   ammo not a turret's, the judge's "gun", "ammo" or "strong", no ground, the fight's turrets
 --   spent farther off);
@@ -33,6 +36,8 @@ local spots = require("commands.nest_turret_spots")
 local turret_place = require("commands.turret_place")
 local turrets_left = require("commands.nest_turret_left")
 local judge = require("commands.combat_stand_judge")
+local nest_clear = require("commands.nest_clear")
+local ledger = require("commands.task_pool_ledger")
 
 local M = {}
 
@@ -124,9 +129,15 @@ local function spots_for(e, group, reach, count)
   return nil
 end
 
--- `new` turrets set down -- every spot found first -- and loaded with `magazines` each; true, or a
--- refusal.
+-- Her turrets beside her topped up to their share (plan.tops), then `new` turrets set down --
+-- every spot found first -- and loaded with `magazines` each; true, or a refusal.
 local function set_down(cid, e, st, group, kit, plan, new, reach)
+  local sources = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
+  for i, turret in ipairs(plan.near) do
+    if plan.tops[i] > 0 then
+      turret_place.fill(sources, turret, kit.ammo, plan.tops[i])
+    end
+  end
   if new == 0 then
     return true -- (her turrets stand: she fights on beside them while the judge holds)
   end
@@ -135,7 +146,6 @@ local function set_down(cid, e, st, group, kit, plan, new, reach)
     local why = "no free ground off the units' way within %d tiles for %d turret(s)"
     return refuse(cid, e, st, group, "ground", string.format(why, reach, new))
   end
-  local sources = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
   for _, at in ipairs(found) do
     local turret, why = turret_place.place(e, at, kit.ammo, plan.magazines, sources)
     if not turret then
@@ -157,8 +167,13 @@ end
 function M.check(cid, e, group, kit, nums, reach)
   local st = stands()[cid] or { turrets = {}, told = {} }
   stands()[cid] = st
+  if nest_clear.lined(cid) then
+    return refuse(cid, e, st, group, "backline", "her turrets are her clearing's backline (P28)")
+  end
   local main = e.get_main_inventory()
-  local carried = main and main.get_item_count(tools.TURRET) or 0
+  -- (a turret another task of hers reserved -- a defence group's -- is not hers to set down)
+  local held = main and main.get_item_count(tools.TURRET) or 0
+  local carried = math.max(0, (ledger.free_count({ cid = cid }, tools.TURRET, held)))
   local near, off = beside(st, e, reach)
   if #near + carried == 0 then
     return refuse(cid, e, st, group, "none", "she carries no gun turret")
@@ -173,7 +188,7 @@ function M.check(cid, e, group, kit, nums, reach)
   for guns = math.max(1, #near), most do
     local ok, plan = judge.judge(e, group, kit, nums, turret, counted(near, guns, turret, kit.ammo))
     if ok then
-      plan.new = guns - #near
+      plan.new, plan.near = guns - #near, near
       return plan
     end
     why = plan
@@ -192,7 +207,7 @@ function M.release(cid)
     return
   end
   storage.combat_stand[cid] = nil
-  turrets_left.book(st.turrets, cid)
+  turrets_left.book(st.turrets, nil, cid)
 end
 
 return M

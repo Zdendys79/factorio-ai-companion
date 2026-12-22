@@ -1,6 +1,7 @@
--- The numbers of a worm technique's tools (factorio-ai docs/combat.md 3.5; P28, his answer to
--- question 5: turret creep, grenades thrown from the edge of a worm's range and a retreat out of
--- it at once) -- every number from the prototypes and the force's bonuses, none typed in.
+-- The numbers of a clearing's tools (factorio-ai docs/combat.md 3.5; P28: the backline's gun
+-- turrets; his answer to question 5: grenades thrown from the edge of a worm's range and a retreat
+-- out of it at once, circling in its range) -- every number from the prototypes and the force's
+-- bonuses, none typed in.
 --   GRENADE, TURRET       -- the items: the vanilla grenade capsule and gun turret
 --   grenade(force)        -- {item, range, cooldown, radius, damage = {[type] = amount}} of one
 --                            thrown grenade (its capsule's throw, its projectile's area damage --
@@ -10,6 +11,9 @@
 --                            magazine} of one gun turret firing `ammo`, or nil
 --   per_hit(damage, proto) -- the damage `damage` does to enemy prototype `proto` (its resistances)
 --   enabled(force, item)  -- whether the force's recipe of `item` is unlocked
+--   worm_stream(name)     -- {lead, speed, radius} of worm `name`'s spit (the speed its aim leads
+--                            for, its stream's speed a tick, its splash radius -- data-final-fixes
+--                            .lua copies them, the run-time API exposes none), or nil
 local numbers = require("commands.combat_numbers")
 
 local M = {}
@@ -17,6 +21,7 @@ local M = {}
 M.GRENADE = "grenade"
 M.TURRET = "gun-turret"
 M.AREAS = "ai-companion-projectile-areas"
+M.STREAMS = "ai-companion-worm-streams"
 
 -- The projectile one throw of `attack` creates (its ammo type's projectile delivery), or nil.
 local function projectile_of(attack)
@@ -78,6 +83,11 @@ end
 
 function M.per_hit(damage, proto)
   return numbers.hit_against(damage, proto.resistances)
+end
+
+function M.worm_stream(name)
+  local streams = prototypes.mod_data[M.STREAMS]
+  return streams and streams.data[name] or nil
 end
 
 function M.enabled(force, item)
