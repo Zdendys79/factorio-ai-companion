@@ -12,6 +12,7 @@ local body_collision = require("commands.body_collision")
 local escape = require("commands.escape")
 local spots = require("commands.queues_build_spots")
 local base_map = require("commands.base_map")
+local piece_adopt = require("commands.piece_adopt")
 
 local M = {}
 
@@ -203,9 +204,9 @@ local function fail_collision(cid, c, q, surf)
   -- find_entities_filtered can never reveal since tiles aren't entities.
   -- Logging the tile name closes that blind spot.
   -- (the nearby-name dump and the tile check come from the shared u.dump_context())
-  -- (the search covers the whole footprint, its corners too)
-  local diag =
-    u.dump_context(surf, q.position, { radius = spots.footprint_radius(q.entity), companion = c.entity })
+  -- (the search covers the whole footprint: every entity whose box overlaps it)
+  local area = spots.footprint_area(q.entity, q.position)
+  local diag = u.dump_context(surf, q.position, { area = area, companion = c.entity })
   u.log_error(
     string.format(
       "build queue: Cannot place %s at (%.1f,%.1f) tile=%s after %d ticks of retries "
@@ -361,6 +362,24 @@ local function place(cid, c, q, surf)
   q.state = "done"
 end
 
+-- The standing piece taken as the step's own (no item spent: it was spent when it stood), its
+-- settings applied as a placed one's: done, or failed for its settings. It is marked adopted:
+-- the task did not put it down, so a pick-up after the task fails never takes it.
+local function adopt(c, q, placed)
+  log(string.format("[ai-companion] build queue: %s at (%.1f,%.1f) stands already, ours -- taken "
+    .. "as placed", q.entity, q.position.x, q.position.y))
+  q.placed_position = { x = placed.position.x, y = placed.position.y }
+  q.placed_direction = placed.direction
+  q.adopted = true -- (the task's record marks it: a failed task's pick-up leaves it standing)
+  local why = apply_settings(c, q, placed)
+  if why then
+    spots.fail(q, why)
+    return
+  end
+  q.run_end_tick = game.tick
+  q.state = "done"
+end
+
 -- BUILDING: wait BUILD_TICKS then place
 function M.tick(cid, q, c, surf, reach)
   if game.tick - q.tick_start < spots.BUILD_TICKS then
@@ -368,6 +387,16 @@ function M.tick(cid, q, c, surf, reach)
   end
   if drifted_off(cid, c, q, surf, reach) or own_body_blocks(cid, c, q, surf) then
     return
+  end
+  local standing, not_taken = piece_adopt.standing(cid, c, q, surf)
+  if standing then
+    adopt(c, q, standing)
+    return
+  end
+  if not_taken and not q.adopt_told then
+    q.adopt_told = true
+    log(string.format("[ai-companion] build queue: %s at (%.1f,%.1f) stands already, not taken: %s",
+      q.entity, q.position.x, q.position.y, not_taken))
   end
   if closes_her_in(cid, c, q, reach) or collides(cid, c, q, surf) then
     return

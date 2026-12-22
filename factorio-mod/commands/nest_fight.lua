@@ -21,7 +21,8 @@
 --   damaged backline turret off every danger repaired by a member holding a pack
 --   (commands/nest_backline_repair.lua);
 --   "worms" and "spawners": the target is the one nearest the backline's home (the gather point
---   with none), every member at the same one; a worm by its technique (commands/nest_worm_fight
+--   with none) -- a worm circled: the next of the plan's kill order, the outermost first --, every
+--   member at the same one; a worm by its technique (commands/nest_worm_fight
 --   .lua: circling or grenades), false and why when it has none; a spawner from her stand at her
 --   gun's range less her walk's arrival, healed before she walks into its reach;
 --   a camp's order: to its centre, fled from below the reserve;
@@ -111,9 +112,29 @@ function M.stage(order)
   return worms[1] and "worms" or "spawners"
 end
 
+-- The first of the standing `worms` in the circling plan's kill order (nest_technique: the
+-- outermost first, each on its arc out of the others' reach), else the first of them (nearest
+-- the home).
+local function next_worm(order, worms)
+  local technique = order.technique
+  if not (technique and technique.kind == "circle") then
+    return worms[1]
+  end
+  local by_unit = {}
+  for _, rec in ipairs(worms) do
+    by_unit[rec.entity.unit_number] = rec
+  end
+  for _, planned in ipairs(technique.worms) do
+    if by_unit[planned.unit] then
+      return by_unit[planned.unit]
+    end
+  end
+  return worms[1]
+end
+
 function M.target(order, e)
   local worms, spawners = standing(order, home_of(order))
-  local first = worms[1] or spawners[1]
+  local first = next_worm(order, worms) or spawners[1]
   if not first then
     return nil
   end

@@ -171,17 +171,23 @@ local function step_away_distance(entity_name)
   return math.sqrt(hx * hx + hy * hy) + 2
 end
 
--- The radius round a build's centre that covers its whole footprint (its collision box's
--- half diagonal plus her body's half side): a failure's dump of what stands there.
-function M.footprint_radius(entity_name)
+-- The area a build at `position` covers (its collision box, as a square of its larger half
+-- side: any direction) plus her body's half side: a failure's dump of what collides there. An
+-- area search, not a radius: a radius search looks at entities' centres only, so a neighbour
+-- whose box overlaps the footprint and whose centre lies farther off was never named.
+function M.footprint_area(entity_name, position)
   local proto = prototypes.entity[entity_name]
-  if not proto or not proto.collision_box then
-    return 1.5
+  local half = 1.5
+  if proto and proto.collision_box then
+    local bb = proto.collision_box
+    half = math.max(
+      math.abs(bb.left_top.x),
+      math.abs(bb.right_bottom.x),
+      math.abs(bb.left_top.y),
+      math.abs(bb.right_bottom.y)
+    ) + 0.2
   end
-  local bb = proto.collision_box
-  local hx = math.max(math.abs(bb.left_top.x), math.abs(bb.right_bottom.x))
-  local hy = math.max(math.abs(bb.left_top.y), math.abs(bb.right_bottom.y))
-  return math.sqrt(hx * hx + hy * hy) + 0.2
+  return { { position.x - half, position.y - half }, { position.x + half, position.y + half } }
 end
 
 -- Bounded retry count (2026-07-13): a genuinely-blocked tile (occupied by something

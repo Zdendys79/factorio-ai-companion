@@ -29,7 +29,8 @@
 --   the lab and research; the clearing's kit request carries its own rank);
 -- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building)
 --   but for her urgent ARMS;
---   an item under LOW_SHARE of its keep -- or under what a nest clearing asks her to carry
+--   an item under LOW_SHARE of its keep (her magazines at the base: under all of it,
+--   arms_ready.top_up_share -- full before she leaves) -- or under what a nest clearing asks her to carry
 --   (arms_keep.asked: topped up to that count) -- and not held off, the one furthest
 --   below its keep first
 --   (an item whose recipe her force has not unlocked skipped) and that a top-up gets any of now
@@ -61,11 +62,12 @@ local Hold = require("commands.controller_hold")
 local Supply = require("commands.supply_stores")
 local priority = require("commands.priority")
 local ArmsKeep = require("commands.arms_keep")
+local ArmsReady = require("commands.arms_ready")
 
 local M = {}
 
 M.BUILDING_KEEP = 3
-M.MAGAZINE_KEEP = 20 -- (docs/combat.md 3.7: Nyara keeps 20)
+M.MAGAZINE_KEEP = ArmsKeep.MAGAZINE_KEEP
 -- item -> the count she keeps (module header); stack sizes of the game: circuits 200, gears,
 -- pipes and belts 100, burner inserters 50
 M.KEEP = {
@@ -277,11 +279,13 @@ function M.gets_any(cid, c, item, want)
 end
 
 -- The top-up `item` wants now: {item, keep, share, urgent} -- under LOW_SHARE of its keep (her
--- arms urgent: ARMS), else under what a clearing asks (to that count, not urgent) -- or nil.
+-- arms urgent: ARMS -- at the base under all of it, arms_ready.top_up_share), else under what a
+-- clearing asks (to that count, not urgent) -- or nil.
 local function want_of(c, item)
   local keep = M.keep_of(c, item)
   local have = carried(c, item)
-  if keep > 0 and have / keep < M.LOW_SHARE then
+  local low = M.ARMS[item] and ArmsReady.top_up_share(c) or M.LOW_SHARE
+  if keep > 0 and have / keep < low then
     return { item = item, keep = keep, share = have / keep, urgent = M.ARMS[item] == true }
   end
   local ask = ArmsKeep.asked(c, item)

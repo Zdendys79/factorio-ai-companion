@@ -35,6 +35,8 @@ local threat = require("commands.combat_threat")
 
 local M = {}
 
+M.MAGAZINE_KEEP = 20 -- (docs/combat.md 3.7: Nyara keeps 20)
+
 -- Whether a threat is in her sight now: an enemy unit within her sight, or a seen nest structure whose
 -- keep-off (combat_threat.structure_reach: what her look reads) she stands within.
 local function threat_in_sight(e)

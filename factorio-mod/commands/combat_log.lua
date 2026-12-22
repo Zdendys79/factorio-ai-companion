@@ -6,11 +6,20 @@
 --   about(group)                      -- the target, or the count of the threats
 --   progress(cid, e, word, detail, moved, group) -- a fight's progress line (module body)
 --   on_died(ev)                       -- on_entity_died (events.lua): a companion's death booked
---   watch()                           -- {fights = {[cid] = {state, why, until}},
+--   on_hit(ev)                        -- on_entity_damaged of a character (events.lua): a worm's
+--                                        spit that hit a companion, one "[combat] #cid hit" line
+--                                        (by, distance, damage, health) -- the live measure of the
+--                                        circling judge's hit share (combat_dodge.hit_share) --
+--                                        and booked for her next look (combat_worm_hit)
+--   watch()                           -- {fights = {[cid] = {state, why, until}} and her waits
+--                                        for magazines ({["arms:<cid>"] = ...}: arms_ready),
 --                                        deaths = {[cid] = {tick, x, y, cause, force,
 --                                        damage_type, state, step}}}
 --   storage.dead_companions[cid] = the death's record -- the one death book (init.get_companion
 --   books a body found gone with its tick only); a respawn clears it (companion.lua)
+local worm_hit = require("commands.combat_worm_hit")
+local arms_ready = require("commands.arms_ready")
+
 local M = {}
 
 -- One line of a change of companion `cid`'s fight (never per tick: the loop calls it on a change).
@@ -73,6 +82,37 @@ local function companion_of(entity)
   return nil
 end
 
+function M.on_hit(ev)
+  local entity, cause = ev.entity, ev.cause
+  if not (cause and cause.valid and cause.type == "turret" and cause.force.name == "enemy") then
+    return
+  end
+  local cid = companion_of(entity)
+  if not cid then
+    return
+  end
+  worm_hit.note(cid, cause) -- (her next look leaves its range: combat_loop)
+  local p, w = entity.position, cause.position
+  local distance = math.sqrt((p.x - w.x) ^ 2 + (p.y - w.y) ^ 2)
+  log(
+    string.format(
+      "[ai-companion] [combat] #%d hit tick=%d at (%.1f,%.1f) by=%s@(%.1f,%.1f) distance=%.1f"
+        .. " damage=%.1f health=%d/%d",
+      cid,
+      game.tick,
+      p.x,
+      p.y,
+      cause.name,
+      w.x,
+      w.y,
+      distance,
+      ev.final_damage_amount or 0,
+      entity.health,
+      entity.max_health
+    )
+  )
+end
+
 -- The type of the step `cid`'s task pool runs now, or "none".
 local function step_of(cid)
   local active = storage.active_step and storage.active_step[cid]
@@ -111,9 +151,10 @@ function M.on_died(ev)
   M.change(cid, entity, "death", by, death.state .. ", step " .. death.step)
 end
 
--- The fights and the deaths for Python (string keys: a JSON object).
+-- The fights and the deaths for Python (string keys: a JSON object); her waits for magazines
+-- (arms_ready.holds, keys "arms:<cid>") reported with the fights: holds in Python's registry.
 function M.watch()
-  local fights, deaths = {}, {}
+  local fights, deaths = arms_ready.holds(), {} -- (her wait for magazines a hold too)
   for cid, rec in pairs(storage.combat_loop or {}) do
     fights[tostring(cid)] = { state = rec.state, why = rec.why, ["until"] = rec.deadline }
   end

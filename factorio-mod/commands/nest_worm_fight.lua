@@ -12,9 +12,11 @@
 --   nil when `target` is no worm, false and why when the order cannot go on -- a worm with no
 --   technique too (a worm is never a gun fight standing in its range);
 --   circling -- out of the worm's keep-off (combat_threat.structure_reach) she heals to HEAL_SHARE
---   first; then in to her gun's range less her walk's arrival, round the worm on that circle
---   (combat_dodge.orbit: turned 45 degrees to the other side at every look, off acid), shooting it
---   all the while; every member at the same worm;
+--   first; then in to the middle of her arc (nest_worm_arc: the part of the circle at her gun's
+--   range less her walk's arrival out of every other standing worm's reach), along it round the
+--   worm (combat_dodge.orbit: turned 45 degrees to the other side at every look, off acid and off
+--   the other worms' reach, back the other way at the arc's end -- no step at all: out of the
+--   worm's reach), shooting it all the while; every member at the same worm;
 --   grenades -- out of the worm's keep-off she heals to HEAL_SHARE first; then in, to the
 --   grenade's range less her walk's arrival, never nearer than its blast's radius plus that
 --   arrival, throws one (the capsule's own use from her inventory, LuaItemStack.use_capsule: a
@@ -26,6 +28,7 @@ local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local dodge = require("commands.combat_dodge")
+local arcs = require("commands.nest_worm_arc")
 
 local M = {}
 
@@ -139,19 +142,51 @@ local function grenade_move(order, cid, e, worm, distance)
   return out_of(cid, e, worm) or { stand = true }
 end
 
--- The circling technique's move (module header).
-local function circle_move(cid, e, worm, distance, nums)
+-- The other worms of the order still standing (order.units: the dead dropped by nest_fight).
+local function other_worms(order, worm)
+  local others = {}
+  for _, rec in ipairs(order.parts or {}) do
+    if rec.type == "turret" and rec.unit ~= worm.unit_number and order.units[rec.unit] then
+      others[#others + 1] = rec
+    end
+  end
+  return others
+end
+
+-- Her step along her arc round `worm` (nest_worm_arc): round it on the circle `stand` off it, her
+-- turns only off the other worms' reach, back the other way once the arc ends ahead of her; no
+-- such step: out of the worm's reach.
+local function arc_step(cid, e, worm, stand, others)
+  local function safe(q)
+    return arcs.clear(e, q, others)
+  end
+  if not safe(dodge.orbit_goal(cid, e, worm.position, stand)) then
+    dodge.reverse(cid) -- (the arc ends ahead of her)
+  end
+  local move = dodge.orbit(cid, e, worm.position, stand, safe)
+  if not move.step then
+    return out_of(cid, e, worm) or { stand = true }
+  end
+  move.target = worm
+  return move
+end
+
+-- The circling technique's move (module header): healed out of its reach, in to the middle of her
+-- arc at her gun's range less her arrival, then along the arc.
+local function circle_move(order, cid, e, worm, distance, nums)
   local reach = threat.structure_reach(worm.name, e)
   if distance > reach and e.health < threat.HEAL_SHARE * e.max_health then
     return { stand = true } -- (healed before she goes in)
   end
   local stand = nums.range - u.ARRIVE
+  local others = other_worms(order, worm)
   if distance > reach then
-    return go(cid, e, worm, u.toward(worm.position, e.position, stand))
+    local arc = arcs.arc(e, worm, others, stand)
+    local p = worm.position
+    local goal = arc and { x = p.x + stand * math.cos(arc.middle), y = p.y + stand * math.sin(arc.middle) }
+    return go(cid, e, worm, goal or u.toward(p, e.position, stand))
   end
-  local move = dodge.orbit(cid, e, worm.position, stand)
-  move.target = worm
-  return move
+  return arc_step(cid, e, worm, stand, others)
 end
 
 function M.move(order, cid, e, target, nums)
@@ -165,7 +200,7 @@ function M.move(order, cid, e, target, nums)
   if technique.kind == "grenade" then
     return grenade_move(order, cid, e, worm, target.distance)
   end
-  return circle_move(cid, e, worm, target.distance, nums)
+  return circle_move(order, cid, e, worm, target.distance, nums)
 end
 
 -- Tiles off its worm the order's technique stands at for her body `e` (the judge's stand,

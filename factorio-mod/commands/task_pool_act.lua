@@ -245,9 +245,12 @@ local function record_placed(t, step, st)
   ledger.consume(t, rail_parts.item_of(step.entity))
   -- what the task put down, at its REAL position (build_plan.placed: what to pick
   -- up again after a task that did not finish -- for any task, a candidate's place too)
+  -- (an adopted piece -- it stood before -- is marked: a failed task's pick-up leaves it)
   if st.position then
+    local rec = rail_parts.record(step.entity, st.position, st.direction)
+    rec.adopted = st.adopted or nil
     t.placed = t.placed or {}
-    t.placed[#t.placed + 1] = rail_parts.record(step.entity, st.position, st.direction)
+    t.placed[#t.placed + 1] = rec
   end
 end
 

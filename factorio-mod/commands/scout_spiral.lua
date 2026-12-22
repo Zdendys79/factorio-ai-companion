@@ -18,7 +18,8 @@
 -- first free ground with a clear way; with none the spiral's next point is taken (counted:
 -- water, nest, no_way_home). A fight holds the spiral at its waypoint; after a
 -- flight that waypoint is skipped (counted: fled, logged) -- never the same flight twice in a
--- row from one waypoint.
+-- row from one waypoint. At the base she takes no new waypoint before her magazines are full
+-- (arms_ready.waits: its top-up runs first).
 -- A walk past its time goes on while she still covers ground. A walk given up (no path, stalled)
 -- or late and standing is skipped, and the next waypoints are
 -- pushed outward by OUT_STEP more each time until one is reached: she goes round the water or
@@ -45,6 +46,7 @@ local defend = require("commands.combat_defend")
 local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local wave_guard = require("commands.wave_guard")
+local arms_ready = require("commands.arms_ready")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -277,6 +279,10 @@ local function step(cid, c, s)
   end
   if s.bound == "hold" or s.bound == "home" then
     s.hold = true -- (the ring holds: no new waypoint until the bound lifts)
+    return
+  end
+  if arms_ready.waits(cid, c, "charting") then
+    s.hold = true -- (her magazines topped up at the base first: arms_ready)
     return
   end
   if not s.hold then

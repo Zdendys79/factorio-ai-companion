@@ -19,7 +19,10 @@
 -- A save made before the record gets the chunks of what the force built booked once.
 -- Each chunk newly booked is also queued in storage.seen_new ({surface index, "cx,cy"}) for the
 -- readers that look into a chunk once, when it is first seen (commands/nest_book.lua).
--- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)).
+-- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)),
+-- and by a flight's walk, cut at the edge of the seen map (seen_end, seen_goal: combat_loop).
+local u = require("commands.init")
+
 local M = {}
 
 M.CHARACTER_R = 2 -- chunks round a companion's chunk (5x5)
@@ -286,6 +289,32 @@ end
 function M.is_seen(si, x, y)
   local s = storage.seen_chunks and storage.seen_chunks[si]
   return s ~= nil and s[math.floor(x / 32) .. "," .. math.floor(y / 32)] ~= nil
+end
+
+-- The end of the straight way from `from` to `to` on surface `si` cut at the edge of the seen map:
+-- `to` when every chunk on it was seen, else the last point before the first chunk never seen
+-- (points one tile apart; `from` itself when the first of them was never seen). A flight's walk
+-- stops there (combat_loop: what was never seen may hold a nest).
+function M.seen_end(si, from, to)
+  local length = u.distance(from, to)
+  local last = { x = from.x, y = from.y }
+  for step = 1, math.ceil(length) do
+    local share = math.min(1, step / length)
+    local q = { x = from.x + (to.x - from.x) * share, y = from.y + (to.y - from.y) * share }
+    if not M.is_seen(si, q.x, q.y) then
+      return last
+    end
+    last = q
+  end
+  return to
+end
+
+-- A walk's goal `goal` from `from` cut at the edge of the seen map (seen_end), or nil -- no goal,
+-- or the cut end within u.ARRIVE of `from`: no way on.
+function M.seen_goal(si, from, goal)
+  local cut = goal and M.seen_end(si, from, goal)
+  local far = cut and u.distance(from, cut) > u.ARRIVE
+  return far and cut or nil
 end
 
 remote.add_interface("fac_seen", {

@@ -369,6 +369,7 @@ function M.get_build_status(cid)
       placed = true,
       position = q.placed_position,
       direction = q.placed_direction,
+      adopted = q.adopted, -- (queues_build_place.adopt: it stood before, the step only took it)
       run_start_tick = q.run_start_tick,
       run_end_tick = q.run_end_tick,
     }

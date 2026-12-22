@@ -1,4 +1,19 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.350
+  Changes:
+    - Worms (factorio-ai P28): a neighbour worm's spits are counted over her path, not at its nearest point;
+      worms are killed outermost first, on an arc out of every other worm's reach; a worm hit sends her out
+      of its range at once and is never answered by a gun fight in it; the worm that hit her is booked.
+    - Flights: every flight has a goal or ends; legs stop at the seen map's edge; no stale mill step; a
+      disengage ends out of the units' sight; fewer chasers (only the dead count) turn her; a bitten flight
+      with no armed turret within reach turns and fights.
+    - Magazines are full before any errand leaves the base (bounded hold); a defence of the base is never
+      held for them. Healing reads only her idle range; a still camp holds only the steps into its sight.
+    - The backline's spots are searched along half a circle out to the lure's catch distance; arms kits
+      claim plates only from builds below power, the first lab and the red line.
+    - A piece of ours already standing on its exact spot (same type, side, recipe, unowned, unmarked) counts
+      as placed; a pick-up never removes a piece it adopted; a pole spot that takes no pole is avoided.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.349
   Changes:
     - A nest is cleared by his method (factorio-ai P28): a backline of at least three gun turrets (more for

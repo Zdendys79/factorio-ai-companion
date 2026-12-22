@@ -72,8 +72,8 @@ data:extend({ { type = "mod-data", name = "ai-companion-fire-damage", data = fir
 
 -- A worm's spit for the judge of her circling fight (commands/combat_dodge.lua hit_share): the
 -- speed the worm leads its aim for, its stream's speed and the radius its splash hits within --
--- the run-time API exposes no stream. Per worm (a turret whose attack delivers a stream):
--- {lead, speed, radius}, as every mod left them.
+-- the run-time API exposes no stream -- and the slow its hit's sticker puts on her. Per worm (a
+-- turret whose attack delivers a stream): spit_of's record, as every mod left them.
 local function stream_of(attack)
   for _, trigger in ipairs(listed(attack and attack.ammo_type and attack.ammo_type.action)) do
     for _, delivery in ipairs(listed(trigger.action_delivery)) do
@@ -98,17 +98,39 @@ local function splash_radius(stream)
   return radius
 end
 
--- One worm's spit ({lead, speed, radius}), or nil when it spits no stream.
+-- The sticker the stream's actions stick on what they hit (create-sticker), or nil.
+local function sticker_of(stream)
+  for _, key in ipairs({ "initial_action", "action" }) do
+    for _, trigger in ipairs(listed(stream[key])) do
+      for _, delivery in ipairs(listed(trigger.action_delivery)) do
+        for _, effect in ipairs(listed(delivery.target_effects)) do
+          if effect.type == "create-sticker" and data.raw.sticker then
+            return data.raw.sticker[effect.sticker]
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- One worm's spit ({lead, speed, deviation, radius, slow, slow_ticks}: its sticker's movement
+-- modifier and duration), or nil when it spits no stream.
 local function spit_of(turret)
   local attack = turret.attack_parameters
   local stream = stream_of(attack)
   if not (stream and stream.particle_horizontal_speed and stream.particle_horizontal_speed > 0) then
     return nil
   end
+  local sticker = sticker_of(stream)
   return {
     lead = attack.lead_target_for_projectile_speed or 0,
     speed = stream.particle_horizontal_speed,
+    deviation = stream.particle_horizontal_speed_deviation or 0,
     radius = splash_radius(stream),
+    -- (a sticker's slow: its from-to ramp's start, else its flat modifier)
+    slow = sticker and (sticker.target_movement_modifier_from or sticker.target_movement_modifier) or 1,
+    slow_ticks = sticker and sticker.duration_in_ticks or 0,
   }
 end
 

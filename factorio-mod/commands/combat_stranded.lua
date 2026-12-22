@@ -6,19 +6,21 @@
 -- to find. A stranding is a hold: it is told once, bounded by the clearing's wait for a safe
 -- member (nest_gather.BUSY_BOUND_TICKS: the run's no-progress window), and past its bound she
 -- takes the way home least exposed to the danger, running and armed (her combat loop still reads
--- every look: units met on it are its rules').
+-- every look: units met on it are its rules'). That walk is the hold's own bounded answer, not a
+-- fault: the hold ends with it (the controller's stranded.py reads "walking" and clears it).
 -- What:
 -- - move(cid, e, goal, why): her move home while no safe way exists (`why`: the way's refusal) --
 --   nil while the hold runs (told once: "[WHY] stranded: ..."), past its bound {walk = point} along
 --   the least exposed way (cheapest: straight, or round the danger it enters by up to
 --   nest_gather.DETOUR_STEPS widths of her watch either side; combat_flight.exposure summed over
---   the legs), told once as a fault ("[FAULT] stranded: ...");
+--   the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks);
 -- - walking(cid): whether she walks that way now (no flight from a structure ahead on it);
 -- - clear(cid): the stranding over (a safe way found, home reached, the home call ended, or a
 --   clearing owns her).
 -- storage.combat_stranded[cid] = {cid, since, bound (tick), x, y, name (the structure her straight
 -- way home enters first, when one does), ways = {points}} -- read by /fac_nests (nest_book.lua) for
--- the controller: the hold on its [WHY] path, the blocking nest a clearing target (P28).
+-- the controller ("walking" once her ways are taken): the hold on its [WHY] path until she walks,
+-- the blocking nest a clearing target (P28).
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
@@ -91,7 +93,7 @@ function M.move(cid, e, goal, why)
   end
   if not rec.ways then
     rec.ways = cheapest(e, goal)
-    tell(cid, e, "FAULT", "past its bound: the least exposed way home taken, armed", why)
+    tell(cid, e, "WHY", "past its bound: the least exposed way home taken, armed", why)
   end
   while #rec.ways > 1 and u.distance(e.position, rec.ways[1]) <= u.ARRIVE do
     table.remove(rec.ways, 1)

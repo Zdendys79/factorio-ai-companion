@@ -92,7 +92,7 @@ local M = {}
 
 -- (the loop's reads of the open order: commands/nest_clear_reads.lua)
 M.fighting, M.unroused, M.backed, M.luring = reads.fighting, reads.unroused, reads.backed, reads.luring
-M.lined = reads.lined
+M.lined, M.fought_worm = reads.lined, reads.fought_worm
 M.round, M.expects = reads.round, reads.expects
 
 local function orders()

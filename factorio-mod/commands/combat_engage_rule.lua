@@ -9,8 +9,11 @@
 --   cornered(rec, e, group, kit, nums) -- whether units that outrun her, once she fled the fight,
 --                                       are fought (stands_ground; combat_loop's decide)
 --   taken(cid, rec, e, group, kit, nums) -- why she fights a group she does not kill above her reserve:
---                                       "cornered" (cornered), "expected" (her clearing's fight,
---                                       nest_clear.expects), or nil
+--                                       "cornered" (cornered), "doomed" (doomed: her flight is sure
+--                                       death, and the fight it turned into goes on), "expected"
+--                                       (her clearing's fight, nest_clear.expects), or nil
+--   doomed(e, flight, group, kit) -- whether her flight from units that outrun her, bitten since
+--                                       it began, with no armed turret in its reach, is sure death
 --   stands_ground(e, group, kit, nums) -- whether she fights units that outrun her: she outlives
 --                                       them (survives) and no armed gun turret of hers lies in
 --                                       a flight's reach (P28: a flight goes to our turrets; one
@@ -19,7 +22,7 @@
 --   survives(e, group, kit, nums) -- whether she outlives `group` in a fight she cannot run
 --                                       from (her whole health, not the reserve)
 --   turns_on(e, flight, group, kit, nums) -- whether a caught flight turns on the units in her
---                                       watch (stands_ground)
+--                                       watch (stands_ground, or doomed)
 --   turns(cid, e, flight, group, kit, nums, stand_tiles) -- whether her flight turns into a fight:
 --                                       an armed flight within `stand_tiles` of its refuge with
 --                                       the group on her, a caught one with no armed turret in
@@ -37,6 +40,9 @@
 --                                       (nest_clear.luring), or -- her errand not yet begun too --
 --                                       before the fight the nest's own units at home
 --                                       (nest_clear.unroused)
+--   skipped(cid, rec) / fought_worm(cid, rec) -- the clearing's structures her look skips / the
+--                       worm whose spit is her technique's fire
+--   mill_here(cid, e) -- her step milling where she stands (a fixed centre: storage.mill_at)
 --   circling(cid, e, group, skip) / mill(cid, e, centre) -- her step on an arc round the nearest threat /
 --                                       round `centre` within ARRIVE (P28: never standing)
 --   round(cid, e, group, stand_tiles) -- her step round the turrets she fights beside: a clearing's
@@ -109,14 +115,29 @@ function M.killable(e, group, kit, nums)
 end
 
 -- The flights that never turn on their chasers: from a stalemate she fought (the same fight
--- again) and off a worm (never a gun fight in its range).
-local NEVER_TURNS = { stalemate = true, nest = true }
+-- again -- but once units of the group it fled from died: another fight), off a worm and off a
+-- worm's spit (never a gun fight in its range).
+local NEVER_TURNS = { stalemate = true, nest = true, ["worm hit"] = true }
+
+-- How many of the units a flight fled from (combat_threat.units_fled: `members`) are dead.
+local function dead_of(fled)
+  local dead = 0
+  for _, unit in ipairs(fled and fled.members or {}) do
+    dead = dead + (unit.valid and 0 or 1)
+  end
+  return dead
+end
 
 -- Whether units in her watch caught her flight: they outrun her (combat_flight.escapes: their
 -- speed against her run, the prototypes') -- running from what is faster cannot succeed, whatever
--- the flight began for (a group, a wave at the base, a hit) but NEVER_TURNS.
+-- the flight began for (a group, a wave at the base, a hit) but NEVER_TURNS; a stalemate's once
+-- units of it died and no more stand in her watch than live of it (units that only left her watch
+-- make no other fight: no stalemate, refight and flight in a loop).
 function M.caught(e, flight, group)
-  return not NEVER_TURNS[flight.why] and #group.units > 0 and not flight_way.escapes(e, group)
+  local dead = dead_of(flight.threat)
+  local fewer = flight.why == "stalemate" and dead > 0 and #group.units <= flight.threat.units - dead
+  local never = NEVER_TURNS[flight.why] and not fewer
+  return not never and #group.units > 0 and not flight_way.escapes(e, group)
 end
 
 -- Whether she fights `group` though she may not kill it above her reserve: she fled this fight
@@ -129,9 +150,21 @@ function M.cornered(rec, e, group, kit, nums)
   return fled and outrun and M.stands_ground(e, group, kit, nums)
 end
 
+-- Whether staying in her flight is sure death (P28: she turns on them): units in her watch outrun
+-- it (caught), her health fell since it began (their bites land) and no armed gun turret of ours
+-- lies within its reach -- running only adds their bites; fighting at least kills some of them.
+function M.doomed(e, flight, group, kit)
+  return kit ~= nil and flight ~= nil and e.health < (flight.health or 0)
+    and M.caught(e, flight, group) and flight_way.turret_refuge(e, flight_way.reach(e, group)) == nil
+end
+
 function M.taken(cid, rec, e, group, kit, nums)
   if M.cornered(rec, e, group, kit, nums) then
     return "cornered"
+  end
+  local held = rec ~= nil and rec.state == "engage" and rec.why == "doomed" -- (its fight goes on)
+  if held or (rec ~= nil and M.doomed(e, rec.flight, group, kit)) then
+    return "doomed"
   end
   return nest_clear.expects(cid, e, group, kit) and "expected" or nil
 end
@@ -160,9 +193,10 @@ function M.survives(e, group, kit, nums)
   return group.rounds / nums.rate * group.dps + last < e.health
 end
 
--- Whether a caught flight turns on the units in her watch (stands_ground).
+-- Whether a caught flight turns on the units in her watch (stands_ground, or doomed).
 function M.turns_on(e, flight, group, kit, nums)
-  return M.caught(e, flight, group) and M.stands_ground(e, group, kit, nums)
+  local caught = M.caught(e, flight, group)
+  return caught and (M.stands_ground(e, group, kit, nums) or M.doomed(e, flight, group, kit))
 end
 
 -- Whether her flight turns into a fight (module header).
@@ -236,14 +270,40 @@ function M.circling(cid, e, group, skip)
   local step = dodge.orbit(cid, e, centre, radius, safe).step
   if not step then -- (her way round it enters a nest's danger: the other way round, else she mills)
     storage.orbit_sense[cid] = -storage.orbit_sense[cid]
-    step = dodge.orbit(cid, e, centre, radius, safe).step or M.mill(cid, e, e.position)
+    step = dodge.orbit(cid, e, centre, radius, safe).step or M.mill_here(cid, e)
   end
   return step
+end
+
+-- The order's structures her look skips (nest_clear.fighting): its worms only on her technique's
+-- own step (her errand's state, `rec` her loop's record), never while she engages.
+function M.skipped(cid, rec)
+  return nest_clear.fighting(cid, rec ~= nil and rec.state == "clear")
+end
+
+-- The worm whose spit on her is her technique's own fire (nest_clear.fought_worm): only the target
+-- of her technique's step, never a neighbour (its spit sends her out: combat_worm_hit).
+function M.fought_worm(cid, rec)
+  return nest_clear.fought_worm(cid, rec ~= nil and rec.state == "clear")
 end
 
 -- Her step milling round `centre` within u.ARRIVE of it: where she stays, she keeps moving (P28).
 function M.mill(cid, e, centre)
   return dodge.orbit(cid, e, centre, u.ARRIVE / 2).step
+end
+
+-- Her step milling where she stands: round the place she began milling (storage.mill_at[cid])
+-- while she is within a mill's swing of it -- its radius and one look's run, plus u.ARRIVE / 2 --,
+-- else round where she stands now. A centre taken afresh at every look would be her own place,
+-- and a mill round it one direction without end.
+function M.mill_here(cid, e)
+  storage.mill_at = storage.mill_at or {}
+  local at = storage.mill_at[cid]
+  if not at or u.distance(at, e.position) > u.ARRIVE + threat.look_run(e) then
+    at = { x = e.position.x, y = e.position.y }
+    storage.mill_at[cid] = at
+  end
+  return M.mill(cid, e, at)
 end
 
 -- Her move in an engagement: round a clearing's backline (`round`), else away from a threat whose

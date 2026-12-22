@@ -183,6 +183,7 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     forget_book("walk_last_arrived", id)
     -- (her spiral too: a new companion under the id is no scout on her way)
     forget_book("scout_spiral", id)
+    forget_book("worm_hits", id) -- (and a spit her next look had not answered)
     requests.cancel(id) -- and her queued controller command
     game.print("[#" .. id .. " gone]", u.print_color(u.COLORS.system))
     u.json_response({ id = id, disappeared = true, dropped = dropped })

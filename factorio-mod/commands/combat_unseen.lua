@@ -3,7 +3,9 @@
 -- hit with no threat seen. Both start a flight; neither waits for the nest book.
 --   hit(cid, e, units)          -- whether her health fell since her last look while neither
 --                                  look read a unit (`units`: this look's count; a fight's bites
---                                  are no unseen hit; every look keeps both: storage.combat_health)
+--                                  are no unseen hit, nor a worm's spit booked since -- that one is
+--                                  combat_worm_hit's, fled straight from the worm; every look
+--                                  keeps both: storage.combat_health)
 --   threat(cid, e, skip, hit, found) -- the flight's threat, or nil: the nearest enemy structure
 --                                  of `found` (the look's live read of her watch: combat_threat.read
 --                                  -- what she sees now, booked or not; but
@@ -33,7 +35,8 @@ function M.hit(cid, e, units)
   storage.combat_health = storage.combat_health or {}
   local last = storage.combat_health[cid]
   storage.combat_health[cid] = { health = e.health, units = units }
-  return type(last) == "table" and last.units == 0 and units == 0 and e.health < last.health
+  local spat = storage.worm_hits ~= nil and storage.worm_hits[cid] ~= nil -- (combat_worm_hit's)
+  return type(last) == "table" and last.units == 0 and units == 0 and e.health < last.health and not spat
 end
 
 -- The distance from `q` to the straight way from `a` to `b`.

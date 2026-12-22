@@ -21,6 +21,16 @@
 --                               outlives, no refuge: she circles (no goal), every look, at
 --                               most `bound` ticks a fight (past it a [HOLD FAULT]: she
 --                               disengages, a flight out of their sight)
+--   reachable(e, refuge) -- `refuge` while her walk to it makes progress on the seen map (cut at
+--                               its edge farther than ARRIVE from her, or she is at it), else nil
+--   ended(e, rec, flight, group, danger) -- whether the flight ends: escaped off any danger
+--                               (`danger`: the one she stands in), disengaged from units now out of
+--                               her sight (one in a nest's danger too: her heal flees it afresh),
+--                               or past its deadline
+--   at_refuge(cid, e, home, stand, may) -- whether she stands within `stand` tiles of a refuge:
+--                               her backline's home (`home`), an armed guard she may join (`may`)
+--                               or a gun turret -- there she fights, whatever the units' speed
+--                               (P28: the turrets kill them)
 --   hold_goal(cid, e, rec, group, may, ours) -- a held flight's refuge, its way off, and whether
 --                               the units outrun her (module body)
 --   standing(rec, group, e)  -- whether she stands held (the hold found no haven and no escape
@@ -43,6 +53,7 @@ local way_walk = require("commands.combat_way_walk")
 local dodge = require("commands.combat_dodge")
 local spots = require("commands.nest_turret_spots")
 local breakout = require("commands.combat_breakout")
+local seen_map = require("commands.seen_map")
 
 local M = {}
 
@@ -227,6 +238,23 @@ end
 -- nearest haven on known safe ground (combat_flight.haven, `may`: the guards she may join), else
 -- off the group's densest side (off_mass). Its refuge (farther than ARRIVE) or nil, its way off
 -- or nil, and whether units faster than her face her armed (then no far goal: she circles them).
+function M.reachable(e, refuge)
+  if not refuge or u.distance(e.position, refuge) <= u.ARRIVE then
+    return refuge
+  end
+  return seen_map.seen_goal(e.surface.index, e.position, refuge) and refuge or nil
+end
+
+function M.ended(e, rec, flight, group, danger)
+  local out_of_sight = rec.disengaged and flight.threat ~= nil and #group.units == 0
+  return (flight_way.escaped(e, flight, group) and not danger) or out_of_sight or game.tick > rec.deadline
+end
+
+function M.at_refuge(cid, e, home, stand, may)
+  return (home and u.distance(e.position, home) <= stand)
+    or (flight_way.refuge(cid, e, stand, may) or flight_way.turret_refuge(e, stand)) ~= nil
+end
+
 function M.hold_goal(cid, e, rec, group, may, ours)
   local flight = rec.flight
   local outrun = not (flight.unarmed or rec.disengaged) and faster(e, group)

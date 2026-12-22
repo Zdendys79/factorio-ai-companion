@@ -47,10 +47,11 @@ M.REPLY_MAX = 20 -- attacks one /fac_threats reply carries (RCON's reply stays s
 M.FRONT = 64 -- tiles: a nest this near the pollution's edge (two chunks) is reached within minutes
 M.GUARD_RADIUS = 24 -- tiles round an attack's first hit a turret guards (docs/combat.md 3.6: 6-10 out)
 local ENEMY = "enemy"
--- types no attack on the base hits (the enemies' own, characters, trees and rocks): left out of
--- on_entity_damaged by the game itself (base_map.keeps judges the rest)
+-- types no attack on the base hits (the enemies' own, trees and rocks): left out of
+-- on_entity_damaged by the game itself (base_map.keeps judges the rest); a character's damage
+-- passes for combat_log.on_hit, events.lua routes it there and never here
 local NOT_BASE =
-  { "unit", "unit-spawner", "turret", "segmented-unit", "spider-unit", "character", "tree", "simple-entity" }
+  { "unit", "unit-spawner", "turret", "segmented-unit", "spider-unit", "tree", "simple-entity" }
 
 M.DAMAGE_FILTERS = {}
 for i, kind in ipairs(NOT_BASE) do

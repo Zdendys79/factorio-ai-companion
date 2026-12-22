@@ -22,7 +22,8 @@
 --   run before it closes her gun's range): "lure: the backline's home lies N tiles from the lure,
 --   NAME wins past L (why)"; each turret's magazines its share of the rounds they fire; their
 --   spots on the arc (arc: each spot past every part by the units' sight and the turret's range,
---   out to the gather point's radius) round the nest, nearest the gather point
+--   out to the gather point's radius or the lure's catch radius, side by side within the half
+--   circle facing the gather point, 90 degrees to either side of it) round the nest, nearest the gather point
 --   (commands/nest_turret_spots.lua: where a turret stands or only trees and rocks do), off
 --   every other seen structure's keep-off and the nest's own worms'; each
 --   spot given to the member who places it, by what she holds (cid order); short of turrets:
@@ -161,23 +162,50 @@ local function nearest(parts, p)
   return best
 end
 
+-- The shortest lure's run any defender of the nest lets her make (run_limit over every unit its
+-- spawners send) and that defender's name and why; math.huge when it sends none.
+local function shortest_run(group, parts, evo)
+  local gap, run_speed = group[1].nums.range - u.ARRIVE, threat.run_speed(group[1].e)
+  local shortest, who, why = math.huge, nil, nil
+  for _, rec in ipairs(parts) do
+    for _, name in ipairs(rec.type == "unit-spawner" and units.spawned(rec.name, evo) or {}) do
+      local limit, cause = run_limit(name, gap, run_speed)
+      if limit < shortest then
+        shortest, who, why = limit, name, cause
+      end
+    end
+  end
+  return shortest, who, why
+end
+
 -- Why the lure's run -- from her stand, her gun's range less her arrival off a unit at the part
 -- nearest the home (nest_fight's lure: the unit nearest the home), back to the home -- is one a
 -- defender wins (run_limit: it catches her before the turrets or gives up the chase; P28: the
 -- lured units follow to the turrets and reach them behind her), or nil.
 local function lost_run(group, parts, evo, home)
-  local gap = group[1].nums.range - u.ARRIVE
-  local run, run_speed = nearest(parts, home) - gap, threat.run_speed(group[1].e)
-  for _, rec in ipairs(parts) do
-    for _, name in ipairs(rec.type == "unit-spawner" and units.spawned(rec.name, evo) or {}) do
-      local limit, why = run_limit(name, gap, run_speed)
-      if run > limit then
-        local text = "lure: the backline's home lies %.0f tiles from the lure, %s wins past %.0f (%s)"
-        return string.format(text, run, name, limit, why)
-      end
-    end
+  local run = nearest(parts, home) - (group[1].nums.range - u.ARRIVE)
+  local limit, name, why = shortest_run(group, parts, evo)
+  if run <= limit then
+    return nil
   end
-  return nil
+  local text = "lure: the backline's home lies %.0f tiles from the lure, %s wins past %.0f (%s)"
+  return string.format(text, run, name, limit, why)
+end
+
+-- The farthest arc radius round `centre` whose home may still win the lure's run (lost_run): the
+-- home lies HOME_BACK behind the arc, so from a radius past her stand's gap + the shortest run +
+-- the farthest part's distance from the centre - HOME_BACK the run is lost to a defender; 0 when
+-- no defender chases.
+local function catch_radius(group, parts, evo, centre)
+  local shortest = shortest_run(group, parts, evo)
+  if shortest == math.huge then
+    return 0
+  end
+  local spread = 0
+  for _, rec in ipairs(parts) do
+    spread = math.max(spread, u.distance(centre, rec))
+  end
+  return group[1].nums.range - u.ARRIVE + shortest - M.HOME_BACK + spread
 end
 
 -- The farthest a defender of the nest sees (its prototype's vision_distance): what stands nearer
@@ -219,24 +247,28 @@ end
 -- each spot past every part -- measured from the part, never the centre: a nest's far side sets
 -- no distance on the near one -- by the defenders' sight and by the turret's range + ARRIVE (her
 -- placing rouses no unit, its turrets fire at nothing of the nest before the lure, and the lure's
--- run back is short), stepping out by a spot's gap to the gather point's radius at most; its spots
+-- run back is short), stepping out by a spot's gap to the gather point's radius or the lure's
+-- catch radius (catch_radius), whichever is farther; at each radius the spots side by side
+-- anywhere within the half circle facing the gather point (spots.pick_along); its spots
 -- (nil: none fit) and the adopted turrets (adopted).
 local function arc(group, own, parts, evo, plan, gather, turret)
   local e, centre, seen = group[1].e, plan.centre, sight(parts, evo)
   local clear = math.max(seen, turret.range + u.ARRIVE)
   local sound = sound_at(e, own, parts, clear)
   local fits, last = fitting(e, sound, seen), u.distance(centre, gather)
-  plan.radius = math.min(clear, last)
+  local outer = math.max(last, catch_radius(group, parts, evo, centre))
+  plan.radius = math.min(clear, outer)
   while true do
     local kept, moving, taken, kept_turrets = M.adopted(group, own, plan, sound)
     local at = {}
     if plan.count > #taken then
-      at = spots.pick(e.surface, e.force, centre, gather, plan.radius, plan.count - #taken, taken, fits)
+      local need = plan.count - #taken
+      at = spots.pick_along(e.surface, e.force, centre, gather, plan.radius, need, taken, fits)
     end
-    if at or plan.radius >= last then
+    if at or plan.radius >= outer then
       return at, kept, moving, taken, kept_turrets, sound
     end
-    plan.radius = math.min(plan.radius + spots.SPOT_GAP, last)
+    plan.radius = math.min(plan.radius + spots.SPOT_GAP, outer)
   end
 end
 

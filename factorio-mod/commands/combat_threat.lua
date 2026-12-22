@@ -14,7 +14,8 @@
 --                        units of her watch within a spawner's call for help, which join a
 --                        fight that near; the structures `skip` holds by unit number (a nest
 --                        clearing's: commands/nest_clear.lua) left out
---   units_fled(group, why) -- the centre {x, y} of the units a flight for `why` flees from (a
+--   units_fled(group, why) -- the centre {x, y}, count `units` and entities `members` of the
+--                        units a flight for `why` flees from (a
 --                        flight from units: FROM_UNITS, with units in the group), else nil (a
 --                        wave, a hit, acid, a structure's keep-off, a renewal's own start)
 --   joined(e, group, wide, kinds) -- both with the units that join their fight: those within
@@ -26,6 +27,10 @@
 --                        much wider: she never walks into it unseen between looks)
 --   structure_reach(name, e) -- the one keep-off of an enemy structure: a worm's range +
 --                        WORM_MARGIN, a spawner's danger (combat_numbers.danger), + look_run
+--   read_reach(guard, nums, fight) -- how far round her a look reads (combat_loop)
+--   sighted(group)    -- whether a unit of `group` (read's) stands within her SIGHT
+--   structure_keep(name) -- that keep-off without her run (a worm arc's own margin is her turns'
+--                        sway: commands/nest_worm_arc.lua)
 --   widest_reach(e, types) -- the largest structure_reach of any enemy structure of `types`
 --   ROLES, role(c)    -- what each role does in a fight; companion `c`'s row, nil for a role not
 --                        in it
@@ -244,7 +249,11 @@ function M.units_fled(group, why)
   if not (FROM_UNITS[why] and group.units and #group.units > 0) then
     return nil
   end
-  return { x = group.x, y = group.y }
+  local members = {}
+  for i, one in ipairs(group.units) do
+    members[i] = one.entity
+  end
+  return { x = group.x, y = group.y, units = #group.units, members = members }
 end
 
 -- Whether `p` lies within `call` tiles of one of `group`'s units.
@@ -384,12 +393,32 @@ function M.look_run(e)
   return M.run_speed(e) * M.LOOK_TICKS
 end
 
+-- Whether the nearest unit of `group` (read's) stands within her SIGHT.
+function M.sighted(group)
+  return group.nearest ~= nil and group.nearest.distance <= M.SIGHT
+end
+
+-- How far round her a companion reads what starts a fight: a guard (`guard`) her sight, a builder
+-- her gun's range (`nums`; unarmed: her sight -- she cannot shoot back, any unit near makes her
+-- flee); in a fight (`fight`: engaged, fleeing, on an errand -- healing reads as out of one) her
+-- watch -- a unit at the edge of her gun keeps it going; nil: the sight.
+function M.read_reach(guard, nums, fight)
+  if fight then
+    return M.WATCH
+  end
+  if guard or not nums then
+    return nil
+  end
+  return nums.range
+end
+
 -- An enemy structure's keep-off without her run: a worm's range + WORM_MARGIN, a spawner's danger.
 local function structure_keep(name)
   local proto = prototypes.entity[name]
   local worm = proto and proto.type == "turret"
   return worm and numbers.reach(name) + M.WORM_MARGIN or numbers.danger(name)
 end
+M.structure_keep = structure_keep
 
 -- The one keep-off of an enemy structure `name` for her body `e` -- her look reads it, a flight
 -- goal, a scout's waypoint, a clearing's gather point and a worm fight's walk-in stay beyond it:

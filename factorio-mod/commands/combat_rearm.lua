@@ -1,15 +1,16 @@
--- Her ammo made by hand in a fight that emptied it (factorio-ai docs/combat.md 3.7; P28: she fights
--- the units that outrun her, never a long flight).
+-- Her ammo made by hand in a fight it falls short of (factorio-ai docs/combat.md 3.7; P28: she
+-- fights the units that outrun her, never a long flight).
 --
 -- Why: units faster than her catch her on any run; with her magazines spent she cannot shoot
 -- back, and with no armed turret near nothing kills them (run 1221-0u: two small biters bit her
 -- across 5000 ticks of flights, 250 to 0 health, her iron plates unused).
 -- What:
--- - craft(cid, e, units): while her gun has no ammo and her crafting queue is empty, the first
---   enabled recipe of an ammo her gun fires that she can make from what she holds is begun by hand
---   (LuaControl.begin_crafting): the magazines the health of `units` (the units in her watch)
---   takes at its rounds' damage before resistances, at most what she can make -- the combat
---   loop's arm puts each in her ammo slot as it is made; logged; the count begun, else nil.
+-- - craft(cid, e, units): while her crafting queue is empty and she holds fewer magazines of the
+--   first enabled ammo her gun fires that she can make from what she holds than the health of
+--   `units` (the units in her watch) takes at its rounds' damage before resistances, that
+--   shortfall is begun by hand (LuaControl.begin_crafting), at most what she can make -- while her
+--   flight gives her the distance, not only once her gun is empty; the combat loop's arm puts each
+--   in her ammo slot as it is made; logged; the count begun, else nil.
 local combat_log = require("commands.combat_log")
 local numbers = require("commands.combat_numbers")
 
@@ -55,10 +56,17 @@ local function makeable(e, categories)
   return nil
 end
 
+-- The magazines of `ammo` she holds: her selected gun's ammo slot and her main inventory.
+local function held(e, ammo)
+  local slots = e.get_inventory(defines.inventory.character_ammo)
+  local slot = slots and e.selected_gun_index and slots[e.selected_gun_index]
+  local main = e.get_main_inventory()
+  local in_slot = slot and slot.valid_for_read and slot.name == ammo and slot.count or 0
+  return in_slot + (main and main.get_item_count(ammo) or 0)
+end
+
 function M.craft(cid, e, units)
-  local ammo = e.get_inventory(defines.inventory.character_ammo)
-  local slot = ammo and e.selected_gun_index and ammo[e.selected_gun_index]
-  if (slot and slot.valid_for_read) or e.crafting_queue_size > 0 then
+  if e.crafting_queue_size > 0 or #units == 0 then
     return nil
   end
   local recipe, count = makeable(e, categories_of(e))
@@ -66,10 +74,14 @@ function M.craft(cid, e, units)
     return nil
   end
   local product = e.force.recipes[recipe].products[1]
-  local want = magazines_for(product.name, units) / (product.amount or 1)
-  local begun = e.begin_crafting({ recipe = recipe, count = math.min(count, math.ceil(want)) })
+  local short = magazines_for(product.name, units) - held(e, product.name)
+  if short <= 0 then
+    return nil
+  end
+  local crafts = math.min(count, math.ceil(short / (product.amount or 1)))
+  local begun = e.begin_crafting({ recipe = recipe, count = crafts })
   if begun > 0 then
-    combat_log.change(cid, e, "rearm", string.format("%d %s", begun, recipe), "her ammo spent in a fight")
+    combat_log.change(cid, e, "rearm", string.format("%d %s", begun, recipe), "her ammo short of the units")
   end
   return begun
 end

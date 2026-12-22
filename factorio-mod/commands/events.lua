@@ -71,7 +71,13 @@ script.on_event(defines.events.on_entity_died, function(ev)
     hook(ev)
   end
 end)
-script.on_event(defines.events.on_entity_damaged, attack_book.on_damaged, attack_book.DAMAGE_FILTERS)
+script.on_event(defines.events.on_entity_damaged, function(ev)
+  if ev.entity.valid and ev.entity.type == "character" then
+    combat_log.on_hit(ev)
+  else
+    attack_book.on_damaged(ev)
+  end
+end, attack_book.DAMAGE_FILTERS)
 script.on_event(defines.events.on_biter_base_built, nest_book.on_base_built)
 
 M.FILE = "ai-companion/events.jsonl"

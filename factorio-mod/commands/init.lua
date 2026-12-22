@@ -267,12 +267,13 @@ M.rare_symptom_save = faults.rare_symptom_save
 -- list + get_tile name pattern of the on-failure diagnostics. Returns a plain TABLE, not a
 -- pre-formatted string -- callers compose their own log_error/error_response message text
 -- from these fields.
--- opts (optional): {radius = <number, default 1.5>, companion = <LuaEntity to mark
--- specially in `nearby` via unit_number match>}.
+-- opts (optional): {radius = <number, default 1.5: entities whose CENTRE lies within it>,
+-- area = <BoundingBox: entities whose box overlaps it, in place of the radius>, companion =
+-- <LuaEntity to mark specially in `nearby` via unit_number match>}.
 function M.dump_context(surf, position, opts)
   opts = opts or {}
-  local radius = opts.radius or 1.5
-  local near = surf.find_entities_filtered({ position = position, radius = radius })
+  local near = opts.area and surf.find_entities_filtered({ area = opts.area })
+    or surf.find_entities_filtered({ position = position, radius = opts.radius or 1.5 })
   local nearby = {}
   for _, e in ipairs(near) do
     local mark = (opts.companion and e.unit_number == opts.companion.unit_number) and "(COMPANION)" or ""

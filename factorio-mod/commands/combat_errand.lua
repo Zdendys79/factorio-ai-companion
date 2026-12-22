@@ -5,6 +5,8 @@
 -- holds her, then the group's nest clearing, every member's (commands/nest_clear.lua: her next
 -- move -- walk to the gather point or her stand, shoot a structure, wait, flee, or a step in
 -- turns in a worm's range: commands/nest_fight.lua; in the fight never standing: fight_step).
+-- A clearing's walk leaves the base only with her magazines full (arms_ready.waits; its fight is
+-- never held); a defence of the base never waits for them -- she goes with what she has.
 --   run(cid, c, e, rec, nums, loop) -- whether she has one (done with none: the loop's record
 --                                      left); `loop`: the loop's enter, leave, flee, stop_walk
 --                                      and guards (combat_loop.errand_loop)
@@ -21,6 +23,7 @@ local stranded = require("commands.combat_stranded")
 local dodge = require("commands.combat_dodge")
 local wave_guard = require("commands.wave_guard")
 local rule = require("commands.combat_engage_rule")
+local arms_ready = require("commands.arms_ready")
 
 local M = {}
 
@@ -141,6 +144,9 @@ local function clear_errand(cid, c, e, nums, loop)
   if move.flee then
     loop.flee(cid, e, { x = move.flee.x, y = move.flee.y, pursue_distance = 0, pursue_ticks = 0 }, "nest")
     return true
+  end
+  if move.walk and not nest_clear.fighting(cid, false) and arms_ready.waits(cid, c, "a clearing") then
+    return false -- (her magazines topped up at the base first; never in the fight)
   end
   local target = move.target
   local about = target and combat_log.about(nil, target) or "walk"

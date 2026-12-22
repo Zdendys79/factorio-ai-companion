@@ -317,8 +317,10 @@ local function drop_step(cid, c, active, t)
     local st = queues.get_build_status(cid)
     if t and st.placed and st.position then
       local s = t.steps[t.cursor]
+      local rec = rail_parts.record(s and s.entity, st.position, st.direction)
+      rec.adopted = st.adopted or nil -- (it stood before: a pick-up leaves it)
       t.placed = t.placed or {}
-      t.placed[#t.placed + 1] = rail_parts.record(s and s.entity, st.position, st.direction)
+      t.placed[#t.placed + 1] = rec
     end
     storage.build_queues[cid] = nil
   end

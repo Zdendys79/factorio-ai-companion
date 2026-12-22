@@ -9,11 +9,14 @@
 -- What: judge(group, parts, live_hp, worm_why) -> technique, or nil and why:
 -- - circling first (it needs nothing but her rounds): per worm the seconds the group's guns take
 --   to kill it (nest_units_judge.seconds_to_kill, every member at the same worm) and her walk in
---   from its keep-off to her stand (her gun's range less her walk's arrival) and out; the spit of
---   every worm covering her circle hits her only by its share against her turns
---   (combat_dodge.hit_share at the nearest she comes to it), and that damage over the fight takes
---   no member below RESERVE_SHARE ("circle: ... (armour)" else); the technique's seconds count her
---   healing of that damage too;
+--   from its keep-off to her stand (her gun's range less her walk's arrival) and out; the worms
+--   in their kill order of nest_worm_arc.order -- the outermost first, on its arc at her stand
+--   out of every other standing worm's reach, the next once it is dead ("circle: no arc of ..."
+--   when at some point none has an arc her zigzag needs: no neighbour's spit or body on it); the
+--   worm's spit hits her only by its share against her turns (combat_dodge.hit_share), and that
+--   damage over the fight takes no member below
+--   RESERVE_SHARE ("circle: ... (armour)" else); the technique's seconds count her healing of that
+--   damage too;
 -- - else grenades (her force's recipe unlocked, or a member holds some): per worm the grenades its
 --   live health takes (one grenade's area damage against its resistances); one throw's exposure --
 --   her walk in from the worm's range to the grenade's range less her walk's arrival and out
@@ -32,6 +35,7 @@ local tools = require("commands.combat_tools")
 local ArmsKeep = require("commands.arms_keep")
 local dodge = require("commands.combat_dodge")
 local units = require("commands.nest_units_judge")
+local arcs = require("commands.nest_worm_arc")
 
 local M = {}
 
@@ -104,45 +108,63 @@ local function act_seconds(group, parts, worm, off, exposed)
   return exposed + heal_seconds(group, damage)
 end
 
--- The damage a second the worms of `parts` do to member `m` circling `worm` `off` tiles round it:
--- each worm whose range her circle enters, by its spit's hit share at the nearest she comes to it
--- (a worm whose spit is not known: every spit hits).
-local function circle_fire(m, parts, worm, off)
-  local fire = 0
-  for _, other in ipairs(parts) do
-    local nearest = math.max(u.ARRIVE, math.abs(u.distance(worm, other) - off))
-    if other.type == "turret" and nearest <= numbers.reach(other.name) then
-      local stream = tools.worm_stream(other.name)
-      local share = stream and dodge.hit_share(m.e, stream, nearest) or 1
-      fire = fire + ((m.nums.by_name[other.name] or {}).dps or 0) * share
-    end
+-- The worms of `parts` in their kill order for the group (nest_worm_arc.order at the nearest
+-- stand of any member: her arc there is the shortest), or nil and why no arc serves.
+local function arc_order(group, parts)
+  local worms, closest = {}, group[1]
+  for _, rec in ipairs(parts) do
+    worms[#worms + 1] = rec.type == "turret" and rec or nil
   end
-  return fire
+  for _, m in ipairs(group) do
+    closest = m.nums.range < closest.nums.range and m or closest
+  end
+  local off = closest.nums.range - u.ARRIVE
+  local order, short = arcs.order(closest.e, worms, off)
+  if order then
+    return order
+  end
+  local text = "circle: no arc of %.1f tiles %.0f tiles round %s at (%.0f,%.0f) out of the other worms' "
+    .. "reach (longest %.1f)"
+  local worm = short.worm
+  return nil, string.format(text, arcs.needed(closest.e), off, worm.name, worm.x, worm.y, short.length)
+end
+
+-- The damage a second `worm` does to member `m` circling it `off` tiles round: its damage a
+-- second by the share of its spits that land on her (combat_dodge.hit_share; every spit when
+-- its spit is not known).
+local function circle_fire(m, worm, off)
+  local row = m.nums.by_name[worm.name] or {}
+  local stream = tools.worm_stream(worm.name)
+  local interval = (row.per_second or 0) > 0 and 60 / row.per_second or math.huge
+  local share = stream and dodge.hit_share(m.e, stream, off, interval) or 1
+  return (row.dps or 0) * share
 end
 
 -- The circling technique's plan (module header), or nil and the cause it covers the worms not.
 local function circle_plan(group, parts, live_hp)
+  local order, refused = arc_order(group, parts)
+  if not order then
+    return nil, refused
+  end
   local plan, seconds = {}, 0
-  for _, worm in ipairs(parts) do
-    if worm.type == "turret" then
-      local kill, why = units.seconds_to_kill(group, worm.name, live_hp(worm))
-      if not kill then
-        return nil, "circle: " .. why
-      end
-      local worst = 0
-      for _, m in ipairs(group) do
-        local off = m.nums.range - u.ARRIVE
-        local exposed = kill + walk_seconds({ m }, threat.structure_reach(worm.name, m.e) - off)
-        local damage = circle_fire(m, parts, worm, off) * exposed
-        if damage >= m.e.max_health * (1 - threat.RESERVE_SHARE) then
-          local text = "circle: circling %s takes #%d below the reserve (%.0f damage in %.1f s) (armour)"
-          return nil, string.format(text, worm.name, m.cid, damage, exposed)
-        end
-        worst = math.max(worst, damage)
-      end
-      plan[#plan + 1] = { unit = worm.unit }
-      seconds = seconds + kill + heal_seconds(group, worst)
+  for _, worm in ipairs(order) do
+    local kill, why = units.seconds_to_kill(group, worm.name, live_hp(worm))
+    if not kill then
+      return nil, "circle: " .. why
     end
+    local worst = 0
+    for _, m in ipairs(group) do
+      local off = m.nums.range - u.ARRIVE
+      local exposed = kill + walk_seconds({ m }, threat.structure_reach(worm.name, m.e) - off)
+      local damage = circle_fire(m, worm, off) * exposed
+      if damage >= m.e.max_health * (1 - threat.RESERVE_SHARE) then
+        local text = "circle: circling %s takes #%d below the reserve (%.0f damage in %.1f s) (armour)"
+        return nil, string.format(text, worm.name, m.cid, damage, exposed)
+      end
+      worst = math.max(worst, damage)
+    end
+    plan[#plan + 1] = { unit = worm.unit }
+    seconds = seconds + kill + heal_seconds(group, worst)
   end
   return { kind = "circle", worms = plan, acts = 0, seconds = seconds }
 end

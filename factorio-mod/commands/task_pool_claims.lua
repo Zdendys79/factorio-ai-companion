@@ -12,10 +12,12 @@
 -- `item`: of each missing item what she holds free of it (her stock less every reservation --
 -- never a task's own reserved part), and for the rest of it the ingredients of its hand recipe,
 -- level by level (a steam engine: its gears and pipes, their plates) -- so a plate she holds free
--- goes to the highest-ranked short task first. A task that builds a maker of `item` (its
--- submit's "makes": a plate line) is held by no claim on it: it raises the very supply the claims
--- wait for. The claims of one helper above one rank are worked out once a tick and reservation
--- epoch (storage.claims_cache).
+-- goes to the highest-ranked short task first. An arms step's item (ensure_item `arms`: a
+-- clearing kit's, which never waits) is claimed as a need, but never from a task at or above
+-- ARMS_FLOOR (power, the first lab, the red line: P23). A task that builds a
+-- maker of `item` (its submit's "makes": a plate line) is held by no claim on it: it raises the
+-- very supply the claims wait for. The claims of one helper above one rank are worked out once
+-- a tick and reservation epoch (storage.claims_cache).
 -- Against her upkeep (P25: the most fundamental broken production first -- a dead plate's
 -- restart before topping up burners that still burn): `short_of(cid, item)` -- what her tasks
 -- other than the upkeep's still miss of `item` in their required steps ahead (a dead line's
@@ -40,6 +42,10 @@ local M = {}
 
 -- recipe levels a claim is followed down (a bound against a recipe loop)
 local MAX_DEPTH = 6
+-- the build rank of power and the first lab (factorio-ai src/rl/request_ranks.py "power_plant",
+-- "first_lab"; the red line's science cell ranks above it): an arms step claims nothing from a
+-- task at or above it, whatever its own rank (P23: power, the lab and the red line first)
+M.ARMS_FLOOR = 2.5
 
 -- Whether task `t` builds a maker of `item` (its submit's "makes").
 local function makes(t, item)
@@ -108,14 +114,32 @@ local function can_run(t)
   return wave_guard.on_way(c.entity, targeting.step_target_pos(t, t.steps[t.cursor])) == nil
 end
 
+-- What task `t` claims from a task of `rank` (item -> count): its needs, and -- below ARMS_FLOOR
+-- -- the item of each arms step ahead of it (ensure_item with `arms`: it never waits for plates
+-- -- where they are not there it fails at once -- so a lower task must leave them for its turn:
+-- a clearing kit's turrets, magazines, armour or gun).
+local function claimed(t, rank)
+  local out = {}
+  for item, count in pairs(t.needs or {}) do
+    out[item] = count
+  end
+  for i = t.cursor, rank < M.ARMS_FLOOR and #t.steps or 0 do
+    local step = t.steps[i]
+    if step.type == "ensure_item" and step.arms then
+      out[step.item] = (out[step.item] or 0) + step.count
+    end
+  end
+  return out
+end
+
 -- Whether task `t` claims for helper `cid` above `rank` (module header).
 local function claims_above(t, cid, rank)
   return t.cid == cid
     and t.status == "active"
     and t.kind ~= priority.UPKEEP_KIND
     and priority.task_rank(t) > rank
-    and next(t.needs or {}) ~= nil
     and t.cursor <= #t.steps
+    and next(claimed(t, rank)) ~= nil
     and can_run(t)
 end
 
@@ -150,7 +174,7 @@ local function claims_of(cid, rank, inv)
   if cache.by[key] == nil then
     local book = { cid = cid, inv = inv, left = {}, claims = {} }
     for _, task_id in ipairs(claimers(cid, rank)) do
-      for need, count in pairs(storage.tasks[task_id].needs) do
+      for need, count in pairs(claimed(storage.tasks[task_id], rank)) do
         claim(book, need, count, 0)
       end
     end

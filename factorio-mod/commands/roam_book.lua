@@ -16,6 +16,11 @@
 --   at(si, p)         -- the booked group whose danger holds point `p` on surface si now, or nil
 --   look(si, p, units) -- a look from `p` that sees the enemy units `units` (threat entries) in
 --                        her watch: each camp whose whole place it sees counted empty or not
+--   in_sight_at(si, p) -- the booked group whose units' sight (its spread plus their vision_distance
+--                        round its centre) holds point `p` now, or nil: where a step meets them
+--   fled_on_sight(si, group) -- whether a group she cannot kill is fled from at first sight: any
+--                        group with units, but a booked camp only once a unit of it stands in her
+--                        SIGHT (idling farther it is a place to avoid, never a flight)
 --   camps(si)         -- the camps on surface si, each {id, x, y, radius, units, names, looks}: `id`
 --                        the record's own number, kept while the group moves within its danger
 --                        (Python keys its holds by it, not by the place)
@@ -94,6 +99,23 @@ function M.at(si, p)
     end
   end
   return nil
+end
+
+function M.in_sight_at(si, p)
+  for i = #book(), 1, -1 do
+    local rec = book()[i]
+    if rec.si == si and live(rec) and u.distance(rec, p) <= (rec.spread or 0) + (rec.sight or 0) then
+      return rec
+    end
+  end
+  return nil
+end
+
+function M.fled_on_sight(si, group)
+  if #group.units == 0 then
+    return false
+  end
+  return threat.sighted(group) or M.camp_at(si, group) == nil
 end
 
 function M.camp_at(si, p)

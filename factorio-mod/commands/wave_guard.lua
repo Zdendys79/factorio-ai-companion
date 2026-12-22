@@ -1,6 +1,6 @@
 -- No step of hers goes into a wave at the base (factorio-ai docs/combat.md 3.6, 3.7): a step whose
 -- place, or her straight way to it, lies within a wave's area plus her watch (attack_book.wave_on_way:
--- a hit there within HOT_TICKS -- or a group of units a member fled from: roam_book)
+-- a hit there within HOT_TICKS -- or the sight of a group of units a member fled from: roam_book)
 -- is not started, and one she walks to is held; she waits off the
 -- wave until the area rests -- HOT_TICKS after its last hit. The hold is bounded (B2: the defence
 -- comes first): waves that do not rest end only when the defence and the repairs stand, so once the
@@ -54,15 +54,16 @@ local function restless(si)
 end
 
 -- The units a member saw on `e`'s straight way to `pos` (sampled every attack_book.WAY_STEP): a
--- group she fled from, booked with its place, spread and her watch for its pursuit time
--- (roam_book.at: what a player saw, never units out of sight) -- a wave's units move off its
--- hits (run 1221-14 walked a lab fill into 18 of them by the lab); as a wave record, or nil.
+-- group she fled from whose units' sight the way enters (roam_book.in_sight_at: what a player saw,
+-- never units out of sight) -- a wave's units move off its hits (run 1221-14 walked a lab fill
+-- into 18 of them by the lab); a still group farther off is a place to avoid, never a hold of
+-- every step near it; as a wave record, or nil.
 local function seen_on_way(e, pos)
   local si, a = e.surface.index, e.position
   local samples = math.max(1, math.ceil(u.distance(a, pos) / attack_book.WAY_STEP))
   for k = 0, samples do
     local q = { x = a.x + (pos.x - a.x) * k / samples, y = a.y + (pos.y - a.y) * k / samples }
-    local group = roam_book.at(si, q)
+    local group = roam_book.in_sight_at(si, q)
     if group then
       local hot = attack_book.hot(si)
       return { wave = hot and hot.id or 0, last = hot and hot.last or game.tick, x = group.x, y = group.y }

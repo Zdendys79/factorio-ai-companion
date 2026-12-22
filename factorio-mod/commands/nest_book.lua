@@ -18,7 +18,8 @@
 --                                x, y, radius, units, names, looks}), camps_gone = the ids of the
 --                                camps destroyed lately (roam_book.gone), stranded = the members
 --                                stranded out of the base (combat_stranded.lua: {cid, since,
---                                bound, x, y, name of the structure barring her way home})}
+--                                bound, x, y, name of the structure barring her way home,
+--                                walking: past its bound, her least exposed way home taken})}
 -- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
 -- entity_of(unit)              -> the booked structure `unit` as it stands in the game now (a fresh
@@ -293,13 +294,14 @@ function M.nests(si)
 end
 
 -- The members stranded out of the base (storage.combat_stranded, owned by
--- commands/combat_stranded.lua), each living one's record without her way points.
+-- commands/combat_stranded.lua), each living one's record without her way points ("walking":
+-- past its bound she walks her least exposed way home -- the hold over).
 local function stranded()
   local list = {}
   for cid, rec in pairs(storage.combat_stranded or {}) do
     local c = storage.companions and storage.companions[cid]
     if c and c.entity and c.entity.valid then
-      local at = { cid = cid, since = rec.since, bound = rec.bound }
+      local at = { cid = cid, since = rec.since, bound = rec.bound, walking = rec.ways ~= nil }
       at.x, at.y, at.name = rec.x, rec.y, rec.name
       list[#list + 1] = at
     end

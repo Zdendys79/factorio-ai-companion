@@ -16,12 +16,19 @@
 --   orbit(cid, e, centre, radius, safe) -- her step round `centre` at `radius` (the arcs and circles of
 --                            every movement in an attack, P28): towards the point one look's run
 --                            ahead on that circle, in her own sense of turning, by circle's turns
---   hit_share(e, stream, distance) -- the share of a worm's spits (`stream`: combat_tools
---                            .worm_stream) that hit her at `distance` while she moves by circle's
---                            turns: each spit aimed where her heading at its shot would take her
---                            in the time its aim leads for, a hit when she stands within its
---                            splash radius of that point when the stream lands; every tick of
---                            one period of her turns is a shot
+--   orbit_goal(cid, e, centre, radius) -- that point one look's run ahead on the circle
+--   reverse(cid)          -- her orbit's sense of turning turned round (an arc's end)
+--   hit_share(e, stream, distance, interval) -- the share of a worm's spits (`stream`:
+--                            combat_tools.worm_stream; `interval`: ticks between its spits) that
+--                            hit her at `distance` while she moves by circle's turns: each spit
+--                            aimed where her heading at its shot would take her in the time its
+--                            aim leads for, a hit when she stands within its splash radius of that
+--                            point when the stream lands; every tick of one period of her turns is
+--                            a shot, the worst of the stream's speeds (its deviation either way);
+--                            a hit's sticker slows her (stream.slow for stream.slow_ticks), so a
+--                            spit within that of a hit meets her slowed: the share settled from
+--                            "every spit hit" (the worst steady share) until a live run measures
+--                            it ([combat] hit lines)
 --   unsafe(e, skip)       -- where she must not stand still to heal, and why: a seen nest's reach
 --                            (a clearing's own worms too -- a heal is no errand: "nest"; the
 --                            structures of `skip`, her order's spawners, not), a wave's area
@@ -89,7 +96,12 @@ function M.circle(cid, e, goal, safe)
   return { step = not safe and u.get_direction(p, first) or nil }
 end
 
-function M.orbit(cid, e, centre, radius, safe)
+function M.reverse(cid)
+  storage.orbit_sense = storage.orbit_sense or {}
+  storage.orbit_sense[cid] = -(storage.orbit_sense[cid] or 1)
+end
+
+function M.orbit_goal(cid, e, centre, radius)
   storage.orbit_sense = storage.orbit_sense or {}
   local sense = storage.orbit_sense[cid] or 1
   storage.orbit_sense[cid] = sense
@@ -101,7 +113,11 @@ function M.orbit(cid, e, centre, radius, safe)
   end
   local step = math.deg(sense * threat.look_run(e) / math.max(radius, 1))
   local vx, vy = turned(dx, dy, step)
-  return M.circle(cid, e, { x = centre.x + radius * vx, y = centre.y + radius * vy }, safe)
+  return { x = centre.x + radius * vx, y = centre.y + radius * vy }
+end
+
+function M.orbit(cid, e, centre, radius, safe)
+  return M.circle(cid, e, M.orbit_goal(cid, e, centre, radius), safe)
 end
 
 -- Her place `t` ticks into her turns at `speed` tiles a tick (her line along x, each look's
@@ -114,19 +130,47 @@ local function zigzag(t, speed, look)
   return { x = along * t, y = across * side }, { x = along, y = leg % 2 == 0 and across or -across }
 end
 
-function M.hit_share(e, stream, distance)
-  local speed, look = threat.run_speed(e), threat.LOOK_TICKS
+-- The share of spits flying `flight` tiles a tick that hit her moving by circle's turns at
+-- `speed` tiles a tick (module header): every tick of one period of her turns is a shot.
+local function turns_share(stream, distance, speed, flight)
+  local look = threat.LOOK_TICKS
   local led = stream.lead > 0 and distance / stream.lead or 0
-  local flight = distance / stream.speed
+  local ticks = distance / flight
   local hits = 0
   for shot = 0, 2 * look - 1 do
     local at, velocity = zigzag(shot, speed, look)
     local aim = { x = at.x + velocity.x * led, y = at.y + velocity.y * led }
-    if u.distance(zigzag(shot + flight, speed, look), aim) <= stream.radius then
+    if u.distance(zigzag(shot + ticks, speed, look), aim) <= stream.radius then
       hits = hits + 1
     end
   end
   return hits / (2 * look)
+end
+
+-- The worst share at `speed` over the stream's speeds (its speed less and plus its deviation).
+local function worst_share(stream, distance, speed)
+  local deviation = stream.deviation or 0
+  local worst = 0
+  for _, flight in ipairs({ stream.speed - deviation, stream.speed, stream.speed + deviation }) do
+    worst = math.max(worst, turns_share(stream, distance, speed, math.max(flight, 1e-6)))
+  end
+  return worst
+end
+
+-- fixed-point steps of hit_share's slowed share (it settles in a few)
+local SETTLE_STEPS = 50
+
+function M.hit_share(e, stream, distance, interval)
+  local speed = threat.run_speed(e)
+  local free = worst_share(stream, distance, speed)
+  local slowed = worst_share(stream, distance, speed * (stream.slow or 1))
+  local covered = math.ceil((stream.slow_ticks or 0) / (interval or math.huge))
+  local share = 1
+  for _ = 1, SETTLE_STEPS do
+    local slowed_share = 1 - (1 - share) ^ covered
+    share = free * (1 - slowed_share) + slowed * slowed_share
+  end
+  return share
 end
 
 function M.unsafe(e, skip)
