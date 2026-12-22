@@ -24,7 +24,6 @@
 --   storage.combat_counts[cid] = {engage, flee, heal, late, hold} (times entered; deadlines passed;
 --                                no way on); read by /fac_combat_status (combat_status.lua)
 local u = require("commands.init")
-local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
@@ -205,7 +204,7 @@ local function flee(cid, e, group, why, turn, kept)
   rec.step = nil
   local refuge = flight.refuge or check.refuge_of(e, rec, flight, group, nest_clear.backed(cid))
   flight.refuge = check.reachable(e, refuge) -- (none past the seen map's edge: her goal instead)
-  flight.unarmed = threat.loadout(e) == nil -- (to her base or an armed guard, never the unknown)
+  flight.unarmed = threat.armed(e) == nil -- (to her base or an armed guard, never the unknown)
   if flight.refuge or check.arcs(cid, e, rec, flight, group, rule.circling, M.HOLD_BOUND) then
     return flight.refuge and leg(cid, e, flight, flight.refuge)
   end
@@ -521,8 +520,7 @@ end
 local function look(cid, c)
   local e = c.entity
   threat.arm(e)
-  local kit = threat.loadout(e)
-  local nums = kit and numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
+  local kit, nums = threat.armed(e) -- (no usable gun: unarmed)
   local rec = record_of(cid, e)
   local group, wide, found = look_read.read(cid, e, rec, kit, nums, M.guards(c)) -- (its read)
   if rec and #group.units > 0 then

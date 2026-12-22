@@ -6,7 +6,8 @@
 -- again within a booked place's danger is the same group still there: its looks counted, its place
 -- and units the newest; seen there CAMP_LOOKS times it is a camp -- a danger round its centre by
 -- its spread plus its units' sight (the prototypes' vision_distance, the longest), for
--- CAMP_PURSUITS pursuit times from the last flight from it, cleared by the companions together
+-- CAMP_PURSUITS pursuit times from the last flight from it (that sight widened by its units' run
+-- in one of her looks: names_of), cleared by the companions together
 -- (commands/nest_clear.lua, a camp's order). A camp's danger is judged by every look whose watch
 -- holds the whole of it: seen with no unit in it for EMPTY_PURSUITS of its units' pursuit times,
 -- it is gone; a unit seen there renews it. A camp fought (fight) is never judged so: it ends when
@@ -24,8 +25,10 @@
 --   past_hold(rec, cid, kind) -- the booked group `rec`'s hold of companion `cid` past its bound:
 --                        "round" (she goes round its sight) or "fault" (no way round), set when
 --                        `kind` is given; kept as long as the group is booked (camp_hold)
---   hold_work(rec, text, until_tick) -- the booked group `rec` marked as holding base work (`text`:
---                        whose step, where) until `until_tick`: camps() reports it (holds_work), the
+--   hold_work(rec, cid, text, until_tick) -- the booked group `rec` marked as holding companion
+--                        `cid`'s base work (`text`: whose step, where; nil: no longer) until
+--                        `until_tick` -- one mark per companion, the camp holding work while any
+--                        mark lasts: camps() reports the first (holds_work), the
 --                        clearing orders such a camp first (factorio-ai src/rl/clearing.py)
 --   fled_on_sight(si, group) -- whether a group she cannot kill is fled from at first sight: any
 --                        group with units, but a booked camp only once a unit of it stands in her
@@ -44,7 +47,7 @@
 --                        the full ring dropped: its units may still stand there), newest last:
 --                        Python frees their ground (factorio-ai src/rl/ground_freed.py, P28)
 -- storage.roam_book = {{si, x, y, radius, ends, spread, looks, units, names, sight, pursue,
--- empty_since, id, holds_work, holds_until, past_holds = {[cid] = kind}}, ...};
+-- empty_since, id, holds = {[cid] = {text, until_tick}}, past_holds = {[cid] = kind}}, ...};
 -- storage.roam_book_ids = the last id given;
 -- storage.roam_book_gone = {{si, id}, ...} the destroyed camps' ids (the newest GONE_KEPT)
 -- (newest last)
@@ -88,7 +91,10 @@ local function live(rec)
   return rec.ends >= game.tick
 end
 
--- The unit counts of `group` by name, and the longest sight of its units (vision_distance).
+-- The unit counts of `group` by name, and the longest reach at which its units see her before her
+-- next look: a unit's sight (vision_distance) plus its run in one look (speed x
+-- combat_threat.LOOK_TICKS) -- seen, she is caught (every biter outruns her, and a chase does not
+-- end while it gains on her), so her keep-off ends where no unit of it can see her by then.
 local function names_of(group)
   local out, sight = {}, 0
   for _, one in ipairs(group.units) do
@@ -96,7 +102,8 @@ local function names_of(group)
     if name then
       out[name] = (out[name] or 0) + 1
       local proto = prototypes.entity[name]
-      sight = math.max(sight, proto and proto.vision_distance or 0)
+      local run = (proto and proto.speed or 0) * threat.LOOK_TICKS
+      sight = math.max(sight, proto and (proto.vision_distance or 0) + run or 0)
     end
   end
   return out, sight
@@ -163,8 +170,20 @@ function M.past_hold(rec, cid, kind)
   return rec.past_holds and rec.past_holds[cid]
 end
 
-function M.hold_work(rec, text, until_tick)
-  rec.holds_work, rec.holds_until = text, until_tick
+function M.hold_work(rec, cid, text, until_tick)
+  rec.holds = rec.holds or {}
+  rec.holds[cid] = text and { text = text, until_tick = until_tick } or nil
+end
+
+-- The text of the first companion's mark on `rec` that lasts now (hold_work), or nil.
+local function work_held(rec)
+  local first
+  for cid, mark in pairs(rec.holds or {}) do
+    if mark.until_tick >= game.tick and (not first or cid < first) then
+      first = cid
+    end
+  end
+  return first and rec.holds[first].text
 end
 
 function M.fled_on_sight(si, group)
@@ -331,7 +350,7 @@ function M.camps(si)
         units = rec.units or 0,
         names = rec.names or {},
         looks = rec.looks,
-        holds_work = (rec.holds_until or 0) >= game.tick and rec.holds_work or nil,
+        holds_work = work_held(rec),
       }
     end
   end

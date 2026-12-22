@@ -207,8 +207,19 @@ for _, part in pairs({ Feed, Stock, Surplus, Relief, Fetch, SideFeed, Carry }) d
   end
 end
 
--- the error of a task that failed because she could not get to its burner
-local UNREACHABLE = "could not reach"
+-- the errors of a task that failed because she could not get to its burner: her walk did not
+-- reach it, or a fight refused its step (a camp's sight: camp_hold, task_pool_hold_refusal)
+local UNREACHABLE = { "could not reach", "a fight holds the step" }
+
+-- Whether task `t` failed because she could not get to its burner (UNREACHABLE).
+local function unreachable(t)
+  for _, words in ipairs(UNREACHABLE) do
+    if tostring(t.error):find(words, 1, true) then
+      return true
+    end
+  end
+  return false
+end
 
 -- the parts the scan runs after the burners' tasks, in order, each guarded on its own
 local SCAN_PARTS = {
@@ -223,7 +234,8 @@ local SCAN_PARTS = {
 }
 
 -- Forget the ended tasks: their keys freed, removed from the pool (nothing polls
--- them); one that failed because she could not reach its burner holds that burner off
+-- them); one that failed because she could not reach its burner (or a fight refused its
+-- step: a camp sees it -- never offered again at every scan) holds that burner off
 -- FAIL_BACKOFF_TICKS, doubled while it repeats -- review: otherwise the next scan sent
 -- her straight back to it (another failure -- her coal taken meanwhile, the slot
 -- filled by someone else -- holds nothing off: the next scan judges it afresh).
@@ -259,7 +271,7 @@ local function prune(cid, mine)
   for key, task_id in pairs(mine) do
     local t = storage.tasks[task_id]
     if not t or t.status ~= "active" then
-      if t and t.status == "failed" and tostring(t.error):find(UNREACHABLE, 1, true) then
+      if t and t.status == "failed" and unreachable(t) then
         hold_off(cid, off, key, t)
       elseif t and t.status == "done" then
         off[key] = nil -- served again: the back-off ends

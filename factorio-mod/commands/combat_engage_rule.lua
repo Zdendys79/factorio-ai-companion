@@ -118,7 +118,7 @@ end
 
 -- Whether she kills `group` with `kit` before it takes her below RESERVE.
 function M.killable(e, group, kit, nums)
-  if not kit or group.immune or group.rounds > kit.rounds then
+  if not (kit and nums) or group.immune or group.rounds > kit.rounds then
     return false
   end
   local seconds = group.rounds / nums.rate
@@ -173,6 +173,9 @@ function M.doomed(e, flight, group, kit)
 end
 
 function M.taken(cid, rec, e, group, kit, nums)
+  if not (kit and nums) then
+    return nil -- (no usable gun: no fight to take -- she flees)
+  end
   if M.cornered(rec, e, group, kit, nums) then
     return "cornered"
   end
@@ -250,7 +253,7 @@ end
 
 -- Whether she stays to fight at her refuge or beside the turrets she carries (module header).
 function M.stays(cid, e, group, kit, nums, refuge, stand_tiles, look_ticks)
-  if not kit then
+  if not (kit and nums) then
     return nil
   end
   if refuge then
@@ -275,7 +278,7 @@ end
 function M.in_reach(e, group, nums, look_ticks)
   local nearest = group.nearest
   local run = threat.run_speed(e) * look_ticks
-  return nearest ~= nil and nearest.distance <= nums.range + run
+  return nums ~= nil and nearest ~= nil and nearest.distance <= nums.range + run
 end
 
 function M.walks_on(cid, e, rec, group, nums, can, look_ticks)

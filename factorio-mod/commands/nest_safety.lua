@@ -46,7 +46,6 @@
 --   shooting-speed research level of her ammo, the same worm technique -- is refused: the first
 --   unlocked arms a member lacks ("arms: ..."), else "stuck: ..." (the controller wishes the
 --   research that changes it);
-local numbers = require("commands.combat_numbers")
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local ArmsKeep = require("commands.arms_keep")
@@ -69,9 +68,8 @@ function M.members()
   for cid, c in pairs(storage.companions or {}) do
     local e = c.entity
     if e and e.valid and threat.role(c) then
-      local kit = threat.loadout(e)
-      local nums = kit and numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
-      out[#out + 1] = { cid = cid, c = c, e = e, kit = nums and kit, nums = nums }
+      local kit, nums = threat.armed(e)
+      out[#out + 1] = { cid = cid, c = c, e = e, kit = kit, nums = nums }
     end
   end
   table.sort(out, function(a, b)

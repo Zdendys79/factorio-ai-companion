@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.352
+  Changes:
+    - Armed means a gun with usable ammunition (combat_threat.armed), everywhere: with none she takes no
+      fight, a held doomed fight ends, and she flees to her base.
+    - Still camps: base work in a camp's sight past its hold's bound, with no way round, is refused, never
+      walked into; the camp stays first for the clearing while any companion's step is refused; a found way
+      round clears that companion's mark; a camp is kept off by its sight plus 3 tiles plus its spread.
+    - Fuel upkeep skips burners in a camp's danger; a refused upkeep task backs off 3600 ticks, doubling
+      to 57600, reset when the camp's booking ends.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.351
   Changes:
     - Worms: arcs at every radius out to her gun range, 2 tiles inside it; outermost worm by the longest free

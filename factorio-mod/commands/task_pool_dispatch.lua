@@ -100,13 +100,19 @@ end
 -- of the step's reach or she stands where she may not stop (a belt, a rail: stand_spot) -- the
 -- walk's stop within the step's reach of its target --, else acted on at once. False when its
 -- place or her way to it lies in a wave at the base (not started: she waits off it); past a
--- camp's hold her walk goes round its sight where a way round was found (camp_hold.routed).
+-- camp's hold her walk goes round its sight where a way round was found (camp_hold.routed), else
+-- the step is refused (failed with its cause: never walked into that camp's sight).
 local function start_step(cid, c, task_id)
   local t = storage.tasks[task_id]
   local step = t.steps[t.cursor]
   local pos = step_target_pos(t, step)
   local reach = pos and targeting.step_reach(c.entity, step)
-  if wave_guard.blocks(cid, c.entity, pos, reach) then
+  local wave = wave_guard.blocks(cid, c.entity, pos, reach)
+  if wave and wave.refused then
+    log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, wave.refused))
+    ledger.step_failed(task_id, wave.refused, game.tick, activity.walked(cid))
+  end
+  if wave then
     return false
   end
   if pos and (u.distance(c.entity.position, pos) > reach or not stand_spot.may_stop(c.entity)) then

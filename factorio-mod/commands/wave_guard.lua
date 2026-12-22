@@ -7,7 +7,8 @@
 -- data step (no reach limit) has no work area and no walk: nothing holds it, a wave neither. A
 -- walk from within a group's sight is her way out of it: held for that group only by a work area
 -- there. A group's hold is
--- camp_hold's (its own bound, the registry, its clearing, a way round). The waves' hold is bounded
+-- camp_hold's (its own bound, the registry, its clearing, a way round; past it with no way round
+-- the step is refused: {refused = why}). The waves' hold is bounded
 -- (B2: the defence comes first): waves that do not rest end only when the defence and the repairs
 -- stand, so once the base has had no rest for BOUND_TICKS her watch is no longer kept off it -- a
 -- [HOLD FAULT] logged once a restless span --: she works up to the wave's own area (the hits' box:
@@ -16,13 +17,14 @@
 -- back only once the area rested and a new wave hits.
 --   blocks(cid, e, pos, reach, q) -- the wave on her way to `pos` (`q`: the step's own walk, nil
 --                          before it starts) or round her work within `reach` of it (logged with
---                          [WHY] once per wave), or nil; she is held from the pool RECHECK ticks
+--                          [WHY] once per wave), {refused = why} for a step camp_hold refuses, or
+--                          nil; she is held from the pool RECHECK ticks
 --   waiting(cid)        -- whether she is held from the pool now
 --   looks_now(cid)      -- whether companion `cid`'s walk is looked at this tick (every RECHECK
 --                          ticks, the companions spread over them)
 --   on_way(e, pos, reach, cid) -- the wave on her straight way to `pos` or round her work within
 --                          `reach` of it, or nil (a group whose hold of companion `cid` is past its
---                          bound holds nothing: camp_hold.goes_on)
+--                          bound with a way round holds nothing: camp_hold.goes_on)
 -- storage.wave_rest[si] = {since, seen, told}: the tick the base's waves began without rest, the
 -- last look that saw one, and whether the bound's fault was logged
 local attack_book = require("commands.attack_book")
@@ -152,13 +154,17 @@ function M.blocks(cid, e, pos, reach, q)
     return nil
   end
   local group, here = seen_on_way(e, pos, reach, q)
+  local verdict = group and camp_hold.held(cid, e, pos, reach, group, here)
+  storage.wave_wait = storage.wave_wait or {}
   if not group then
     camp_hold.free(cid)
-  elseif not camp_hold.held(cid, e, pos, reach, group, here) then
-    group = nil -- (past its hold's bound: a way round, or faulted -- camp_hold)
+  elseif verdict == "refuse" then
+    storage.wave_wait[cid] = nil
+    return { refused = camp_hold.refusal(cid), x = group.x, y = group.y }
+  elseif not verdict then
+    group = nil -- (past its hold's bound: a way round -- camp_hold)
   end
   local wave = wave_of(e, pos, group)
-  storage.wave_wait = storage.wave_wait or {}
   if not wave then
     storage.wave_wait[cid] = nil
     return nil

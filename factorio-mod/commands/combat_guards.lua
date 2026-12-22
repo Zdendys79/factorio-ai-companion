@@ -22,7 +22,7 @@ function M.may_join(other, c)
 end
 
 function M.may_arm(other, c)
-  return M.may_join(other, c) and threat.loadout(c.entity) ~= nil
+  return M.may_join(other, c) and threat.armed(c.entity) ~= nil
 end
 
 return M

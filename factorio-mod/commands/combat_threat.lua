@@ -6,6 +6,8 @@
 --                        ammo she carries for it (the game takes the next magazine from the
 --                        ammo slot; her best armour by its resistances)
 --   loadout(e)        -- {gun, ammo, armor, rounds} of her selected gun, or nil (no gun or ammo)
+--   armed(e)          -- her usable kit and its numbers (combat_numbers.for_her), or nil, nil: no gun,
+--                        no ammo, or ammo her gun has no numbers for -- the one test of "armed"
 --   read(e, kinds, r, skip) -- the group round her and her whole watch's (group, wide), and the
 --                        enemies of her watch as read (`skip`'s too: combat_unseen), from one
 --                        read of her watch (WATCH): the units
@@ -140,6 +142,15 @@ function M.loadout(e)
   local spare = (magazine.count - 1) + (main and main.get_item_count(magazine.name) or 0)
   local rounds = spare * prototypes.item[magazine.name].magazine_size + magazine.ammo
   return { gun = gun.name, ammo = magazine.name, armor = armor, rounds = rounds }
+end
+
+function M.armed(e)
+  local kit = M.loadout(e)
+  local nums = kit and numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
+  if not nums then
+    return nil, nil
+  end
+  return kit, nums
 end
 
 -- One threat added to `group`.

@@ -13,6 +13,7 @@ local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
 local Chests = require("commands.upkeep_chests")
 local Logs = require("commands.upkeep_logs")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 
 local M = {}
 
@@ -91,6 +92,12 @@ end
 
 -- A need of the burner `e` into the scan's list (nil: none).
 local function add(s, need, e)
+  local danger = need and hold_refusal.place_danger(s.si, e.position)
+  if danger then -- (P4: no fuel walk into a danger -- as upkeep_feed's furnaces; the clearing frees it)
+    log_once("underfed", s.cid, key_of(e) .. "|danger", UNDERFED_LOG_TICKS,
+      string.format("upkeep: the %s at %s is not fuelled: it lies in %s", e.name, key_of(e), danger))
+    return
+  end
   if need then
     N.plant_first(need, e.type == "boiler")
     need.e, need.key = e, key_of(e)
@@ -490,6 +497,7 @@ function M.collect(cfg, cid, c, off)
     cfg = cfg,
     cid = cid,
     pos = c.entity.position,
+    si = c.entity.surface.index,
     off = off,
     needs = {},
     down = down_book(cid, period),
