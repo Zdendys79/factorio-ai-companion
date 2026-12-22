@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.351
+  Changes:
+    - Worms: arcs at every radius out to her gun range, 2 tiles inside it; outermost worm by the longest free
+      arc; a hit counts unless she moved; a worm hit with no goal steps straight out of its range.
+    - A companion never stands in an enemy's reach: a still check (combat_still.lua) logs what holds her and
+      steps her out within the current flight; a heal happens only out of the units' sight or at her refuge;
+      an idle companion among units that see her is handed to her fight.
+    - At a refuge she fights only units within reach; a stand needs the judged fight's rounds plus one
+      magazine and, once set down, is fought on; wave flights go to the strongest turret cluster or across
+      the wave's path, on known ground; a group that does not approach becomes a still camp.
+    - Still camps: booked once still for 600 ticks; a step whose work area or walk enters one's sight waits
+      under a bounded hold per camp (registry entry, start kept), the camp handed to the clearing; past the
+      bound a way round, released once; data steps are never held; the walk check covers the next legs only.
+    - Upkeep: an arms-only mode for the scout (/fac_upkeep <cid> arms), topped up from what she carries when
+      far out; only the magazine keep jumps the iron wait.
+    - math.atan2 for directions (Lua 5.2), with a lint test.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.350
   Changes:
     - Worms (factorio-ai P28): a neighbour worm's spits are counted over her path, not at its nearest point;

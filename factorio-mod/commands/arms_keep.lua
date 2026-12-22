@@ -2,15 +2,18 @@
 -- "Arming in the opening": the carry table's keeps of her ammo and gear, commands/upkeep_carry.lua).
 --
 -- Why: P28 -- the companions are the predators on the map; arming is part of the opening, not an
--- answer to an attack: both carry their gun, ammo and armour before the first nest. Before the
--- force's first research by labs the opening's plates are the builds' (P23: power, the lab and
--- 'automation' first), so no keep competes with them then unless a threat is in sight.
+-- answer to an attack: both carry their gun, ammo and armour before the first nest; magazines are
+-- made steadily, from the first iron on (two pistols with 6 magazines beat about 17 small
+-- biters, two submachine guns with 10 about 31 -- the first waves' size). Her gear waits for the
+-- force's first research by labs (P23: power, the lab and 'automation' first) unless a threat is
+-- in sight.
 -- What: magazines(c, full) --
 -- - none on a peaceful surface;
--- - `full` (the carry table's keep) once the force researched a technology by labs (latched:
---   storage.arms_keep.researched) -- she is armed, threat or none; before that only while a
---   threat is in her sight -- an enemy unit within her sight, or a seen nest structure she stands
---   within its keep-off of;
+-- - else her gun's keep (PISTOL_KEEP before she carries the submachine gun, MAGAZINE_KEEP with
+--   it), at most `full` (the carry table's keep), from the start -- threat or none (the book's
+--   latches -- the force researched by labs: storage.arms_keep.researched; a threat met -- are
+--   kept as she is read: an enemy unit within her sight, or a seen nest structure she stands
+--   within its keep-off of);
 -- - while a nest clearing waits for her ammo (commands/nest_clear.lua: its rounds x its margin),
 --   at least that (storage.arms_keep.clear) -- once she is armed, met a threat (latched per
 --   body: storage.arms_keep.met, by her character's unit number) or the base was attacked (the
@@ -35,7 +38,8 @@ local threat = require("commands.combat_threat")
 
 local M = {}
 
-M.MAGAZINE_KEEP = 20 -- (docs/combat.md 3.7: Nyara keeps 20)
+M.MAGAZINE_KEEP = 10 -- with her submachine gun (the carry table's keep)
+M.PISTOL_KEEP = 6 -- before it
 
 -- Whether a threat is in her sight now: an enemy unit within her sight, or a seen nest structure whose
 -- keep-off (combat_threat.structure_reach: what her look reads) she stands within.
@@ -107,10 +111,20 @@ local function clearing_ask(c)
   return book and book.clear and book.clear[c.entity.unit_number] or 0
 end
 
+-- Her gun's magazine keep, read only: none on a peaceful surface, else MAGAZINE_KEEP once she
+-- carries the submachine gun, PISTOL_KEEP before it -- at most `full`.
+local function gun_keep(c, full)
+  if c.entity.surface.peaceful_mode then
+    return 0
+  end
+  local keep = M.carries(c.entity, "submachine-gun") and M.MAGAZINE_KEEP or M.PISTOL_KEEP
+  return math.min(full, keep)
+end
+
 -- Her keep as the book holds it, read only (`full`: the carry table's keep): the planned stock of
--- the base's magazines (commands/upkeep_turret.lua kept_magazines) -- a threat in sight now aside.
+-- the base's magazines (commands/upkeep_turret.lua kept_magazines).
 function M.known(c, full)
-  return math.max(armed(c) and full or 0, clearing_ask(c))
+  return math.max(gun_keep(c, full), clearing_ask(c))
 end
 
 -- The book (made, and its parts added, on first use: nil-safe for any older save).
@@ -135,9 +149,10 @@ local function arms_level(c, full)
 end
 
 -- The magazines companion `c` keeps now (module header): her own keep, a clearing's ask apart
--- (asked).
+-- (asked); the book's latches read afresh.
 function M.magazines(c, full)
-  return arms_level(c, full)
+  arms_level(c, full)
+  return gun_keep(c, full)
 end
 
 function M.is_gear(item)

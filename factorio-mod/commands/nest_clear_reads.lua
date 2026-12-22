@@ -5,7 +5,8 @@
 -- home is and whether a fight there is the one the judge expected; the order itself
 -- (commands/nest_clear.lua) keeps its phases and bounds.
 -- What: fighting(cid, stepping), fought_worm(cid, stepping) -- the one worm her technique's own
--- step fights ({[unit] = true}; a neighbour's spit on her is a threat, combat_worm_hit),
+-- step fights while that step moved her at her last look ({[unit] = true}; standing, or a
+-- neighbour's spit on her, is a threat: combat_worm_hit),
 -- unroused(cid, e, group), backed(cid), lined(cid), luring(cid),
 -- round(cid, e, reach), expects(cid, e, group, kit) -- each nil or false with no current order.
 local u = require("commands.init")
@@ -36,7 +37,8 @@ end
 function M.fought_worm(cid, stepping)
   local order = stepping and order_of(cid)
   local step = order and order.phase == "fight" and order.technique_step and order.technique_step[cid]
-  return step and { [step.unit] = true } or nil
+  local moving = step and step.moving and game.tick - step.moving <= threat.LOOK_TICKS
+  return moving and { [step.unit] = true } or nil
 end
 
 function M.fighting(cid, stepping)

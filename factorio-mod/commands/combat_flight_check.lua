@@ -21,6 +21,12 @@
 --                               outlives, no refuge: she circles (no goal), every look, at
 --                               most `bound` ticks a fight (past it a [HOLD FAULT]: she
 --                               disengages, a flight out of their sight)
+--   way_off(e) -- with no flight goal (the seen map cut it), standing in a seen structure's
+--                               keep-off: the point straight out of it (its reach and ARRIVE off
+--                               it) -- out of a worm's range whatever the map beyond, never
+--                               standing in it; else nil
+--   fight_health(was, e) -- her health when the fight's first flight began (`was`: her record;
+--                               a renewal keeps it), else now: rule.doomed's measure of her bites
 --   reachable(e, refuge) -- `refuge` while her walk to it makes progress on the seen map (cut at
 --                               its edge farther than ARRIVE from her, or she is at it), else nil
 --   ended(e, rec, flight, group, danger) -- whether the flight ends: escaped off any danger
@@ -238,6 +244,16 @@ end
 -- nearest haven on known safe ground (combat_flight.haven, `may`: the guards she may join), else
 -- off the group's densest side (off_mass). Its refuge (farther than ARRIVE) or nil, its way off
 -- or nil, and whether units faster than her face her armed (then no far goal: she circles them).
+function M.way_off(e)
+  local rec = flight_way.nest_danger(e, e.position)
+  return rec and u.toward(rec, e.position, threat.structure_reach(rec.name, e) + u.ARRIVE) or nil
+end
+
+function M.fight_health(was, e)
+  local flight = was and was.state == "flee" and was.flight
+  return flight and flight.health or e.health
+end
+
 function M.reachable(e, refuge)
   if not refuge or u.distance(e.position, refuge) <= u.ARRIVE then
     return refuge

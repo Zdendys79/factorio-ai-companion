@@ -11,17 +11,27 @@
 -- holds the whole of it: seen with no unit in it for EMPTY_PURSUITS of its units' pursuit times,
 -- it is gone; a unit seen there renews it. A camp fought (fight) is never judged so: it ends when
 -- no unit is left in its danger (cleared).
---   note(si, group)   -- the group's place booked (a group with units; the newest RING kept, a
---                        danger no more dropped first)
+--   note(si, group, still) -- the group's place booked (a group with units; the newest RING kept,
+--                        a danger no more dropped first); `still`: a camp at once (it did not come
+--                        on in its pursuit time: combat_engage_rule.stays)
 --   at(si, p)         -- the booked group whose danger holds point `p` on surface si now, or nil
 --   look(si, p, units) -- a look from `p` that sees the enemy units `units` (threat entries) in
 --                        her watch: each camp whose whole place it sees counted empty or not
---   in_sight_at(si, p) -- the booked group whose units' sight (its spread plus their vision_distance
---                        round its centre) holds point `p` now, or nil: where a step meets them
+--   in_sight_along(si, way, margin, except) -- the booked group (but `except`) whose units' sight,
+--                        widened by `margin` tiles, a leg of `way` enters at any point, or nil: a
+--                        walk, a work area. `way` = {xs, ys, n, x1, y1, x2, y2}: its n points and
+--                        their bounding box (a group off the box by more than its sight is skipped)
+--   past_hold(rec, cid, kind) -- the booked group `rec`'s hold of companion `cid` past its bound:
+--                        "round" (she goes round its sight) or "fault" (no way round), set when
+--                        `kind` is given; kept as long as the group is booked (camp_hold)
+--   hold_work(rec, text, until_tick) -- the booked group `rec` marked as holding base work (`text`:
+--                        whose step, where) until `until_tick`: camps() reports it (holds_work), the
+--                        clearing orders such a camp first (factorio-ai src/rl/clearing.py)
 --   fled_on_sight(si, group) -- whether a group she cannot kill is fled from at first sight: any
 --                        group with units, but a booked camp only once a unit of it stands in her
 --                        SIGHT (idling farther it is a place to avoid, never a flight)
---   camps(si)         -- the camps on surface si, each {id, x, y, radius, units, names, looks}: `id`
+--   camps(si)         -- the camps on surface si, each {id, x, y, radius, units, names, looks,
+--                        holds_work}: `id`
 --                        the record's own number, kept while the group moves within its danger
 --                        (Python keys its holds by it, not by the place)
 --   camp_at(si, p)    -- the camp whose danger holds point `p`, or nil
@@ -34,8 +44,9 @@
 --                        the full ring dropped: its units may still stand there), newest last:
 --                        Python frees their ground (factorio-ai src/rl/ground_freed.py, P28)
 -- storage.roam_book = {{si, x, y, radius, ends, spread, looks, units, names, sight, pursue,
--- empty_since, id}, ...}; storage.roam_book_ids = the last id given; storage.roam_book_gone =
--- {{si, id}, ...} the destroyed camps' ids (the newest GONE_KEPT)
+-- empty_since, id, holds_work, holds_until, past_holds = {[cid] = kind}}, ...};
+-- storage.roam_book_ids = the last id given;
+-- storage.roam_book_gone = {{si, id}, ...} the destroyed camps' ids (the newest GONE_KEPT)
 -- (newest last)
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
@@ -101,14 +112,59 @@ function M.at(si, p)
   return nil
 end
 
-function M.in_sight_at(si, p)
+-- Whether the point (px, py) lies within `reach` of the segment (ax, ay)-(bx, by) (squared
+-- distances: no table, no root).
+local function near_leg(px, py, ax, ay, bx, by, reach)
+  local dx, dy = bx - ax, by - ay
+  local length2 = dx * dx + dy * dy
+  local t = length2 > 0 and ((px - ax) * dx + (py - ay) * dy) / length2 or 0
+  t = t < 0 and 0 or (t > 1 and 1 or t)
+  local ox, oy = ax + dx * t - px, ay + dy * t - py
+  return ox * ox + oy * oy <= reach * reach
+end
+
+-- Whether a leg of `way` comes within `reach` of the record `rec` (its centre); each leg tested
+-- counted in M.leg_tests.
+local function along(rec, way, reach)
+  local xs, ys = way.xs, way.ys
+  if way.n == 1 then
+    M.leg_tests = M.leg_tests + 1
+    return near_leg(rec.x, rec.y, xs[1], ys[1], xs[1], ys[1], reach)
+  end
+  for i = 2, way.n do
+    M.leg_tests = M.leg_tests + 1
+    if near_leg(rec.x, rec.y, xs[i - 1], ys[i - 1], xs[i], ys[i], reach) then
+      return true
+    end
+  end
+  return false
+end
+
+M.leg_tests = 0 -- (the legs tested so far: the cost of the walk checks, read by the tests)
+
+function M.in_sight_along(si, way, margin, except)
   for i = #book(), 1, -1 do
     local rec = book()[i]
-    if rec.si == si and live(rec) and u.distance(rec, p) <= (rec.spread or 0) + (rec.sight or 0) then
+    local reach = (rec.spread or 0) + (rec.sight or 0) + margin
+    local boxed = rec.x >= way.x1 - reach and rec.x <= way.x2 + reach and rec.y >= way.y1 - reach
+      and rec.y <= way.y2 + reach
+    if boxed and rec ~= except and rec.si == si and live(rec) and along(rec, way, reach) then
       return rec
     end
   end
   return nil
+end
+
+function M.past_hold(rec, cid, kind)
+  if kind then
+    rec.past_holds = rec.past_holds or {}
+    rec.past_holds[cid] = kind
+  end
+  return rec.past_holds and rec.past_holds[cid]
+end
+
+function M.hold_work(rec, text, until_tick)
+  rec.holds_work, rec.holds_until = text, until_tick
 end
 
 function M.fled_on_sight(si, group)
@@ -141,7 +197,7 @@ local function trim(list)
   end
 end
 
-function M.note(si, group)
+function M.note(si, group, still)
   if not (group and group.x and group.units and #group.units > 0) then
     return
   end
@@ -150,6 +206,7 @@ function M.note(si, group)
   local rec = same or { si = si, looks = 0 }
   rec.x, rec.y, rec.spread = group.x, group.y, group.spread or 0
   rec.looks, rec.empty_since = (rec.looks or 1) + 1, nil
+  rec.looks = still and math.max(rec.looks, M.CAMP_LOOKS) or rec.looks
   rec.units = #group.units
   rec.names, rec.sight = names_of(group)
   local pursue = math.max(group.pursue_ticks or 0, 1)
@@ -274,6 +331,7 @@ function M.camps(si)
         units = rec.units or 0,
         names = rec.names or {},
         looks = rec.looks,
+        holds_work = (rec.holds_until or 0) >= game.tick and rec.holds_work or nil,
       }
     end
   end

@@ -24,6 +24,8 @@
 --   is logged once a fight with its reason ("[combat] #cid stand-refused": no turret carried, her
 --   ammo not a turret's, the judge's "gun", "ammo" or "strong", no ground, the fight's turrets
 --   spent farther off);
+-- - standing(cid, e, reach): whether a turret of her stand stands within `reach` of her (its
+--   fight goes on whatever a new judge says);
 -- - release(cid): her fight over -- its turrets still standing booked for her pick-up
 --   (commands/nest_turret_left.lua: her own mining as a task of hers once their place is off every
 --   seen nest's and wave's danger, at most its TRIES, then a fault); the record dropped.
@@ -199,6 +201,16 @@ end
 function M.ready(cid, e, group, kit, nums, reach)
   local plan = M.check(cid, e, group, kit, nums, reach)
   return plan and set_down(cid, e, stands()[cid], group, kit, plan, plan.new, reach) or false
+end
+
+function M.standing(cid, e, reach)
+  local st = stands()[cid]
+  for _, rec in ipairs(st and st.turrets or {}) do
+    if rec.turret.valid and u.distance(rec.turret.position, e.position) <= reach then
+      return true
+    end
+  end
+  return false
 end
 
 function M.release(cid)

@@ -19,8 +19,13 @@ function M.note_taken(cid, q)
 end
 
 -- She is within 2 tiles of the target: she stops, and the walk ends (a follow_player
--- walk goes on).
+-- walk goes on; a walk that leads another -- q.then_walk, a way round a camp's sight:
+-- camp_hold.routed -- hands it over).
 function M.arrive(cid, q, e)
+  if q.then_walk then
+    storage.walking_queues[cid] = q.then_walk -- (a way round: on to the walk it led)
+    return
+  end
   e.walking_state = { walking = false }
   if not q.follow_player then
     -- Stash BEFORE nilling (2026-07-26, see init_storage's own comment on

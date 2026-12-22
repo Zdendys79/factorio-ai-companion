@@ -102,7 +102,8 @@ local function from_places(c, t, need, held, far_ok)
 end
 
 -- held(item) for the need at the top of the stack: what she holds of it less what OTHER
--- tasks have reserved and what another build's fetched stock holds (controller_hold.held_stock,
+-- tasks have reserved and what another build's fetched stock holds -- a build ranked at or above
+-- this task's: a lower one's yields (controller_hold.held_stock,
 -- the task's own build's stock -- t.stock_owners, named by its submit -- left out: a build
 -- short of its stock keeps what it gathered for its next try, factorio-ai build_stock_ops)
 -- and what the short tasks ranked above it claim (task_pool_claims: the plates of the top-ranked
@@ -124,7 +125,7 @@ local function held_counter(inv, t, need)
     local others = R.get(t.cid, item) - R.own_unused(t, item)
     return inv.get_item_count(item)
       - math.max(0, others)
-      - Hold.held_stock(t.cid, item, t.stock_owners)
+      - Hold.held_stock(t.cid, item, t.stock_owners, t.priority)
       - Claims.above(t, item, inv)
   end
 end
@@ -382,13 +383,20 @@ local function stock_refused(need, why)
 end
 
 -- The first ingredient of `craft_count` crafts she holds too little of, as the need to push (the
--- need's `arms` and `no_mine` carried down: a step that may not mine its item mines none of its
--- ingredients either), or nil when she holds them all.
+-- need's `arms`, `no_mine` and `carried` -- nothing from places -- carried down: a step that may
+-- not mine its item mines none of its ingredients either), or nil when she holds them all.
 local function short_ingredient(held, recipe, craft_count, need)
   for _, ing in ipairs(recipe.ingredients) do
     local needed_amount = craft_count * ing.amount
     if held(ing.name) < needed_amount then
-      return { item = ing.name, count = needed_amount, arms = need.arms, no_mine = need.no_mine }
+      return {
+        item = ing.name,
+        count = needed_amount,
+        arms = need.arms,
+        no_mine = need.no_mine,
+        no_pull = need.carried,
+        carried = need.carried,
+      }
     end
   end
   return nil
@@ -474,7 +482,9 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
       return kind
     end
   end
-  if why == "waits" then -- (from the places only: no hand craft of it now)
+  -- (from the places only: no hand craft of it now -- but her arms' own keep, bounded by it,
+  -- need.keep: the carry upkeep's top-up, P28)
+  if why == "waits" and not need.keep then
     return nil, Policy.refusal(need.item)
   end
   if stock_refused(need, why) then

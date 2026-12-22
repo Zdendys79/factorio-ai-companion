@@ -185,17 +185,19 @@ local function each_near(si, x, y, radius, visit)
   end
 end
 
--- The nearest seen structure (up to `radius` tiles away, NEAR by default) that point `p` on
--- surface `si` lies within `reach(rec)` tiles of, or nil.
-function M.within(si, p, reach, radius)
-  local nearest, best = nil, math.huge
+-- The first seen structure (up to `radius` tiles away, NEAR by default) that point `p` on
+-- surface `si` lies within `reach(rec)` tiles of, or nil: the nearest, or the least
+-- `rank(rec, distance)` when given.
+function M.within(si, p, reach, radius, rank)
+  local first, best = nil, math.huge
   each_near(si, p.x, p.y, radius or M.NEAR, function(rec)
     local distance = u.distance(p, rec)
-    if distance <= reach(rec) and distance < best then
-      nearest, best = rec, distance
+    local key = rank and rank(rec, distance) or distance
+    if distance <= reach(rec) and key < best then
+      first, best = rec, key
     end
   end)
-  return nearest
+  return first
 end
 
 -- The nearest seen structure on surface `si` whose danger (combat_numbers.danger: the siting

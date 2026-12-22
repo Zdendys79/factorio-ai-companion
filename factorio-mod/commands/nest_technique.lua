@@ -118,15 +118,16 @@ local function arc_order(group, parts)
   for _, m in ipairs(group) do
     closest = m.nums.range < closest.nums.range and m or closest
   end
-  local off = closest.nums.range - u.ARRIVE
-  local order, short = arcs.order(closest.e, worms, off)
+  local radii = arcs.radii(closest.nums.range)
+  local order, short = arcs.order(closest.e, worms, radii)
   if order then
     return order
   end
-  local text = "circle: no arc of %.1f tiles %.0f tiles round %s at (%.0f,%.0f) out of the other worms' "
-    .. "reach (longest %.1f)"
+  local text = "circle: no arc of %.1f tiles %.0f-%.0f tiles round any of %d worms out of the other "
+    .. "worms' reach (longest %.1f, round %s at (%.0f,%.0f))"
   local worm = short.worm
-  return nil, string.format(text, arcs.needed(closest.e), off, worm.name, worm.x, worm.y, short.length)
+  return nil, string.format(text, arcs.needed(closest.e), radii[1], radii[#radii], short.left,
+    short.length, worm.name, worm.x, worm.y)
 end
 
 -- The damage a second `worm` does to member `m` circling it `off` tiles round: its damage a

@@ -13,7 +13,7 @@
 -- builds is the sum of the owners' counts, and an owner's new hold or its drop touches
 -- only its own share.
 --
--- storage.upkeep.surplus.hold = {[cid] = {[item] = {[owner] = {count, until}}}} (the
+-- storage.upkeep.surplus.hold = {[cid] = {[item] = {[owner] = {count, until, set, rank}}}} (the
 -- surplus book's part since before this module; an entry of the older shape {count,
 -- until} is the owner DEFAULT_OWNER's).
 local M = {}
@@ -71,8 +71,13 @@ M.STOCK_PREFIX = "stock:"
 
 -- What the builds' fetched stocks hold of `item` for companion `cid` now (the owners named
 -- STOCK_PREFIX..., a hold past its deadline dropped by M.held), less the stocks of `own`
--- (an array of owner names or nil: the asking task's own build's, task.stock_owners).
-function M.held_stock(cid, item, own)
+-- (an array of owner names or nil: the asking task's own build's, task.stock_owners) and,
+-- for an asking task of rank `rank` (nil: none), the stocks of builds ranked below it (the
+-- hold's `rank`, its build's in the queue): a lower build's stock never holds back the plates
+-- of a higher one -- it would wait for fresh plates while she holds them (factorio-ai P25:
+-- the top-ranked build that is short gets the plates first; rounds 90-92: a turret group
+-- failed for iron while 120-152 plates lay held for a plate row and a belt join).
+function M.held_stock(cid, item, own, rank)
   M.held(cid, item)
   local mine = {}
   for _, owner in ipairs(own or {}) do
@@ -80,7 +85,8 @@ function M.held_stock(cid, item, own)
   end
   local total = 0
   for owner, h in pairs(owners_of(cid, item)) do
-    if not mine[owner] and string.sub(owner, 1, #M.STOCK_PREFIX) == M.STOCK_PREFIX then
+    local below = rank ~= nil and h.rank ~= nil and h.rank < rank
+    if not mine[owner] and not below and string.sub(owner, 1, #M.STOCK_PREFIX) == M.STOCK_PREFIX then
       total = total + h.count
     end
   end
@@ -89,16 +95,17 @@ end
 
 -- `owner` holds `count` of `item` in her inventory for `ticks` ticks (its deadline),
 -- replacing its own earlier hold of it; a count of 0 drops its hold. Other owners' holds
--- stay. Returns {item, owner, count, until} (until nil when dropped).
-function M.hold(cid, item, count, ticks, owner)
+-- stay. `rank`: its build's rank in the queue (nil: none -- held from every task, held_stock).
+-- Returns {item, owner, count, until, rank} (until nil when dropped).
+function M.hold(cid, item, count, ticks, owner, rank)
   local holds = owners_of(cid, item)
   if count <= 0 then
     holds[owner] = nil
     return { item = item, owner = owner, count = 0 }
   end
   -- (`set`: the tick it was given -- release_owners leaves a hold given after its task began)
-  holds[owner] = { count = count, ["until"] = game.tick + ticks, set = game.tick }
-  return { item = item, owner = owner, count = count, ["until"] = holds[owner]["until"] }
+  holds[owner] = { count = count, ["until"] = game.tick + ticks, set = game.tick, rank = rank }
+  return { item = item, owner = owner, count = count, ["until"] = holds[owner]["until"], rank = rank }
 end
 
 -- A task that took over or borrowed `owners`' fetched stock (task.stock_owners; the caller

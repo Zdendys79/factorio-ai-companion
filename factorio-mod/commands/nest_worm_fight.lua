@@ -7,13 +7,15 @@
 -- range and goes out at once -- inside its range she never moves in a constant direction
 -- (combat_dodge) nor stands in its acid. Never with static turrets.
 -- What:
--- - stand_off(order, e, nums): the tiles off its worm her technique's step stands at;
+-- - stand_off(order, e, nums): the tiles off its worm her technique's step stands at at least
+--   (a circling move carries its own circle's: move.off);
 -- - move(order, cid, e, target, nums): her move against the worm `target` ({entity, distance}),
 --   nil when `target` is no worm, false and why when the order cannot go on -- a worm with no
 --   technique too (a worm is never a gun fight standing in its range);
 --   circling -- out of the worm's keep-off (combat_threat.structure_reach) she heals to HEAL_SHARE
---   first; then in to the middle of her arc (nest_worm_arc: the part of the circle at her gun's
---   range less her walk's arrival out of every other standing worm's reach), along it round the
+--   first; then in to the middle of her arc (nest_worm_arc.best: the longest part of a circle from
+--   her gun's range less her walk's arrival out to her gun's range, out of every other standing
+--   worm's reach), along it round the
 --   worm (combat_dodge.orbit: turned 45 degrees to the other side at every look, off acid and off
 --   the other worms' reach, back the other way at the arc's end -- no step at all: out of the
 --   worm's reach), shooting it all the while; every member at the same worm;
@@ -178,15 +180,19 @@ local function circle_move(order, cid, e, worm, distance, nums)
   if distance > reach and e.health < threat.HEAL_SHARE * e.max_health then
     return { stand = true } -- (healed before she goes in)
   end
-  local stand = nums.range - u.ARRIVE
   local others = other_worms(order, worm)
+  local arc = arcs.best(e, worm, others, arcs.radii(nums.range))
+  local stand = arc and arc.off or nums.range - u.ARRIVE
+  local move
   if distance > reach then
-    local arc = arcs.arc(e, worm, others, stand)
     local p = worm.position
     local goal = arc and { x = p.x + stand * math.cos(arc.middle), y = p.y + stand * math.sin(arc.middle) }
-    return go(cid, e, worm, goal or u.toward(p, e.position, stand))
+    move = go(cid, e, worm, goal or u.toward(p, e.position, stand))
+  else
+    move = arc_step(cid, e, worm, stand, others)
   end
-  return arc_step(cid, e, worm, stand, others)
+  move.off = stand -- (the circle her step stands on: nest_fight's technique_step)
+  return move
 end
 
 function M.move(order, cid, e, target, nums)

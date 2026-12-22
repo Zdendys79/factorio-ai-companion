@@ -27,8 +27,11 @@
 --   asks beyond it (arms_keep.asked: hundreds of magazines, grenades, turrets) is topped up at
 --   PRIORITY, below every build, giving way to a build ready (P23: arming never starves power,
 --   the lab and research; the clearing's kit request carries its own rank);
--- - scan(cid, c, acting, log_once): not while a build of hers is ready (upkeep_stock.building)
---   but for her urgent ARMS;
+-- - scan(cid, c, acting, log_once, arms_only): not while a build of hers is ready
+--   (upkeep_stock.building) or with `arms_only` (a companion whose upkeep keeps only her arms:
+--   the scout, upkeep.set_arms_only) but for her urgent ARMS -- the scout's, away from the
+--   base, from what she carries alone (the step's `carried`: no walk home for it; at the base
+--   the stores' too);
 --   an item under LOW_SHARE of its keep (her magazines at the base: under all of it,
 --   arms_ready.top_up_share -- full before she leaves) -- or under what a nest clearing asks her to carry
 --   (arms_keep.asked: topped up to that count) -- and not held off, the one furthest
@@ -326,12 +329,25 @@ local function most_wanted(s, cid, c, arms_only)
 end
 
 -- One top-up task of the want `w` submitted (module header): her main inventory filled to its
--- keep less her arms, at ARMS_PRIORITY when urgent, else at PRIORITY; a refused submit logged.
-local function submit(s, cid, c, w)
+-- keep less her arms, at ARMS_PRIORITY when urgent, else at PRIORITY (`only_carried`: from what she
+-- carries alone); a refused submit logged.
+local function submit(s, cid, c, w, only_carried)
   local arms = M.ARMS[w.item] == true
   local count = w.keep - in_arms(c, w.item)
   local r = ledger.submit_task(cid, {
-    { type = "ensure_item", item = w.item, count = count, stock = not arms or nil, arms = arms or nil },
+    {
+      type = "ensure_item",
+      item = w.item,
+      count = count,
+      stock = not arms or nil,
+      arms = arms or nil,
+      -- (her own magazine keep alone, bounded by it: crafted though its plates' production
+      -- starves, task_pool_ensure_item's "waits" -- P28, magazines made steadily; her gun and
+      -- armour wait like any craft)
+      keep = (w.item == ArmsReady.MAGAZINE and w.urgent) or nil,
+      -- (the scout away from the base: from what she carries alone, no walk home for it)
+      carried = only_carried or nil,
+    },
   }, "upkeep", w.urgent and M.ARMS_PRIORITY or M.PRIORITY)
   if not r.task_id then
     log("[ai-companion] upkeep carry: the top-up of " .. w.item .. " not submitted: " .. tostring(r.error))
@@ -341,7 +357,7 @@ local function submit(s, cid, c, w)
 end
 
 -- The carry scan of one companion (module header).
-function M.scan(cid, c, acting, _log_once)
+function M.scan(cid, c, acting, _log_once, arms_only)
   local s = M.init()
   -- (what is available is judged again once a pass: the base changes between them)
   Surplus.new_pass(cid)
@@ -359,10 +375,10 @@ function M.scan(cid, c, acting, _log_once)
     end
     return
   end
-  -- (a build ready: only her urgent arms are asked)
-  local w = most_wanted(s, cid, c, building)
+  -- (a build ready, or her upkeep keeps only her arms: only her urgent arms are asked)
+  local w = most_wanted(s, cid, c, building or arms_only == true)
   if w then
-    submit(s, cid, c, w)
+    submit(s, cid, c, w, arms_only == true and not ArmsReady.at_base(c.entity))
   end
 end
 

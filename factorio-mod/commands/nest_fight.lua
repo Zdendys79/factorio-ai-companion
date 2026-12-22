@@ -192,6 +192,16 @@ local function camp_move(order, e)
   return u.distance(e.position, centre) <= u.ARRIVE and { stand = true } or { walk = centre }
 end
 
+-- Whether her worm technique keeps her on the move (its spit then the technique's own, the fire
+-- its judge counted): this look's move a step, and her body moved at least half a look's run since
+-- the last look's step (a step that leaves her standing -- blocked, or in place -- is no move).
+local function moved(e, was, move)
+  if move.step == nil then
+    return false
+  end
+  return not (was and was.at) or u.distance(was.at, e.position) >= threat.look_run(e) / 2
+end
+
 -- Her move at a structure (a spawner, or a worm by its technique): false and why when the order
 -- cannot go on.
 local function at_structure(order, cid, e, target, nums)
@@ -200,8 +210,10 @@ local function at_structure(order, cid, e, target, nums)
     return move, why
   elseif move ~= nil then
     local q = target.entity.position
-    local off = worm_fight.stand_off(order, e, nums)
-    order.technique_step[cid] = { unit = target.entity.unit_number, x = q.x, y = q.y, off = off }
+    local off = move.off or worm_fight.stand_off(order, e, nums)
+    local was, at = order.technique_step[cid], { x = e.position.x, y = e.position.y }
+    order.technique_step[cid] = { unit = target.entity.unit_number, x = q.x, y = q.y, off = off,
+      at = at, moving = moved(e, was, move) and game.tick or nil }
     return move, why
   end
   local reach = threat.structure_reach(target.entity.name, e)

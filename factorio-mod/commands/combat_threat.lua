@@ -343,6 +343,17 @@ local function with(e, group, found, kinds)
   return close(out)
 end
 
+-- A group of the threat entries `units` (a read's, each {entity, row, distance}), `spawners`
+-- counted: a part of a read handed to a fight as a read of its own.
+function M.group_of(units, spawners)
+  local out = empty()
+  for _, one in ipairs(units) do
+    add(out, one.entity, one.row, one.distance)
+  end
+  out.spawners = spawners or 0
+  return close(out)
+end
+
 -- `group` and `wide` (read's) with the units that join their fight (joiners).
 function M.joined(e, group, wide, kinds)
   local found = joiners(e, wide)

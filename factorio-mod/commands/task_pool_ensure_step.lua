@@ -104,12 +104,14 @@ local function init_stack(c, t, step)
       {
         item = step.item,
         count = count,
-        no_pull = step.no_pull,
+        no_pull = step.no_pull or step.carried,
+        carried = step.carried,
         raw = step.raw,
         no_mine = step.no_mine,
         no_wait = step.no_wait,
         stock = step.stock,
         arms = step.arms,
+        keep = step.keep,
       },
     }
   end
@@ -185,9 +187,12 @@ function M.act(cid, c, active, t, step)
     on_satisfied(cid, active, t, step)
   elseif kind == "wait" and t.ctx.ensure_stack[#t.ctx.ensure_stack].arms then
     -- (an arms top-up ranks above every build: any wait of it -- a furnace, the drills, room --
-    -- would hold her builds; it fails at once, the carry upkeep holds it off and logs it)
+    -- would hold her builds; it fails at once, the carry upkeep holds it off and logs it; the
+    -- count she lacks named, so the controller waits for that shortfall alone)
     local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
-    common.fail_step(cid, active, ensure_item.ARMS_REASON .. need.item .. " (it would wait)")
+    local short = need.count - c.entity.get_main_inventory().get_item_count(need.item)
+    local why = string.format("%s (it would wait: %d short)", need.item, math.max(short, 0))
+    common.fail_step(cid, active, ensure_item.ARMS_REASON .. why)
   elseif kind == "wait" then
     on_wait(cid, c, active, t)
   elseif kind == "gather" or kind == "craft" then

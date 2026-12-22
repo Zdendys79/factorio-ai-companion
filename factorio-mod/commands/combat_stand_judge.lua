@@ -17,7 +17,7 @@
 --   and the turrets' damage a round against its resistances, at their rates) from its live health,
 --   each of the other guns spending up to one round more on it as it dies; the rounds it takes --
 --   her share, the new turrets' whole magazines and the top-up of a placed turret below its share
---   -- within her rounds; the units' swarm
+--   -- within her rounds less one magazine (its margin: magazine_size from the prototype); the units' swarm
 --   (nest_safety.swarm_damage: every unit in touch until its turn) shared evenly by her and the
 --   turrets, so that her share leaves her above RESERVE_SHARE and each turret's share leaves it
 --   standing.
@@ -90,8 +90,9 @@ local function short_of_rounds(fight, kit, turret, stand)
     tops[i] = math.max(0, math.ceil((share - load) / turret.magazine - 1e-9))
     needed = needed + tops[i] * turret.magazine
   end
-  if needed > kit.rounds then
-    local why = string.format("ammo: the fight takes %d of her rounds, she holds %d", needed, kit.rounds)
+  if needed + turret.magazine > kit.rounds then -- (one magazine to spare: the judge's margin)
+    local text = "ammo: the fight takes %d of her rounds and one magazine (%d) to spare, she holds %d"
+    local why = string.format(text, needed, turret.magazine, kit.rounds)
     return why, per_turret, tops
   end
   return nil, per_turret, tops

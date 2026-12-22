@@ -73,6 +73,14 @@ local function turned(dx, dy, degrees)
   return dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
 end
 
+-- The direction (dx, dy) as her walk takes it: the nearest of the eight a walk has (a step's
+-- direction, init.get_direction) -- the point it reaches is the one judged safe, never the
+-- unrounded one up to 22.5 degrees off it.
+local function walked(dx, dy)
+  local a = math.rad(math.floor(math.deg(math.atan2(dy, dx)) / 45 + 0.5) * 45) -- (Lua 5.2: atan2)
+  return math.cos(a), math.sin(a)
+end
+
 function M.circle(cid, e, goal, safe)
   storage.dodge = storage.dodge or {}
   local side = -(storage.dodge[cid] or 1)
@@ -86,8 +94,8 @@ function M.circle(cid, e, goal, safe)
   local ahead = threat.look_run(e)
   local first
   for _, degrees in ipairs({ 45 * side, -45 * side, 0, 90 * side, -90 * side }) do
-    local vx, vy = turned(dx, dy, degrees)
-    local q = { x = p.x + vx * ahead, y = p.y + vy * ahead }
+    local vx, vy = walked(turned(dx, dy, degrees))
+    local q = { x = p.x + vx * ahead, y = p.y + vy * ahead } -- (where her step really takes her)
     first = first or q
     if not acid_near(e.surface, q) and (not safe or safe(q)) then
       return { step = u.get_direction(p, q) }

@@ -12,8 +12,9 @@ local team = require("commands.team")
 local enemies = require("commands.enemies")
 local pick = require("commands.task_pool_pick")
 
--- Usage: /fac_upkeep <id> [on|off] -- the mod's own upkeep for the companion
--- (commands/upkeep.lua: fuel, feed, stock): switched on / off, or (no argument) its
+-- Usage: /fac_upkeep <id> [on|off|arms] -- the mod's own upkeep for the companion
+-- (commands/upkeep.lua: fuel, feed, stock): switched on / off / off but for her arms (the
+-- scout: upkeep.set_arms_only), or (no argument) its
 -- state (commands/upkeep_status.lua: enabled, the fuel tasks, short, fetch, feed,
 -- stock).
 commands.add_command("fac_upkeep", nil, function(cmd)
@@ -28,8 +29,10 @@ commands.add_command("fac_upkeep", nil, function(cmd)
       upkeep.set_enabled(id, true)
     elseif args[2] == "off" then
       upkeep.set_enabled(id, false)
+    elseif args[2] == "arms" then
+      upkeep.set_arms_only(id)
     elseif args[2] ~= "" then
-      u.error_response("Usage: fac_upkeep <id> [on|off]")
+      u.error_response("Usage: fac_upkeep <id> [on|off|arms]")
       return
     end
     local out = upkeep_status.status(id)
@@ -69,15 +72,16 @@ commands.add_command("fac_upkeep_feed", nil, function(cmd)
   end)
 end)
 
--- Usage: /fac_upkeep_hold <id> <item> <count> <ticks> [<owner>] -- the controller's job
+-- Usage: /fac_upkeep_hold <id> <item> <count> <ticks> [<owner> [<rank>]] -- the controller's job
 -- `owner` (default controller_hold.DEFAULT_OWNER) holds `count` of `item` in her inventory
 -- for a build of its own, for `ticks` ticks (the hold's deadline): the surplus and room
 -- put-away (commands/controller_hold.lua, upkeep_surplus.lua) leave it alone meanwhile; a
--- count of 0 drops that owner's hold (other owners' holds of the item stay).
-local HOLD_USAGE = "Usage: fac_upkeep_hold <id> <item> <count> <ticks> [<owner>]"
+-- count of 0 drops that owner's hold (other owners' holds of the item stay). `rank`: its build's
+-- rank in the queue (a task ranked above it may craft from the stock: controller_hold.held_stock).
+local HOLD_USAGE = "Usage: fac_upkeep_hold <id> <item> <count> <ticks> [<owner> [<rank>]]"
 commands.add_command("fac_upkeep_hold", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)%s*(%S*)$", cmd.parameter)
+    local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)%s*(%S*)%s*([%d%.]*)$", cmd.parameter)
     if not args[1] then
       u.error_response(HOLD_USAGE)
       return
@@ -97,7 +101,7 @@ commands.add_command("fac_upkeep_hold", nil, function(cmd)
       return
     end
     local owner = args[5] ~= "" and args[5] or hold.DEFAULT_OWNER
-    local out = hold.hold(id, args[2], count, ticks, owner)
+    local out = hold.hold(id, args[2], count, ticks, owner, tonumber(args[6]))
     out.id = id
     u.json_response(out, id)
   end)

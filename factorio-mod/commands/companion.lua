@@ -184,6 +184,12 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     -- (her spiral too: a new companion under the id is no scout on her way)
     forget_book("scout_spiral", id)
     forget_book("worm_hits", id) -- (and a spit her next look had not answered)
+    forget_book("refuge_wait", id) -- (her wait at a refuge: never read by another companion)
+    forget_book("combat_still", id) -- (her stand in reach: a new companion starts unwatched)
+    -- (her arms-only upkeep too: a new companion under the id gets her upkeep switched anew)
+    if storage.upkeep and storage.upkeep.arms_only then
+      storage.upkeep.arms_only[id] = nil
+    end
     requests.cancel(id) -- and her queued controller command
     game.print("[#" .. id .. " gone]", u.print_color(u.COLORS.system))
     u.json_response({ id = id, disappeared = true, dropped = dropped })

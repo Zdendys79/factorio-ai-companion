@@ -41,6 +41,9 @@ local roam_book = require("commands.roam_book")
 local stand = require("commands.combat_stand")
 local worm_hit = require("commands.combat_worm_hit")
 local seen_map = require("commands.seen_map")
+local look_read = require("commands.combat_look_read")
+local still = require("commands.combat_still")
+local guards = require("commands.combat_guards")
 local aim, killable, engage_ticks = rule.aim, rule.killable, rule.engage_ticks
 
 local M = {}
@@ -58,11 +61,8 @@ M.renew_all, M.renew, M.keep_flight = renewal.all, renewal.renew, renewal.keep_f
 
 M.role = threat.role -- (what companion `c`'s role does in a fight: combat_threat.ROLES)
 
--- Whether companion `c` guards (her role's).
-function M.guards(c)
-  local role = M.role(c)
-  return role ~= nil and role.guard
-end
+M.guards = guards.guards -- (whether companion `c` guards: combat_guards.lua)
+local may_join, may_arm = guards.may_join, guards.may_arm -- (a guard to run to, to fight beside)
 
 -- The loop's record of `cid` (nil: idle) and her counters (made on first use: nil-safe).
 local function records()
@@ -142,16 +142,6 @@ local function leave(cid, e, why)
   e.walking_state = { walking = false }
 end
 
--- Whether a builder may run to the guard `c` (companion `other`): a guard not fighting herself.
-local function may_join(other, c)
-  return M.guards(c) and not M.busy(other)
-end
-
--- Whether the guard `c` is a refuge to fight beside: she may join her and is armed.
-local function may_arm(other, c)
-  return may_join(other, c) and threat.loadout(c.entity) ~= nil
-end
-
 local decide, land -- (below: a flight decides at its refuge, ends with no way on and no unit)
 
 -- A new flight from `group`: its record entered (bounds, deadline; a group she cannot outrun:
@@ -165,6 +155,7 @@ local function new_flight(cid, e, group, why, turn, kept)
     nest_clear.fled(cid, storage.companions[cid], "fled: " .. why, group)
     roam_book.note(e.surface.index, group) -- (its place a danger for a while: task_pool, flights)
   end
+  local since = check.fight_health(was, e)
   local limit = flight_way.reach(e, group)
   local run_ticks = limit / threat.run_speed(e)
   local deadline = game.tick + math.ceil(M.WALK_SLACK * run_ticks + (group.pursue_ticks or 0))
@@ -178,7 +169,7 @@ local function new_flight(cid, e, group, why, turn, kept)
     started = game.tick,
     limit = limit,
     distance = math.min(group.pursue_distance or 0, limit),
-    ticks = group.pursue_ticks or 0, health = e.health, -- (her bites since: rule.doomed)
+    ticks = group.pursue_ticks or 0, health = since, -- (her bites since the fight's first flight: doomed)
     why = why,
     turn = turn,
     failed = rec.failed,
@@ -220,7 +211,7 @@ local function flee(cid, e, group, why, turn, kept)
   end
   local left = flight.limit - u.distance(e.position, rec.anchor)
   local goal = flight_way.leg_goal(cid, e, flight, group, flight.unarmed and may_arm or may_join, left)
-  goal = seen_map.seen_goal(e.surface.index, e.position, goal) -- (never into the unseen)
+  goal = seen_map.seen_goal(e.surface.index, e.position, goal) or check.way_off(e) -- (never into the unseen)
   if goal then
     return leg(cid, e, flight, goal)
   end
@@ -256,13 +247,8 @@ local function engage(cid, e, group, nums, seconds, why)
   rec.step = step
   if move ~= rec.move then
     rec.move = move
-    combat_log.change(
-      cid,
-      e,
-      move or "engage",
-      combat_log.about(group, rec.target),
-      move and "keep" or "in range"
-    )
+    local about = combat_log.about(group, rec.target)
+    combat_log.change(cid, e, move or "engage", about, move and "keep" or "in range")
   end
 end
 
@@ -476,9 +462,13 @@ decide = function(cid, e, group, kit, nums)
     return left_alone(cid, e, group, why) or engage(cid, e, group, nums, seconds, why)
   end
   local refuge = kit and check.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm)
-  if kit and (refuge or stand.ready(cid, e, group, kit, nums, M.STAND)) then
-    engage(cid, e, group, nums, group.rounds / nums.rate, "refuge")
-    return
+  local stays = rule.stays(cid, e, group, kit, nums, refuge, M.STAND, M.EVERY)
+  if stays == "fight" then
+    return engage(cid, e, group, nums, group.rounds / nums.rate, "refuge")
+  elseif stays == "leave" then
+    return leave(cid, e, "a still camp, no pursuer") -- (back to work)
+  elseif stays then
+    return heal(cid, e, group) -- (still at her refuge till they come into her reach)
   end
   flee(cid, e, group, kit and "outnumbered" or "unarmed")
   rec = records()[cid]
@@ -534,17 +524,7 @@ local function look(cid, c)
   local kit = threat.loadout(e)
   local nums = kit and numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
   local rec = record_of(cid, e)
-  local kinds = nums and nums.by_name
-  local reach = threat.read_reach(M.guards(c), nums, rec and rec.state ~= "heal")
-  local group, wide, found = threat.read(e, kinds, reach, rule.skipped(cid, rec))
-  -- (judged on every unit that joins the fight: a spawner's call for help of one of its units)
-  group, wide = threat.joined(e, group, wide, kinds)
-  roam_book.look(e.surface.index, e.position, wide.units) -- (a camp seen empty is gone)
-  local outnumbered = roam_book.fled_on_sight(e.surface.index, wide) and not killable(e, wide, kit, nums)
-  if not rec and (#group.units + #group.worms > 0 or outnumbered) then
-    -- (a fight starts on all she watches: never one biter of a wave engaged)
-    group, wide.spawners = wide, group.spawners
-  end
+  local group, wide, found = look_read.read(cid, e, rec, kit, nums, M.guards(c)) -- (its read)
   if rec and #group.units > 0 then
     rec.seen = game.tick
   end
@@ -554,8 +534,15 @@ local function look(cid, c)
   if worm_hit.answer(cid, e, rec, rule.fought_worm(cid, rec), flee) then
     return -- (a worm's spit on her: out of its range by the shortest way, whatever she did)
   end
+  local stood, hers, from, out = still.check(cid, e, rec, wide.units)
+  if from then
+    return flee(cid, e, from, "still", nil, out) -- (standing in a worm's keep-off: out of it)
+  end
+  local function refuge() return kit and check.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm) end
+  group = still.read_of(stood, rec, group, hers, refuge) -- (units that come for her: her fight's)
   if rec and rec.state == "flee" then
     flee_on(cid, e, rec, group, nums, kit)
+    still.break_out(cid, e, records()[cid]) -- (her steps out failed: another side)
     return
   end
   if #group.units == 0 then

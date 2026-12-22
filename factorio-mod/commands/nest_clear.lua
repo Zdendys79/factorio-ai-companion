@@ -222,7 +222,8 @@ end
 
 -- The clearing of the camp holding (x, y) (roam_book: a group fled from again and again on one
 -- place) by every companion together, its units judged against their guns and ammo together
--- (nest_safety.judge_camp); true, or nil and why not.
+-- (nest_safety.judge_camp); true, or nil and why not -- never a camp with a seen nest structure
+-- in its danger (its units are that nest's: P28, a nest is cleared from its backline).
 function M.order_camp(x, y)
   local group = safety.members()
   local first = group[1]
@@ -233,6 +234,13 @@ function M.order_camp(x, y)
   local camp = roam_book.camp_at(surface.index, { x = x, y = y })
   if surface.peaceful_mode or not camp then
     return nil, surface.peaceful_mode and "peaceful" or "no camp"
+  end
+  local nest = nest_book.within(surface.index, camp, function()
+    return camp.radius
+  end, camp.radius)
+  if nest then -- (its units stand under the nest's worms: a camp's stands cannot reach them)
+    local why = "the camp lies in the nest of %s at (%.0f,%.0f): cleared as that nest, with its backline"
+    return nil, string.format(why, nest.name, nest.x, nest.y)
   end
   local busy = gathering.busy(group, camp)
   if busy then

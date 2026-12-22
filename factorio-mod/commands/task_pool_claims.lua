@@ -111,7 +111,9 @@ local function can_run(t)
   if not (c and c.entity and c.entity.valid) then
     return false
   end
-  return wave_guard.on_way(c.entity, targeting.step_target_pos(t, t.steps[t.cursor])) == nil
+  local step = t.steps[t.cursor]
+  local pos = targeting.step_target_pos(t, step)
+  return wave_guard.on_way(c.entity, pos, pos and targeting.step_reach(c.entity, step), t.cid) == nil
 end
 
 -- What task `t` claims from a task of `rank` (item -> count): its needs, and -- below ARMS_FLOOR

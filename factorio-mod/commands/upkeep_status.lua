@@ -46,12 +46,14 @@ local function short_keys(logs, cid, recent)
   return short
 end
 
--- The state: enabled, its open fuel-upkeep tasks, short (burners she had no free coal
+-- The state: enabled, arms_only, its open fuel-upkeep tasks, short (burners she had no free coal
 -- for lately), blocked_by_coal_wait, fetch, feed and stock.
 function M.status(cid)
   local up = storage.upkeep or {}
   local recent = upkeep.SHORT_LOG_TICKS
   local out = { enabled = (up.enabled and up.enabled[cid]) or false }
+  -- (off but for her arms: upkeep.set_arms_only, the scout)
+  out.arms_only = (up.arms_only and up.arms_only[cid]) or false
   out.tasks = open_tasks(up, cid)
   local logs = up.logs or {}
   out.short = short_keys(logs, cid, recent)

@@ -398,12 +398,13 @@ end
 -- formula was hand-copied 9 times across queues.lua/task_pool.lua before this; callers
 -- just do `q.approach_deadline = u.approach_deadline(c.entity.position, target_pos)`
 -- (or assign the return value to whatever deadline field they use, e.g.
--- step_away_deadline) instead of repeating the math.max/math.floor expression.
+-- step_away_deadline) instead of repeating the math.max/math.floor expression. `length`: the
+-- planned walk's length where it is no straight line (a way round: camp_hold.length).
 M.APPROACH_TICKS_PER_TILE = 25
 -- Tiles from a walking queue's goal within which she has arrived (control.lua's walking queues).
 M.ARRIVE = 2
-function M.approach_deadline(from_pos, to_pos)
-  local walk = math.floor(M.distance(from_pos, to_pos) * M.APPROACH_TICKS_PER_TILE)
+function M.approach_deadline(from_pos, to_pos, length)
+  local walk = math.floor((length or M.distance(from_pos, to_pos)) * M.APPROACH_TICKS_PER_TILE)
   return game.tick + math.max(1800, walk)
 end
 

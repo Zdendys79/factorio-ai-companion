@@ -13,6 +13,7 @@ local team = require("commands.team")
 local ledger = require("commands.task_pool_ledger")
 local stand_spot = require("commands.stand_spot")
 local wave_guard = require("commands.wave_guard")
+local camp_hold = require("commands.camp_hold")
 local priority = require("commands.priority")
 
 local M = {}
@@ -98,17 +99,18 @@ end
 -- The step of task `task_id` started for `c`: a walk to its target first when it is out
 -- of the step's reach or she stands where she may not stop (a belt, a rail: stand_spot) -- the
 -- walk's stop within the step's reach of its target --, else acted on at once. False when its
--- place or her way to it lies in a wave at the base (not started: she waits off it).
+-- place or her way to it lies in a wave at the base (not started: she waits off it); past a
+-- camp's hold her walk goes round its sight where a way round was found (camp_hold.routed).
 local function start_step(cid, c, task_id)
   local t = storage.tasks[task_id]
   local step = t.steps[t.cursor]
   local pos = step_target_pos(t, step)
-  if wave_guard.blocks(cid, c.entity, pos) then
+  local reach = pos and targeting.step_reach(c.entity, step)
+  if wave_guard.blocks(cid, c.entity, pos, reach) then
     return false
   end
-  local reach = pos and targeting.step_reach(c.entity, step)
   if pos and (u.distance(c.entity.position, pos) > reach or not stand_spot.may_stop(c.entity)) then
-    storage.walking_queues[cid] = stand_spot.walk(pos, reach)
+    storage.walking_queues[cid] = camp_hold.routed(cid, stand_spot.walk(pos, reach))
     -- approach_deadline (2026-07-08/09, live-caught: run_reactive's own new
     -- async-pending stale-exemption -- added specifically to stop penalizing
     -- LEGITIMATE in-flight task-pool work -- immediately started firing its
@@ -125,7 +127,8 @@ local function start_step(cid, c, task_id)
     -- poll waits indefinitely. Distance-scaled exactly like
     -- tick_gather_queues' own q.approach_deadline (25 ticks/tile, floor 1800)
     -- for consistency with the rest of the codebase's convention.
-    local walk_deadline = u.approach_deadline(c.entity.position, pos)
+    local from = c.entity.position
+    local walk_deadline = u.approach_deadline(from, pos, camp_hold.length(cid, from, pos)) -- (planned)
     -- step_start_tick (2026-07-28, action-timing instrumentation): stamped
     -- once here, when the step FIRST enters active_step -- covers the
     -- walking phase too, so the eventual step_ticks entry (see M.tick's own

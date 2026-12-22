@@ -19,6 +19,7 @@
 --   books a body found gone with its tick only); a respawn clears it (companion.lua)
 local worm_hit = require("commands.combat_worm_hit")
 local arms_ready = require("commands.arms_ready")
+local camp_hold = require("commands.camp_hold")
 
 local M = {}
 
@@ -152,9 +153,13 @@ function M.on_died(ev)
 end
 
 -- The fights and the deaths for Python (string keys: a JSON object); her waits for magazines
--- (arms_ready.holds, keys "arms:<cid>") reported with the fights: holds in Python's registry.
+-- (arms_ready.holds, keys "arms:<cid>") and her steps held by a camp's sight (camp_hold.holds,
+-- keys "camp:<cid>") reported with the fights: holds in Python's registry.
 function M.watch()
   local fights, deaths = arms_ready.holds(), {} -- (her wait for magazines a hold too)
+  for key, hold in pairs(camp_hold.holds()) do
+    fights[key] = hold
+  end
   for cid, rec in pairs(storage.combat_loop or {}) do
     fights[tostring(cid)] = { state = rec.state, why = rec.why, ["until"] = rec.deadline }
   end

@@ -122,7 +122,8 @@ local FAIL_BACKOFF_TICKS = 3600
 M.FEEDS_RECHECK_TICKS = 600
 
 function M.init()
-  -- storage.upkeep = {enabled = {[cid] = true}, tasks = {[cid] = {[key] = task_id}},
+  -- storage.upkeep = {enabled = {[cid] = true}, arms_only = {[cid] = true}: off but for her
+  --   arms (set_arms_only), tasks = {[cid] = {[key] = task_id}},
   --   last_scan = {[cid] = tick},
   --   backoff = {[cid] = {[key] = {until_tick, n failures in a row}}},
   --   down = {[cid] = {[key] = {first, last, path}: scan ticks its supply delivered
@@ -142,6 +143,7 @@ function M.init()
   --   form -- is dropped)}
   storage.upkeep = storage.upkeep or {}
   storage.upkeep.enabled = storage.upkeep.enabled or {}
+  storage.upkeep.arms_only = storage.upkeep.arms_only or {}
   storage.upkeep.tasks = storage.upkeep.tasks or {}
   storage.upkeep.last_scan = storage.upkeep.last_scan or {}
   storage.upkeep.backoff = storage.upkeep.backoff or {}
@@ -358,6 +360,18 @@ local function acting_of(cid)
   end
 end
 
+-- The tasks of the part `name` stopped for every companion whose upkeep is off -- her arms'
+-- top-ups kept while her upkeep keeps only her arms (set_arms_only).
+local function stop_part(name, part)
+  local book = storage.upkeep[name]
+  for cid in pairs((book and book.tasks) or {}) do
+    local kept = name == "carry" and (storage.upkeep.arms_only or {})[cid]
+    if not storage.upkeep.enabled[cid] and not kept and part.has_tasks(cid) then
+      part.stop(cid, acting_of(cid))
+    end
+  end
+end
+
 -- The records of the companions whose upkeep is off cleared: the ended tasks forgotten,
 -- the parts' tasks and the fetch stopped (those being acted on kept).
 local function stop_disabled()
@@ -370,12 +384,7 @@ local function stop_disabled()
   end
   -- (the feed's and the stock's records likewise -- review)
   for name, part in pairs(PARTS) do
-    local book = storage.upkeep[name]
-    for cid in pairs((book and book.tasks) or {}) do
-      if not storage.upkeep.enabled[cid] and part.has_tasks(cid) then
-        part.stop(cid, acting_of(cid))
-      end
-    end
+    stop_part(name, part)
   end
   for cid, b in pairs(storage.upkeep.fetch or {}) do
     if not storage.upkeep.enabled[cid] and b.task_id then
@@ -384,17 +393,25 @@ local function stop_disabled()
   end
 end
 
--- An enabled companion's scan, when SCAN_TICKS passed since her last one.
-local function scan_due(cid, now)
+-- A companion's scan (`run`: the whole one, or her arms' alone), when SCAN_TICKS passed since
+-- her last one; false when she is gone (no valid body).
+local function scan_due(cid, now, run)
   local c = u.get_companion(cid)
   if not (c and c.entity and c.entity.valid) then
-    return
+    return false
   end
   local last = storage.upkeep.last_scan[cid] or -M.SCAN_TICKS
   if now - last >= M.SCAN_TICKS then
     storage.upkeep.last_scan[cid] = now
-    scan(cid, c)
+    run(cid, c)
   end
+  return true
+end
+
+-- The scan of a companion whose upkeep keeps only her arms (set_arms_only): the carry part's
+-- urgent arms alone.
+local function scan_arms(cid, c)
+  guarded("carry", Carry.scan, cid, c, acting_of(cid), log_once, true)
 end
 
 -- The tick handler (control.lua's on_nth_tick(5), after the task pool's own tick so
@@ -408,7 +425,14 @@ function M.tick()
   stop_disabled()
   for cid, on in pairs(storage.upkeep.enabled) do
     if on then
-      scan_due(cid, now)
+      scan_due(cid, now, scan)
+    end
+  end
+  -- (an arms-only mode of a companion gone is dropped: a new one under the id starts without)
+  local arms_only = storage.upkeep.arms_only or {}
+  for cid in pairs(arms_only) do
+    if not scan_due(cid, now, scan_arms) then
+      arms_only[cid] = nil
     end
   end
 end
@@ -418,6 +442,7 @@ end
 function M.set_enabled(cid, on)
   M.init()
   storage.upkeep.enabled[cid] = on or nil
+  storage.upkeep.arms_only[cid] = nil
   -- (a loop of the controller's that loaded furnaces itself never outlives a run --
   -- upkeep_feed_regs.lua "loading", hers only)
   Regs.drop_loading(cid)
@@ -471,6 +496,15 @@ function M.set_enabled(cid, on)
       end
     end
   end
+end
+
+-- Why: P28 -- every companion carries her gun, ammo and armour before the first nest, the scout
+-- too, whose upkeep is off (she fuels and feeds nothing of the base). What: her upkeep switched
+-- off (set_enabled) but for her arms -- the carry part's urgent ARMS top-ups (upkeep_carry.scan
+-- with arms_only), scanned as an enabled companion's; switching it on or off ends that.
+function M.set_arms_only(cid)
+  M.set_enabled(cid, false)
+  storage.upkeep.arms_only[cid] = true
 end
 
 -- (its state for a reply: commands/upkeep_status.lua)
