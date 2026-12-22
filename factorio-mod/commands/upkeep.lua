@@ -234,12 +234,6 @@ local SCAN_PARTS = {
   { "relief", Relief },
 }
 
--- Forget the ended tasks: their keys freed, removed from the pool (nothing polls
--- them); one that failed because she could not reach its burner (or a fight refused its
--- step: a camp sees it -- never offered again at every scan) holds that burner off
--- FAIL_BACKOFF_TICKS, doubled while it repeats -- review: otherwise the next scan sent
--- her straight back to it (another failure -- her coal taken meanwhile, the slot
--- filled by someone else -- holds nothing off: the next scan judges it afresh).
 -- The ticks of the n-th hold-off in a row (FAIL_BACKOFF_TICKS, doubled, at most x16).
 local function backoff_ticks(n)
   return FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
@@ -285,6 +279,11 @@ local function release_camps(off, si)
   end
 end
 
+-- Forget the ended tasks: their keys freed, removed from the pool (nothing polls them); one
+-- that failed because she could not reach its burner, or a fight refused its step (a camp sees
+-- it), holds that burner off (hold_off) so the next scan does not send her straight back to
+-- it; any other failure -- her coal taken meanwhile, the slot filled by someone else -- holds
+-- nothing off: the next scan judges it afresh.
 local function prune(cid, mine)
   storage.upkeep.backoff = storage.upkeep.backoff or {}
   storage.upkeep.backoff[cid] = storage.upkeep.backoff[cid] or {}

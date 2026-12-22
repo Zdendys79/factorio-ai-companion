@@ -10,7 +10,8 @@
 --   `centre`, on the arc round it nearest the point `toward`, SPOT_GAP apart, none nearer than a
 --   turret's side to another of them or to a spot of `taken` (spots already given, the ones given
 --   up) -- their rounding to the grid may bring two arc places closer -- and each one
---   `fits(spot)` accepts (nil: any), tried outward from the middle up to TRIES x `count` places;
+--   `fits(spot)` accepts -- its test includes the ground's (state); nil: any place whose state
+--   is one -- tried outward from the middle up to TRIES x `count` places;
 --   each {x, y}; nil when fewer stand;
 -- - pick_along(surface, force, centre, toward, off, count, taken, fits): pick's window of places
 --   slid along the arc by its own width, to either side in turn, while the window's middle stays
@@ -92,14 +93,21 @@ local function heading(centre, toward)
   return (toward.x - centre.x) / length, (toward.y - centre.y) / length
 end
 
+-- The test of a place by its ground alone (state): pick's test when it is given none.
+local function accepts_ground(surface, force)
+  return function(spot)
+    return M.state(surface, force, spot) ~= nil
+  end
+end
+
 function M.pick(surface, force, centre, toward, off, count, taken, fits)
   local dx, dy = heading(centre, toward)
-  local out = {}
+  local out, test = {}, fits or accepts_ground(surface, force)
   for i = 0, M.TRIES * count - 1 do
     local k = (i % 2 == 0) and i / 2 or -(i + 1) / 2
     local spot = arc_place(centre, dx, dy, off, k)
     local free = apart(spot, taken or {}) and apart(spot, out)
-    if free and (not fits or fits(spot)) and M.state(surface, force, spot) then
+    if free and test(spot) then
       out[#out + 1] = spot
       if #out == count then
         return out

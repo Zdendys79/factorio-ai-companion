@@ -22,11 +22,15 @@
 --   run before it closes her gun's range): "lure: the backline's home lies N tiles from the lure,
 --   NAME wins past L (why)"; each turret's magazines its share of the rounds they fire; their
 --   spots on the arc (arc: each spot past every part by the units' sight and the turret's range,
---   out to the gather point's radius or the lure's catch radius, side by side within the half
+--   out to the gather point's radius, the lure's catch radius or that clearance past the nest's
+--   spread, whichever is farthest (the turret's range is the game's, a mod's may be 100), side
+--   by side within the half
 --   circle facing the gather point, 90 degrees to either side of it) round the nest, nearest the gather point
 --   (commands/nest_turret_spots.lua: where a turret stands or only trees and rocks do), off
 --   every other seen structure's keep-off and the nest's own worms'; none: "turret: no place
---   for N gun turrets of the backline at (x,y) (arc places off: TEST COUNT, ...)" -- the places
+--   for N gun turrets of the backline at (x,y) (arc round (cx,cy) of P parts, radius R1-R2, C
+--   off the nest; arc places off: TEST COUNT, ...)" -- the arc's centre, the nest's parts, the
+--   radii tried, the clearance off every part, the places
 --   tried, counted by the first test each failed (near the nest, another structure's keep-off,
 --   a worm's reach, units in sight, ground); each
 --   spot given to the member who places it, by what she holds (cid order); short of turrets:
@@ -195,6 +199,15 @@ local function lost_run(group, parts, evo, home)
   return string.format(text, run, name, limit, why)
 end
 
+-- The farthest part's distance from `centre` (the nest's spread).
+local function spread_of(parts, centre)
+  local spread = 0
+  for _, rec in ipairs(parts) do
+    spread = math.max(spread, u.distance(centre, rec))
+  end
+  return spread
+end
+
 -- The farthest arc radius round `centre` whose home may still win the lure's run (lost_run): the
 -- home lies HOME_BACK behind the arc, so from a radius past her stand's gap + the shortest run +
 -- the farthest part's distance from the centre - HOME_BACK the run is lost to a defender; 0 when
@@ -204,11 +217,7 @@ local function catch_radius(group, parts, evo, centre)
   if shortest == math.huge then
     return 0
   end
-  local spread = 0
-  for _, rec in ipairs(parts) do
-    spread = math.max(spread, u.distance(centre, rec))
-  end
-  return group[1].nums.range - u.ARRIVE + shortest - M.HOME_BACK + spread
+  return group[1].nums.range - u.ARRIVE + shortest - M.HOME_BACK + spread_of(parts, centre)
 end
 
 -- The farthest a defender of the nest sees (its prototype's vision_distance): what stands nearer
@@ -245,19 +254,21 @@ local function unsound_at(e, own, parts, clear)
   end
 end
 
+-- a place that passed every test (a window with too few of them side by side places nothing)
+local FIT = "fit, too few side by side"
+
 -- Whether a new spot fits: sound (unsound_at), out of the sight `seen` of every enemy unit seen
 -- there now (seen_map.seen_units: her placing rouses none; what no one sees is not read) and on
 -- ground a turret stands on once she fells its trees and rocks (nest_turret_spots.state); each
--- place that does not counted in `tally` by its first failed test -- the refusal of an arc with
--- no place names them (B1: why nothing is placed).
+-- place counted in `tally` by its first failed test, or as FIT -- the refusal of an arc with no
+-- place names them (B1: why nothing is placed).
 local function fitting(e, unsound, seen, tally)
   return function(spot)
     local why = unsound(spot)
       or (#seen_map.seen_units(e.surface, spot, seen) > 0 and "units in sight")
       or (not spots.state(e.surface, e.force, spot) and "ground")
-    if why then
-      tally[why] = (tally[why] or 0) + 1
-    end
+    local key = why or FIT
+    tally[key] = (tally[key] or 0) + 1
     return not why
   end
 end
@@ -282,10 +293,14 @@ end
 -- each spot past every part -- measured from the part, never the centre: a nest's far side sets
 -- no distance on the near one -- by the defenders' sight and by the turret's range + ARRIVE (her
 -- placing rouses no unit, its turrets fire at nothing of the nest before the lure, and the lure's
--- run back is short), stepping out by a spot's gap to the gather point's radius or the lure's
--- catch radius (catch_radius), whichever is farther; at each radius the spots side by side
+-- run back is short), from that clearance itself (a part on the far side sets no distance on the
+-- near one) stepping out by a spot's gap to the gather point's radius, the lure's catch radius
+-- (catch_radius) or the clearance past the nest's spread -- where every place is off every part,
+-- whatever the turret's range (a mod's may be far past the gather point) --, whichever is
+-- farthest; a home there the lure cannot reach is the judge's own refusal (lost_run, "lure:
+-- ..."); at each radius the spots side by side
 -- anywhere within the half circle facing the gather point (spots.pick_along); its spots
--- (nil: none fit) and the adopted turrets (adopted).
+-- (nil: none fit), the adopted turrets (adopted), the places' tally and the radii tried.
 local function arc(group, own, parts, evo, plan, gather, turret)
   local e, centre, seen = group[1].e, plan.centre, sight(parts, evo)
   local clear = math.max(seen, turret.range + u.ARRIVE)
@@ -294,8 +309,10 @@ local function arc(group, own, parts, evo, plan, gather, turret)
     return unsound(spot) == nil
   end
   local fits, last = fitting(e, unsound, seen, tally), u.distance(centre, gather)
-  local outer = math.max(last, catch_radius(group, parts, evo, centre))
-  plan.radius = math.min(clear, outer)
+  local spread = spread_of(parts, centre)
+  local outer = math.max(last, catch_radius(group, parts, evo, centre), clear + spread)
+  plan.radius = clear
+  local radii = { first = plan.radius, clear = clear }
   while true do
     local kept, moving, taken, kept_turrets = M.adopted(group, own, plan, sound)
     local at = {}
@@ -304,7 +321,8 @@ local function arc(group, own, parts, evo, plan, gather, turret)
       at = spots.pick_along(e.surface, e.force, centre, gather, plan.radius, need, taken, fits)
     end
     if at or plan.radius >= outer then
-      return at, kept, moving, taken, kept_turrets, sound, tally
+      radii.last = plan.radius
+      return at, kept, moving, taken, kept_turrets, sound, tally, radii
     end
     plan.radius = math.min(plan.radius + spots.SPOT_GAP, outer)
   end
@@ -420,11 +438,14 @@ function M.judge(group, parts, evo, gather)
   end
   local each = math.max(1, math.ceil(rounds / count / turret.magazine - 1e-9))
   local plan = { each = each, ammo = ammo, count = count, centre = centre }
-  local at, kept, moving, taken, kept_turrets, sound, tally =
+  local at, kept, moving, taken, kept_turrets, sound, tally, radii =
     arc(group, own, parts, evo, plan, gather, turret)
   if not at then
-    local text = "turret: no place for %d gun turrets of the backline at (%.0f,%.0f) (arc places off: %s)"
-    return nil, string.format(text, count - #taken, gather.x, gather.y, told(tally))
+    local head = string.format("turret: no place for %d gun turrets of the backline at (%.0f,%.0f)",
+      count - #taken, gather.x, gather.y)
+    local arc_text = string.format("arc round (%.0f,%.0f) of %d parts, radius %.0f-%.0f, %.0f off the nest",
+      centre.x, centre.y, #parts, radii.first, radii.last, radii.clear)
+    return nil, string.format("%s (%s; arc places off: %s)", head, arc_text, told(tally))
   end
   local middle = middle_of(at, taken)
   plan.home = home_at(e, centre, middle, sound)
@@ -488,14 +509,15 @@ function M.adopted(group, own, plan, sound)
   return kept, moving, taken, kept_turrets
 end
 
--- Whether `spot` lies off every worm's keep-off of `parts` for her body `e`.
+-- Whether `spot` lies off every worm's keep-off of `parts` for her body `e`, on ground a turret
+-- stands on (nest_turret_spots.state: pick leaves the ground to a test it is given).
 local function off_worms(e, parts)
   local worms = {}
   for _, rec in ipairs(parts) do
     worms[#worms + 1] = rec.type == "turret" and rec or nil
   end
   return function(spot)
-    return threat.off_worms(e, spot, worms)
+    return threat.off_worms(e, spot, worms) and spots.state(e.surface, e.force, spot) ~= nil
   end
 end
 

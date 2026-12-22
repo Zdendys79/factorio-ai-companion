@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.354
+  Changes:
+    - The nest backline works at any turret range: its arc's radii run from the clearance plus the nest's
+      spread outward; when the lure cannot win the run from there, the refusal names that with its numbers.
+    - The ground is checked once per spot; the "no place" refusal names the arc's centre, parts, radii,
+      clearance and the spots that fit but were too few side by side.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.353
   Changes:
     - Upkeep's back-off for burners near a camp resets when the camp's booking ends and decays after a

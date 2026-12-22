@@ -17,7 +17,7 @@
 --   none in flight -- or a camp's units came at a member with no gather point farther back (a camp
 --   on the base's ground: the fight its judge counted) --, "backline" when the judge planned one
 --   (commands/nest_backline.lua), else "fight"; past the gather deadline (WALK_SLACK x the
---   farthest member's run) it ends "not gathered (companion C N tiles off, ...)" (ungathered);
+--   farthest member's run) it ends "not gathered (companion C N tiles off; ...)" (ungathered);
 --   "backline" -- each member places her spots'
 --   turrets, filled at once (commands/nest_backline_place.lua), and waits at its home; every
 --   turret placed and every damaged one repaired (commands/nest_backline_repair.lua; a repair
@@ -341,7 +341,7 @@ local function gathered(order)
   return true
 end
 
--- Why the gather is not over at its deadline: "not gathered (companion C N tiles off, ...)" --
+-- Why the gather is not over at its deadline: "not gathered (companion C N tiles off; ...)" --
 -- each member's distance from the gather point, in cid order, "fleeing" for one in flight (her
 -- place is on her own "clear-interrupted" line): the measure of a walk too slow or stuck short.
 local function ungathered(order)
