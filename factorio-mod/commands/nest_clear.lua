@@ -17,7 +17,8 @@
 --   none in flight -- or a camp's units came at a member with no gather point farther back (a camp
 --   on the base's ground: the fight its judge counted) --, "backline" when the judge planned one
 --   (commands/nest_backline.lua), else "fight"; past the gather deadline (WALK_SLACK x the
---   farthest member's run) it ends "not gathered"; "backline" -- each member places her spots'
+--   farthest member's run) it ends "not gathered (companion C N tiles off, ...)" (ungathered);
+--   "backline" -- each member places her spots'
 --   turrets, filled at once (commands/nest_backline_place.lua), and waits at its home; every
 --   turret placed and every damaged one repaired (commands/nest_backline_repair.lua; a repair
 --   left at the deadline goes on between the fight's rounds): "fight";
@@ -340,6 +341,25 @@ local function gathered(order)
   return true
 end
 
+-- Why the gather is not over at its deadline: "not gathered (companion C N tiles off, ...)" --
+-- each member's distance from the gather point, in cid order, "fleeing" for one in flight (her
+-- place is on her own "clear-interrupted" line): the measure of a walk too slow or stuck short.
+local function ungathered(order)
+  local cids = {}
+  for cid in pairs(order.members) do
+    cids[#cids + 1] = cid
+  end
+  table.sort(cids)
+  for i, cid in ipairs(cids) do
+    local body = storage.companions[cid].entity
+    local rec = storage.combat_loop and storage.combat_loop[cid]
+    local fleeing = rec and rec.state == "flee" and ", fleeing" or ""
+    local off = u.distance(body.position, order.gather)
+    cids[i] = string.format("companion %d %.0f tiles off%s", cid, off, fleeing)
+  end
+  return "not gathered (" .. table.concat(cids, "; ") .. ")"
+end
+
 -- The gather over: the backline placed first ("backline", its deadline the placers' run to every
 -- spot and one look a turret, by WALK_SLACK), else the fight.
 local function to_backline(order, members)
@@ -411,7 +431,7 @@ local function settle(order)
     if gathered(order) then
       to_backline(order, members)
     elseif game.tick > order.deadline then
-      finish(order, "interrupted", "not gathered")
+      finish(order, "interrupted", ungathered(order))
       return nil
     end
     return members

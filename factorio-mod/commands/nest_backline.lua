@@ -25,7 +25,10 @@
 --   out to the gather point's radius or the lure's catch radius, side by side within the half
 --   circle facing the gather point, 90 degrees to either side of it) round the nest, nearest the gather point
 --   (commands/nest_turret_spots.lua: where a turret stands or only trees and rocks do), off
---   every other seen structure's keep-off and the nest's own worms'; each
+--   every other seen structure's keep-off and the nest's own worms'; none: "turret: no place
+--   for N gun turrets of the backline at (x,y) (arc places off: TEST COUNT, ...)" -- the places
+--   tried, counted by the first test each failed (near the nest, another structure's keep-off,
+--   a worm's reach, units in sight, ground); each
 --   spot given to the member who places it, by what she holds (cid order); short of turrets:
 --   "turret: #cid needs N gun turrets, holds H" -- each member's share, her keep raised to it
 --   (arms_keep.for_items) -- and the magazines are her ammo (nest_safety's ammo rule counts them);
@@ -220,26 +223,58 @@ local function sight(parts, evo)
   return most
 end
 
--- Whether a place of the backline (a turret's spot, a standing turret adopted, its home) is
--- sound: `clear` tiles off every part of the nest, off every other seen structure's keep-off
--- (off_others) and off the keep-off of the nest's own worms (combat_threat.off_worms: a worm's
--- spit reaches no turret).
-local function sound_at(e, own, parts, clear)
+-- Why a place of the backline (a turret's spot, a standing turret adopted, its home) is not
+-- sound, or nil when it is: within `clear` tiles of a part of the nest ("near the nest"), in
+-- another seen structure's keep-off (off_others: "another structure's keep-off") or in the
+-- keep-off of the nest's own worms (combat_threat.off_worms, a worm's spit reaches no turret: "a
+-- worm's reach").
+local function unsound_at(e, own, parts, clear)
   local others, worms = off_others(e, own), {}
   for _, rec in ipairs(parts) do
     worms[#worms + 1] = rec.type == "turret" and rec or nil
   end
   return function(spot)
-    return nearest(parts, spot) >= clear and others(spot) and threat.off_worms(e, spot, worms)
+    if nearest(parts, spot) < clear then
+      return "near the nest"
+    elseif not others(spot) then
+      return "another structure's keep-off"
+    elseif not threat.off_worms(e, spot, worms) then
+      return "a worm's reach"
+    end
+    return nil
   end
 end
 
--- Whether a new spot fits: sound (sound_at) and out of the sight `seen` of every enemy unit seen
--- there now (seen_map.seen_units: her placing rouses none; what no one sees is not read).
-local function fitting(e, sound, seen)
+-- Whether a new spot fits: sound (unsound_at), out of the sight `seen` of every enemy unit seen
+-- there now (seen_map.seen_units: her placing rouses none; what no one sees is not read) and on
+-- ground a turret stands on once she fells its trees and rocks (nest_turret_spots.state); each
+-- place that does not counted in `tally` by its first failed test -- the refusal of an arc with
+-- no place names them (B1: why nothing is placed).
+local function fitting(e, unsound, seen, tally)
   return function(spot)
-    return #seen_map.seen_units(e.surface, spot, seen) == 0 and sound(spot)
+    local why = unsound(spot)
+      or (#seen_map.seen_units(e.surface, spot, seen) > 0 and "units in sight")
+      or (not spots.state(e.surface, e.force, spot) and "ground")
+    if why then
+      tally[why] = (tally[why] or 0) + 1
+    end
+    return not why
   end
+end
+
+-- The arc places a tally counted, by test, the most first: "near the nest 12, ground 3".
+local function told(tally)
+  local list = {}
+  for why, count in pairs(tally) do
+    list[#list + 1] = { why = why, count = count }
+  end
+  table.sort(list, function(a, b)
+    return a.count > b.count or (a.count == b.count and a.why < b.why)
+  end)
+  for i, rec in ipairs(list) do
+    list[i] = string.format("%s %d", rec.why, rec.count)
+  end
+  return table.concat(list, ", ")
 end
 
 -- The backline's arc (P28 by the game's numbers, docs/combat.md "The backline's geometry"):
@@ -254,8 +289,11 @@ end
 local function arc(group, own, parts, evo, plan, gather, turret)
   local e, centre, seen = group[1].e, plan.centre, sight(parts, evo)
   local clear = math.max(seen, turret.range + u.ARRIVE)
-  local sound = sound_at(e, own, parts, clear)
-  local fits, last = fitting(e, sound, seen), u.distance(centre, gather)
+  local unsound, tally = unsound_at(e, own, parts, clear), {}
+  local function sound(spot)
+    return unsound(spot) == nil
+  end
+  local fits, last = fitting(e, unsound, seen, tally), u.distance(centre, gather)
   local outer = math.max(last, catch_radius(group, parts, evo, centre))
   plan.radius = math.min(clear, outer)
   while true do
@@ -266,7 +304,7 @@ local function arc(group, own, parts, evo, plan, gather, turret)
       at = spots.pick_along(e.surface, e.force, centre, gather, plan.radius, need, taken, fits)
     end
     if at or plan.radius >= outer then
-      return at, kept, moving, taken, kept_turrets, sound
+      return at, kept, moving, taken, kept_turrets, sound, tally
     end
     plan.radius = math.min(plan.radius + spots.SPOT_GAP, outer)
   end
@@ -286,7 +324,7 @@ end
 -- The backline's home: the nearest point behind the middle of its spots `middle` (M.home, then
 -- farther back and to either side along the arc by a spot's gap) where her body stands -- no
 -- water, cliff or building (LuaSurface.can_place_entity of her character) -- and that is sound
--- (sound_at); nil when none is.
+-- (unsound_at); nil when none is.
 local function home_at(e, centre, middle, sound)
   local first = M.home(centre, middle)
   local length = math.max(u.distance(centre, first), 1e-6)
@@ -382,10 +420,11 @@ function M.judge(group, parts, evo, gather)
   end
   local each = math.max(1, math.ceil(rounds / count / turret.magazine - 1e-9))
   local plan = { each = each, ammo = ammo, count = count, centre = centre }
-  local at, kept, moving, taken, kept_turrets, sound = arc(group, own, parts, evo, plan, gather, turret)
+  local at, kept, moving, taken, kept_turrets, sound, tally =
+    arc(group, own, parts, evo, plan, gather, turret)
   if not at then
-    local text = "turret: no place for %d gun turrets of the backline at (%.0f,%.0f)"
-    return nil, string.format(text, count - #taken, gather.x, gather.y)
+    local text = "turret: no place for %d gun turrets of the backline at (%.0f,%.0f) (arc places off: %s)"
+    return nil, string.format(text, count - #taken, gather.x, gather.y, told(tally))
   end
   local middle = middle_of(at, taken)
   plan.home = home_at(e, centre, middle, sound)

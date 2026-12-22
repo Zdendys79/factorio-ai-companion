@@ -88,6 +88,7 @@ local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
 local ScanBurners = require("commands.upkeep_scan_burners")
 local ScanTasks = require("commands.upkeep_scan_tasks")
+local roam_book = require("commands.roam_book")
 
 local M = {}
 
@@ -239,13 +240,23 @@ local SCAN_PARTS = {
 -- FAIL_BACKOFF_TICKS, doubled while it repeats -- review: otherwise the next scan sent
 -- her straight back to it (another failure -- her coal taken meanwhile, the slot
 -- filled by someone else -- holds nothing off: the next scan judges it afresh).
+-- The ticks of the n-th hold-off in a row (FAIL_BACKOFF_TICKS, doubled, at most x16).
+local function backoff_ticks(n)
+  return FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
+end
+
 -- A task that failed because she could not reach its burner: the burner held off,
--- doubled while it repeats, and the hold logged.
+-- doubled while it repeats (a hold that ended longer ago than it lasted is no repeat: the
+-- count starts afresh), and the hold logged; a camp's refusal keeps the camp's place, the
+-- hold ending with the camp's booking (release_camps).
 local function hold_off(cid, off, key, t)
   local prev = off[key]
-  local n = (prev and prev.n or 0) + 1
-  local ticks = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-  off[key] = { until_tick = game.tick + ticks, n = n }
+  local repeats = prev and game.tick - prev.until_tick <= backoff_ticks(prev.n)
+  local n = (repeats and prev.n or 0) + 1
+  local ticks = backoff_ticks(n)
+  local cx, cy = tostring(t.error):match("camp of %d+ units at %((%-?%d+),(%-?%d+)%)")
+  local camp = cx and { x = tonumber(cx), y = tonumber(cy) } or nil
+  off[key] = { until_tick = game.tick + ticks, n = n, camp = camp }
   -- (where she stands now: a walk that timed out is diagnosed from it -- the
   -- slow-line smoke's 28 timeouts at two furnaces could not be replayed)
   local c = u.get_companion(cid)
@@ -262,6 +273,16 @@ local function hold_off(cid, off, key, t)
       .. " ticks"
       .. at
   )
+end
+
+-- The burners a camp's refusal held off released once that camp's booking ended (destroyed or
+-- run out: roam_book.at finds no danger at its place) -- the burner is fuelled again at once.
+local function release_camps(off, si)
+  for key, held in pairs(off) do
+    if held.camp and not roam_book.at(si, held.camp) then
+      off[key] = nil
+    end
+  end
 end
 
 local function prune(cid, mine)
@@ -334,6 +355,7 @@ local function scan(cid, c)
   prune(cid, storage.upkeep.tasks[cid])
   Logs.prune(cid, LOG_BOOKS)
   local off = storage.upkeep.backoff[cid]
+  release_camps(off, c.entity.surface.index)
   local active = storage.active_step and storage.active_step[cid]
   local function acting(task_id)
     return active and active.task_id == task_id

@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.353
+  Changes:
+    - Upkeep's back-off for burners near a camp resets when the camp's booking ends and decays after a
+      task is done; old camp marks are migrated; a removed companion's marks are dropped.
+    - Clearing measurements: the failed tests per arc spot, the members' distances when an order is not
+      gathered, and each nest part's killer (from its death event).
+---------------------------------------------------------------------------------------------------
 Version: 0.16.352
   Changes:
     - Armed means a gun with usable ammunition (combat_threat.armed), everywhere: with none she takes no

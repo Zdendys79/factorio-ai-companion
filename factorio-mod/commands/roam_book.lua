@@ -30,6 +30,10 @@
 --                        `until_tick` -- one mark per companion, the camp holding work while any
 --                        mark lasts: camps() reports the first (holds_work), the
 --                        clearing orders such a camp first (factorio-ai src/rl/clearing.py)
+--   forget(cid)       -- companion `cid`'s marks and past holds dropped from every group (she is
+--                        removed; work_held drops a mark of one no longer there too)
+--   migrate()         -- a record of an older version (one holds_work / holds_until per group)
+--                        carried over as its companion's mark (on_configuration_changed)
 --   fled_on_sight(si, group) -- whether a group she cannot kill is fled from at first sight: any
 --                        group with units, but a booked camp only once a unit of it stands in her
 --                        SIGHT (idling farther it is a place to avoid, never a flight)
@@ -175,15 +179,40 @@ function M.hold_work(rec, cid, text, until_tick)
   rec.holds[cid] = text and { text = text, until_tick = until_tick } or nil
 end
 
--- The text of the first companion's mark on `rec` that lasts now (hold_work), or nil.
+-- The text of the first companion's mark on `rec` that lasts now (hold_work), or nil; a mark of a
+-- companion no longer there (removed, dead) dropped.
 local function work_held(rec)
   local first
   for cid, mark in pairs(rec.holds or {}) do
-    if mark.until_tick >= game.tick and (not first or cid < first) then
+    if not (storage.companions and storage.companions[cid]) then
+      rec.holds[cid] = nil
+    elseif mark.until_tick >= game.tick and (not first or cid < first) then
       first = cid
     end
   end
   return first and rec.holds[first].text
+end
+
+function M.forget(cid)
+  for _, rec in ipairs(book()) do
+    if rec.holds then
+      rec.holds[cid] = nil
+    end
+    if rec.past_holds then
+      rec.past_holds[cid] = nil
+    end
+  end
+end
+
+function M.migrate()
+  for _, rec in ipairs(book()) do
+    local cid = rec.holds_work and tonumber(rec.holds_work:match("^#(%d+)'s"))
+    if cid and (rec.holds_until or 0) >= game.tick then
+      rec.holds = rec.holds or {}
+      rec.holds[cid] = rec.holds[cid] or { text = rec.holds_work, until_tick = rec.holds_until }
+    end
+    rec.holds_work, rec.holds_until = nil, nil
+  end
 end
 
 function M.fled_on_sight(si, group)

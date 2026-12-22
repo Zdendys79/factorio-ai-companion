@@ -5,7 +5,9 @@
 --   change(cid, e, state, about, why) -- "[combat] #cid STATE tick=T at (x,y) ABOUT why=WHY"
 --   about(group)                      -- the target, or the count of the threats
 --   progress(cid, e, word, detail, moved, group) -- a fight's progress line (module body)
---   on_died(ev)                       -- on_entity_died (events.lua): a companion's death booked
+--   on_died(ev)                       -- on_entity_died (events.lua): a companion's death booked;
+--                                        a nest structure's death one "[combat] nest part died"
+--                                        line (name, place, by=#cid or the killer's name, force)
 --   on_hit(ev)                        -- on_entity_damaged of a character (events.lua): a worm's
 --                                        spit that hit a companion, one "[combat] #cid hit" line
 --                                        (by, distance, damage, health) -- the live measure of the
@@ -138,8 +140,41 @@ local function death_of(cid, ev)
   }
 end
 
--- Her death booked and logged: who killed her, where, her fight's state and her step.
+-- the enemy structures of a nest (a worm is the enemy's turret)
+local NEST_PARTS = { ["unit-spawner"] = true, turret = true }
+
+-- A nest structure's death told with its killer -- "#cid" for a companion, else the killing
+-- entity's name and force (a backline's or the base's turret, ...) -- the measure of who destroys
+-- the nests (P28: the near ones cleared early). True when `ev` was one.
+local function nest_part_died(ev)
+  local entity = ev.entity
+  if not (entity and entity.valid and NEST_PARTS[entity.type] and entity.force.name == "enemy") then
+    return false
+  end
+  local cause = ev.cause and ev.cause.valid and ev.cause
+  local cid = cause and cause.type == "character" and companion_of(cause)
+  local by = cid and ("#" .. cid) or (cause and cause.name) or "unknown"
+  local p = entity.position
+  log(
+    string.format(
+      "[ai-companion] [combat] nest part died tick=%d %s at (%.1f,%.1f) by=%s force=%s",
+      game.tick,
+      entity.name,
+      p.x,
+      p.y,
+      by,
+      ev.force and ev.force.name or "unknown"
+    )
+  )
+  return true
+end
+
+-- Her death booked and logged: who killed her, where, her fight's state and her step; a nest
+-- structure's death told (nest_part_died).
 function M.on_died(ev)
+  if nest_part_died(ev) then
+    return
+  end
   local entity = ev.entity
   local cid = entity and entity.valid and entity.type == "character" and companion_of(entity)
   if not cid then

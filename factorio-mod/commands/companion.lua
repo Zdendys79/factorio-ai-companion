@@ -4,6 +4,7 @@ local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local carry = require("commands.inventory_carry")
 local combat_loop = require("commands.combat_loop")
+local roam_book = require("commands.roam_book")
 
 commands.add_command("fac_companion_list", nil, function(_cmd)
   u.safe_command(function()
@@ -186,6 +187,8 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     forget_book("worm_hits", id) -- (and a spit her next look had not answered)
     forget_book("refuge_wait", id) -- (her wait at a refuge: never read by another companion)
     forget_book("combat_still", id) -- (her stand in reach: a new companion starts unwatched)
+    forget_book("camp_hold", id) -- (her camp hold: a new companion starts with none)
+    roam_book.forget(id) -- (her marks on the camps: no clearing first for her refused work)
     -- (her arms-only upkeep too: a new companion under the id gets her upkeep switched anew)
     if storage.upkeep and storage.upkeep.arms_only then
       storage.upkeep.arms_only[id] = nil
