@@ -20,8 +20,8 @@
 -- fuel_inventory_size = 1, and a slot holding wood takes no coal) -- and the plant is dark again
 -- only after DARK_TICKS without power. While dark, every boiler of it that has water and holds no
 -- fuel gets a small portion (PORTION_J) of what is there now: wood in her bag, wood in a place she
--- may take from, coal in her bag, coal in such a place, else a seen tree near the boiler felled --
--- what the scan and her open tasks promised to the boilers before subtracted (need(c, cid, e,
+-- may take from, coal in her bag, coal in such a place, else a seen tree near the boiler, in no danger,
+-- felled -- what the scan and her open tasks promised to the boilers before subtracted (need(c, cid, e,
 -- promised): the boiler's need, its fuel and the step that gets it; a boiler whose task is open
 -- keeps the need of that task). starved_drills(c, cid, boilers, belt_fed): the burner drills on
 -- coal, fed so too after the boilers (ranked DRILL_P), nearest to the plant first, once no
@@ -35,7 +35,7 @@
 local R = require("commands.reservations")
 local base_map = require("commands.base_map")
 local Fetch = require("commands.task_pool_fetch")
-local seen_map = require("commands.seen_map")
+local wood_pick = require("commands.task_pool_wood_pick")
 local Logs = require("commands.upkeep_logs")
 local pos_key = require("commands.map_keys").pos_key
 local u = require("commands.init")
@@ -169,17 +169,6 @@ function M.judge(c, cid, boilers, belt_fed)
   return st
 end
 
--- Whether a seen tree stands within TREE_NEAR of `pos`.
-local function tree_near(surface, pos)
-  local trees = surface.find_entities_filtered { type = "tree", position = pos, radius = M.TREE_NEAR }
-  for _, tree in pairs(trees) do
-    if tree.valid and seen_map.is_seen(surface.index, tree.position.x, tree.position.y) then
-      return true
-    end
-  end
-  return false
-end
-
 -- A portion of `item`: its count.
 local function portion(item)
   return math.ceil(M.PORTION_J / prototypes.item[item].fuel_value)
@@ -219,7 +208,7 @@ local function fuel_now(c, cid, e, promised)
       return item, portion(item), step
     end
   end
-  if tree_near(e.surface, e.position) then
+  if wood_pick.tree_within(e.surface, e.position, M.TREE_NEAR) then
     return WOOD, portion(WOOD), { type = "ensure_item", item = WOOD, count = portion(WOOD) }
   end
   return nil

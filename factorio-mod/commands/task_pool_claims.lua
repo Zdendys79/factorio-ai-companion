@@ -26,8 +26,8 @@
 -- other than the upkeep's still miss of `item` in their required steps ahead (a dead line's
 -- first furnace fuelled; a build plan's best-effort fills claim nothing), and those claimers;
 -- only a task that can run now claims (as above), and only for UNMET_GIVEUP_TICKS from its
--- first claim (task_pool_needs: the pool's own bound on a task whose needs stay unmet -- the
--- burners are not held back longer for a task the pool would give up). The upkeep gives no
+-- first claim: the pool gives up no submitted task whose needs stay unmet, it stays open until
+-- its submitter ends it, and the burners are not held back without end for it. The upkeep gives no
 -- coal to a burner with fuel left while it stands and yields its open top-ups to it
 -- (upkeep_scan_tasks). A burner about to go dry is about to break and comes first:
 -- `lend(cid, item, n, claimers)` gives it what those claimers hold reserved and cannot use

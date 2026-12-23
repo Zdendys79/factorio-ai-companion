@@ -46,6 +46,7 @@ local u = require("commands.init")
 local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
 local bounded_hold = require("commands.bounded_hold")
+local ground = require("commands.combat_flight_ground")
 
 local M = {}
 
@@ -81,40 +82,23 @@ local function why_of(group, text)
   return string.format("the units at (%.0f,%.0f) in sight of %s", group.x, group.y, text)
 end
 
--- A way of the points (x, y) given, for roam_book.in_sight_along.
-local function way_of(...)
-  local points = { ... }
-  local way = { xs = {}, ys = {}, n = #points }
-  way.x1, way.y1, way.x2, way.y2 = math.huge, math.huge, -math.huge, -math.huge
-  for i, p in ipairs(points) do
-    way.xs[i], way.ys[i] = p.x, p.y
-    way.x1, way.y1 = math.min(way.x1, p.x), math.min(way.y1, p.y)
-    way.x2, way.y2 = math.max(way.x2, p.x), math.max(way.y2, p.y)
-  end
-  return way
-end
-M.way_of = way_of
-
 -- A point beside `group` from which her legs from her place and on to `pos` keep out of every
 -- booked group's sight (but `here`'s, the one she stands in), or nil with why not.
 local function way_round(e, pos, reach, group, here)
   local si, p = e.surface.index, e.position
-  if roam_book.in_sight_along(si, way_of(pos), reach) then
+  if roam_book.in_sight_along(si, roam_book.way({ pos }), reach) then
     return nil, "her work there lies in its sight"
   end
-  local dx, dy = pos.x - p.x, pos.y - p.y
-  local length = math.sqrt(dx * dx + dy * dy)
-  if length == 0 then
+  if u.distance(p, pos) == 0 then
     return nil, "she stands at her work"
   end
-  local sight = (group.spread or 0) + (group.sight or 0) + u.ARRIVE
-  for _, span in ipairs(ROUND_SPANS) do
-    for _, side in ipairs({ 1, -1 }) do
-      local off = side * sight * span / length
-      local w = { x = group.x - dy * off, y = group.y + dx * off }
-      if not roam_book.in_sight_along(si, way_of(p, w, pos), 0, here) then
-        return w
-      end
+  local sight, offsets = (group.spread or 0) + (group.sight or 0) + u.ARRIVE, {}
+  for i, span in ipairs(ROUND_SPANS) do
+    offsets[i] = sight * span
+  end
+  for _, w in ipairs(ground.beside(p, pos, group, offsets)) do
+    if not roam_book.in_sight_along(si, roam_book.way({ p, w, pos }), 0, here) then
+      return w
     end
   end
   return nil, "no way beside its sight keeps out of every group's"

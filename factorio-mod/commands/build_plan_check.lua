@@ -160,7 +160,7 @@ end
 
 -- Piece `i` (`p`): a splitter's settings checked; nil or the reason.
 local function check_splitter(i, p)
-  -- a splitter's priorities and filter, set as it is placed (commands/splitter_settings.lua)
+  -- a splitter's filter and its side, set as it is placed (commands/splitter_settings.lua)
   if p.splitter ~= nil then
     local why = splitter_settings.problem(p.entity, p.splitter)
     if why then

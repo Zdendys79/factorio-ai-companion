@@ -20,6 +20,9 @@
 --                            magazines of its category whose turret shot does more damage; ""
 --                            when none
 --   enabled(force, item)  -- whether the force's recipe of `item` is unlocked
+--   held(e, item)         -- how many of `item` her body `e` holds in its main inventory
+--   usable(group, item)   -- whether the companions `group` may use `item` in a clearing: its recipe
+--                            is unlocked, or a member holds one
 --   worm_stream(name)     -- {lead, speed, radius} of worm `name`'s spit (the speed its aim leads
 --                            for, its stream's speed a tick, its splash radius -- data-final-fixes
 --                            .lua copies them, the run-time API exposes none), or nil
@@ -166,6 +169,23 @@ end
 function M.enabled(force, item)
   local recipe = force.recipes[item]
   return recipe ~= nil and recipe.enabled
+end
+
+function M.held(e, item)
+  local main = e.get_main_inventory()
+  return main and main.get_item_count(item) or 0
+end
+
+function M.usable(group, item)
+  if M.enabled(group[1].e.force, item) then
+    return true
+  end
+  for _, m in ipairs(group) do
+    if M.held(m.e, item) > 0 then
+      return true
+    end
+  end
+  return false
 end
 
 return M

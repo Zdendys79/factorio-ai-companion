@@ -12,6 +12,12 @@
 --   than `task_id`, the asking step's own) is about to take the item from; a chest its store share
 --   (upkeep_feeds.store_share: a coal drill's chest less its partner's keep); a machine all its
 --   output, unless an inserter picks from it;
+-- - share_there(e, item, task_id): how many she may take once she has come to `e`: its share_of, and
+--   of a line's furnace (every inserter picking from it drops onto a belt) the output too: what the
+--   belt cannot take stays in it, and she may take plates from a furnace nearer than the supply
+--   chest (Zdendys, docs/line_growth.md). pick judges the nearness; the relief asks share_of: a full
+--   line furnace is no output it empties;
+-- - all_places(c): every place of her force on her surface that may hold a material;
 -- - open_place(e): whether she may walk to `e`: valid, not in a seen nest's or a camp's danger
 --   (task_pool_hold_refusal.place_danger), not in the book of places no walk reached -- or false,
 --   why it is closed, as words, and whether that book alone closes it (true: it opens again by
@@ -22,7 +28,8 @@
 --   own candidates, 0 for none of them) the one to take `want` from: the nearest to `pos` giving the
 --   whole of it, else the nearest giving MIN_TAKE (or the whole, when less); then the nearest giving
 --   MIN_TAKE -- each {entity, count, distance} or nil --, and why one of them holding enough is
---   closed, or nil;
+--   closed, or nil. A line's furnace is one of them only when it is nearer than the nearest other
+--   place giving MIN_TAKE;
 -- - note_miss(place): a walk to the place "x,y" ran past its deadline: STORE_MISSES of them and it
 --   is closed for UNREACHABLE_TICKS (true: closed now); note_take(place): she took from it, its
 --   misses forgotten; left_out(e): whether it stands in that book.
@@ -39,6 +46,11 @@ M.STORE_MISSES = 2 -- a place's walks past their deadline before it is closed
 M.UNREACHABLE_TICKS = 18000 -- how long a place no walk reached stays closed
 
 local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
+M.SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
+
+function M.all_places(c)
+  return c.entity.surface.find_entities_filtered { type = M.SOURCE_TYPES, force = c.entity.force }
+end
 
 function M.source_inv(e)
   return e.get_inventory(
@@ -61,7 +73,33 @@ local function claimed(place, item, own)
   return false
 end
 
-function M.share_of(e, item, task_id)
+-- Whether the inserter `ins` drops onto a belt.
+local function drops_on_belt(ins)
+  for _, e in pairs(ins.surface.find_entities_filtered { position = ins.drop_position }) do
+    if F.BELT_TYPES[e.type] then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether `e` is a line's furnace: inserters pick from it, each onto a belt -- none into a machine or
+-- a chest, whose supply its output is.
+local function line_furnace(e)
+  local feeds_belt = false
+  for _, ins in pairs(e.type == "furnace" and F.sources_around(e) or {}) do
+    if F.takes_from(ins, e) then
+      if not drops_on_belt(ins) then
+        return false
+      end
+      feeds_belt = true
+    end
+  end
+  return feeds_belt
+end
+
+-- How many of `item` the place `e` gives (module header); `with_line`: a line's furnace too.
+local function share(e, item, task_id, with_line)
   if Regs.own(e) or claimed(pos_key(e.position), item, task_id) then
     return 0
   end
@@ -70,7 +108,18 @@ function M.share_of(e, item, task_id)
   end
   local inv = M.source_inv(e)
   local count = inv and inv.get_item_count(item) or 0
-  return count > 0 and not F.picked_from(e) and count or 0
+  if count > 0 and (not F.picked_from(e) or (with_line and line_furnace(e))) then
+    return count
+  end
+  return 0
+end
+
+function M.share_of(e, item, task_id)
+  return share(e, item, task_id, false)
+end
+
+function M.share_there(e, item, task_id)
+  return share(e, item, task_id, true)
 end
 
 -- storage.fetch_unreachable = {["x,y"] = the tick the place may be walked to again}
@@ -106,21 +155,37 @@ local function nearer_of(best, found, enough)
   return best
 end
 
-function M.pick(places, item, want, pos, held)
-  local least = math.min(M.MIN_TAKE, want)
-  local whole, some, closed
+-- The places of `places` nearer than `limit` judged by what `gives(e, item)` says each gives, into
+-- the search `k` ({item, want, least, pos, held}; found so far: whole, some, closed): pick's answers.
+-- Returns the furnaces that hold enough and give nothing.
+local function judge(k, places, gives, limit)
+  local refused = {}
   for _, e in pairs(places) do
-    local count = e.valid and held(e) or 0
-    local found = count >= least and { entity = e, count = count, distance = u.distance(pos, e.position) }
+    local count = e.valid and k.held(e) or 0
+    local found = count >= k.least and { entity = e, count = count, distance = u.distance(k.pos, e.position) }
     -- (what she may take of it: area searches, so read only for a nearer candidate)
-    if found and (nearer_of(some, found, least) == found or nearer_of(whole, found, want) == found) then
+    if
+      found
+      and found.distance < limit
+      and (nearer_of(k.some, found, k.least) == found or nearer_of(k.whole, found, k.want) == found)
+    then
       local open, why = M.open_place(e)
-      closed = closed or why
-      found.count = open and M.share_of(e, item) or 0
-      whole, some = nearer_of(whole, found, want), nearer_of(some, found, least)
+      k.closed = k.closed or why
+      found.count = open and gives(e, k.item) or 0
+      if open and found.count == 0 and e.type == "furnace" then
+        refused[#refused + 1] = e
+      end
+      k.whole, k.some = nearer_of(k.whole, found, k.want), nearer_of(k.some, found, k.least)
     end
   end
-  return whole or some, some, closed
+  return refused
+end
+
+function M.pick(places, item, want, pos, held)
+  local k = { item = item, want = want, least = math.min(M.MIN_TAKE, want), pos = pos, held = held }
+  local refused = judge(k, places, M.share_of, math.huge)
+  judge(k, refused, M.share_there, k.some and k.some.distance or math.huge)
+  return k.whole or k.some, k.some, k.closed
 end
 
 -- The misses of each place: storage.fetch_place_misses = {["x,y"] = its walks in a row past their

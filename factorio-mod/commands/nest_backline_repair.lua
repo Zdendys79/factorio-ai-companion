@@ -11,27 +11,34 @@
 --   prototype's repair speed (health a point of durability) x its durability x the turret's
 --   repair speed modifier (RepairToolPrototype; vanilla: 2 x 300 x 1 = 600), nil when the game has
 --   no such repair tool;
--- - usable(group): whether the group may have packs (the recipe unlocked, or a member holds one);
+-- - usable(group): whether the group may have packs (combat_tools.usable, a repair tool at all);
 -- - packs(missing): the packs `missing` health takes;
 -- - damaged(order, e): the nearest backline turret of the order (order.placed: hers or any
 --   member's, not one inside the nest) below its full health that she and it stand off every
 --   danger but the order's own spawners' (combat_flight.in_danger: the arc stands inside those),
 --   or nil;
--- - move(order, cid, e, turret): her move repairing `turret` (nil: none due): her walk to her
+-- - move(order, cid, e, turret): her move repairing `turret`, nil when none is due (no turret, one
+--   at its full health or given up, no pack on her: the kit asked for them): her walk to her
 --   reach of it, then the game's repair (her selection and repair_state) while she holds a pack;
 --   a repair that restores nothing for STALL_LOOKS looks is a fault logged once and that turret
---   left as it is (order.unrepaired); nil when she holds no pack (the kit asked for them);
+--   left as it is (order.unrepaired). Every pick-up of a turret asks it first: an order's
+--   (nest_backline_place.pickup) and the "remove" step's of one an order or a stand left
+--   (task_pool_remove: `order` its own table of the repair's two fields, repairing and unrepaired);
 -- - pending(order): whether a backline turret below its full health waits for a repair (a member
 --   holds a pack): the backline phase ends only after it.
 local u = require("commands.init")
 local command_args = require("commands.command_args")
+local nearest = require("commands.nearest")
 local tools = require("commands.combat_tools")
+local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 
 local M = {}
 
 M.PACK = "repair-pack"
-M.STALL_LOOKS = 4 -- looks a repair may restore nothing before it is given up as a fault
+-- looks of a fight (combat_threat.LOOK_TICKS each) a repair may restore nothing before it is given
+-- up as a fault -- as ticks, since a pool step asks more often than a look comes
+M.STALL_LOOKS = 4
 
 function M.pack_health()
   local item = prototypes.item[M.PACK]
@@ -42,25 +49,8 @@ function M.pack_health()
   return item.speed * item.get_durability() * (turret and turret.repair_speed_modifier or 1)
 end
 
--- How many packs her body `e` holds.
-local function held(e)
-  local main = e.get_main_inventory()
-  return main and main.get_item_count(M.PACK) or 0
-end
-
 function M.usable(group)
-  if not M.pack_health() then
-    return false
-  end
-  if tools.enabled(group[1].e.force, M.PACK) then
-    return true
-  end
-  for _, m in ipairs(group) do
-    if held(m.e) > 0 then
-      return true
-    end
-  end
-  return false
+  return M.pack_health() ~= nil and tools.usable(group, M.PACK)
 end
 
 function M.packs(missing)
@@ -71,15 +61,16 @@ function M.packs(missing)
   return math.ceil(missing / health - 1e-9)
 end
 
--- Whether placed record `rec` is a backline turret standing below its full health whose repair
--- the order has not given up.
+-- Whether `turret` stands below its full health and its repair was not given up in `order`.
+local function worn(order, turret)
+  return turret.valid and turret.health < turret.max_health
+    and not (order.unrepaired or {})[turret.unit_number]
+end
+
+-- Whether placed record `rec` is a backline turret whose repair is due (worn).
 local function needs_repair(order, rec)
-  local turret = rec.turret
-  if not turret.valid or rec.move or (order.unrepaired or {})[turret.unit_number] then
-    return false
-  end
   local spot = rec.spot and order.backline and order.backline.spots[rec.spot]
-  return not (spot and spot.forward) and turret.health < turret.max_health
+  return not rec.move and not (spot and spot.forward) and worn(order, rec.turret)
 end
 
 -- The order's own spawners (unit -> true): its backline stands inside their danger by design.
@@ -96,30 +87,31 @@ function M.damaged(order, e)
   if flight_way.in_danger(e, e.position, nil, own) then
     return nil
   end
-  local best, best_distance = nil, math.huge
+  local due = {}
   for _, rec in ipairs(order.placed or {}) do
-    local distance = rec.turret.valid and u.distance(e.position, rec.turret.position) or math.huge
-    if distance < best_distance and needs_repair(order, rec) then
-      if not flight_way.in_danger(e, rec.turret.position, nil, own) then
-        best, best_distance = rec.turret, distance
-      end
-    end
+    due[#due + 1] = needs_repair(order, rec) and rec.turret or nil
   end
-  return best
+  return nearest.closest_in(due, e.position, function(turret)
+    return not flight_way.in_danger(e, turret.position, nil, own)
+  end)
 end
 
--- Her repair of `turret` checked at each look: the health it gained since her last look, a fault
--- once it gained none for STALL_LOOKS looks; false when given up.
+-- Her repair of `turret` checked each time she is asked for her move: the health it gained since
+-- then, a fault once it gained none for STALL_LOOKS looks; false when given up.
 local function progressing(order, cid, turret)
   order.repairing = order.repairing or {}
   local last = order.repairing[cid]
-  if not (last and last.turret == turret) then
-    order.repairing[cid] = { turret = turret, health = turret.health, still = 0 }
-    return true
+  -- (a repair a fight broke off, not asked for longer than a look: begun anew)
+  local goes_on = last and last.turret == turret and game.tick - (last.asked or 0) <= threat.LOOK_TICKS
+  if not goes_on then
+    last = { turret = turret, health = turret.health, gained = game.tick }
+    order.repairing[cid] = last
   end
-  last.still = turret.health > last.health and 0 or last.still + 1
-  last.health = turret.health
-  if last.still < M.STALL_LOOKS then
+  last.asked = game.tick
+  if turret.health > last.health then
+    last.health, last.gained = turret.health, game.tick
+  end
+  if game.tick - last.gained < M.STALL_LOOKS * threat.LOOK_TICKS then
     return true
   end
   order.unrepaired = order.unrepaired or {}
@@ -142,7 +134,7 @@ end
 local function packs_held(order)
   for cid in pairs(order.members) do
     local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid and held(c.entity) > 0 then
+    if c and c.entity and c.entity.valid and tools.held(c.entity, M.PACK) > 0 then
       return true
     end
   end
@@ -159,7 +151,7 @@ function M.pending(order)
 end
 
 function M.move(order, cid, e, turret)
-  if not turret or held(e) < 1 then
+  if not (turret and worn(order, turret)) or tools.held(e, M.PACK) < 1 then
     return nil
   end
   local reach = command_args.reach(e) - 0.5

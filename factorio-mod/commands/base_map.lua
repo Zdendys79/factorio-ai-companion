@@ -55,6 +55,8 @@ local NOT_BUILDINGS = {
   ["artillery-wagon"] = true,
 }
 local NOT_PLAYER_FORCES = { enemy = true, neutral = true }
+-- our entities that make no base: a companion, and what a clearing's backline leaves (turrets, walls)
+local NOT_BASE = { "character", "ammo-turret", "electric-turret", "fluid-turret", "wall", "gate" }
 
 -- The map's storage table, made (and its parts added) on first use: nil-safe for any older save.
 function M.book()
@@ -379,6 +381,15 @@ function M.covers_tile(surface, position)
     end
   end
   return false
+end
+
+-- Whether a place is our base: a building of ours that is no turret, wall or gate stands within
+-- `radius` of `point`. The one test of it for a companion's own place (commands/arms_ready.lua) and
+-- a camp's (commands/combat_defend.lua, nest_book.lua): a turret left at a nest makes no base.
+function M.ours_at(surface, point, radius)
+  local near = { force = "player", position = { x = point.x, y = point.y }, radius = radius }
+  local apart = { force = "player", position = near.position, radius = radius, type = NOT_BASE }
+  return surface.count_entities_filtered(near) > surface.count_entities_filtered(apart)
 end
 
 -- Every building of the players' forces in `area` (nil: the whole surface) added (`quiet`:

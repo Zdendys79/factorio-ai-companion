@@ -103,8 +103,8 @@
 --   way_clear(e, q, from)    -- whether her straight way (from `from`) to q is known ground off
 --                               every seen nest; exposure(e, q, from): how much of it is not
 --   way_enters(e, points)    -- the seen structure or booked group (a camp, or a group on its
---                               way) the way through `points` comes nearer to within its
---                               keep-off, or nil
+--                               way) whose keep-off a leg of the way through `points` enters
+--                               (her way out of a group's sight aside), or nil
 --   nest_on_leg(e, from, to, skip, sight_only) -- the seen structure (booked or in her sight;
 --                               `skip` aside; `sight_only`: in her sight alone) whose keep-off the
 --                               straight leg enters past its start, the first on it, or nil: the

@@ -49,9 +49,9 @@
 --   sight (the defenders' vision: nest_backline_place.set_hold), beyond (the units it was sized
 --   for past the spawners' defenders: nest_clear_reads.expected)};
 -- - usable(group): whether the group may have gun turrets (the recipe unlocked, or one held);
--- - free_turrets(m): the gun turrets member `m` holds that no other task of hers reserved (a
---   defence group's: task_pool_ledger.free_count) -- what a camp's stand may set down (the order,
---   its kit and her stand count these alone);
+-- - free_turrets(m): the gun turrets member `m` ({cid, e}) holds that no task of hers reserved (a
+--   defence group's: task_pool_ledger.free_count) -- the one count of the turrets she may set down
+--   at a nest or a camp: the backline and its forward turrets, a camp's kit and her stand;
 -- - camp_kit(group, count): why the group lacks the `count` gun turrets a camp's fight takes
 --   (nest_safety.judge_camp), shared out over its members' stands -- at most STAND_TURRETS a
 --   member ("turret: #cid needs N gun turrets, holds H", her keep raised) --, or nil;
@@ -85,32 +85,23 @@ M.STAND_TURRETS = 2 -- the most a stand sets down beside her (combat_stand_judge
 -- so she stands clear of the turrets and every unit coming at her passes them
 M.HOME_BACK = spots.SPOT_GAP + u.ARRIVE
 
-local function held(m, item)
-  local main = m.e.get_main_inventory()
-  return main and main.get_item_count(item) or 0
+function M.free_turrets(m)
+  local held = tools.held(m.e, tools.TURRET)
+  return math.max(0, (ledger.free_count({ cid = m.cid }, tools.TURRET, held)))
 end
 
--- The gun turrets member `m` has for the backline: those she holds and those of an earlier order
+-- The gun turrets member `m` has for the backline: her free ones and those of an earlier order
 -- she picks up to set again (`moving`: cid -> count).
 local function turrets_of(m, moving)
-  return held(m, tools.TURRET) + (moving[m.cid] or 0)
+  return M.free_turrets(m) + (moving[m.cid] or 0)
 end
 
 function M.home(centre, gather)
   return u.toward(centre, gather, u.distance(centre, gather) + M.HOME_BACK)
 end
 
--- Whether the group may have gun turrets: the recipe unlocked, or a member holds one.
 function M.usable(group)
-  if tools.enabled(group[1].e.force, tools.TURRET) then
-    return true
-  end
-  for _, m in ipairs(group) do
-    if held(m, tools.TURRET) > 0 then
-      return true
-    end
-  end
-  return false
+  return tools.usable(group, tools.TURRET)
 end
 
 -- The fewest turrets (at least MIN_TURRETS) that win the fight of every unit it meets beside the
@@ -368,10 +359,6 @@ local function short(group, item, count, has, text)
   return why
 end
 
-function M.free_turrets(m)
-  return math.max(0, (ledger.free_count({ cid = m.cid }, tools.TURRET, held(m, tools.TURRET))))
-end
-
 function M.camp_kit(group, count)
   local function holds(m) -- (her stand sets down at most STAND_TURRETS: camp_stand.shares)
     return math.min(M.free_turrets(m), M.STAND_TURRETS)
@@ -393,7 +380,7 @@ local function packs_for(group, plan, on_each, kept_turrets)
 end
 
 -- Each spot of `list` from the first without a placer given to a member, in cid order, up to
--- the turrets she holds beyond the spots she has (`taken`: cid -> spots given).
+-- the free turrets she has beyond the spots she has (`taken`: cid -> spots given).
 local function assign(group, list, taken, moving)
   local i = 1
   for _, m in ipairs(group) do
@@ -460,7 +447,7 @@ local function site(group, own, parts, evo, plan, gather, turret, left)
   return at, kept, moving, taken, kept_turrets
 end
 
--- The members who place the spots `at` given (assign): each by the gun turrets she holds and the
+-- The members who place the spots `at` given (assign): each by her free gun turrets and the
 -- standing ones of hers she picks up (`moving`), past `given` (cid -> her spots given already);
 -- why the group is short of them ("turret: ..."), or nil.
 local function give_spots(group, at, moving, given)
@@ -537,7 +524,7 @@ function M.judge(group, parts, evo, gather, area)
   end
   plan.packs = packs_for(group, plan, on_each, kept_turrets)
   local function packs_has(m)
-    return held(m, repair.PACK)
+    return tools.held(m.e, repair.PACK)
   end
   why = short(group, repair.PACK, plan.packs, packs_has, "repair: #%d needs %d repair packs, holds %d")
   if why then

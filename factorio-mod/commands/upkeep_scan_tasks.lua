@@ -263,7 +263,7 @@ local function fetch(cfg, s)
     local free = free_coal(cfg, s)
     Fetch.update(s.cid, s.c, cfg.FUEL, s.short, free, fills, s.acting, log_once, cfg.TARGET_S)
   else
-    Fetch.clear_short(s.cid)
+    Fetch.not_due(s.cid, cfg.FUEL)
   end
 end
 

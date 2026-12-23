@@ -247,7 +247,7 @@ local function at_spot(order, cid, e, i)
   if ready == "fell" then
     return waits(order, cid, e, string.format("a member stands on the spot at (%.0f,%.0f)", spot.x, spot.y))
   end
-  if e.get_main_inventory().get_item_count(tools.TURRET) < 1 then
+  if backline_of.free_turrets({ cid = cid, e = e }) < 1 then
     return false, "turret: none left in her inventory" -- (no spot's fault: the order cannot go on)
   end
   local hold, cause = nil, nil
@@ -563,9 +563,8 @@ function M.pickup(order, cid, e, moving)
   if u.distance(e.position, turret.position) > reach then
     return { walk = u.toward(turret.position, e.position, reach - u.ARRIVE) }
   end
-  local damaged = turret.health < turret.max_health and not (order.unrepaired or {})[turret.unit_number]
-  local fix = damaged and repair.move(order, cid, e, turret) -- (repaired before she takes it back)
-  return fix or take_back(order, cid, e, turret)
+  -- (a damaged one repaired before she takes it back)
+  return repair.move(order, cid, e, turret) or take_back(order, cid, e, turret)
 end
 
 function M.on_died(ev)

@@ -52,9 +52,11 @@
 --                                                       -> swap: the target's other fuel
 --                                                          into her inventory first
 --                                                          (task_pool_steps.swap_at_target)
---   {type="insert", x=, y=, entity=NAME, item=NAME, count=N}
+--   {type="insert", x=, y=, entity=NAME, item=NAME, count=N, brought=true|nil}
 --                                                       -> N into the entity of that name
 --                                                          (a fuel chest -- the upkeep's;
+--                                                          brought: only what the task's
+--                                                          take_out brought;
 --                                                          task_pool_steps.run_insert)
 --   {type="take", x=, y=, entity=NAME, item=NAME, count=N}
 --                                                       -> up to N out of the chest of
@@ -101,9 +103,6 @@
 --                                                       -> the standing NAME there turned, not one
 --                                                          that no longer faces `from`
 --                                                          (task_pool_reach_steps)
---   {type="splitter_set", x=, y=, output=SIDE, filter=ITEM}
---                                                       -> the standing splitter's output side
---                                                          and filter set (splitter_set.lua)
 --   {type="ensure_item", item=NAME, count=N}            -> gets / crafts NAME
 --                                                          up to N in inventory
 --                                                          BEFORE the next step
@@ -129,7 +128,8 @@
 -- fuel / insert step does not hold its task back for its items (task_ready: it runs
 -- with what she holds free -- her own reservation and what no other task reserved --
 -- since 0.16.173); once a fuel / insert step is passed, the task's need of its item is
--- recomputed for the steps ahead (task_pool_ledger.step_passed).
+-- recomputed for the steps ahead (task_pool_ledger.step_passed). What a take_out is to bring is no
+-- need of the task: it is reserved once she holds it.
 --   {type="set_recipe", x=, y=, entity=NAME, recipe=NAME}
 --   {type="replace", x=, y=, entity=NEW, old=OLD}       (an upgrade in place: the OLD
 --                                                        building fast-replaced by NEW --
@@ -142,7 +142,7 @@
 --                                                          name (a plan's piece's "recipe";
 --                                                          task_pool_steps.run_set_recipe)
 -- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace, swap_belt, wire,
--- rotate, splitter_set) act
+-- rotate) act
 -- only within her reach (replace: her build distance); a walk ends within its own reach.
 --
 -- ensure_item: the one resolver of what an item is made of and where it comes from (Python asks,

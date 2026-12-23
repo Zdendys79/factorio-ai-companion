@@ -64,16 +64,11 @@ local function out_of(cid, e, worm)
   return dodge.circle(cid, e, u.toward(worm.position, e.position, reach + u.ARRIVE))
 end
 
-local function grenades_of(e)
-  local main = e.get_main_inventory()
-  return main and main.get_item_count(tools.GRENADE) or 0
-end
-
 -- Whether a member of the order still holds a grenade.
 local function any_grenade(order)
   for cid in pairs(order.members) do
     local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid and grenades_of(c.entity) > 0 then
+    if c and c.entity and c.entity.valid and tools.held(c.entity, tools.GRENADE) > 0 then
       return true
     end
   end
@@ -124,7 +119,7 @@ local function grenade_move(order, cid, e, worm, distance)
     end
     st.out = false
   end
-  if grenades_of(e) == 0 then
+  if tools.held(e, tools.GRENADE) == 0 then
     if not any_grenade(order) then
       return false, "grenade: none left in the group, " .. worm.name .. " stands"
     end

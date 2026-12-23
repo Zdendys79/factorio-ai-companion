@@ -64,6 +64,7 @@ local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
+local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
 local task_pool = require("commands.task_pool")
 local lines = require("commands.upkeep_lines")
@@ -322,23 +323,6 @@ local function submit(k, n)
   return true
 end
 
--- The feed keys ("x,y|item") another companion's open feed task serves: a furnace and
--- item served once, not by two walks.
-local function served_by_others(f, cid)
-  local keys = {}
-  for other, mine in pairs(f.tasks) do
-    if other ~= cid then
-      for key, task_id in pairs(mine) do
-        local t = storage.tasks[task_id]
-        if t and t.status == "active" then
-          keys[key] = true
-        end
-      end
-    end
-  end
-  return keys
-end
-
 -- The free task slots filled by priority.
 local function fill_slots(k, needs)
   table.sort(needs, function(a, b2)
@@ -418,7 +402,7 @@ function M.scan(cid, c, acting, log_once)
     mine = mine,
     off = off,
     hand = hand,
-    others = served_by_others(f, cid),
+    others = Served.by_others(f.tasks, cid),
     unknown = f.unknown[cid],
     seen = {},
     owned = {},

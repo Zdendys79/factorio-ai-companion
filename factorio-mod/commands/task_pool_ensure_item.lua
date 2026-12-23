@@ -166,9 +166,9 @@ local function ensure_wood(c, t, need, held)
   if t.ctx.wood_chop_max and t.ctx.wood_chop_count >= t.ctx.wood_chop_max then
     return nil, "could not chop enough wood after " .. t.ctx.wood_chop_count .. " trees"
   end
-  local best = wood_pick.nearest_tree(c, t)
+  local best, no_tree = wood_pick.nearest_tree(c, t)
   if not best then
-    return nil, "no reachable tree found for wood"
+    return nil, no_tree
   end
   if not t.ctx.wood_chop_max then
     local deficit = math.max(1, need.count - held(need.item))
@@ -487,7 +487,7 @@ end
 -- A hand-craftable item: from the places holding it first, else crafted (a short
 -- ingredient pushed as a deeper need first).
 -- A hand-craftable item is taken from the places holding it first -- a production's
--- store chest (the mall row's pick points), any free chest or machine output
+-- store chest (the mall's store chests), any free chest or machine output
 -- (task_pool_fetch) -- and only what they cannot give is crafted (factorio-ai game
 -- rules 6, 69: from automation on hand crafting is cut down as far as it goes; docs/
 -- production_for_every_item.md, phase 3). After automation a few pieces whose nearest

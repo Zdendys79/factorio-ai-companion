@@ -56,11 +56,11 @@ function M.move(c, inv, source, item, count)
 end
 
 -- How many of `item` a take from the store `source` may still take on her arrival
--- (item_sources.share_of; `task_id`: the take's own task): an inserter set up while she walked
+-- (item_sources.share_there; `task_id`: the take's own task): an inserter set up while she walked
 -- there is not robbed.
 -- @return number|nil the share (> 0), string|nil why none
 function M.share(source, item, task_id)
-  local share = Sources.share_of(source, item, task_id)
+  local share = Sources.share_there(source, item, task_id)
   if share > 0 then
     return share
   end

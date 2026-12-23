@@ -46,60 +46,53 @@ local function placed_item(s)
   return nil
 end
 
--- One step's part of derive_needs (its modes there): added into `needs` in place.
-local function add_step_needs(needs, s, mode)
+-- What of `count` of `item` the takes before a step (`taken`: item -> count left) do not bring.
+local function beyond_takes(taken, item, count)
+  local brought = math.min(taken[item] or 0, count)
+  taken[item] = (taken[item] or 0) - brought
+  return count - brought
+end
+
+-- Whether `s` is a fuel / insert step whose item counts as a need in derive_needs' `mode`.
+local function counts_fill(s, mode)
+  return (s.type == "fuel" or s.type == "insert")
+    and mode ~= "places"
+    and not (mode == "required" and s.optional)
+end
+
+-- One step's part of derive_needs (its modes there): added into `needs` in place; `taken`: what the
+-- take_out steps before it bring.
+local function add_step_needs(needs, s, mode, taken)
   local placed, count = placed_item(s)
   if placed then
     needs[placed] = (needs[placed] or 0) + count
   elseif s.type == "lay" then
     add_lay_needs(needs, s, mode)
-  elseif
-    (s.type == "fuel" or s.type == "insert")
-    and mode ~= "places"
-    and not (mode == "required" and s.optional)
-  then
-    needs[s.item] = (needs[s.item] or 0) + (s.count or 1)
+  elseif counts_fill(s, mode) then
+    needs[s.item] = (needs[s.item] or 0) + beyond_takes(taken, s.item, s.count or 1)
+  elseif s.type == "take_out" then
+    taken[s.item] = (taken[s.item] or 0) + (s.count or 1)
   elseif s.type == "remove" then
     local item, n = rail_parts.item_of(s.entity)
     needs[item] = (needs[item] or 0) - n
   end
 end
 
--- "remove" steps (2026-07-07, coal_pair upgrade task) SUPPLY an item the task's
--- OWN later "place" steps then consume (e.g. picking up the 2 existing coal_pair
--- drills before repositioning them) -- netted against place/fuel demand here so
--- a task that fully supplies its own materials doesn't show a needs deficit for
--- items it was never actually short on. Without this, such a task would never
--- become "ready" (task_ready() compares the place / remove steps' needs so far with
--- the reservation) and its own remove
--- steps -- the very thing that would supply what it "needs" -- could never run:
--- a real catch-22, not just an inefficiency.
---
--- upto (2026-07-10, root-caused via live get_diag()/task_status() polling,
--- "upgrade_iron_furnace task-pool stall" -- NOT the earlier, already-fixed
--- concurrent-submission race): defaults to the WHOLE step list (unchanged caller
--- behavior for submit_task/refresh_needs' own reservation bookkeeping), but
--- task_ready() below passes t.cursor to get only the needs of steps executed SO
--- FAR (1..cursor) -- see that function's own comment for why this distinction is
--- the actual fix.
---
--- mode (0.16.173): nil -- every step (the reservation bookkeeping: an optional fill's
--- item is reserved for it too); "required" -- an OPTIONAL fuel / insert step (a build
--- plan's fills) left out (required_missing: the upkeep need not hold coal back for it);
--- "places" -- only the place / remove steps (task_ready: their entities' cumulative
--- count against the cumulative reservation; a fuel / insert step is judged by its own
--- unused reservation instead -- one that put in less than its count left the
--- cumulative sums apart, review).
+-- What the steps 1..`upto` (default: all) take out of her inventory, item -> count. What the list
+-- itself brings is no need, else she would hoard for it before it runs: a "remove" step's pick-up is
+-- netted off the list's places, a "take_out" off the fuel / insert steps after it (what it brought
+-- is the task's from then on: step_passed).
+-- mode: nil -- every step (the reservation bookkeeping: an optional fill's item is reserved for it
+-- too); "required" -- an OPTIONAL fuel / insert step (a build plan's fills) left out
+-- (required_missing: the upkeep need not hold coal back for it); "places" -- only the place / remove
+-- steps (task_ready: their entities' cumulative count against the cumulative reservation; a fuel /
+-- insert step is judged by its own unused reservation, as one that put in less than its count left
+-- the cumulative sums apart).
 local function derive_needs(steps, upto, mode)
-  local needs = {}
-  -- min()'d against #steps (defensive, 2026-07-10): task_ready() passes t.cursor,
-  -- which SHOULD never exceed #steps while a task is still "active" (M.tick()
-  -- calls complete_task() the moment cursor advances past the last step) -- but
-  -- indexing steps[i] out of range would silently return nil and crash the very
-  -- next line (s.type) rather than degrade gracefully, so this costs nothing and
-  -- removes that risk entirely regardless of whether the invariant ever holds.
+  local needs, taken = {}, {}
+  -- (a cursor past the last step counts them all)
   for i = 1, math.min(upto or #steps, #steps) do
-    add_step_needs(needs, steps[i], mode)
+    add_step_needs(needs, steps[i], mode, taken)
   end
   for item, count in pairs(needs) do
     if count <= 0 then
@@ -510,13 +503,40 @@ local function steps_ahead(t)
   return out
 end
 
+-- How much more of `item` the steps still ahead that are NOT optional need than the task's
+-- own unused reservation holds -- what it waits for (a fill does not: the upkeep need not
+-- hold its coal back for it).
+local function required_missing(t, item)
+  local own = own_unused(t, item)
+  return math.max(0, (derive_needs(steps_ahead(t), nil, "required")[item] or 0) - own)
+end
+
+-- What a passed take_out brought (`n` of `item`) is the task's for its steps ahead, at once: no other
+-- task's need and no put-away gets it before its insert. What it brought too little of is owed only
+-- to a required step ahead -- never made up for an optional one from her other stock.
+local function book_taken(t, item, n)
+  local ahead = derive_needs(steps_ahead(t))[item] or 0
+  local mine = math.min(n, math.max(0, ahead - own_unused(t, item)))
+  if mine > 0 then
+    R.add(t.cid, item, mine)
+    t.reserved[item] = (t.reserved[item] or 0) + mine
+  end
+  local owed = required_missing(t, item)
+  t.needs[item] = owed > 0 and owed or nil
+end
+
 -- A fuel / insert step was passed (done, or an optional one failed; t.cursor already
 -- on the next step): the task's need of its item recomputed from the steps still
 -- ahead, its own unused reservation covering them first; a reservation the steps ahead
 -- no longer need is released (0.16.173 review: an optional insert run with what she
 -- had left its deficit standing -- it kept reserving newly mined items, held the
--- upkeep's coal back and was reported as a need after the step had run).
-local function step_passed(t, step)
+-- upkeep's coal back and was reported as a need after the step had run). A take_out's
+-- `result` is booked for the steps ahead (book_taken; none: it failed).
+local function step_passed(t, step, result)
+  if step and step.type == "take_out" then
+    book_taken(t, step.item, result and result.extracted or 0)
+    return
+  end
   if not step or (step.type ~= "fuel" and step.type ~= "insert") or not step.item then
     return
   end
@@ -533,15 +553,6 @@ local function step_passed(t, step)
   local deficit = math.max(0, ahead - own)
   t.needs = t.needs or {}
   t.needs[item] = deficit > 0 and deficit or nil
-end
-
--- How much more of `item` the steps still ahead that are NOT optional need than the task's
--- own unused reservation holds -- what it waits for (a fill does not: the upkeep need not
--- hold its coal back for it; 0.16.173 reviews -- a task whose required step was covered and
--- only its fill short held the upkeep's coal back too).
-local function required_missing(t, item)
-  local own = own_unused(t, item)
-  return math.max(0, (derive_needs(steps_ahead(t), nil, "required")[item] or 0) - own)
 end
 
 -- Up to `n` of task `t`'s own unused reservation of `item` given back to her free stock and

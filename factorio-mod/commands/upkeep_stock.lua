@@ -13,7 +13,8 @@
 -- full one takes nothing), priority p kept up to date; none: logged, with why a place holding
 -- it is closed to her (P4: a danger). A task that
 -- failed holds its source off for that item (upkeep_part.hold_off), logged (an unreachable
--- furnace is not walked to again every scan).
+-- furnace is not walked to again every scan); a source another companion's stock task takes the
+-- item from is left to her.
 -- The gate (Zdendys: "when she is not building"): no stock task while a build /
 -- relocate / dismantle task of hers is ready (its needs reserved -- a task Python
 -- submitted ahead, waiting for its parts, is no building); an open one not being acted
@@ -23,6 +24,7 @@ local base_map = require("commands.base_map")
 local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
+local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
 local targeting = require("commands.task_pool_targeting")
 local Sources = require("commands.item_sources")
@@ -142,16 +144,26 @@ local function source_count(e, item)
   return inv and inv.get_item_count(item) or 0
 end
 
--- Whether the source `e` is held off for `item` (`off`: a failed take's back-off).
-local function held_off(e, off, item)
-  return BackOff.held(off, pos_key(e.position) .. "|" .. item) ~= nil
+-- The sources the other companions' stock tasks take from, as {["x,y|item"] = true}.
+local function others_sources(s, cid)
+  return Served.by_others(s.tasks, cid, function(other, item)
+    local at = (s.from[other] or {})[item]
+    return at and at .. "|" .. item
+  end)
 end
 
--- The source for `want` of `item` among `places` (item_sources.pick; none held off for this item,
--- `off`): {entity, count, distance} or nil, and why a place holding it is closed to her, or nil.
-local function source_for(c, places, off, item, want)
-  local source, _, closed = Sources.pick(places, item, want, c.entity.position, function(e)
-    return held_off(e, off, item) and 0 or source_count(e, item)
+-- Whether the source `e` is not hers to take `item` from now: held off after a failed take, or
+-- served by another companion.
+local function passed_over(k, e, item)
+  local key = pos_key(e.position) .. "|" .. item
+  return k.others[key] or BackOff.held(k.off, key) ~= nil
+end
+
+-- The source for `want` of `item` among her places (item_sources.pick; none passed over):
+-- {entity, count, distance} or nil, and why a place holding it is closed to her, or nil.
+local function source_for(k, item, want)
+  local source, _, closed = Sources.pick(k.places, item, want, k.c.entity.position, function(e)
+    return passed_over(k, e, item) and 0 or source_count(e, item)
   end)
   return source, closed
 end
@@ -232,15 +244,15 @@ local function stock_places(c)
 end
 
 -- Where `want` of `item` is taken from (a furnace output, a store chest, or a nearer belt
--- not held off): {entity, count, step = its take's step type}, or nil and why a place holding it
+-- not passed over): {entity, count, step = its take's step type}, or nil and why a place holding it
 -- is closed to her (nil: none is).
 local function pick_source(k, item, want)
-  local c, off = k.c, k.off
+  local c = k.c
   k.places = k.places or stock_places(c) -- (one surface search per scan, only when a task is due)
-  local source, closed = source_for(c, k.places, off, item, want)
+  local source, closed = source_for(k, item, want)
   local limit = source and source.distance or math.huge
   local belt, belt_count, belt_closed = belt_source(c, item, math.min(Sources.MIN_TAKE, want), limit)
-  if belt and not held_off(belt, off, item) then
+  if belt and not passed_over(k, belt, item) then
     return { entity = belt, count = belt_count, step = "take_belt" }
   end
   if source then
@@ -325,6 +337,7 @@ function M.scan(cid, c, acting, log_once)
     mine = Part.per(s.tasks, cid),
     from = Part.per(s.from, cid),
     off = Part.per(s.backoff, cid),
+    others = others_sources(s, cid),
     wanted = {},
     log_once = log_once,
   }

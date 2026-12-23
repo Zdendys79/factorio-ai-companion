@@ -5,6 +5,10 @@
 -- magazines are no stock of a build, a feed, a put-away or a surplus deposit; one function answers
 -- what she may give, so every such step asks the same. A module of its own, reading no threat:
 -- the task pool's ledger asks it at every reservation (arms_keep reads her sight for her keep).
+-- While the base has no whole turret group the iron for arms has one order (commands/first_group.lua):
+-- her gun's magazines, that group, the rest of her keep -- so a group's steps are given all but the
+-- first and what of the rest she had before it, else her own turret and its load would be made before
+-- the group's first turret.
 -- What:
 -- AMMO, MAGAZINE_KEEP (with the submachine gun), PISTOL_KEEP (before it), TURRET (her own gun
 --   turret, carried like gear), UPGRADES (her arms in their order: the submachine gun, light armour
@@ -14,6 +18,14 @@
 -- in_slots(e, item): what her body `e` has of `item` in its gun, ammo and armour slots;
 -- carried(e, item): what it carries of `item` in all: its main inventory and those slots;
 -- carries(e, item): whether it carries any;
+-- first_load(c, item): what of `item` goes before the base's first turret group -- her gun's magazines
+--   (gun_keep), nothing of the gear: the one owner of that order;
+-- rest_had(e): what of the rest of her keep body `e` has while the base has no whole turret group on
+--   its surface ({[item] = count}, as arms_keep last read it: storage.arms_keep.rest), nil once it has;
+-- sets_turret(steps): whether the step list `steps` sets a gun turret of the base up;
+-- held_off(c, off, item): whether the failed top-ups booked in `off` (the carry upkeep's back-off book
+--   of her items) hold `item` off now -- one of the rest of her keep (its `rest`) never while she lacks
+--   what goes before the group (first_load), whether that group stands or not;
 -- is_gear(item); gun_keep(c, full): her gun's magazines (none on a peaceful surface), at most
 --   `full`; turret_load(c): the magazines her own turret takes while she carries one (the
 --   prototype's automated_ammo_count);
@@ -24,7 +36,10 @@
 --   armour slots hold of it;
 -- givable(c, item, free, steps): what of `free` (her count less other tasks' reservations) she may
 --   give to a step: all but kept(c, item); an arms step list (`steps` with an ensure_item marked
---   `arms`: her keep's top-up, a clearing's kit) may take them all.
+--   `arms` and no insert: her keep's top-up, a clearing's kit -- a turret's fill gives the magazines
+--   away) may take them all.
+
+local BackOff = require("commands.back_off")
 
 local M = {}
 
@@ -108,6 +123,36 @@ function M.gear_at(c, item, level)
   return 1
 end
 
+function M.first_load(c, item)
+  return item == M.AMMO and M.gun_keep(c, M.MAGAZINE_KEEP) or 0
+end
+
+function M.rest_had(e)
+  local rest = storage.arms_keep and storage.arms_keep.rest
+  return rest and rest[e.unit_number]
+end
+
+function M.sets_turret(steps)
+  for _, step in ipairs(steps or {}) do
+    if step.type == "place" and step.entity == M.TURRET then
+      return true
+    end
+  end
+  return false
+end
+
+function M.held_off(c, off, item)
+  if not BackOff.held(off, item) then
+    return false
+  end
+  return not (off[item].rest and M.carried(c.entity, item) < M.first_load(c, item))
+end
+
+-- What of the `keep` of `item` her main inventory holds: less what her gun, ammo and armour slots do.
+local function in_main(c, item, keep)
+  return math.max(0, keep - M.in_slots(c.entity, item))
+end
+
 function M.kept(c, item)
   local keep
   if GEAR[item] then
@@ -117,22 +162,29 @@ function M.kept(c, item)
   else
     return 0
   end
-  return math.max(0, keep - M.in_slots(c.entity, item))
+  return in_main(c, item, keep)
 end
 
--- Whether the step list `steps` is an arms one (an ensure_item step marked `arms`).
+-- Whether the step list `steps` is an arms one (an ensure_item step marked `arms`): what it gathers
+-- stays hers -- never one that puts it into a machine.
 local function arms_steps(steps)
+  local arms = false
   for _, step in ipairs(steps or {}) do
-    if step.arms then
-      return true
+    if step.type == "insert" then
+      return false
     end
+    arms = arms or step.arms == true
   end
-  return false
+  return arms
 end
 
 function M.givable(c, item, free, steps)
   if arms_steps(steps) then
     return free
+  end
+  local had = M.rest_had(c.entity)
+  if had and had[item] and M.sets_turret(steps) then
+    return math.max(0, free - in_main(c, item, M.first_load(c, item) + had[item]))
   end
   return math.max(0, free - M.kept(c, item))
 end

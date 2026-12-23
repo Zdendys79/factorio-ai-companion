@@ -16,6 +16,7 @@
 -- (types: a comma list of entity types; the reply shapes are in docs/mod_base_map.md)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local belt_steps = require("commands.belt_steps")
 local roles = require("commands.chest_roles")
 local entity_at = require("commands.entity_at")
 
@@ -423,12 +424,7 @@ function M.carries(belt, item)
         return true
       end
     end
-    local exit = b.type == "underground-belt" and b.belt_to_ground_type == "output"
-    local upstream = { exit and b.underground_belt_neighbour or nil }
-    for _, up in pairs(b.belt_neighbours.inputs or {}) do
-      upstream[#upstream + 1] = up
-    end
-    for _, up in pairs(upstream) do
+    for _, up in ipairs(belt_steps.prev_belts(b)) do
       if up.valid and not seen[up.unit_number] then
         seen[up.unit_number] = true
         queue[#queue + 1] = up

@@ -6,6 +6,7 @@
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
+local R = require("commands.reservations")
 local give_back = require("commands.give_back")
 local machine_empty = require("commands.machine_empty")
 local machine_fill = require("commands.machine_fill")
@@ -91,7 +92,9 @@ end
 -- the fuel chest an inserter feeds a burner from (commands/upkeep.lua: Zdendys -- she
 -- supplies a production or a chest no belt with that material reaches yet). What went
 -- in leaves the task's reservations (ledger.consume); what could not be taken from her
--- inventory is taken back out of the target.
+-- inventory is taken back out of the target. With brought=true only what the task's own
+-- take_out brought goes in: a take that brought less is not made up from what she fetched
+-- for a build.
 -- @return boolean ok, string|nil err
 function M.run_insert(c, t, step)
   local pos = step_target_pos(t, step)
@@ -111,6 +114,9 @@ function M.run_insert(c, t, step)
   -- insert runs without its own full reservation since 0.16.173 and must not take
   -- another task's (review: an upkeep fuel task's coal went into a plan's fill)
   local have, others = ledger.givable_count(t, c, step.item, raw)
+  if step.brought then
+    have = math.min(have, R.own_unused(t, step.item))
+  end
   if have <= 0 then
     return false,
       string.format(

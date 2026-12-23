@@ -1,6 +1,6 @@
 -- The task pool's needs (task_pool.lua tick): every active task's outstanding needs
 -- reserved from her inventory once it changed (or a reservation was released anywhere),
--- and a task whose needs stay unmet too long failed.
+-- and an upkeep task whose needs stay unmet too long failed.
 local u = require("commands.init")
 local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
@@ -32,38 +32,13 @@ local task_ready = targeting.task_ready
 -- change cheaply without needing to hook into every individual queue type's own
 -- completion point (harvest/gather/craft/fuel/build each add or remove items in
 -- their own way -- comparing the total sidesteps enumerating all of them).
--- TASK_NEEDS_UNMET_GIVEUP_TICKS (2026-07-29, ep106 discard investigation): a task
--- whose needs are STILL unmet after this many ticks since submission is failed
--- explicitly, instead of sitting in storage.tasks forever with active_step[cid]
--- never set. This is a deliberate, bounded DEPARTURE from this module's own
--- documented v1 design above ("a task with unmet needs just stays blocked...
--- something ELSE is expected to top that up") -- that design has no give-up of
--- its own, and pick_next() (below) only ever considers task_ready() tasks, so a
--- task whose one missing item never actually arrives (crafted under a different
--- name, consumed by a concurrent task, or simply never provisioned) never gets a
--- chance to hit ANY of queues_build.lua's own bounded per-step deadlines --
--- those only start counting once a step is actually scheduled as active, which
--- never happens while task_ready() is false. Live-caught: power_plant's pump
--- "place" step (then a single-item need, without the ensure_item precondition a place
--- step has now)
--- stalled this way for a full episode; the ONLY thing that eventually recovered
--- it was power_plant_dispatch.py's own outer POWER_PLANT_STAGE_DEADLINE_TICKS=
--- 18000 blind timeout, burning a full 300s per shore attempt before the 3-strikes
--- budget (_abort_power_build_failed_3x) was exhausted mid-episode.
--- Set well below every established *_STAGE_DEADLINE_TICKS=18000 convention in
--- this project's Python side, so a genuinely-stuck task gets a fast, explicit
--- "failed" status well within that outer deadline's own window -- Python's
--- existing st.get("status")=="failed" checks (already present at every stage
--- poll site, e.g. power_plant_dispatch.py's pump-stage branch) then react almost
--- immediately instead of waiting out the blind timeout, leaving MORE of the same
--- outer retry budget usable within one episode. Still generous relative to any
--- legitimate procurement wait actually in progress (gather_queues/craft_queues
--- deliveries typically resolve in low thousands of ticks when genuinely working;
--- a task with a truly active supplier is not the case this guards against --
--- see the reservation_epoch mechanism just below, which re-evaluates needs the
--- moment ANY inventory change makes them satisfiable, well before this ceiling).
-local TASK_NEEDS_UNMET_GIVEUP_TICKS = 6000 -- 100 game-seconds @ 60 ticks/s
-M.UNMET_GIVEUP_TICKS = TASK_NEEDS_UNMET_GIVEUP_TICKS -- (the bound of a claim on her upkeep too)
+--
+-- UNMET_GIVEUP_TICKS: how long an upkeep task may stay unready before it fails (her upkeep judges
+-- its need afresh at the next scan), and the bound of a claim on her upkeep (task_pool_claims). A
+-- task Python submitted never ends for its age (factorio-ai P2): it keeps its place, its status
+-- says what it lacks and since when (needs, ctx.unready_since), and Python ends it (its
+-- build_queue_cancel.cancel_stale, or the caller that waits on it).
+M.UNMET_GIVEUP_TICKS = 6000 -- 100 game-seconds @ 60 ticks/s
 
 local rank_of = priority.task_rank
 
@@ -86,31 +61,33 @@ local function needy_tasks()
   return ids
 end
 
--- A task unready TASK_NEEDS_UNMET_GIVEUP_TICKS fails with what it still misses.
-local function fail_if_stalled(task_id, t)
-  -- counted only while the task cannot go on (its current step's needs unmet): a task
-  -- whose own ensure_item step is still getting what a later step needs is working
-  -- on it (independent review: a feed task mining its ore, a far build waiting
-  -- behind near upkeep, failed "needs never satisfied" from its creation on).
-  -- unready_since nil: a task from an older save, or ready -- starts counting now.
+-- Since when the task's current step lacks its items, kept in its ctx (nil: it can go on) -- a task
+-- whose own ensure_item step is getting what a later step needs is working on it. Its status shows
+-- it to its submitter: cancelled so, the task waited, its spot is not to blame (build_blame.waited).
+local function note_unready(t)
+  t.ctx = t.ctx or {}
   if task_ready(t) then
-    t.unready_since = nil
+    t.ctx.unready_since = nil
   else
-    t.unready_since = t.unready_since or game.tick
+    t.ctx.unready_since = t.ctx.unready_since or game.tick
   end
-  if t.unready_since and game.tick - t.unready_since >= TASK_NEEDS_UNMET_GIVEUP_TICKS then
-    local missing = {}
-    for item, deficit in pairs(t.needs) do
-      missing[#missing + 1] = item .. "x" .. deficit
-    end
-    ledger.fail_task(
-      task_id,
-      "needs never satisfied within "
-        .. TASK_NEEDS_UNMET_GIVEUP_TICKS
-        .. " ticks: "
-        .. table.concat(missing, ",")
-    )
+end
+
+-- An upkeep task unready UNMET_GIVEUP_TICKS fails with what it still misses.
+local function fail_if_stalled(task_id, t)
+  note_unready(t)
+  local since = t.ctx.unready_since
+  if t.kind ~= priority.UPKEEP_KIND or not since or game.tick - since < M.UNMET_GIVEUP_TICKS then
+    return
   end
+  local missing = {}
+  for item, deficit in pairs(t.needs) do
+    missing[#missing + 1] = item .. "x" .. deficit
+  end
+  ledger.fail_task(
+    task_id,
+    "needs never satisfied within " .. M.UNMET_GIVEUP_TICKS .. " ticks: " .. table.concat(missing, ",")
+  )
 end
 
 -- The tasks of `ids` still active.
@@ -132,6 +109,7 @@ local function reserve(t, c)
     t.reserved[item] = (t.reserved[item] or 0) + count
   end
   t.needs = still_needed
+  note_unready(t) -- (one with nothing left to reserve is not looked at again)
 end
 
 -- (per companion, decided once per call: the cache updated on her first task left

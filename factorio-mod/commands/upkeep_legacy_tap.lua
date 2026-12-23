@@ -16,7 +16,10 @@
 -- - own(burners, claimed): the burners no tap judged before it books, so two taps on one belt
 --   never both count a burner.
 local base_map = require("commands.base_map")
+local belt_steps = require("commands.belt_steps")
 local F = require("commands.upkeep_feeds")
+
+local next_belts, prev_belts = belt_steps.next_belts, belt_steps.prev_belts
 
 local M = {}
 
@@ -34,37 +37,6 @@ local function tap_belt(chest)
     end
   end
   return nil
-end
-
--- The belts after `belt` in its flow (the next pieces, an underground entrance's exit).
-local function next_belts(belt)
-  local out = {}
-  for _, b in pairs(belt.belt_neighbours.outputs or {}) do
-    out[#out + 1] = b
-  end
-  local exit = belt.type == "underground-belt"
-    and belt.belt_to_ground_type == "input"
-    and belt.underground_belt_neighbour
-  if exit then
-    out[#out + 1] = exit
-  end
-  return out
-end
-
--- The belts before `belt` in its flow (the pieces leading into it, an underground exit's
--- entrance).
-local function prev_belts(belt)
-  local out = {}
-  for _, b in pairs(belt.belt_neighbours.inputs or {}) do
-    out[#out + 1] = b
-  end
-  local entrance = belt.type == "underground-belt"
-    and belt.belt_to_ground_type == "output"
-    and belt.underground_belt_neighbour
-  if entrance then
-    out[#out + 1] = entrance
-  end
-  return out
 end
 
 -- The belts from `first` on, each next one by `step` (next_belts: downstream, prev_belts:

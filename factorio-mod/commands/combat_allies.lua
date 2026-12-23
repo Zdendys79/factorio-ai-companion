@@ -7,8 +7,11 @@
 -- at her gun's rate against the damage it does while they fall, nest_units_judge.group_damage),
 -- with every helper's rate added.
 -- What:
+-- - wins(cid, e, group, kit, nums): the companions with whom she kills `group` and the seconds it
+--   takes, or nil -- judged alone, nobody called (a guard asks it before she walks to a wave:
+--   combat_errand);
 -- - together(cid, e, group, kit, nums): whether she and the companions who reach the fight in time
---   kill `group` together, and the seconds it takes -- a helper is another companion of the clearing
+--   kill `group` together (wins), and the seconds it takes -- a helper is another companion of the clearing
 --   members' roles (nest_safety.members), armed (her rounds and rate: combat_arms.armed), in this
 --   fight with her already or held by no fight, heal or clearing of her own (a call brings her from
 --   any other work: combat_errand), whose run to her gun's range of the group's centre ends before
@@ -89,24 +92,32 @@ local function helpers_of(cid, e, group, kit, nums)
   return helpers, rate, rounds, last
 end
 
-function M.together(cid, e, group, kit, nums)
+function M.wins(cid, e, group, kit, nums)
   if not (kit and nums and group.x) or group.immune or (group.dps or 0) <= 0 then
-    return false
+    return nil
   end
   local helpers, rate, rounds, last = helpers_of(cid, e, group, kit, nums)
   if #helpers == 0 or group.rounds > rounds then
-    return false
+    return nil
   end
   local seconds, share = group.rounds / rate, 1 / (#helpers + 1)
   local total = safety.group_damage(group, seconds)
   local alone = math.min(group.dps * last, total)
   if alone + share * (total - alone) >= safety.spare_health(e) then
-    return false
+    return nil
   end
   for _, h in ipairs(helpers) do
     if share * math.max(0, total - group.dps * h.arrive) >= safety.spare_health(h.m.e) then
-      return false
+      return nil
     end
+  end
+  return helpers, seconds
+end
+
+function M.together(cid, e, group, kit, nums)
+  local helpers, seconds = M.wins(cid, e, group, kit, nums)
+  if not helpers then
+    return false
   end
   call(cid, helpers, group, seconds)
   return true, seconds

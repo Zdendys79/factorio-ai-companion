@@ -27,8 +27,8 @@ end
 -- The step of `active` is done: its time recorded (step_ticks, keyed by the pre-increment
 -- cursor), what it moved (`result`, nil for a step that moves nothing: a fill's {inserted, item,
 -- into}, a take_out's {extracted, item}) reported in the task's step_results, the cursor on, a
--- passed fuel / insert step's need recomputed for the steps ahead, the active step released, the
--- task completed after its last step.
+-- passed fuel / insert step's need recomputed and what a take_out brought booked for the steps
+-- ahead, the active step released, the task completed after its last step.
 function M.finish_step(cid, active, t, step, result)
   ledger.step_record(t, step, active.step_start_tick, active.step_start_walked)
   if result then
@@ -37,7 +37,7 @@ function M.finish_step(cid, active, t, step, result)
     t.step_results[#t.step_results + 1] = result
   end
   t.cursor = t.cursor + 1
-  ledger.step_passed(t, step)
+  ledger.step_passed(t, step, result)
   storage.active_step[cid] = nil
   if t.cursor > #t.steps then
     ledger.complete_task(active.task_id)

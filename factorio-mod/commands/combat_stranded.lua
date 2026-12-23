@@ -12,9 +12,9 @@
 -- What:
 -- - move(cid, e, goal, why): her move home while no safe way exists (`why`: the way's refusal) --
 --   nil while the hold runs (told once: "[WHY] stranded: ..."), past its bound {walk = point} along
---   the least exposed way (cheapest: straight, or round the danger it enters by up to
---   nest_gather.DETOUR_STEPS widths of her watch either side; combat_flight.exposure summed over
---   the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks) --
+--   the least exposed way (cheapest: straight, or round the danger it enters -- the group in
+--   whose sight she stands, too -- by the points nest_gather.detours tries; combat_flight.exposure
+--   summed over the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks) --
 --   from an outlying building of the base too (home is the one home test, combat_defend.at_home);
 --   a waypoint counts as reached at the spot the walker moved it to (nest_gather.reached); a walk
 --   given up drops its way (its waypoint, its last one too, kept as a place, below: the next least
@@ -50,7 +50,6 @@
 -- again with no way on)} -- read by /fac_nests (nest_book.lua) for the controller (`over`: "walking"):
 -- the hold on its [WHY] path until she walks, the blocking nest a clearing target (P28).
 local u = require("commands.init")
-local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local ground = require("commands.combat_flight_ground")
@@ -96,18 +95,9 @@ local function cheapest(e, goal, fled)
     end
   end
   weigh({ goal }, flight_way.exposure(e, goal, p))
-  local length = u.distance(p, goal)
-  local rec = flight_way.way_enters(e, { p, goal }) or (#fled > 0 and fled[#fled])
-  if not rec or length == 0 then
-    return best
-  end
-  local nx, ny = -(goal.y - p.y) / length, (goal.x - p.x) / length
-  for k = 1, gathering.DETOUR_STEPS do
-    for _, side in ipairs({ 1, -1 }) do
-      local off = side * k * threat.WATCH
-      local w = { x = rec.x + nx * off, y = rec.y + ny * off }
-      weigh({ w, goal }, flight_way.exposure(e, w, p) + flight_way.exposure(e, goal, w))
-    end
+  local rec = flight_way.way_enters(e, { p, goal }) or ground.group_at(e, p) or fled[#fled]
+  for _, w in ipairs(rec and gathering.detours(p, goal, rec) or {}) do
+    weigh({ w, goal }, flight_way.exposure(e, w, p) + flight_way.exposure(e, goal, w))
   end
   return best
 end

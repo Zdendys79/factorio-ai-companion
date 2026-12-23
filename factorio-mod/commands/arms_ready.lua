@@ -5,10 +5,11 @@
 -- she would have killed with a full keep chased her to death. The base is where her magazines are
 -- made; out on her way she only crafts what her iron makes.
 -- What:
--- - short(c): the magazines she lacks of her keep (arms_keep.magazines of MAGAZINE_KEEP), of
---   what she carries (arms_kept.carried);
--- - at_base(e): whether she stands at the base proper -- a building of ours within her watch
---   that is no turret, wall or gate (a clearing's backline turrets are no base);
+-- - short(c): the magazines she lacks of her keep (arms_keep.magazines of MAGAZINE_KEEP; of her gun's
+--   alone while the base has no whole turret group: the rest is made after that one, first_group),
+--   of what she carries (arms_kept.carried);
+-- - at_base(e): whether she stands at the base proper (base_map.ours_at within her watch: a
+--   clearing's backline turrets are no base);
 -- - top_up_share(c): under which share of her keep her magazines are topped up -- 1 at the base
 --   (any of it full), else LOW_SHARE (on her way she crafts below half);
 -- - waits(cid, c, errand): whether an errand that leaves the base (charting, a clearing's walk)
@@ -22,8 +23,8 @@
 local threat = require("commands.combat_threat")
 local arms_keep = require("commands.arms_keep")
 local arms_kept = require("commands.arms_kept")
+local base_map = require("commands.base_map")
 local bounded_hold = require("commands.bounded_hold")
-local back_off = require("commands.back_off")
 
 local M = {}
 
@@ -34,18 +35,15 @@ M.BOUND_TICKS = 7200
 -- the longest pause between two asks of one wait: the first retry wait of her top-up, whose own task runs
 -- while the errand asks nothing
 M.KEEP_TICKS = 3600
--- our entities that make no base: she herself, and a clearing's backline (turrets, walls)
-local NOT_BASE = { "character", "ammo-turret", "electric-turret", "fluid-turret", "wall", "gate" }
 
 function M.short(c)
-  local keep = arms_keep.magazines(c, arms_keep.MAGAZINE_KEEP)
+  local keep = arms_kept.rest_had(c.entity) and arms_kept.first_load(c, arms_kept.AMMO)
+    or arms_keep.magazines(c, arms_keep.MAGAZINE_KEEP)
   return math.max(0, keep - arms_kept.carried(c.entity, arms_kept.AMMO))
 end
 
 function M.at_base(e)
-  local near = { force = "player", position = e.position, radius = threat.WATCH }
-  local apart = { force = "player", position = e.position, radius = threat.WATCH, type = NOT_BASE }
-  return e.surface.count_entities_filtered(near) > e.surface.count_entities_filtered(apart)
+  return base_map.ours_at(e.surface, e.position, threat.WATCH)
 end
 
 function M.top_up_share(c)
@@ -53,10 +51,10 @@ function M.top_up_share(c)
 end
 
 -- Whether her magazines' top-up is held off now (upkeep_carry's book: it could get none).
-local function held_off(cid)
+local function held_off(cid, c)
   local carry = storage.upkeep and storage.upkeep.carry
   local off = carry and carry.backoff and carry.backoff[cid]
-  return back_off.held(off, arms_kept.AMMO) ~= nil
+  return arms_kept.held_off(c, off or {}, arms_kept.AMMO)
 end
 
 local function key_of(cid)
@@ -70,7 +68,7 @@ end
 function M.waits(cid, c, errand)
   local key = key_of(cid)
   local short = M.short(c)
-  if short == 0 or held_off(cid) or not M.at_base(c.entity) then
+  if short == 0 or held_off(cid, c) or not M.at_base(c.entity) then
     bounded_hold.clear(key)
     return false
   end

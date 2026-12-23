@@ -4,8 +4,10 @@
 --   camp_point(si, camp, base, back, e) -- a camp's: off its centre toward the base by its
 --                                        danger's radius and u.ARRIVE, the same walk on
 --   order_point(order, e)              -- an order's gather point moved back: its camp's or nest's
---   party(group, ways, cannot, why, judge) -- the members with a way, when they win without the
---                                        others (judge); else why not
+--   party(group, ways, cannot, why, judge) -- the whole group when every member has a way and it
+--                                        wins (judge); else why not: while one companion has no
+--                                        way the others wait for her, however strong (P28: as one
+--                                        group, never one alone) -- a lone survivor goes alone
 --   reroute(order, group)              -- the order's ways renewed to its moved gather point
 --   ways(group, base, gather, walk)   -- each member's way to the gather point (straight, round
 --                                        one danger, or home first) for a walk of `walk`'s purpose
@@ -16,7 +18,11 @@
 --                                        structures `parts` round `place`, each its danger) --
 --                                        are not in its way, never a group on its way (with a
 --                                        heading: combat_still)
---   detour_off(e, a, b, rec, clear)    -- a known waypoint off the danger `rec` on the leg a -> b
+--   detours(a, b, rec)                 -- the points tried round the danger `rec` on the leg
+--                                        a -> b: across the leg on both sides of it, her watch
+--                                        farther each step (combat_flight_ground.beside) -- the
+--                                        least exposed way home weighs them too (combat_stranded)
+--   detour_off(e, a, b, rec, clear)    -- the first known of them
 --                                        from which both legs are `clear` (a member's gather way,
 --                                        a pool step's walk: walk_nest_way), or nil
 --   way_back(cid, e, from, to)         -- whether her way from `from` to `to` is straight or
@@ -59,6 +65,8 @@ local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local numbers = require("commands.combat_numbers")
 local bounded_hold = require("commands.bounded_hold")
+local geometry = require("commands.geometry")
+local ground = require("commands.combat_flight_ground")
 
 local M = {}
 
@@ -71,9 +79,7 @@ M.ALSO = "; also: " -- between the reasons of two members with no way (src/rl/cl
 -- while any seen structure's keep-off (`keep`) holds it -- never farther from the base than
 -- (cx, cy) by `back` > 0's bound (below) --, or nil.
 local function toward_base(si, cx, cy, off, base, back, e, keep)
-  local dx, dy = base.x - cx, base.y - cy
-  local length = math.sqrt(dx * dx + dy * dy)
-  dx, dy = length > 0 and dx / length or 1, length > 0 and dy / length or 0
+  local dx, dy, length = geometry.heading({ x = cx, y = cy }, base)
   -- (never farther from the base than the nest; a point moved back never beyond the base)
   local bound = (back or 0) > 0 and length or 2 * length
   if (back or 0) > 0 and off > bound then
@@ -109,13 +115,12 @@ function M.point(si, parts, base, back, e)
     return nil -- (no part: no box, no centre)
   end
   local keep = keeper(e)
-  local x1, y1, x2, y2, danger = math.huge, math.huge, -math.huge, -math.huge, 0
+  local danger = 0
   for _, rec in ipairs(parts) do
-    x1, y1, x2, y2 = math.min(x1, rec.x), math.min(y1, rec.y), math.max(x2, rec.x), math.max(y2, rec.y)
     danger = math.max(danger, keep(rec))
   end
-  local off = danger + u.ARRIVE + math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / 2 + (back or 0)
-  return toward_base(si, (x1 + x2) / 2, (y1 + y2) / 2, off, base, back, e, keep)
+  local _, centre, half = nest_book.extent(parts)
+  return toward_base(si, centre.x, centre.y, danger + u.ARRIVE + half + (back or 0), base, back, e, keep)
 end
 
 function M.camp_point(si, camp, base, back, e)
@@ -123,7 +128,8 @@ function M.camp_point(si, camp, base, back, e)
   return toward_base(si, camp.x, camp.y, off, base, back, e, keeper(e))
 end
 
-M.DETOUR_STEPS = 4 -- widths of her watch a waypoint is tried off a danger on her way, each side
+-- tiles off a danger on her way a waypoint is tried at, each side: one to four widths of her watch
+local DETOUR_OFFSETS = { threat.WATCH, 2 * threat.WATCH, 3 * threat.WATCH, 4 * threat.WATCH }
 M.REROUTES = 4 -- routes into a danger one member walks round in one order before it ends
 
 -- The gather point of `order` (moved back by order.back) for her body `e`: a camp's, or a nest's;
@@ -152,23 +158,16 @@ local function leg_why(m, a, b, far)
   return nil
 end
 
+function M.detours(a, b, rec)
+  return ground.beside(a, b, rec, DETOUR_OFFSETS)
+end
+
 -- A known waypoint off the danger `rec` on the leg `a` -> `b` for her body `e` from which both
--- legs are clear (`clear(from, to)`): tried across the leg on both sides of `rec`, her watch
--- farther each step; or nil.
+-- legs are clear (`clear(from, to)`), or nil.
 function M.detour_off(e, a, b, rec, clear)
-  local dx, dy = b.x - a.x, b.y - a.y
-  local length = math.sqrt(dx * dx + dy * dy)
-  if length == 0 then
-    return nil
-  end
-  local nx, ny = -dy / length, dx / length
-  for k = 1, M.DETOUR_STEPS do
-    for _, side in ipairs({ 1, -1 }) do
-      local off = side * k * threat.WATCH
-      local w = { x = rec.x + nx * off, y = rec.y + ny * off }
-      if flight_way.known(e, w) and clear(a, w) and clear(w, b) then
-        return w
-      end
+  for _, w in ipairs(M.detours(a, b, rec)) do
+    if flight_way.known(e, w) and clear(a, w) and clear(w, b) then
+      return w
     end
   end
   return nil
@@ -245,11 +244,7 @@ end
 -- The nest at (x, y) as the area its own units keep to: round its farthest structure of `parts`,
 -- her watch beyond it ({x, y, radius}: unsafe's target, and the units the order counts).
 function M.nest_area(parts, x, y)
-  local reach = 0
-  for _, rec in ipairs(parts) do
-    reach = math.max(reach, u.distance(rec, { x = x, y = y }))
-  end
-  return { x = x, y = y, radius = reach + threat.WATCH }
+  return { x = x, y = y, radius = nest_book.spread(parts, { x = x, y = y }) + threat.WATCH }
 end
 
 -- A clearing's gather walk (module header).
@@ -368,9 +363,10 @@ function M.busy(group, target)
   return string.format("unsafe: %s past its bound (%d ticks)", why, held)
 end
 
--- Who goes on a clearing: the members of `group` with a way (`ways`, `cannot`, `why`:
--- M.ways'), when `judge(members)` -- nil, or why not, then its answers -- finds them winning
--- without the others. {group, ways} and the judge's answers, or nil and why not.
+-- Who goes on a clearing: the whole `group`, when every member has a way (`ways`, `cannot`,
+-- `why`: M.ways') and `judge(members)` -- nil, or why not, then its answers -- finds it winning.
+-- {group, ways} and the judge's answers, or nil and why not -- with members who cannot come, what
+-- the others lack without them named too: its kit is made while they are called home.
 function M.party(group, ways, cannot, why, judge)
   local coming = {}
   for _, m in ipairs(group) do
@@ -384,6 +380,9 @@ function M.party(group, ways, cannot, why, judge)
   local refused, first, second, third = judge(coming)
   if refused then
     return nil, #cannot > 0 and string.format("%s; without them: %s", why, refused) or refused
+  end
+  if #cannot > 0 then
+    return nil, why
   end
   return { group = coming, ways = ways }, first, second, third
 end

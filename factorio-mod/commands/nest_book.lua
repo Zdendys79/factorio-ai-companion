@@ -15,7 +15,8 @@
 --                                tick), pollution, units (its structures'
 --                                unit numbers, ascending: the nest's identity while any stands)}},
 --                                camps = the groups camped on one place (roam_book.camps: {id,
---                                x, y, radius, units, names, looks}), camps_gone = the ids of the
+--                                x, y, radius, units, names, looks}; in_base: its danger
+--                                holds a building of the base, base_map.ours_at), camps_gone = the ids of the
 --                                camps destroyed lately (roam_book.gone), stranded = the members
 --                                stranded out of the base (combat_stranded.lua: {cid, since,
 --                                bound, x, y, name of the structure barring her way home,
@@ -37,6 +38,7 @@
 --                                read at its place: the run-time API finds no worm or spawner by
 --                                its unit number), or nil -- one not found there leaves the book
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local geometry = require("commands.geometry")
 local seen_map = require("commands.seen_map")
 local numbers = require("commands.combat_numbers")
@@ -369,16 +371,25 @@ local function stranded()
   return list
 end
 
+-- The camps of surface `si` as /fac_nests replies them, each told whether it sits in the base --
+-- asked here alone: roam_book.camps is read at every look, where only a home call needs it.
+local function camps_told(si)
+  local camps, surface = roam_book.camps(si), game.surfaces[si]
+  for _, camp in ipairs(camps) do
+    camp.in_base = surface ~= nil and base_map.ours_at(surface, camp, camp.radius)
+  end
+  return camps
+end
+
 commands.add_command("fac_nests", nil, function(cmd)
   u.safe_command(function()
     local si = tonumber(u.words(cmd.parameter)[1]) or 1
     local nests, count = M.nests(si)
-    local camps = roam_book.camps(si)
     u.json_response({
       surface = si,
       structures = count,
       nests = nests,
-      camps = camps,
+      camps = camps_told(si),
       camps_gone = roam_book.gone(si),
       stranded = stranded(),
     })

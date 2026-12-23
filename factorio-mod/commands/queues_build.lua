@@ -133,7 +133,7 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
     -- so this is a no-op for all pre-existing build_queues use.
     mirror = mirror or nil,
     filter = filter,
-    -- splitter: {input, output, filter} -- a splitter's settings (splitter_settings)
+    -- splitter: {output, filter} -- a splitter's settings (splitter_settings)
     splitter = splitter,
     -- chest: {role, item} -- a chest's role, registered as it is placed (chest_roles)
     chest = chest,

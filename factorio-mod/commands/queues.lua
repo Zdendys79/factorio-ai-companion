@@ -51,6 +51,7 @@ function M.init()
   storage.fuel_queues = nil -- (the fuel round is gone: her upkeep refuels, commands/upkeep.lua)
   storage.combat_queues = nil -- (the old attack queue is gone: commands/combat_loop.lua)
   storage.belt_queues = nil -- (the pipe route queue is gone: Python plans and lays pipes)
+  storage.splitters_on_purpose = nil -- (a splitter's settings are its placing's: no record of them)
   storage.mine_diag = nil -- (the gather's per-cycle mining trace is gone)
 end
 

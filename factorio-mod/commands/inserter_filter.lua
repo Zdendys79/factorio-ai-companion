@@ -20,7 +20,7 @@ end
 -- Set the filters of `placed` to the items of `item` ("coal" or "coal|wood", M.items -- 2.1:
 -- a filter acts only with use_filters) and read them back. nil when it holds; else the
 -- inserter is taken back to `char` (give_back.take_back) and the reason is returned, prefixed
--- "filter <item> not set: " (factorio-ai build_plan.failed_at_spot blames no site for it).
+-- "filter <item> not set: " (factorio-ai build_blame.failed_at_spot blames no site for it).
 function M.apply(placed, item, char)
   local ok, err = pcall(function()
     local items = M.items(item)

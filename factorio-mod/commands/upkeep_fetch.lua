@@ -21,11 +21,11 @@
 --   within SOURCE_RADIUS mining now (working, at low power, its output full) into a
 --   plain chest that is a store of it (commands/supply_stores.lua can_be_had), and no
 --   store, she mines nothing: the shortage is logged
---   ([SUPPLY_SHORT], once per SUPPLY_LOG_TICKS) and kept for the status (supply_short,
+--   ([SUPPLY_SHORT], once per SUPPLY_LOG_TICKS) and reported (supply_stores.report, until
 --   the next search SHORT_HOLD_TICKS later -- Python plans more coal drills with
 --   chests). Only while no such drill can be had (before the first, every one dry or
---   without power, none with a chest) she mines it by hand -- the status names that
---   shortage too (mining = true) for SUPPLY_LOG_TICKS (an
+--   without power, none with a chest) she mines it by hand -- that shortage reported
+--   too (mining, kept supply_stores.KEEP_TICKS) (an
 --   ensure_item step, the nearest patch: no_pull -- no chest near her is emptied
 --   first -- and raw -- the target counts all the coal she holds, so reservations made
 --   while she mines do not move it). A walk of 150 tiles takes ~20 s, mining 100 coal
@@ -90,9 +90,9 @@ local HOLD_TICKS = 180
 local STORE_TYPES = { "container" } -- plain chests (logistic chests are the robots')
 
 -- storage.upkeep.fetch = {[cid] = {task_id = id or nil, off_until = tick or nil,
---   bad = {[store key] = tick until it is left out}, supply_short = {item, short,
---   tick} or nil: the last search found no store and mined nothing, short_until = the
---   tick of the next search after it, mined = {item, short, tick}: her last mining fetch}
+--   bad = {[store key] = tick until it is left out}, reported = true or nil: a search
+--   found no store, mined nothing and told so (supply_stores.report), not ended yet; short_until =
+--   the tick of the next search after it}
 local function book(cid)
   storage.upkeep.fetch = storage.upkeep.fetch or {}
   storage.upkeep.fetch[cid] = storage.upkeep.fetch[cid] or {}
@@ -370,22 +370,32 @@ local function most_urgent(short, target_s)
   return want, t_min, target
 end
 
+-- The shortage her last search left is over -- a new search judges it, or no need asks: cleared for
+-- the controller when that search reported it, else Python would order drills from an old report. One
+-- a waiting task keeps stays the fetch's to end: that task may end without the item.
+local function end_shortage(b, cid, item)
+  if b.reported and Stores.clear(cid, item) then
+    b.reported = nil
+  end
+  b.short_until = nil
+end
+
 -- Whether the fetch is held off this scan (a search that found no store, a failure).
-local function held_off(b)
+local function held_off(b, cid, item)
   -- (after a search found no store: none again before SHORT_HOLD_TICKS -- a search of
   -- the containers within 300 tiles; the shortage stands meanwhile)
   if b.short_until and game.tick < b.short_until then
     return true
   end
   -- (the shortage is set by this scan's search alone)
-  b.supply_short, b.short_until = nil, nil
+  end_shortage(b, cid, item)
   if b.off_until and game.tick < b.off_until then
     return true
   end
   return false
 end
 
--- No source found: the next search held off; a shortage set and logged unless a store holding
+-- No source found: the next search held off; a shortage reported and logged unless a store holding
 -- enough is only left out for a time (`closed`: stores_near's): coal stands there, so Python is
 -- asked for no more drills, and the log says why she waits.
 local function no_source(b, cid, item, closed, S, t_min, least, log_once)
@@ -398,7 +408,8 @@ local function no_source(b, cid, item, closed, S, t_min, least, log_once)
   end
   -- (a drill of it stands, no store holds enough: no hand mining -- Zdendys
   -- 2026-11-09; more drills with chests are Python's to plan)
-  b.supply_short = { item = item, short = S, tick = game.tick }
+  Stores.report(cid, item, S)
+  b.reported = true
   log_once(
     "supply",
     cid,
@@ -428,7 +439,7 @@ local function submit_fetch(b, cid, item, steps, how, got, S, t_min, p, first)
     rank_by_needs(storage.tasks[r.task_id], p, first, t_min)
     -- (mining by hand -- no drill of it to be had: a shortage Python is told of too)
     if how == "mine" then
-      b.mined = { item = item, short = S, tick = game.tick }
+      Stores.report(cid, item, S, true)
     end
     -- (every one logged: one at a time, a failed one held off -- rare)
     log(
@@ -473,12 +484,9 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   local b = book(cid)
   forget_ended(b, item)
   local t = b.task_id and storage.tasks[b.task_id]
-  if t then
-    b.supply_short, b.short_until = nil, nil
-  end
   yields_to_dry(cid, t)
   if #short == 0 then
-    M.clear_short(cid)
+    M.not_due(cid, item)
     withdraw(b, t, item, acting)
     return
   end
@@ -492,7 +500,7 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     rank_by_needs(t, p, first, t_min)
     return
   end
-  if held_off(b) then
+  if held_off(b, cid, item) then
     return
   end
   -- (the shortage less what the other companions' fetches bring: none walks for coal on its way)
@@ -532,34 +540,15 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   submit_fetch(b, cid, item, steps, how, got, S, t_min, p, first)
 end
 
--- The material cid is supply short of, for the status (Python plans more drills with
--- chests): {item, short, tick} -- her fetch found no store while a drill of it can be
--- had (no hand mining) -- or {item, short, tick, mining = true} -- she mined it by hand
--- within SUPPLY_LOG_TICKS (no drill of it to be had); or nil.
-function M.supply_short(cid)
-  local b = storage.upkeep and storage.upkeep.fetch and storage.upkeep.fetch[cid]
-  if not b then
-    return nil
-  end
-  if b.supply_short then
-    return b.supply_short
-  end
-  local m = b.mined
-  if m and game.tick - m.tick < SUPPLY_LOG_TICKS then
-    return { item = m.item, short = m.short, tick = m.tick, mining = true }
-  end
-  return nil
-end
-
 -- No need is short, or the scan skipped cid's fetch (another task waits for coal and no need comes
--- first): its shortage dropped, and its open task comes first no more -- a task marked over the chores
+-- first): its shortage over, and its open task comes first no more -- a task marked over the chores
 -- (priority.chore_below) goes before the rest of the round.
-function M.clear_short(cid)
+function M.not_due(cid, item)
   local b = storage.upkeep and storage.upkeep.fetch and storage.upkeep.fetch[cid]
   if not b then
     return
   end
-  b.supply_short, b.short_until = nil, nil
+  end_shortage(b, cid, item)
   local t = b.task_id and storage.tasks[b.task_id]
   if t then
     t.comes_first, t.dry_tick = nil, nil

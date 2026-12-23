@@ -13,6 +13,7 @@ local task_book = require("commands.task_book")
 local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
 local Chests = require("commands.upkeep_chests")
+local Served = require("commands.upkeep_served")
 local Logs = require("commands.upkeep_logs")
 local back_off = require("commands.back_off")
 local hold_refusal = require("commands.task_pool_hold_refusal")
@@ -142,23 +143,6 @@ local function fill_pending(fills, e)
     end
   end
   return false
-end
-
--- The keys another companion's open upkeep tasks serve (storage.upkeep.tasks of the
--- others): those burners and chests are hers, not a second walk.
-local function served_by_others(cid)
-  local keys = {}
-  for other, mine in pairs(storage.upkeep.tasks or {}) do
-    if other ~= cid then
-      for key, task_id in pairs(mine) do
-        local t = storage.tasks[task_id]
-        if t and t.status == "active" then
-          keys[key] = true
-        end
-      end
-    end
-  end
-  return keys
 end
 
 -- Whether the burner is held off after its task failed (upkeep.lua prune, back_off), or another
@@ -554,7 +538,7 @@ function M.collect(cfg, cid, c, off)
     seen_feeds = feeds_book(cfg, cid),
     chests = chests,
     fills = pending_fuel_fills(cid),
-    others = served_by_others(cid),
+    others = Served.by_others(storage.upkeep.tasks or {}, cid),
   }
   s.period = cfg.SCAN_TICKS
   s.dark, s.dark_drills = Dark.judge(c, cid, plant, s.belt_fed), {}

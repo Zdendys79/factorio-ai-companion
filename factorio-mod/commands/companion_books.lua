@@ -24,6 +24,7 @@ local dispatch = require("commands.task_pool_dispatch")
 local hand_mining = require("commands.hand_mining")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
+local relief = require("commands.upkeep_relief")
 local roam_book = require("commands.roam_book")
 local step_end = require("commands.task_pool_tick_common")
 local stand_in = require("commands.upkeep_stand_in")
@@ -37,6 +38,7 @@ M.BOOKS = {
   "active_step",
   "activity",
   "build_queues",
+  "combat_camp_off",
   "combat_counts",
   "combat_defend_off",
   "combat_defend_until",
@@ -170,6 +172,7 @@ function M.forget(cid)
   if storage.upkeep then
     (storage.upkeep.arms_only or {})[cid] = nil -- (a new companion's upkeep is switched anew)
     stand_in.forget(cid)
+    relief.forget(cid)
   end
   for _, name in ipairs(M.BOOKS) do
     if storage[name] then

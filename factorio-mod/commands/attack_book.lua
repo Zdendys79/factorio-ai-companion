@@ -26,10 +26,11 @@
 --                               nearest it (ex, ey: the edge a wave comes at) and the players' ammo
 --                               turrets within a gun turret's range of that edge (a stand's left out)
 --
+-- area(rec)                     -> where the attack `rec` stands: {x, y, spread}, the centre and
+--                                  half-diagonal of the box of what it hit
 -- wave_at(si, p, margin)        -> of the attacks with a hit within HOT_TICKS whose area plus
 --                                  `margin` holds point p on surface si, the one whose centre is
---                                  nearest it ({x, y, spread, wave = id, last}: its centre and
---                                  half-diagonal), or nil
+--                                  nearest it (its area, wave = id, last), or nil
 -- wave_on_way(si, a, b, margin) -> the same for any point of the straight way from a to b
 -- hot(si)                       -> the attack record hitting surface si now, the newest, or nil
 local u = require("commands.init")
@@ -124,6 +125,11 @@ local function hot_on(rec, si)
     and game.tick - rec.last <= M.HOT_TICKS
 end
 
+function M.area(rec)
+  local centre, spread = geometry.box_middle(rec)
+  return { x = centre.x, y = centre.y, spread = spread }
+end
+
 function M.wave_at(si, p, margin)
   local best, best_d = nil, math.huge
   for _, id in pairs((storage.attack_book or {}).open or {}) do
@@ -134,17 +140,11 @@ function M.wave_at(si, p, margin)
       and p.y >= rec.y1 - margin
       and p.y <= rec.y2 + margin
     if holds then
-      local centre, spread = geometry.box_middle(rec)
-      local d = (centre.x - p.x) ^ 2 + (centre.y - p.y) ^ 2
+      local area = M.area(rec)
+      local d = (area.x - p.x) ^ 2 + (area.y - p.y) ^ 2
       if d < best_d then
-        best_d = d
-        best = {
-          x = centre.x,
-          y = centre.y,
-          spread = spread,
-          wave = rec.id,
-          last = rec.last,
-        }
+        best_d, best = d, area
+        best.wave, best.last = rec.id, rec.last
       end
     end
   end

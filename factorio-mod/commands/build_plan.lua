@@ -47,8 +47,8 @@
 --               commands/rail_parts.lua), "role": "primary" |
 --               "secondary" | nil, "mirror": true | nil, "recipe": NAME | nil,
 --               "filter": ITEM | "ITEM|ITEM|..." | nil, "ug": "input" | "output" | nil,
---               "splitter": {"input": SIDE, "output": SIDE, "filter": ITEM} | nil (SIDE
---               "left" | "none" | "right"; commands/splitter_settings.lua),
+--               "splitter": {"output": "left" | "right", "filter": ITEM} | nil (the side the
+--               filter's item leaves on, P20; commands/splitter_settings.lua),
 --               "chest_role": "store" | "surplus" | nil, "chest_item": ITEM (with
 --               chest_role), "chest_at": "consumer" | "belt" | "central" (a surplus
 --               chest's place; a store has none),

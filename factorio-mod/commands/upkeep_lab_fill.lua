@@ -9,7 +9,8 @@
 -- - scan(cid, c, acting, log_once): with no open task of hers, the science packs she holds free (less
 --   what other tasks reserved and the controller holds) go by ONE task of the upkeep's kind -- an insert
 --   of one pack kind into the powered lab with room for it (energy above 0, open to her:
---   item_sources; packs only a closed lab would take wait, logged with [WHY]) that holds the most packs
+--   item_sources; packs only a closed lab would take wait, logged with [WHY]; a lab another companion
+--   is about to fill with that kind is hers, these packs wait) that holds the most packs
 --   already (a hand-made kind joins the kinds an assembler line feeds it), the nearest on a tie --, at
 --   the put-away's priority (upkeep_surplus: doubled every DOUBLING_TICKS) from PRIORITY, counted from
 --   the tick her packs first found such a lab and never reset while they do: it wins over every other
@@ -24,6 +25,7 @@
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
+local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
 local base_map = require("commands.base_map")
 local Sources = require("commands.item_sources")
@@ -95,6 +97,13 @@ local function free_of(cid, inv, pack)
   return held - R.get(cid, pack) - Hold.held(cid, pack)
 end
 
+-- Whether a lab's input takes another `pack`. Its get_insertable_count ignores the slot each kind has
+-- (live: 2000 read with the slot full at 220); can_insert knows the slot, but answers only whether
+-- any fit, not how many -- the insert then puts in what fits.
+local function takes(inv, pack)
+  return inv.can_insert({ name = pack, count = 1 })
+end
+
 -- The packs a lab's input holds, of every kind.
 local function packs_in(inv)
   local n = 0
@@ -117,22 +126,28 @@ end
 
 -- The best {lab, pack, count} for the packs she holds free (module header), or nil. A pack is
 -- what the lab's prototype takes (lab_inputs: the science packs are plain items, no item type
--- marks them). Without one, why a lab that would take them is closed to her, or nil.
+-- marks them). With it, why a lab that would take them is closed to her, or nil, and whether
+-- another companion is about to fill one.
 local function best_fill(s, c, cid, mine)
   local e = c.entity
-  local best, closed
+  local others = Served.by_others(s.tasks, cid, function(other)
+    return s.lab[other]
+  end)
+  local best, closed, served
   for _, lab in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "lab" })) do
     local inv = lab.energy > 0 and lab.get_inventory(defines.inventory.lab_input)
     for _, pack in ipairs(inv and lab.prototype.lab_inputs or {}) do
       local key = lab.unit_number .. "|" .. pack
       local free = free_of(cid, mine, pack)
-      local room = free > 0 and inv.get_insertable_count(pack) or 0
-      if room > 0 and not BackOff.held(s.backoff, key) then
+      local room = free > 0 and takes(inv, pack)
+      if room and others[key] then
+        served = true
+      elseif room and not BackOff.held(s.backoff, key) then
         local cand = {
           lab = lab,
           pack = pack,
           key = key,
-          count = math.min(free, room),
+          count = free,
           held = packs_in(inv),
           distance = (lab.position.x - e.position.x) ^ 2 + (lab.position.y - e.position.y) ^ 2,
         }
@@ -144,7 +159,7 @@ local function best_fill(s, c, cid, mine)
       end
     end
   end
-  return best, closed
+  return best, closed, served
 end
 
 -- One fill task submitted (module header); a refused submit logged.
@@ -183,12 +198,12 @@ function M.scan(cid, c, _acting, log_once)
     return
   end
   local inv = c.entity.get_main_inventory()
-  local fill, closed
+  local fill, closed, served
   if inv then
-    fill, closed = best_fill(s, c, cid, inv)
+    fill, closed, served = best_fill(s, c, cid, inv)
   end
   if not fill then
-    s.since[cid] = nil
+    s.since[cid] = served and (s.since[cid] or game.tick) or nil
     if closed then
       local text = "[WHY] upkeep lab fill: her packs wait: the lab with room is closed to her: "
       log_once("lab_closed", cid, "lab", CLOSED_LOG_TICKS, text .. closed)

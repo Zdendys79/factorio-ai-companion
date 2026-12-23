@@ -46,7 +46,6 @@ local turrets_left = require("commands.nest_turret_left")
 local judge = require("commands.combat_stand_judge")
 local threat = require("commands.combat_threat")
 local nest_clear = require("commands.nest_clear")
-local ledger = require("commands.task_pool_ledger")
 local safety = require("commands.nest_safety")
 local camp_stand = require("commands.camp_stand")
 local backline = require("commands.nest_backline")
@@ -215,10 +214,7 @@ function M.check(cid, e, group, kit, nums, reach)
   if nest_clear.lined(cid) then
     return refuse(cid, e, st, group, "backline", "her turrets are her clearing's backline (P28)")
   end
-  local main = e.get_main_inventory()
-  -- (a turret another task of hers reserved -- a defence group's -- is not hers to set down)
-  local held = main and main.get_item_count(tools.TURRET) or 0
-  local carried = math.max(0, (ledger.free_count({ cid = cid }, tools.TURRET, held)))
+  local carried = backline.free_turrets({ cid = cid, e = e })
   local near, off = beside(st, e, reach)
   if #near + carried == 0 then
     return refuse(cid, e, st, group, "none", "she carries no gun turret")

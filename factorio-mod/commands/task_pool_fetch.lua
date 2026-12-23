@@ -2,11 +2,11 @@
 -- game rule 34 -- Zdendys: finding the material is the mod's, queued by what she holds:
 -- no walk while her inventory has enough). An ensure_item step short of an item -- a
 -- smelted plate, a raw item, wood, or a hand-craftable one before it is crafted
--- (factorio-ai game rule 6: a production's store, the mall row's pick points) -- takes
+-- (factorio-ai game rule 6: a production's store, the mall's store chests) -- takes
 -- the missing amount from the nearest place holding it: a furnace's or an assembler's
 -- output, a chest -- never one an inserter picks from (it feeds a line or a machine: a
--- fuel chest, a plate row's output; a coal drill's output chest excepted, less its
--- partner's keep -- upkeep_feeds.store_share)
+-- fuel chest; a coal drill's output chest excepted, less its partner's keep --
+-- upkeep_feeds.store_share --, and a line's furnace nearer than any store: item_sources.pick)
 -- nor a furnace the controller loads itself (upkeep_feed_regs "own" / "loading"). The
 -- raw materials of a build come so too (task_pool_ensure_item.lua). Within
 -- FETCH_REACH of her it is taken at once; farther she walks there (a bounded walk, planned off
@@ -23,7 +23,7 @@
 -- tell the step it has no path (no_path: a raw material's
 -- fetch gives up). Never more than fits her inventory (a full one fetches nothing -- review: she
 -- walked to every holder taking 0), never from a furnace output a stock task of the
--- upkeep is about to take from (item_sources.share_of). While no place holds it, the
+-- upkeep is about to take from (item_sources.share_there). While no place holds it, the
 -- places are searched again every RESCAN_TICKS only (the step's smelt wait calls this
 -- every tick).
 local u = require("commands.init")
@@ -42,7 +42,6 @@ M.FETCH_REACH = 8 -- tiles: within her reach (10) without a walk
 M.RESCAN_TICKS = 60 -- no place held it: searched again after this
 M.TRIED_TICKS = 3600 -- a place the step gave up on is tried again after this
 M.GIVE_UP_WALKS = 3 -- walks in a row past their deadline: the step has no path (no_path)
-local SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
 
 -- The tried-book key of a place for an item.
 local function tried_key(e, item)
@@ -58,15 +57,10 @@ local function given_up(tried, key)
   return type(v) == "number" and game.tick < v
 end
 
--- Every place of her force on her surface that may hold a material.
-local function all_places(c)
-  return c.entity.surface.find_entities_filtered { type = SOURCE_TYPES, force = c.entity.force }
-end
-
 -- Whether a place holding at least `least` of `item` stands in the book of places no walk
 -- reached: the step's walks are then walled in short of GIVE_UP_WALKS (no_path).
 local function holder_left_out(c, item, least)
-  for _, e in pairs(all_places(c)) do
+  for _, e in pairs(Sources.all_places(c)) do
     local inv = e.valid and Sources.left_out(e) and Sources.source_inv(e)
     if inv and inv.get_item_count(item) >= least then
       return true
@@ -79,7 +73,7 @@ end
 -- (item_sources.pick: each {entity, count, distance} or nil); `tried`: the places this step gave
 -- up on, no candidates.
 local function pick(c, item, want, tried)
-  return Sources.pick(all_places(c), item, want, c.entity.position, function(e)
+  return Sources.pick(Sources.all_places(c), item, want, c.entity.position, function(e)
     if given_up(tried, tried_key(e, item)) then
       return 0
     end
@@ -99,8 +93,8 @@ end
 -- one place).
 function M.held_in_places(c, item)
   local total = 0
-  for _, e in pairs(all_places(c)) do
-    local share = e.valid and Sources.open_place(e) and Sources.share_of(e, item) or 0
+  for _, e in pairs(Sources.all_places(c)) do
+    local share = e.valid and Sources.open_place(e) and Sources.share_there(e, item) or 0
     total = total + (share >= Sources.MIN_TAKE and share or 0)
   end
   return total
@@ -129,7 +123,7 @@ local function take(c, e, item, want)
     return 0
   end
   local inv = Sources.source_inv(e)
-  local n = inv and math.min(want, Sources.share_of(e, item)) or 0
+  local n = inv and math.min(want, Sources.share_there(e, item)) or 0
   if n <= 0 then
     return 0
   end
@@ -249,7 +243,7 @@ function M.take_near(c, item, want)
   end
   local pos = c.entity.position
   local near = c.entity.surface.find_entities_filtered {
-    type = SOURCE_TYPES,
+    type = Sources.SOURCE_TYPES,
     position = pos,
     radius = M.FETCH_REACH,
     force = c.entity.force,
@@ -286,7 +280,7 @@ end
 -- The take on arrival: from the place nearest the fetch's spot (never the first match).
 -- @return number how many were taken
 local function take_at(c, f)
-  local place = base_map.nearest(c.entity.surface, f, 0.6, SOURCE_TYPES, c.entity.force)
+  local place = base_map.nearest(c.entity.surface, f, 0.6, Sources.SOURCE_TYPES, c.entity.force)
   return take(c, place, f.item, f.want)
 end
 

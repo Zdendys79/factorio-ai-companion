@@ -2,10 +2,14 @@
 -- time (the rule: nothing is mined or moved instantly). She stands within reach of it and
 -- mines it with the engine's own mining (commands/clearing.lua step_target: the walk
 -- closer, her mining speed, the full-inventory relief); the engine puts the item and a
--- chest's contents into her inventory. The step's active state is "removing"; this
--- module polls it.
+-- chest's contents into her inventory. A damaged gun turret -- one a clearing or a stand left
+-- behind -- is repaired first while she holds a repair pack (commands/nest_backline_repair.lua, the
+-- one repair of every pick-up; P28: before they are picked up). The step's active state is
+-- "removing"; this module polls it.
 local clearing = require("commands.clearing")
 local inv_watch = require("commands.inventory_watch")
+local repair = require("commands.nest_backline_repair")
+local tools = require("commands.combat_tools")
 
 local M = {}
 
@@ -17,7 +21,19 @@ function M.begin(_c, active, target)
   active.state = "removing"
   active.remove_target = target
   active.remove_st = {}
+  active.remove_repair = {}
   active.remove_deadline = game.tick + M.DEADLINE_TICKS
+end
+
+-- Whether she repairs the damaged turret `target` this cycle, in her reach; not when none is due, or
+-- when she still has to come nearer: her mining's own walk brings her into it.
+local function repairs(cid, c, active, target)
+  if target.name ~= tools.TURRET then
+    return false
+  end
+  active.remove_repair = active.remove_repair or {} -- (a pick-up begun in an older save)
+  local move = repair.move(active.remove_repair, cid, c.entity, target)
+  return move ~= nil and move.stand == true
 end
 
 -- One cycle of the pick-up.
@@ -29,7 +45,7 @@ function M.tick(cid, c, active)
     target
     and target.valid
     and not over
-    and clearing.step_target(cid, c, active.remove_st, target) == "busy"
+    and (repairs(cid, c, active, target) or clearing.step_target(cid, c, active.remove_st, target) == "busy")
   then
     return true
   end
@@ -38,6 +54,7 @@ function M.tick(cid, c, active)
   local ok = not (target and target.valid)
   local st = active.remove_st
   active.remove_target, active.remove_st, active.remove_deadline = nil, nil, nil
+  active.remove_repair = nil
   if ok then
     return false, true, nil
   end

@@ -38,7 +38,6 @@ local REACH_KIND = {
   take_belt = "reach",
   module_swap = "reach",
   rotate = "reach",
-  splitter_set = "reach",
   replace = "build",
   swap_belt = "build",
   wire = "hop",

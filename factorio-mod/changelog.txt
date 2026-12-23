@@ -1,4 +1,28 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.361
+  Changes:
+    - A splitter takes one setting only, the side of its filter's item: any other priority is refused, a blueprint's
+      is dropped and counted. The step that set a standing splitter is gone, the record of set ones cleared.
+    - A submitted build is no longer failed for unmet needs (only an upkeep task is): it keeps its place and its status
+      tells since when it waits.
+    - Which places a companion may take an item from, and how much, is told by one command, /fac_item_places; a line's
+      furnace that feeds only belts gives its plates when it is nearer than every store.
+    - A full output is emptied also while a build is ready, its priority growing from the tick it was full; what a task
+      is to take is reserved for it only once it is taken; two companions never serve one output, source or lab.
+    - A turret is filled with the magazines that can be had now and never waits for a furnace; a damaged turret left at
+      a camp is repaired before it is mined.
+    - While no whole turret group stands a companion makes only her gun's magazines before the group; what comes in goes
+      to the group, and her own turret, its magazines, gun and armour come after it.
+    - A camp near a turret left behind calls no companion home; a camp in the base that a companion beats is killed by
+      the nearest armed one who can start now, with no order.
+    - Nobody goes to a nest or camp while a companion has no way there; an attack she would only flee from is not walked
+      to; a way is tested exactly along each leg.
+    - No ore or tree is picked in a seen nest's or camp's danger; an unseen nest steers none.
+    - A material a companion is short of is told once per item (/fac_upkeep shortages); supply_short and build_short are
+      gone. /fac_world_enemies tells only seen enemies and no threat level; /fac_nests tells whether a camp sits in the
+      base; /fac_combat_status and /fac_combat_numbers are removed.
+    - Belts are followed by one module.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.360
   Changes:
     - A take or a load serves only the entity meant: its centre within 1 tile, of the kind the step names.

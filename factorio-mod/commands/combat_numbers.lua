@@ -9,12 +9,10 @@
 -- A worm's rate is set by its start- and end-attack animations, which the run-time API does not
 -- expose: data-final-fixes.lua copies their cycle into the mod-data CYCLES.
 --
--- /fac_combat_numbers [gun ammo [armor]]  (default: pistol firearm-magazine, no armour)
---   -> {gun, ammo, armor, round (damage a round, per type), rate (rounds a second), range, magazine,
---       kinds = {{name, type, hp, rounds, magazines, seconds, hit, per_second, dps, range,
---       speed, burn, unread}}}  (rounds nil: her ammo cannot hurt it; unread: a delivery whose damage
---       the run-time API does not expose -- its share is missing from hit)
-local u = require("commands.init")
+-- What table() and for_her() give: {round (damage a round, per type), rate (rounds a second), range,
+--   magazine, kinds = {{name, type, hp, rounds, magazines, seconds, hit, per_second, dps, range,
+--   speed, burn, unread}}}  (rounds nil: her ammo cannot hurt it; unread: a delivery whose damage the
+--   run-time API does not expose -- its share is missing from hit)
 
 local M = {}
 
@@ -291,19 +289,5 @@ function M.for_her(gun_name, ammo_name, armor_name, force)
   kept[key] = out
   return out
 end
-
-commands.add_command("fac_combat_numbers", nil, function(cmd)
-  u.safe_command(function()
-    local w = u.words(cmd.parameter)
-    local gun, ammo, armor = w[1] or "pistol", w[2] or "firearm-magazine", w[3]
-    local out, why = M.table(gun, ammo, armor, game.forces.player)
-    if not out then
-      u.json_response({ error = why })
-      return
-    end
-    out.gun, out.ammo, out.armor = gun, ammo, armor
-    u.json_response(out)
-  end)
-end)
 
 return M

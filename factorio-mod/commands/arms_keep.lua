@@ -15,6 +15,7 @@
 --   latches -- the force researched by labs: storage.arms_keep.researched; a threat met -- are
 --   kept as she is read: an enemy unit within her sight, or a seen nest structure she stands
 --   within its keep-off of);
+-- - while the base's first turret group is built (first_group.goes_first) her gun's keep alone;
 -- - while a nest clearing waits for her ammo (commands/nest_clear.lua: its rounds x its margin),
 --   at least that (storage.arms_keep.clear) -- once she is armed, met a threat (latched per
 --   body: storage.arms_keep.met, by her character's unit number) or the base was attacked (the
@@ -22,7 +23,11 @@
 -- known(c, full): the same from the book alone, changing nothing (a threat in sight now aside);
 -- gear(c, item): 1 of an UPGRADES item or of her own gun turret (TURRET: each companion carries
 --   one with its magazines as soon as they can be made, P28) once she is armed and its recipe is
---   unlocked and no better one of it is carried, else 0 (arms_kept.gear_at, her level read afresh);
+--   unlocked and no better one of it is carried, else 0 (arms_kept.gear_at, her level read afresh)
+--   -- and 0 while the base's first turret group is built;
+-- the book's rest ({[unit_number] = {[item] = count}}: arms_kept.rest_had) is read afresh with her
+--   keep: her own turret and its load, as far as she has them; what comes in while a group is built is
+--   the group's;
 -- AMMO, MAGAZINE_KEEP, PISTOL_KEEP, TURRET, UPGRADES, carries, is_gear: arms_kept's (her own arms
 --   read only, and kept/givable: what she may give away);
 -- for_clearing(c, magazines): the magazines a clearing needs her to carry -- the
@@ -36,6 +41,7 @@
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local Kept = require("commands.arms_kept")
+local FirstGroup = require("commands.first_group")
 
 local M = {}
 
@@ -110,6 +116,7 @@ end
 local function book_of()
   local book = storage.arms_keep or { met = {}, researched = false }
   book.met, book.clear, book.items = book.met or {}, book.clear or {}, book.items or {}
+  book.rest = book.rest or {}
   storage.arms_keep = book
   return book
 end
@@ -127,16 +134,38 @@ local function arms_level(c, full)
   return (now or armed(c)) and full or 0
 end
 
+-- What of the rest of her keep she has while the base has no whole turret group, booked (module header).
+local function read_rest(c)
+  local e, rest = c.entity, book_of().rest
+  if FirstGroup.stands(e) then
+    rest[e.unit_number] = nil
+    return
+  end
+  local before = FirstGroup.goes_first(e) and rest[e.unit_number] or {}
+  local has = {}
+  for item, keep in pairs({ [M.TURRET] = 1, [M.AMMO] = turret_load(c) }) do
+    local beyond = math.max(0, Kept.carried(e, item) - Kept.first_load(c, item))
+    has[item] = math.min(keep, beyond, before[item] or keep)
+  end
+  rest[e.unit_number] = has
+end
+
 -- The magazines companion `c` keeps now (module header): her own keep, a clearing's ask apart
 -- (asked); the book's latches read afresh.
 function M.magazines(c, full)
   arms_level(c, full)
-  return gun_keep(c, full) + turret_load(c)
+  read_rest(c)
+  local load = turret_load(c)
+  if load > 0 and FirstGroup.goes_first(c.entity) then
+    load = 0
+  end
+  return gun_keep(c, full) + load
 end
 
 -- The count of the gear `item` she keeps now (module header; a clearing's ask raises none).
 function M.gear(c, item)
-  return Kept.gear_at(c, item, arms_level(c, 1))
+  local count = Kept.gear_at(c, item, arms_level(c, 1))
+  return count > 0 and FirstGroup.goes_first(c.entity) and 0 or count
 end
 
 function M.for_clearing(c, magazines)

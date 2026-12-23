@@ -13,7 +13,8 @@
 -- - plan(e, pos, via): the waypoints of her way from where she stands to `pos` by `via` (a camp's
 --   way round, camp_hold.round, or nil) -- `via` kept, and on each leg that enters a structure's
 --   keep-off one waypoint off that structure from which both legs are clear of every keep-off and
---   of every camp's sight but those she stands in sight of (nest_gather.detour_off) -- or nil
+--   of every booked group's sight but one a leg leads her out of (combat_flight.way_enters,
+--   nest_gather.detour_off) -- or nil
 --   and why, in the words of a step a fight held (Python's build_queue_retry.FIGHT_HELD: no
 --   strike, a burner held off by the upkeep, freed when the nest named last dies: ground_freed);
 -- - clear_way(e, pos) -> ways, goal, moved | nil, why: plan's waypoints of a walk that no hold
@@ -41,7 +42,7 @@ local GOAL_TRIES = 4
 -- The test of a booked group whether she stands in its sight at `here` (each one of them her way
 -- out passes), for roam_book.in_sight_along's `except`.
 local function stood_in(si, here)
-  local seen, way = {}, camp_hold.way_of(here)
+  local seen, way = {}, roam_book.way({ here })
   local function known(rec)
     return seen[rec] == true
   end
@@ -53,13 +54,11 @@ local function stood_in(si, here)
   return known
 end
 
--- Whether the leg `from` -> `to` enters no structure's keep-off nor any camp's sight but those
--- `seen_by` passes (stood_in).
-local function clear(e, seen_by)
-  local si = e.surface.index
+-- Whether a leg of her body `e` enters no structure's keep-off nor any booked group's sight
+-- (one it leads her out of aside: way_enters).
+local function clear(e)
   return function(from, to)
-    return flight_way.nest_on_leg(e, from, to) == nil
-      and roam_book.in_sight_along(si, camp_hold.way_of(from, to), 0, seen_by) == nil
+    return flight_way.way_enters(e, { from, to }) == nil
   end
 end
 
@@ -74,14 +73,13 @@ end
 
 function M.plan(e, pos, via)
   local here = { x = e.position.x, y = e.position.y }
-  local seen_by = stood_in(e.surface.index, here)
   local points = via and { here, via, pos } or { here, pos }
   local out = {}
   for i = 2, #points do
     local a, b = points[i - 1], points[i]
     local rec = flight_way.nest_on_leg(e, a, b)
     if rec then
-      local w = gathering.detour_off(e, a, b, rec, clear(e, seen_by))
+      local w = gathering.detour_off(e, a, b, rec, clear(e))
       if not w then
         return nil, refusal(pos, a, rec)
       end
@@ -120,7 +118,7 @@ function M.clear_way(e, pos)
   pos = goal
   local si, here = e.surface.index, e.position
   local stands_in = stood_in(si, here)
-  local group = roam_book.in_sight_along(si, camp_hold.way_of(here, pos), 0, stands_in)
+  local group = roam_book.in_sight_along(si, roam_book.way({ here, pos }), 0, stands_in)
   local via, why
   if group then
     via, why = camp_hold.beside(e, pos, 0, group, stands_in)

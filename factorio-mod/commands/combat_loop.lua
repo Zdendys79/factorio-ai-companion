@@ -22,7 +22,7 @@
 --              could not kill, also QUIET_TICKS with none in that read); a unit -> engage or flee
 --   storage.combat_loop[cid] = {state, since, deadline, why, target, step, flight, renewals, ...}
 --   storage.combat_counts[cid] = {engage, flee, heal, late, hold} (times entered; deadlines passed;
---                                no way on); read by /fac_combat_status (combat_status.lua)
+--                                no way on): the fights' tally the offline tests read
 local u = require("commands.init")
 local arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
@@ -142,9 +142,7 @@ local decide, land, quiet -- (below: a flight decides at its refuge, ends with n
 -- A new flight from `group`: its record entered (bounds, deadline).
 local function new_flight(cid, e, group, why, turn, kept)
   local was = records()[cid]
-  if was and was.state == "defend" then
-    defend.refuse(cid, was.wave) -- (that attack is the turrets')
-  end
+  defend.fled(cid, was, group) -- (the attack she walked to is the turrets', a camp's try over)
   if not (was and was.state == "flee") then -- (a renewal is the same flight: told once)
     nest_clear.fled(cid, storage.companions[cid], "fled: " .. why, group)
     -- (its place a danger for a while: task_pool, flights, ways -- a camp only by its knots' judge,
@@ -369,6 +367,24 @@ local function left_alone(cid, e, group, why)
   return far
 end
 
+-- Whether she walks on past `group`, one she kills, to the camp in the base that is her goal now
+-- (combat_defend.nears_camp; never past it to a call or an attack): on that way a fight starts only in
+-- her reach -- begun from farther she would only circle it, and the few units left of a wave would keep
+-- the base's ground shut.
+local function approaches(cid, e, rec, group, nums)
+  local c, walking = storage.companions[cid], rec == nil or rec.state == "defend"
+  return walking
+    and not rule.in_reach(e, group, nums, M.EVERY)
+    and defend.nears_camp(cid, e, nums, M.guards(c))
+    and errand.run(cid, c, e, rec, nums, M.errand_loop)
+end
+
+-- Whether a fight with `group`, one she kills (`why`), does not start now: she walks on to a camp, or
+-- it is left alone.
+local function not_yet(cid, e, rec, group, nums, why)
+  return approaches(cid, e, rec, group, nums) or left_alone(cid, e, group, why)
+end
+
 -- Engage a group she kills alone (combat_engage_rule.judged) -- (or, once she fled
 -- the fight, one that outruns her and she outlives:
 -- rule.cornered; or one she cannot outrun, at a refuge; or held: no way off it; or one that falls
@@ -393,7 +409,7 @@ decide = function(cid, e, group, kit, nums)
     return
   end
   if can then
-    return left_alone(cid, e, group, why) or engage(cid, e, group, nums, seconds, why)
+    return not_yet(cid, e, rec, group, nums, why) or engage(cid, e, group, nums, seconds, why)
   end
   local refuge = kit and flight_way.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm)
   local stays = rule.stays(cid, e, group, kit, nums, refuge, M.STAND, M.EVERY)
@@ -524,6 +540,7 @@ function M.tick()
   local looks = game.tick % M.EVERY == 0
   if looks then
     nest_clear.sweep()
+    defend.sweep()
   end
   for cid, c in pairs(storage.companions) do
     local e = c.entity

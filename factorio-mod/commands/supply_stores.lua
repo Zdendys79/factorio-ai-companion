@@ -10,10 +10,12 @@
 --   walk;
 -- - drill_mines(cid, c, item): the same for a drill dropping anywhere (a furnace, a belt), itself
 --   hers to have;
--- - report(cid, item, short, mining): a shortage for the controller (no store holds
---   enough although such a drill stands -- nothing is mined then -- or, mining = true,
---   mined by hand for want of one), kept KEEP_TICKS, read by shorts(cid) for
---   /fac_upkeep's status (build_short).
+-- - report(cid, item, short, mining): the one record of a shortage for the controller,
+--   whichever part of hers met it -- the fuel fetch, a build's step, a feed, her stock's
+--   top-up that keeps failing: not got (nothing is mined then) or, mining = true, mined by hand for
+--   want of a drill with a chest. Kept KEEP_TICKS unless cleared, read by shorts(cid) for
+--   /fac_upkeep's status (shortages);
+-- - clear(cid, item): that shortage over; whether it is (a task still waiting for it keeps it).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
@@ -119,22 +121,24 @@ function M.report(cid, item, short, mining)
   book("short", cid)[item] = { short = short, tick = game.tick, mining = mining or nil }
 end
 
--- The shortage of `item` over (a step got it -- review: it stayed listed KEEP_TICKS):
+-- The shortage of `item` over (a step got it, the fuel fetch's search began anew or is not due):
 -- dropped unless it is a hand mining's (that one says a drill with a chest is wanted,
 -- KEEP_TICKS) or another active task of hers still waits for it (review: a taken-over
--- waiting step's shortage was cleared by another task's step).
+-- waiting step's shortage was cleared by another task's step). Returns false while such a task keeps
+-- it, else true: the caller has nothing left to end.
 function M.clear(cid, item)
   local s = storage.supply_stores and storage.supply_stores.short
   local entry = s and s[cid] and s[cid][item]
   if not entry or entry.mining then
-    return
+    return true
   end
   for _, t in task_book.open_of(cid) do
     if t.ctx and t.ctx.raw_wait_deadline and t.ctx.raw_wait_deadline[item] then
-      return
+      return false
     end
   end
   s[cid][item] = nil
+  return true
 end
 
 -- The shortages of cid reported within KEEP_TICKS: {[item] = {short, tick, mining}}

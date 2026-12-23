@@ -11,7 +11,20 @@
 -- - known_margin(e), known(e, q): known ground;
 -- - samples(from, to): the points of a straight way after its start, SAMPLE_STEP apart at most;
 -- - threat_to(e, q, units, waves, from): the threat on her straight way to `q` (way_threat);
--- - way_clear(e, q, from), exposure(e, q, from), way_enters(e, points, walk): a way's safety;
+-- - way_clear(e, q, from), exposure(e, q, from): a way's safety;
+-- - way_enters(e, points, walk): the seen structure or booked group a way enters -- the one exact
+--   test every planner of a way asks, leg by leg: nest_on_leg, then group_on_leg;
+-- - group_on_leg(e, from, to, walk, start): the booked group (a camp, or a group on its way where
+--   it is now) that bars the walk and whose sight a straight leg enters first -- never one whose
+--   sight the leg starts in when the leg is her way out of it: it brings her no nearer to the
+--   group's centre than the way's `start` (nil: the leg's), her arrival aside (a waypoint beside
+--   the group lies a little ahead of her) --, as a keep-off record {name, x, y, passing, on}
+--   (`passing`: a group on its way; `on`: its record), or nil;
+-- - group_at(e, q, walk): the booked group whose sight holds point `q` and that bars the walk, as
+--   that record, or nil;
+-- - beside(a, b, rec, offsets): the points a way round the danger `rec` on the leg a -> b is tried
+--   by: at each of `offsets` tiles across the leg from it, to one side and to the other -- the one
+--   geometry of every planner's way round, each with its own offsets, test and choice;
 -- - bars(rec, walk): whether the booked group `rec` (roam_book) bars a walk -- the one answer
 --   every planner of a way asks, its purpose the input (`walk` = {purpose, goal, own}; nil: home):
 --   "home" -- every booked group; "fight" (to a wave, to a companion's fight) -- all but the
@@ -70,11 +83,16 @@ function M.camp_danger(e, q)
   return { name = string.format("a camp of %d units", camp.units or 0), x = camp.x, y = camp.y }
 end
 
+-- The tiles round the booked group `rec`'s centre its units see her in.
+local function sight_of(rec)
+  return (rec.spread or 0) + (rec.sight or 0)
+end
+
 function M.bars(rec, walk)
   local purpose = walk and walk.purpose or "home"
   local at = roam_book.centre(rec)
   if purpose == "fight" then
-    return u.distance(at, walk.goal) > (rec.spread or 0) + (rec.sight or 0) + (walk.goal.spread or 0)
+    return u.distance(at, walk.goal) > sight_of(rec) + (walk.goal.spread or 0)
   elseif purpose == "gather" then
     local own = walk.own
     return not ((own.id and rec.id == own.id) or (not rec.heading and u.distance(at, own) <= own.radius))
@@ -82,21 +100,18 @@ function M.bars(rec, walk)
   return true
 end
 
--- The booked group (roam_book: a camp, or a group on its way where it is now) whose sight holds
--- `q` and that bars the walk `walk` (M.bars), as a keep-off record {name, x, y, passing, on}
--- (`passing`: a group on its way; `on`: its record), or nil: what a way she plans keeps off
--- (way_enters) -- a flight keeps off the camps only (camp_danger: it runs from the groups it meets).
-local function group_danger(e, q, walk)
-  local way = { xs = { q.x }, ys = { q.y }, n = 1, x1 = q.x, y1 = q.y, x2 = q.x, y2 = q.y }
-  local rec = roam_book.in_sight_along(e.surface.index, way, 0, function(one)
-    return not M.bars(one, walk)
-  end)
-  if not rec then
-    return nil
-  end
+-- The booked group `rec` as a keep-off record (module header).
+local function group_keep_off(rec)
   local at, what = roam_book.centre(rec), rec.still and "a camp" or "a group on its way"
   return { name = string.format("%s of %d units", what, rec.units or 0), x = at.x, y = at.y,
     passing = not rec.still, on = rec }
+end
+
+function M.group_at(e, q, walk)
+  local rec = roam_book.in_sight_along(e.surface.index, roam_book.way({ q }), 0, function(one)
+    return not M.bars(one, walk)
+  end)
+  return rec and group_keep_off(rec) or nil
 end
 
 -- What keeps her off point `q`: a seen structure's keep-off (nest_danger, `skip` aside) or a
@@ -226,27 +241,56 @@ function M.nest_on_leg(e, from, to, skip, sight_only)
   return best
 end
 
--- The seen structure or booked group the way through `points` of a walk `walk` (bars) comes
--- nearer to within its keep-off for her body `e` (leaving one she stands in is no approach), or
--- nil -- a structure by nest_on_leg, a group's sight (group_danger) looked at every SAMPLE_STEP
--- tiles of each leg.
+-- Whether the leg `from` -> `to` of a way from `start` is her way out of the booked group `rec`
+-- (module header: group_on_leg).
+local function leaves(rec, from, to, start)
+  local at = roam_book.centre(rec)
+  if u.distance(at, from) > sight_of(rec) then
+    return false
+  end
+  local _, nearest2 = geometry.leg_share(at.x, at.y, from.x, from.y, to.x, to.y)
+  return math.sqrt(nearest2) >= u.distance(at, start) - u.ARRIVE
+end
+
+function M.group_on_leg(e, from, to, walk, start)
+  local way, weighed = roam_book.way({ from, to }), {}
+  local first, share = nil, math.huge
+  local function passes(rec)
+    return weighed[rec] or not M.bars(rec, walk) or leaves(rec, from, to, start or from)
+  end
+  while true do
+    local rec = roam_book.in_sight_along(e.surface.index, way, 0, passes)
+    if not rec then
+      return first and group_keep_off(first) or nil
+    end
+    weighed[rec] = true
+    local _, at = M.leg_enters(from, to, roam_book.centre(rec), sight_of(rec))
+    if at < share then
+      first, share = rec, at
+    end
+  end
+end
+
 function M.way_enters(e, points, walk)
-  local prev = points[1]
   for i = 2, #points do
     local from, to = points[i - 1], points[i]
-    local nest = M.nest_on_leg(e, from, to)
-    if nest then
-      return nest
-    end
-    for _, q in ipairs(M.samples(from, to)) do
-      local rec = group_danger(e, q, walk)
-      if rec and u.distance(q, rec) < u.distance(prev, rec) then
-        return rec
-      end
-      prev = q
+    local rec = M.nest_on_leg(e, from, to) or M.group_on_leg(e, from, to, walk, points[1])
+    if rec then
+      return rec
     end
   end
   return nil
+end
+
+function M.beside(a, b, rec, offsets)
+  local ux, uy, length = geometry.unit(b.x - a.x, b.y - a.y)
+  local points = {}
+  for _, off in ipairs(length > 0 and offsets or {}) do
+    for _, side in ipairs({ 1, -1 }) do
+      points[#points + 1] = { x = rec.x - uy * side * off, y = rec.y + ux * side * off }
+    end
+  end
+  return points
 end
 
 return M

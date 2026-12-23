@@ -39,21 +39,6 @@ local arcs = require("commands.nest_worm_arc")
 
 local M = {}
 
--- The count of `item` the group holds in its main inventories.
-local function held(group, item)
-  local n = 0
-  for _, m in ipairs(group) do
-    local main = m.e.get_main_inventory()
-    n = n + (main and main.get_item_count(item) or 0)
-  end
-  return n
-end
-
--- Whether the group may use `item`: its recipe unlocked, or a member holds one.
-local function usable(group, item)
-  return tools.enabled(group[1].e.force, item) or held(group, item) > 0
-end
-
 -- The damage a second the worms of `parts` covering a point `off` tiles from `worm` do, by `dps`.
 local function fire_at(parts, worm, off, dps)
   local fire = 0
@@ -200,8 +185,7 @@ local function grenades_short(group, plan)
   local share = math.ceil(plan.grenades / #group)
   local why
   for _, m in ipairs(group) do
-    local main = m.e.get_main_inventory()
-    local have = main and main.get_item_count(tools.GRENADE) or 0
+    local have = tools.held(m.e, tools.GRENADE)
     if have < share then
       ArmsKeep.for_items(m.c, { [tools.GRENADE] = share })
       why = why or string.format("grenade: #%d needs %d grenades, holds %d", m.cid, share, have)
@@ -213,7 +197,7 @@ end
 -- The grenade technique's plan, ready (its grenades held) or nil and why; nil and nil when no
 -- grenade is usable; the third value the cause it covers the worms not.
 local function grenade_technique(group, parts, live_hp)
-  local grenade = usable(group, tools.GRENADE) and tools.grenade(group[1].e.force)
+  local grenade = tools.usable(group, tools.GRENADE) and tools.grenade(group[1].e.force)
   if not grenade then
     return nil, nil, nil, false
   end

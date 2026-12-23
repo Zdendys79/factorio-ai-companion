@@ -29,6 +29,7 @@
 --                          bound with a way round holds nothing: camp_hold.goes_on)
 -- The waves' hold is the bounded hold "wave:<si>" of the base on surface `si`, its start the tick the
 -- waves began without rest (commands/bounded_hold.lua).
+local geometry = require("commands.geometry")
 local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
@@ -71,16 +72,13 @@ local function add(way, x, y)
   if way.left <= 0 then
     return
   end
-  local n = way.n
-  local dx, dy = x - way.xs[n], y - way.ys[n]
-  local d = math.sqrt(dx * dx + dy * dy)
-  if d > way.left then
-    x, y, d = way.xs[n] + dx * way.left / d, way.ys[n] + dy * way.left / d, way.left
+  local from_x, from_y = way.xs[way.n], way.ys[way.n]
+  local ux, uy, length = geometry.unit(x - from_x, y - from_y)
+  if length > way.left then
+    x, y, length = from_x + ux * way.left, from_y + uy * way.left, way.left
   end
-  way.left, n = way.left - d, n + 1
-  way.xs[n], way.ys[n], way.n = x, y, n
-  way.x1, way.y1 = math.min(way.x1, x), math.min(way.y1, y)
-  way.x2, way.y2 = math.max(way.x2, x), math.max(way.y2, y)
+  way.left = way.left - length
+  roam_book.way_add(way, x, y)
 end
 
 -- Her walk to `pos` looked at: the next AHEAD tiles of the walk `q` she is on (its known path
@@ -88,9 +86,8 @@ end
 -- else her whole straight way -- a step is not started whose way enters a sight, so she never
 -- walks toward a step only to be held on its way and turn back.
 local function walk_way(e, pos, q)
-  local p = e.position
-  local left = q and M.AHEAD or math.huge
-  local way = { xs = { p.x }, ys = { p.y }, n = 1, left = left, x1 = p.x, y1 = p.y, x2 = p.x, y2 = p.y }
+  local way = roam_book.way({ e.position })
+  way.left = q and M.AHEAD or math.huge
   local path = q and q.path or {}
   for i = q and q.path_idx or 1, #path do
     add(way, path[i].position.x, path[i].position.y)
@@ -106,8 +103,8 @@ end
 -- enters, and the group whose sight she stands in, or nil (module header).
 local function seen_on_way(e, pos, reach, q)
   local si = e.surface.index
-  local here = roam_book.in_sight_along(si, camp_hold.way_of(e.position), 0)
-  local group = roam_book.in_sight_along(si, camp_hold.way_of(pos), reach or 0)
+  local here = roam_book.in_sight_along(si, roam_book.way({ e.position }), 0)
+  local group = roam_book.in_sight_along(si, roam_book.way({ pos }), reach or 0)
   return group or roam_book.in_sight_along(si, walk_way(e, pos, q), 0, here), here
 end
 

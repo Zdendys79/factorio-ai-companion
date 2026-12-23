@@ -1,6 +1,6 @@
 -- The gather queue's FIND state (queues_gather.lua): the nearest usable tile of the
--- resource (seen, not mined out, not built on, away from seen spawners, out of every seen nest's
--- danger and every group she fled from -- P4: no step walks her into a danger she met --,
+-- resource (seen, not mined out, not built on, out of every seen nest's and camp's danger and
+-- every group she fled from -- P4: no step walks her into a danger she met --,
 -- standable), and the walk to it started.
 --   /fac_ore_edge <resource> <x> <y> [margin [refused]] -> {x, y} the tile a gather from (x, y) takes (an
 --   edge tile where one is near) -- with `margin`, one whose ground within that many tiles lies
@@ -49,20 +49,6 @@ local EDGE_DETOUR = 32
 -- find_retry_deadline in the "find" state)
 local FIND_RETRY_GAP = 60
 
-M.SPAWNER_KEEP = 20 -- tiles a gathered tile keeps off a seen spawner
-
--- Whether a spawner she has seen (its chunk seen: game rule 82, P28) stands within SPAWNER_KEEP
--- of `p`.
-local function near_spawner(surf, p)
-  local found = surf.find_entities_filtered { type = "unit-spawner", position = p, radius = M.SPAWNER_KEEP }
-  for _, s in ipairs(found) do
-    if seen_map.is_seen(surf.index, s.position.x, s.position.y) then
-      return true
-    end
-  end
-  return false
-end
-
 -- Whether point `p` on surface `si` lies in a seen nest's, a camp's or a fled group's danger.
 local function in_danger(si, p)
   return hold_refusal.point_danger(si, p) ~= nil
@@ -76,14 +62,13 @@ local function usable(surf, e, blacklist)
     and seen_map.is_seen(surf.index, e.position.x, e.position.y)
     and not (blacklist and blacklist[_tile_key(e.position)])
     and not M.building_covers_tile(surf, e.position)
-    and not near_spawner(surf, e.position)
     and not in_danger(surf.index, e.position)
     and surf.find_non_colliding_position("character", e.position, 2.5, 0.5)
 end
 
 -- The count of `ores` by the first reason each is unusable (seen_map aside).
 local function rejections(surf, ores, blacklist)
-  local n = { depleted = 0, blacklisted = 0, built_on = 0, near_spawner = 0, in_danger = 0, no_stand_pos = 0 }
+  local n = { depleted = 0, blacklisted = 0, built_on = 0, in_danger = 0, no_stand_pos = 0 }
   for _, e in ipairs(ores) do
     if e.valid then
       if (e.amount or 0) <= 0 then
@@ -92,8 +77,6 @@ local function rejections(surf, ores, blacklist)
         n.blacklisted = n.blacklisted + 1
       elseif M.building_covers_tile(surf, e.position) then
         n.built_on = n.built_on + 1
-      elseif near_spawner(surf, e.position) then
-        n.near_spawner = n.near_spawner + 1
       elseif in_danger(surf.index, e.position) then
         n.in_danger = n.in_danger + 1
       elseif not surf.find_non_colliding_position("character", e.position, 2.5, 0.5) then
@@ -167,7 +150,7 @@ local function find_reachable_resource(surf, from, resource, blacklist)
   return nil,
     string.format(
       "find_reachable_resource: no usable %s within 400 tiles of (%.1f,%.1f) -- total=%d "
-        .. "depleted=%d blacklisted=%d built_on=%d near_spawner=%d in_danger=%d no_stand_pos=%d",
+        .. "depleted=%d blacklisted=%d built_on=%d in_danger=%d no_stand_pos=%d",
       resource,
       from.x,
       from.y,
@@ -175,7 +158,6 @@ local function find_reachable_resource(surf, from, resource, blacklist)
       n.depleted,
       n.blacklisted,
       n.built_on,
-      n.near_spawner,
       n.in_danger,
       n.no_stand_pos
     )

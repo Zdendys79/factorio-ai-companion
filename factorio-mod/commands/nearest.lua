@@ -1,9 +1,9 @@
 -- AI Companion - the nearest entity or tile: closest_in picks it from a list, hand_target the one
--- a hand-over means; nearest_entity / nearest_tile are the search shared by fac_world_nearest and
--- fac_resource_nearest. WHY: a single capped find_entities_filtered returns an arbitrary
--- subset, so "nearest of the first N found" is not the nearest; here the search grows
--- ring by ring and the answer is the true minimum distance within the first ring that
--- holds a match. WHAT: no result cap is ever applied before the minimum is taken.
+-- a hand-over means; within the one in a bounded circle; nearest_entity / nearest_tile are the
+-- search shared by fac_world_nearest and fac_resource_nearest. WHY: a single capped
+-- find_entities_filtered returns an arbitrary subset, so "nearest of the first N found" is not the
+-- nearest; here the search grows ring by ring and the answer is the true minimum distance within
+-- the first ring that holds a match. WHAT: no result cap is ever applied before the minimum is taken.
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 
@@ -58,7 +58,7 @@ local RINGS = { 32, 96, 200 }
 M.MAX_HALF = 200
 
 -- A circle of radius r holds every candidate nearer than r, so the minimum within the
--- first non-empty circle is the global minimum; the square is the final catch-all.
+-- first circle that holds one taken is the global minimum; the square is the final catch-all.
 local function search_areas(center)
   local areas = {}
   for _, r in ipairs(RINGS) do
@@ -80,21 +80,39 @@ local function with_area(filter, area)
   return f
 end
 
+-- The entity of `list` nearest to `center` on `surf` that `accept(e)` takes (nil: every one), or
+-- nil: the engine's own pick where nothing is to be asked of each.
+local function nearest_of(surf, list, center, accept)
+  if accept or #list == 0 then
+    return M.closest_in(list, center, accept)
+  end
+  local best = surf.get_closest(center, list)
+  if best and best.valid then
+    return best
+  end
+  u.log_error("surface.get_closest returned no entity for " .. #list .. " candidates", "nearest_entity")
+  return M.closest_in(list, center)
+end
+
 -- The entity of `filter` (find_entities_filtered keys, no area/limit) nearest to `center`
--- on `surf`, with its distance; nil when none exists within MAX_HALF.
-function M.nearest_entity(surf, center, filter)
+-- on `surf` that `accept(e)` takes (nil: every one), with its distance; nil when none exists
+-- within MAX_HALF.
+function M.nearest_entity(surf, center, filter, accept)
   for _, area in ipairs(search_areas(center)) do
     local es = seen_only(surf, surf.find_entities_filtered(with_area(filter, area)))
-    if #es > 0 then
-      local best = surf.get_closest(center, es)
-      if not (best and best.valid) then
-        u.log_error("surface.get_closest returned no entity for " .. #es .. " candidates", "nearest_entity")
-        best = M.closest_in(es, center)
-      end
+    local best = nearest_of(surf, es, center, accept)
+    if best then
       return best, u.distance(best.position, center)
     end
   end
   return nil
+end
+
+-- The entity of `filter` within `radius` of `center` on `surf` nearest to it that `accept(e)`
+-- takes (nil: every one), or nil: nothing farther is searched.
+function M.within(surf, center, filter, radius, accept)
+  local near = surf.find_entities_filtered(with_area(filter, { position = center, radius = radius }))
+  return M.closest_in(seen_only(surf, near), center, accept)
 end
 
 -- Tile membership in a circle is judged by the tile centre while distances use the tile
