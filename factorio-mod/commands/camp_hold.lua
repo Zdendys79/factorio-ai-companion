@@ -96,7 +96,7 @@ local function way_round(e, pos, reach, group, here)
   for i, span in ipairs(ROUND_SPANS) do
     offsets[i] = sight * span
   end
-  for _, w in ipairs(ground.beside(p, pos, group, offsets)) do
+  for _, w in ipairs(ground.beside(e, p, pos, group, offsets)) do
     if not roam_book.in_sight_along(si, roam_book.way({ p, w, pos }), 0, here) then
       return w
     end

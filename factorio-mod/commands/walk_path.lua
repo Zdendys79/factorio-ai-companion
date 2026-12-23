@@ -1,6 +1,11 @@
 -- The game pathfinder's route for her walk (walk_tick.lua): the request
--- (from a dry start), its result taken into the queue (q.path), and the wait for the
--- walk's first route.
+-- (from a dry start), its result taken into the queue (q.path), the wait for the
+-- walk's first route, and the one answer whether there is no route at all (no_route: every job
+-- that waits for a walk asks it -- a place no way leads to is given up with that cause, not
+-- walked at in a straight line until its deadline) and what is at fault: the place, a waypoint of
+-- her way round to it, or where she stands.
+-- storage.no_route_since[cid] = {x, y, apart}: the first place she found no route to since her last
+-- route, and whether a place apart from it had none either.
 local u = require("commands.init")
 local walks = require("commands.walk")
 
@@ -11,6 +16,19 @@ local M = {}
 -- the walk then fell back to a straight line with no route round water or cliffs. One
 -- wider request (once per walk) ends the route at the cell's edge instead.
 local PATH_WIDE_RADIUS = 6
+
+-- the pathfinder's verdicts in a row (each after the wide request) that make a place one no route
+-- leads to: one alone may be the fault of where she stood (a shore, a tight gap)
+local NO_ROUTE_VERDICTS = 2
+-- this many tiles nearer to the target than at the last verdict, she stands at a new start: its
+-- verdict is a first one again (the straight way may still bring her within the work's reach)
+local NEW_START_TILES = 5
+-- two places farther apart than this are not one goal (each request ends within PATH_WIDE_RADIUS):
+-- no route to either blames where she stands
+local APART_TILES = 2 * PATH_WIDE_RADIUS
+-- the start of a cause that is no fault of the place she was sent to (Python reads it:
+-- build_blame.STUCK_ON_WAY)
+local STUCK_ON_WAY = "stuck on the way: "
 
 -- The path's START: her own position, unless her collision box overlaps a tile that
 -- blocks characters (the "player" collision layer: water, out-of-map, ...). Live
@@ -108,28 +126,22 @@ local function request_walk_path(cid, q, e)
   end
 end
 
--- the task pool's walk to a step: its deadline was set from the straight distance;
--- a route round a lake is longer -- the deadline grows to the route's length (25
--- ticks a tile, as u.approach_deadline), never shrinks (factorio-ai: a smoke's
--- upkeep walks timed out 63 and 103 tiles from their targets). Only by the walk's
--- FIRST route (route_extend, set at the walk's start): a stuck walk re-paths every
--- ~150 ticks, and each later route would push the deadline out again -- a walk
--- that never ends (review)
-local function extend_step_deadline(cid, path)
-  local active = storage.active_step and storage.active_step[cid]
-  if active and active.state == "walking" and active.approach_deadline and active.route_extend then
-    active.route_extend = nil
-    local len, prev = 0, path[1].position
-    for i = 2, #path do
-      local p = path[i].position
-      len = len + u.distance(prev, p)
-      prev = p
-    end
-    local by_route = game.tick + math.max(1800, math.floor(len * 25))
-    if by_route > active.approach_deadline then
-      active.approach_deadline = by_route
-    end
+-- Why: whoever set the walk bounded it by the straight way; a route round a lake is longer, and
+-- its walk would be called late. What: the ticks the leg's route takes beyond its straight way
+-- added to the walk's grace (init.lua walk_grace), by the leg's FIRST route only -- a stuck walk
+-- asks again and again, and each later route would push its deadline out for ever.
+local function note_route_ticks(q, path)
+  if q.route_counted then
+    return
   end
+  q.route_counted = true
+  local length, prev = 0, path[1].position
+  for i = 2, #path do
+    length = length + u.distance(prev, path[i].position)
+    prev = path[i].position
+  end
+  local beyond = math.max(0, length - u.distance(path[1].position, q.target))
+  q.route_ticks = (q.route_ticks or 0) + math.floor(beyond * u.APPROACH_TICKS_PER_TILE)
 end
 
 -- DIAGNOSTIC (task #49, 2026-07-09): needs_destroy_to_reach is stored above but was
@@ -161,12 +173,76 @@ end
 local function take_route(cid, q, path)
   q.path = path -- array of {position=, needs_destroy_to_reach=}
   q.path_idx = 1
-  extend_step_deadline(cid, path)
+  q.no_path_tick, q.no_path_run, q.no_path_left, q.no_path_felled, q.shut_in = nil, nil, nil, nil, nil
+  if storage.no_route_since then
+    storage.no_route_since[cid] = nil
+  end
+  note_route_ticks(q, path)
   log_needs_destroy(cid, path)
 end
 
+-- Why: one place with no route may be the place's fault, two apart from each other with no route
+-- found between them are hers -- shut in, she would condemn every place she is sent to. What:
+-- whether her walk `q` is the second such (no_route_since), its verdict noted.
+local function shut_in(cid, q)
+  storage.no_route_since = storage.no_route_since or {}
+  local first = storage.no_route_since[cid]
+  if not first then
+    storage.no_route_since[cid] = { x = q.target.x, y = q.target.y, apart = false }
+    return false
+  end
+  first.apart = first.apart or u.distance(first, q.target) > APART_TILES
+  return first.apart
+end
+
+-- Whether an obstacle on the way of the walk `q` came down since its last verdict, or is being mined:
+-- she cuts her way to the place, and the next verdict is asked from new ground.
+local function cuts_through(q)
+  local felled = q.clearing_ticks or 0
+  local cut = q.clearing_target ~= nil or felled > (q.no_path_felled or 0)
+  q.no_path_felled = felled
+  return cut
+end
+
+-- The pathfinder's final verdict on the walk from where she stands now: one more in a row, or the
+-- first from a new start (NEW_START_TILES nearer, or through what she felled: cuts_through).
+local function note_verdict(cid, q)
+  q.no_path_tick = game.tick
+  q.shut_in = shut_in(cid, q)
+  local c = u.get_companion(cid)
+  local left = c and q.target and u.distance(c.entity.position, q.target) or nil
+  local nearer = left and q.no_path_left and left <= q.no_path_left - NEW_START_TILES
+  local new_start = cuts_through(q) or nearer
+  q.no_path_run = new_start and 1 or (q.no_path_run or 0) + 1
+  q.no_path_left = left
+end
+
+-- Why her walk `q` leads nowhere, or nil: the pathfinder found no route to its target, with the
+-- wide goal tolerance too, `verdicts` times in a row (default NO_ROUTE_VERDICTS) and none since.
+-- @return string|nil why, string|nil what is at fault: "place" ("no route: ..."), or -- the place
+--   itself never judged, STUCK_ON_WAY -- "waypoint" (one of her way round to it) or "start" (shut_in)
+function M.no_route(q, verdicts)
+  if not q or (q.no_path_run or 0) < (verdicts or NO_ROUTE_VERDICTS) then
+    return nil
+  end
+  local none = string.format(
+    "no route: the pathfinder found none to (%.1f,%.1f), %d time(s) in a row",
+    q.target.x,
+    q.target.y,
+    q.no_path_run
+  )
+  if q.then_walk then
+    local goal = walks.last(q).target
+    local text = "%s%s -- a waypoint of her way round to (%.1f,%.1f)"
+    return string.format(text, STUCK_ON_WAY, none, goal.x, goal.y), "waypoint"
+  elseif q.shut_in then
+    return STUCK_ON_WAY .. none .. ", nor to a place apart from it since her last route", "start"
+  end
+  return none, "place"
+end
+
 -- No route found: one wide retry first, then the walk falls back to a straight line.
-local function no_route(cid, q, ev)
+local function route_missed(cid, q, ev)
   q.path = nil -- no route found / try later -> straight-line fallback
   q.path_failed_tick = game.tick
   if not q.path_radius then
@@ -177,10 +253,9 @@ local function no_route(cid, q, ev)
     return
   end
   -- the pathfinder's verdict, even with the wide goal tolerance: no route to the
-  -- target (not a "try again later" of a busy pathfinder) -- a gather judges its tile
-  -- unreachable by it (queues_gather)
+  -- target (not a "try again later" of a busy pathfinder)
   if not ev.try_again_later then
-    q.no_path_tick = game.tick
+    note_verdict(cid, q)
   end
   -- DIAGNOSTIC (task #49, 2026-07-09): distinguishes "pathfinder genuinely found no
   -- route" (this branch) from "needs to destroy something" (above) and from "still
@@ -222,7 +297,7 @@ function M.on_path_finished(ev)
   if ev.path and #ev.path > 0 then
     take_route(cid, q, ev.path)
   else
-    no_route(cid, q, ev)
+    route_missed(cid, q, ev)
   end
 end
 

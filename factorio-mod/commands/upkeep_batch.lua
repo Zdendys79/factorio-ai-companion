@@ -3,9 +3,9 @@
 -- WOOD; her wood keep: upkeep_fuel_keep.wood_keep); a need n is
 -- {e = the burner, into = its fuel chest or nil, t, target, usage, full = true for a
 -- burner filled to full, missing_j = the joules a fuel chest lacks} (upkeep_need).
-local R = require("commands.reservations")
-local u = require("commands.init")
+local Free = require("commands.free_stock")
 local FuelKeep = require("commands.upkeep_fuel_keep")
+local Need = require("commands.upkeep_need")
 local M = {}
 
 -- The inventory an upkeep task fills: the fuel chest (need.into) or the burner's slot.
@@ -184,19 +184,26 @@ function M.short_entry(cfg, n)
   return { want = math.min(math.max(want, least), room), t = n.t, target = n.target, plant = n.plant }
 end
 
--- What she may give of a fuel other than coal (`inv` her main inventory): wood above
+-- What she holds free of a fuel for a need that comes first (`comes_first`: upkeep_need, nil: it
+-- does not): the builds' stock is left but for one that does (below 0: the builds want more).
+-- `fetched`: what of it she fetched for the burners (free_stock.lua), nil: it is not fetched for them.
+function M.free_fuel(cid, c, item, comes_first, fetched)
+  return Free.free(cid, c, item, { task = { comes_first = comes_first }, hold = "builds", fetched = fetched })
+end
+
+-- What she (`c`) may give need n of a fuel other than coal: wood above
 -- her wood keep (upkeep_fuel_keep.wood_keep: none once a production makes the small poles;
--- `keep` false: the keep too), any other all she holds unreserved; `extra` as in choose.
-local function free_other(cfg, inv, item, extra, keep, cid)
-  local free = inv.get_item_count(item) - R.get(cid, item) + (extra[item] or 0)
+-- `keep` false: the keep too), any other all she holds free; `extra` as in choose.
+local function free_other(cfg, n, item, extra, keep, cid, c)
+  local free = M.free_fuel(cid, c, item, Need.comes_first(n)) + (extra[item] or 0)
   if item == cfg.WOOD and keep then
-    free = free - FuelKeep.wood_keep(u.get_companion(cid))
+    free = free - FuelKeep.wood_keep(c)
   end
   return free
 end
 
 -- The fuel an upkeep task for need n takes (`extra`: what a task about to be replaced
--- would release, by item; `inv` her main inventory; `blocked`: another task waits for
+-- would release, by item; `c` her record; `blocked`: another task waits for
 -- coal; `free_coal` her free coal above the floor). A slot already holding another fuel
 -- (only that fits it -- review: wood left to run dry): topped up with it from her
 -- surplus; else, at a burner, coal swapped in (the fuel step moves the other fuel into
@@ -210,29 +217,29 @@ end
 -- burned; the fill goes on); else coal, unless another task waits for it. A dark base's boiler
 -- (upkeep_dark_plant): its portion of the fuel chosen for it (n.dark_fuel, n.portion).
 -- (item, amount, whether free coal is what limits it, swap)
-function M.choose(cfg, n, extra, inv, blocked, free_coal, cid)
+function M.choose(cfg, n, extra, c, blocked, free_coal, cid)
   if n.dark_fuel then -- (a dark base's boiler: its portion -- upkeep_dark_plant)
     return n.dark_fuel, n.portion, false, false
   end
   local held = M.held_fuel(cfg, n)
   if held then
-    local amount = M.other(cfg, n, held, free_other(cfg, inv, held, extra, true, cid), true)
+    local amount = M.other(cfg, n, held, free_other(cfg, n, held, extra, true, cid, c), true)
     if amount >= 1 or n.into then
       return held, amount, false, false
     end
     -- (a swap only when her inventory has room for what comes out -- review: else the
     -- step failed at every scan)
     local coal_n, coal_short = 0, false
-    if not blocked and M.swap_fits(n, cfg.FUEL, inv) then
+    if not blocked and M.swap_fits(n, cfg.FUEL, c.entity.get_main_inventory()) then
       coal_n, coal_short = M.coal(cfg, n, free_coal, extra[cfg.FUEL], true)
     end
     if coal_n >= 1 then
       return cfg.FUEL, coal_n, false, true
     end
-    amount = M.other(cfg, n, held, free_other(cfg, inv, held, extra, false, cid), true)
+    amount = M.other(cfg, n, held, free_other(cfg, n, held, extra, false, cid, c), true)
     return held, amount, amount < 1 and coal_short, false
   end
-  local wood_n = M.other(cfg, n, cfg.WOOD, free_other(cfg, inv, cfg.WOOD, extra, true, cid), true)
+  local wood_n = M.other(cfg, n, cfg.WOOD, free_other(cfg, n, cfg.WOOD, extra, true, cid, c), true)
   if wood_n >= 1 or blocked then
     return cfg.WOOD, wood_n, false, false
   end

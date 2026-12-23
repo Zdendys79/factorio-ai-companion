@@ -1,8 +1,9 @@
 -- The task pool's needs (task_pool.lua tick): every active task's outstanding needs
--- reserved from her inventory once it changed (or a reservation was released anywhere),
+-- reserved from her inventory once it changed (or a reservation or a hold ended anywhere),
 -- and an upkeep task whose needs stay unmet too long failed.
 local u = require("commands.init")
 local task_book = require("commands.task_book")
+local Hold = require("commands.controller_hold")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 local priority = require("commands.priority")
@@ -104,7 +105,7 @@ end
 
 -- The task's needs reserved from what her inventory holds free.
 local function reserve(t, c)
-  local reserved, still_needed = ledger.reserve_needs(t.cid, c, t.needs, t.steps)
+  local reserved, still_needed = ledger.reserve_needs(t, c, t.needs)
   for item, count in pairs(reserved) do
     t.reserved[item] = (t.reserved[item] or 0) + count
   end
@@ -150,14 +151,9 @@ function M.refresh()
     return
   end
   storage.inv_count_cache = storage.inv_count_cache or {}
-  -- reservation_epoch check (2026-07-09, see release_reservations' own comment for the
-  -- full live-caught symptom): a task's needs must be re-evaluated not just when ITS
-  -- OWN companion's inventory total changes, but also whenever ANY task anywhere
-  -- released a reservation -- that release alone can be exactly what makes previously
-  -- unavailable stock available now, with zero accompanying inventory-total change
-  -- for THIS companion. epoch_changed is true at most once per actual release (cheap),
-  -- and forces the full inv-count-mismatch bypass below for every pending task this
-  -- call, exactly once.
+  -- What became free without a change of her inventory (reservations.look_again: a reservation given
+  -- back, a hold of the controller's ended or past its deadline) may be what a task waits for.
+  Hold.expire()
   local epoch = storage.reservation_epoch or 0
   local epoch_changed = (storage.last_seen_reservation_epoch or -1) ~= epoch
   storage.last_seen_reservation_epoch = epoch

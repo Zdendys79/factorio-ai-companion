@@ -14,8 +14,8 @@
 --        the item `entity` placed as its tile on the tile under (x, y), only where that tile
 --        is water.
 -- The task's active step carries the lay's walk: state "laying", walking (a walk of
--- its own runs), approach_deadline, approach_tries, and the record of its no-progress clock
--- (stale: queues_core.advance_stale).
+-- its own runs), walk_for (the number of the piece it leads to), approach_deadline,
+-- approach_tries, and the record of its no-progress clock (stale: queues_core.advance_stale).
 
 local u = require("commands.init")
 local build_area = require("commands.build_area")
@@ -27,6 +27,8 @@ local stand_spot = require("commands.stand_spot")
 local lane_check = require("commands.lane_check")
 local piece_adopt = require("commands.piece_adopt")
 local walks = require("commands.walk")
+local walk_path = require("commands.walk_path")
+local nest_way = require("commands.walk_nest_way")
 local core = require("commands.queues_core")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
@@ -36,6 +38,9 @@ local M = {}
 
 M.APPROACH_RETRIES = 2 -- fresh walks to a piece before the step fails (as the belt queue)
 M.LOOKAHEAD = 8 -- pieces ahead she walks toward while laying (walk_ahead)
+-- tiles beyond her reach from which on a walk to a piece is planned round the seen nests and camps:
+-- the few steps to a nearer one bring her into no danger she does not lay in already
+local PLAN_BEYOND = 5
 
 -- Stop a walk of the lay's own (the step ends or is cancelled, a deadline ran out).
 function M.stop_walk(cid, c, active)
@@ -48,48 +53,79 @@ function M.stop_walk(cid, c, active)
   end
 end
 
--- Start a walk of the lay's own toward `aim` (a free spot for her near it).
-local function start_walk(cid, c, active, aim)
-  walks.set(cid, {
-    target = c.entity.surface.find_non_colliding_position("character", aim, 3, 0.5) or aim,
-  }, "pool lay")
-  active.walking = true
+-- The waypoints of her walk to `spot`, near the piece at `aim`: planned round the seen nests and camps
+-- when it leads far (PLAN_BEYOND), or nil and why no safe way leads there.
+local function way_to(c, aim, spot)
+  if u.distance(c.entity.position, aim) <= (c.entity.build_distance or 10) + PLAN_BEYOND then
+    return {}
+  end
+  return nest_way.plan(c.entity, spot)
+end
+
+-- Start a walk of the lay's own toward `aim` (a free spot for her near it) for the piece `number`.
+-- Its length, or nil and why no safe way leads there (a step a fight held; no walk started).
+local function start_walk(cid, c, active, aim, number)
+  local spot = c.entity.surface.find_non_colliding_position("character", aim, 3, 0.5) or aim
+  local ways, refused = way_to(c, aim, spot)
+  if not ways then
+    return nil, refused
+  end
+  walks.set(cid, nest_way.routed(ways, { target = spot }), "pool lay")
+  active.walking, active.walk_for = true, number
+  return nest_way.length(c.entity.position, ways, spot)
+end
+
+-- Why the walk to the piece `number` is over before its deadline, or nil: no route leads to it
+-- (walk_path.no_route). A walk toward another piece (walk_ahead) that finds none only ends: the
+-- piece she needs now gets a walk of its own.
+local function no_route(cid, c, active, number)
+  local why = active.walking and walk_path.no_route(walks.get(cid)) or nil
+  if not why then
+    return nil
+  end
+  M.stop_walk(cid, c, active)
+  return active.walk_for == number and why or nil
+end
+
+-- The spot she walks to for the piece `p`: the piece, or after a try that failed one between her and
+-- it, reach - 2 short of it.
+local function aim_at(c, active, p, reach)
+  local aim = { x = p.x, y = p.y }
+  local pos = c.entity.position
+  local d = u.distance(pos, aim)
+  if (active.approach_tries or 0) == 0 or d == 0 then
+    return aim
+  end
+  local back = math.min(d, math.max(0, reach - 2))
+  return { x = aim.x + (pos.x - aim.x) / d * back, y = aim.y + (pos.y - aim.y) / d * back }
 end
 
 -- Walk toward the piece `p` out of her reach. Returns nil while walking, or the
--- step's failure reason. Its deadline counts from the first walk to this piece (a walk
--- the walker ended short of reach is started again under the same deadline); at the
--- deadline a fresh try, APPROACH_RETRIES times, aims at a spot between her and the
--- tile, reach - 2 short of it (as the belt queue), then the step fails.
+-- step's failure reason: no safe way leads there, or its tries are spent. Its deadline counts from
+-- the first walk to this piece (a walk the walker ended short of reach is started again under the
+-- same deadline); at the deadline (moved on by the walk's grace), or once no route leads there, a
+-- fresh try, APPROACH_RETRIES times (aim_at), then the step fails with the last try's cause.
 local function approach(cid, c, active, p, reach, done, total)
-  if active.approach_deadline and game.tick >= active.approach_deadline then
+  local missing = no_route(cid, c, active, done + 1)
+  if missing or (active.approach_deadline and game.tick >= active.approach_deadline + u.walk_grace(cid)) then
     M.stop_walk(cid, c, active)
     active.approach_deadline = nil
     if (active.approach_tries or 0) >= M.APPROACH_RETRIES then
-      return string.format(
-        "cannot reach belt tile (%s,%s) -- %d/%d laid before giving up",
-        p.x,
-        p.y,
-        done,
-        total
-      )
+      local cause = missing and ": " .. missing or ""
+      local text = "cannot reach belt tile (%s,%s)%s -- %d/%d laid before giving up"
+      return string.format(text, p.x, p.y, cause, done, total)
     end
     active.approach_tries = (active.approach_tries or 0) + 1
   end
-  if not active.approach_deadline then
-    active.approach_deadline = u.approach_deadline(c.entity.position, { x = p.x, y = p.y })
-  end
+  local length, refused
   if not active.walking then
-    local aim = { x = p.x, y = p.y }
-    if (active.approach_tries or 0) > 0 then
-      local pos = c.entity.position
-      local d = u.distance(pos, aim)
-      local back = math.min(d, math.max(0, reach - 2))
-      if d > 0 then
-        aim = { x = aim.x + (pos.x - aim.x) / d * back, y = aim.y + (pos.y - aim.y) / d * back }
-      end
+    length, refused = start_walk(cid, c, active, aim_at(c, active, p, reach), done + 1)
+    if refused then
+      return string.format("%s (%d/%d laid)", refused, done, total)
     end
-    start_walk(cid, c, active, aim)
+  end
+  if not active.approach_deadline then
+    active.approach_deadline = u.approach_deadline(c.entity.position, { x = p.x, y = p.y }, length)
   end
   return nil
 end
@@ -98,15 +134,16 @@ end
 -- fresh walk per piece made a lay slower than the belt queue, live): with no walk of
 -- its own running, one toward the piece LOOKAHEAD ahead, once that piece is farther
 -- than reach - 2. No deadline of its own -- the no-progress check covers it, and a
--- piece out of reach gets approach's.
+-- piece out of reach gets approach's, as does the refusal of one no safe way leads to.
 local function walk_ahead(cid, c, active, step, done)
   if active.walking then
     return
   end
-  local q = step.pieces[math.min(#step.pieces, done + M.LOOKAHEAD)]
+  local number = math.min(#step.pieces, done + M.LOOKAHEAD)
+  local q = step.pieces[number]
   local reach = c.entity.build_distance or 10
   if q and u.distance(c.entity.position, { x = q.x, y = q.y }) > reach - 2 then
-    start_walk(cid, c, active, { x = q.x, y = q.y })
+    start_walk(cid, c, active, { x = q.x, y = q.y }, number)
   end
 end
 

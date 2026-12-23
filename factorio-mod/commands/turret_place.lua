@@ -3,8 +3,8 @@
 --
 -- Why: the backline (commands/nest_backline_place.lua) and the stand (commands/combat_stand.lua)
 -- both set down a turret she carries and fill it from what she holds -- never an item made from
--- nothing (no cheating); one place does it for both. The stand's turrets stand only for one fight
--- and are picked up after it, so they are booked apart (commands/stand_turrets.lua).
+-- nothing (no cheating); one place does it for both. Each keeps its own book of what it set down
+-- (commands/clearing_turrets.lua reads them all: a fight's turret is no guard of the base).
 -- What:
 -- - place(e, spot, ammo, magazines, inventories): one turret of her main inventory set down at
 --   `spot` (commands/piece_place.lua), then filled with up to `magazines` of `ammo` moved from

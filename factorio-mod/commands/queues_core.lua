@@ -134,79 +134,6 @@ local function fmt_maybe_pos(v)
   return tostring(v)
 end
 
--- A gather's walk to its tile stalled (`why`): that one tile blacklisted -- never its neighbourhood,
--- which may well be reached --, the next candidate looked for.
-function M.leave_stalled_tile(cid, c, q, why)
-  q.no_route_run = 0 -- (no verdict of the pathfinder: the run of verdicts ends)
-  q.blacklist = q.blacklist or {}
-  q.blacklist[M.tile_key(q.entity_pos)] = true
-  u.log_error(
-    string.format(
-      "gather_queues: companion %d leaves the '%s' tile at (%.1f,%.1f): %s -- blacklisted",
-      cid,
-      q.resource,
-      q.entity_pos.x,
-      q.entity_pos.y,
-      why
-    ),
-    "gather_queue"
-  )
-  walks.stop(cid, c.entity)
-  q.walk = nil
-  q.state = "find"
-end
-
--- how many tiles in a row she may stand still on the way to before her gather ends: one is the
--- tile's fault, two are where she stands
-local MAX_STALLS = 2
-
--- The gather approach's answer to the backstop, whose limit lies below the approach's own deadline:
--- the tile left for the next one (true: the gather goes on), or, MAX_STALLS in a row, the gather's
--- end with that cause (none_why).
-local function recover_gather_approach(cid, c, q)
-  M.leave_stalled_tile(cid, c, q, string.format("no progress for %d ticks", M.UNIVERSAL_STALE_TICKS))
-  q.stall_run = (q.stall_run or 0) + 1
-  if q.stall_run < MAX_STALLS then
-    q._stale_total, q._stale_pos, q._stale_ticks = nil, nil, 0
-    return true
-  end
-  local at = c.entity.position
-  q.none_why = string.format(
-    "she stood still on the way to %d %s tiles in a row at (%.1f,%.1f)",
-    q.stall_run,
-    q.resource,
-    at.x,
-    at.y
-  )
-  return false
-end
-
--- The gather mine state's answer to the backstop, for a stall neither of its own bounds caught
--- (queues_gather_mine: SELECT_FAIL_TICKS, MINE_STUCK_TICKS): the tile she mined -- the one she was
--- sent to may be its neighbour -- blacklisted, so that the next gather does not walk back to it, and
--- the cause named (none_why).
-local function recover_gather_mine(q)
-  q.blacklist = q.blacklist or {}
-  local key = q.last_res_key or M.tile_key(q.entity_pos)
-  q.blacklist[key] = true
-  q.none_why = string.format("mining the %s tile %s made no progress", q.resource, key)
-  u.log_error("gather_queues: " .. q.none_why .. " -- blacklisted, the gather ends", "gather_queue")
-end
-
--- Each queue type's own recovery before the backstop stops it; true when the gather
--- goes on with another tile (the queue is not stopped this tick).
-local function recover(queue_name, cid, c, q)
-  if queue_name ~= "gather_queues" or not (q.entity_pos and q.resource) then
-    return false
-  end
-  if q.state == "approach" then
-    return recover_gather_approach(cid, c, q)
-  elseif q.state == "mine" then
-    recover_gather_mine(q)
-  end
-  return false
-end
-
 -- (clearing: what she was after -- the stall's diagnosis, smoke 2026-11-20: she
 -- stood 605 ticks at the same spot, "state clearing", nothing said which obstacle)
 local function clearing_what(q, pos)
@@ -272,7 +199,7 @@ local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
   -- instead of leaving run_end_tick nil forever.
   q.run_end_tick = game.tick
   -- (a gather waits as "done" for its status poll, get_gather_status, which reads the blacklist
-  -- the recovery above filled; the queues with no such reader are removed at once)
+  -- its own answer (`stalled`) filled; the queues with no such reader are removed at once)
   if queue_name == "gather_queues" then
     -- (a gather's own walk stops with it -- only its own: queues_gather q.walk)
     walks.drop(cid, q.walk)
@@ -309,9 +236,10 @@ local function rests(cid, q, c, afresh)
 end
 
 -- One queue entry's tick: rested for a fight, else the backstop's no-progress check, else its own
--- processor.
-local function process_one(queue_name, processor, afresh, cid, q, c, to_remove)
-  if rests(cid, q, c, afresh) then
+-- processor (`own`: process_queue's processor, afresh and stalled).
+local function process_one(queue_name, own, cid, q, c, to_remove)
+  local stalled = own.stalled
+  if rests(cid, q, c, own.afresh) then
     return
   end
   local total = c.entity.get_inventory(defines.inventory.character_main).get_item_count()
@@ -345,13 +273,14 @@ local function process_one(queue_name, processor, afresh, cid, q, c, to_remove)
       ),
       queue_name
     )
-    -- (a gather that goes on with another tile keeps its queue)
-    if not recover(queue_name, cid, c, q) then
+    if stalled and stalled(cid, q, c) then
+      q._stale_total, q._stale_pos, q._stale_ticks = nil, nil, 0 -- (it goes on: its clock afresh)
+    else
       stop_stalled(queue_name, cid, c, q, pos, to_remove)
     end
     return
   end
-  local should_remove = processor(cid, q, c)
+  local should_remove = own.processor(cid, q, c)
   if q.state == "done" or q.state == "failed" then
     M.emit_end(queue_name, cid, q)
   end
@@ -361,20 +290,22 @@ local function process_one(queue_name, processor, afresh, cid, q, c, to_remove)
 end
 
 -- Every entry of the queue `queue_name` one pass on by its `processor` (cid, q, c); a job with
--- `afresh` (cid, q, c) rests while she fights and starts its way again by it (rests).
-function M.process_queue(queue_name, processor, afresh)
+-- `afresh` (cid, q, c) rests while she fights and starts its way again by it (rests); one with
+-- `stalled` (cid, q, c) answers the no-progress backstop itself first: true when it goes on.
+function M.process_queue(queue_name, processor, afresh, stalled)
   local queues = storage[queue_name]
   if not queues then
     return
   end
 
+  local own = { processor = processor, afresh = afresh, stalled = stalled }
   local to_remove = {}
   for cid, q in pairs(queues) do
     local c = M.valid_companion(cid)
     if not c then
       to_remove[#to_remove + 1] = cid
     else
-      process_one(queue_name, processor, afresh, cid, q, c, to_remove)
+      process_one(queue_name, own, cid, q, c, to_remove)
     end
   end
 

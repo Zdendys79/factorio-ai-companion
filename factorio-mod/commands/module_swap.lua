@@ -10,14 +10,14 @@
 -- `replace` (a lower level) or `item` itself at a lower quality than the best `item` she holds
 -- -- each exchanged for that best one: her piece taken out of her inventory first, the slot set
 -- only once it came out, the old module then into her inventory (on the ground beside her if it
--- does not fit: nothing is lost). Uses what she holds FREE (ledger.free_count, as the fill
+-- does not fit: nothing is lost). Uses what she holds FREE (free_stock.givable, as the fill
 -- step). Result {swapped, item, quality, into, out = {NAME = count}}; none swapped fails the
 -- step (the caller's steps are optional). The modules taken out are her surplus from the first
 -- one (upkeep_surplus.KEEP_NONE_TYPES): her put-away brings them to a store.
 
 local u = require("commands.init")
 local give_back = require("commands.give_back")
-local ledger = require("commands.task_pool_ledger")
+local Free = require("commands.free_stock")
 local nearest = require("commands.nearest")
 local targeting = require("commands.task_pool_targeting")
 
@@ -144,7 +144,7 @@ function M.run(c, t, step)
     return false, "module_swap: she holds no " .. item
   end
   local held = inv.get_item_count { name = item, quality = quality.name }
-  local free = math.min(held, (ledger.givable_count(t, c, item, inv.get_item_count(item))))
+  local free = math.min(held, (Free.givable(t, c, item, inv.get_item_count(item))))
   local most = math.min(math.floor(tonumber(step.count) or 1), free)
   local want = { lower = lower, item = item, quality = quality }
   local swapped, out = swap_lower(c, inv, modules, want, most)

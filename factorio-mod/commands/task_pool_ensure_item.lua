@@ -5,9 +5,7 @@
 -- the step-handler cluster or the scheduler tick, which both stay in task_pool.lua,
 -- which requires this module and calls into it for start_ensure_item_action below.
 
-local R = require("commands.reservations")
-local Hold = require("commands.controller_hold")
-local Gathered = require("commands.task_pool_ensure_gathered")
+local Free = require("commands.free_stock")
 local wood_pick = require("commands.task_pool_wood_pick")
 local queues = require("commands.queues")
 local fetch = require("commands.task_pool_fetch")
@@ -107,8 +105,8 @@ end
 
 -- held(item) for the need at the top of the stack: what she holds of it less what OTHER
 -- tasks have reserved and what another build's fetched stock holds -- a build ranked at or above
--- this task's: a lower one's yields (controller_hold.held_stock,
--- the task's own build's stock -- t.stock_owners, named by its submit -- left out: a build
+-- this task's: a lower one's yields (free_stock.balance; the task's own build's stock --
+-- t.stock_owners, named by its submit -- left out: a build
 -- short of its stock keeps what it gathered for its next try, factorio-ai build_stock_ops)
 -- and what the short tasks ranked above it claim (task_pool_claims: the plates of the top-ranked
 -- build go to it first) -- theirs is not this task's (review: an upkeep task's reserved coal
@@ -125,14 +123,8 @@ local function held_counter(c, inv, t, need)
     if need.raw and item == need.item then
       return inv.get_item_count(item)
     end
-    -- this task's own part of storage.reserved: its reservation less what its steps
-    -- used up already (ledger.consume took that out of storage.reserved), and what its
-    -- step gathered (task_pool_ensure_gathered)
-    local others = R.get(t.cid, item) - R.own_unused(t, item) - Gathered.own(t, item)
-    local free = inv.get_item_count(item)
-      - math.max(0, others)
-      - Hold.held_stock(t.cid, item, t.stock_owners, t.priority)
-      - Claims.above(t, item, inv)
+    local balance = Free.balance(t.cid, item, inv.get_item_count(item), { task = t, hold = "stock" })
+    local free = balance - Claims.above(t, item, inv)
     if item == need.item then
       free = free + queued
     end

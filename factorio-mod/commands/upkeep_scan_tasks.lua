@@ -7,6 +7,7 @@ local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local Fetch = require("commands.upkeep_fetch")
+local Fetched = require("commands.upkeep_fetched")
 local B = require("commands.upkeep_batch")
 local Claims = require("commands.task_pool_claims")
 local Logs = require("commands.upkeep_logs")
@@ -43,8 +44,12 @@ local function rank(needs)
   return by_key
 end
 
-local function free_coal(cfg, s)
-  return s.inv.get_item_count(cfg.FUEL) - R.get(s.cid, cfg.FUEL) - cfg.COAL_FLOOR
+-- Her free coal above the floor for a need that comes first or not (upkeep_batch.free_fuel): the coal
+-- she fetched for the burners is theirs, whatever the builds still want (what she holds for the builds
+-- is her floor too: none is kept out of the fetched coal while it covers it).
+local function free_coal(cfg, s, comes_first)
+  local fetched = Fetched.left(s.cid) + cfg.COAL_FLOOR
+  return B.free_fuel(s.cid, s.c, cfg.FUEL, comes_first, fetched) - cfg.COAL_FLOOR
 end
 
 -- the fuel an upkeep task for need n takes (upkeep_batch.choose; `extra`: what a task
@@ -54,9 +59,9 @@ local function choose(cfg, s, n, extra)
     cfg,
     n,
     extra or {},
-    s.inv,
+    s.c,
     held_back(s, n),
-    free_coal(cfg, s),
+    free_coal(cfg, s, Need.comes_first(n)),
     s.cid
   )
 end
@@ -111,13 +116,17 @@ local function submit(cfg, s, n, amount, item, swap)
       swap = swap or nil,
     }
   -- (a dark base's portion she does not hold is got by the task itself: upkeep_dark_plant)
-  local r = ledger.submit_task(s.cid, n.get and { n.get, step } or { step }, "upkeep", n.p)
+  -- (one that comes first is never ranked below a build whose turn is due:
+  -- task_pool_pick.below_due)
+  local r = ledger.submit_task(s.cid, n.get and { n.get, step } or { step }, "upkeep", n.p, {
+    comes_first = Need.comes_first(n),
+    dry_tick = Need.dry_tick(n),
+  })
   if r.task_id then
     s.mine[n.key] = r.task_id
-    -- (one that comes first is never ranked below a build whose turn is due:
-    -- task_pool_pick.below_due)
-    storage.tasks[r.task_id].comes_first = Need.comes_first(n)
-    storage.tasks[r.task_id].dry_tick = Need.dry_tick(n)
+    if item == cfg.FUEL then
+      Fetched.spend(s.cid, amount)
+    end
     -- (a burner given less than its room, a fuel chest less than its 4 stacks -- her
     -- coal or wood short: the fill goes on past the low mark until full -- reviews of
     -- 0.16.177)
@@ -144,7 +153,7 @@ local function lend_if_first(cfg, s, n)
     return
   end
   local want = B.wanted(n.e, n, cfg.FUEL)
-  local missing = want - math.max(0, free_coal(cfg, s))
+  local missing = want - math.max(0, free_coal(cfg, s, Need.comes_first(n)))
   if missing > 0 then
     Claims.lend(s.cid, cfg.FUEL, missing, s.claimers)
   end
@@ -172,7 +181,7 @@ local function place_free(cfg, s, n)
         n.e.name,
         n.key,
         n.t,
-        math.max(0, free_coal(cfg, s))
+        math.max(0, free_coal(cfg, s, Need.comes_first(n)))
       )
     )
   end
@@ -190,6 +199,8 @@ local function place_replacing(cfg, s, n)
   lend_if_first(cfg, s, n)
   local _, amount = choose(cfg, s, n, old and old.reserved)
   if amount >= 1 then
+    -- (its coal goes to the bigger need, not to the builds)
+    Fetched.add(s.cid, old and R.own_unused(old, cfg.FUEL) or 0)
     Part.cancel_or_forget(mine, wk, s.acting, "upkeep: replaced by a bigger need")
     local item, now, _, swap = choose(cfg, s, n) -- (what it released now free)
     if now >= 1 then
@@ -260,7 +271,7 @@ local function fetch(cfg, s)
         fills[n.key] = true
       end
     end
-    local free = free_coal(cfg, s)
+    local free = free_coal(cfg, s, Need.fetch_first(s.short))
     Fetch.update(s.cid, s.c, cfg.FUEL, s.short, free, fills, s.acting, log_once, cfg.TARGET_S)
   else
     Fetch.not_due(s.cid, cfg.FUEL)
@@ -273,7 +284,7 @@ end
 -- (a step of another task awaits coal)}.
 function M.run(cfg, s)
   s.by_key = rank(s.needs)
-  s.inv = s.c.entity.get_main_inventory()
+  Fetch.settle(s.cid, s.c, cfg.FUEL)
   yield_top_ups(cfg, s)
   -- the needs in rank order: a free slot takes the next one; with all MAX_TASKS slots
   -- open, a need replaces the weakest open task only when it is REPLACE_MARGIN higher

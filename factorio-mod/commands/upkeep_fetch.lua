@@ -58,6 +58,7 @@ local geometry = require("commands.geometry")
 local Sources = require("commands.item_sources")
 local Stores = require("commands.supply_stores")
 local Need = require("commands.upkeep_need")
+local Fetched = require("commands.upkeep_fetched")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -308,10 +309,24 @@ local function leave_out(b, item, s, err)
   return true
 end
 
--- The expired left-out stores dropped; the ended fetch task forgotten -- a failed take
--- leaves its store out, a failed mining (its gather attempts ran out) or a take that
--- found no room in her inventory holds fetching off.
-local function forget_ended(b, item)
+-- What went wrong in the ended fetch task `t`: a failed take leaves its store out, a failed mining
+-- (its gather attempts ran out) or a take that found no room in her inventory holds fetching off.
+local function judge_failures(b, item, t)
+  for _, err in ipairs(t.step_errors or {}) do
+    leave_out(b, item, t.steps[err.step], err.error)
+  end
+  local s = t.steps and t.steps[t.cursor or 1]
+  if t.status == "failed" and not leave_out(b, item, s, t.error) then
+    b.off_until = game.tick + FAIL_BACKOFF_TICKS
+    local text = "[ai-companion] upkeep: fetching %s failed (%s) -- held off %d ticks"
+    log(text:format(item, tostring(t.error), FAIL_BACKOFF_TICKS))
+  end
+end
+
+-- The expired left-out stores dropped; the ended fetch task forgotten, what it brought booked as the
+-- burners' (before the scan places their needs).
+function M.settle(cid, c, item)
+  local b = book(cid)
   for key, until_tick in pairs(b.bad) do
     if game.tick >= until_tick then
       b.bad[key] = nil
@@ -321,16 +336,9 @@ local function forget_ended(b, item)
   if not b.task_id or (t and t.status == "active") then
     return
   end
-  for _, err in ipairs(t and t.step_errors or {}) do
-    leave_out(b, item, t.steps[err.step], err.error)
-  end
-  if t and t.status == "failed" then
-    local s = t.steps and t.steps[t.cursor or 1]
-    if not leave_out(b, item, s, t.error) then
-      b.off_until = game.tick + FAIL_BACKOFF_TICKS
-      local text = "[ai-companion] upkeep: fetching %s failed (%s) -- held off %d ticks"
-      log(text:format(item, tostring(t.error), FAIL_BACKOFF_TICKS))
-    end
+  if t then
+    Fetched.book_ended(cid, c.entity.get_main_inventory(), item, t, b.got or 0)
+    judge_failures(b, item, t)
   end
   storage.tasks[b.task_id] = nil
   b.task_id = nil
@@ -476,16 +484,18 @@ end
 -- One scan's getting material for companion cid.
 -- short: the needs she had no free coal for ({want = coal wanted, t = seconds left,
 -- target = its own target in seconds -- min(T, what its full slot / chest lasts)}); free:
--- her free coal above the floor (may be negative); fills: the keys of the fuel chests
--- among the needs; acting(task_id): whether that task's step is being acted on;
+-- her free coal above the floor (never below 0 for what the builds still want: that is not the
+-- burners' shortage); fills: the keys of the fuel chests among the needs;
+-- acting(task_id): whether that task's step is being acted on;
 -- log_once: the upkeep's logger; target_s: the upkeep's target stock in seconds (T,
 -- for a need without its own). Returns nothing.
 function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   local b = book(cid)
-  forget_ended(b, item)
+  M.settle(cid, c, item)
   local t = b.task_id and storage.tasks[b.task_id]
   yields_to_dry(cid, t)
   if #short == 0 then
+    Fetched.clear(cid)
     M.not_due(cid, item)
     withdraw(b, t, item, acting)
     return
@@ -570,6 +580,7 @@ end
 -- Withdraw cid's fetch task (upkeep switched off), unless it is being acted on; an ended one
 -- forgotten (also called for a companion whose upkeep is off).
 function M.cancel(cid, acting)
+  Fetched.clear(cid)
   local b = storage.upkeep and storage.upkeep.fetch and storage.upkeep.fetch[cid]
   if not b or not b.task_id then
     return

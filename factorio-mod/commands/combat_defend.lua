@@ -53,14 +53,20 @@
 --   at_home(cid, e, goal) -- whether she is home for the home goal `goal` (above), read live
 --   is_home(cid, e)    -- at_home for her home goal now (the spawn while no call stands)
 --   refuse(cid, id, why) -- attack `id` not answered again by her; a camp's fight left for a wait
---                         (told with `why`)
+--                         (told with `why`); any other goal's id (home, a companion's call) is no
+--                         attack: her answer to one stays as it is
 --   fled(cid, was, group) -- her flight from `group` out of her loop's record `was`: the goal she
 --                         walked to refused, a try at a camp too when units drove her off
 --   sweep()            -- once a look: each try at a camp that is no longer hers dropped, one in a
 --                         fight kept until that fight ends
 --   answered(cid, wave) -- her goal reached with nothing left there: a call released, a camp booked
 --                         cleared (one with units left refused), an attack refused
---   storage.combat_defend_off[cid] = id; storage.combat_defend_until[cid] = {id, deadline}
+--   migrate()          -- an older version's records of her answers dropped
+--   storage.combat_defend_answer[cid] = {id, deadline, refused}: the attack she answered last and
+--                         until when (nil: none yet), and the attack she refused last (`refused`, its
+--                         id): it stays refused while she answers another
+--   storage.combat_camp_try[cid] = {id, deadline}: her try at the camp `id`, under way beside a
+--                         refused attack
 --   storage.combat_camp_off[cid] = {[camp id] = the wait before she goes for it again (back_off)}
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
@@ -125,13 +131,24 @@ local function walk_ticks(e, place)
   return math.ceil(threat.WALK_SLACK * u.distance(e.position, place) / threat.run_speed(e))
 end
 
--- The deadline of her answer to `id` (module header): `latest`, as it was at her first answer.
-local function deadline_of(cid, id, latest)
-  storage.combat_defend_until = storage.combat_defend_until or {}
-  local kept = storage.combat_defend_until[cid]
-  if not (kept and kept.id == id) then
-    kept = { id = id, deadline = latest }
-    storage.combat_defend_until[cid] = kept
+-- Her answers to the attacks, by companion id (module header).
+local function answers()
+  storage.combat_defend_answer = storage.combat_defend_answer or {}
+  return storage.combat_defend_answer
+end
+
+-- The tries at a camp under way, by companion id (module header).
+local function tries()
+  storage.combat_camp_try = storage.combat_camp_try or {}
+  return storage.combat_camp_try
+end
+
+-- The deadline of her answer to `id` in `book` (answers, tries): `latest`, as it was at her first answer.
+local function deadline_of(book, cid, id, latest)
+  local kept = book[cid] or {}
+  book[cid] = kept
+  if kept.id ~= id then
+    kept.id, kept.deadline = id, latest
   end
   return kept.deadline
 end
@@ -180,7 +197,8 @@ end
 -- comes home).
 local function free_to_go(m, camp)
   local waits = storage.combat_camp_off and storage.combat_camp_off[m.cid]
-  local recalled = recall.away(m.cid) and recall.kind(m.cid) ~= "guard"
+  local called = recall.called_by(m.cid, "controller") or recall.called_by(m.cid, "recall")
+  local recalled = recall.away(m.cid) and (called or not recall.stands(m.cid)) -- (no call: stranded)
   return m.kit ~= nil
     and loop_allows(m.cid, m.e, camp)
     and not nest_clear.owns(m.cid)
@@ -234,10 +252,10 @@ local function camp_goal(cid, e)
   if not camp then
     return nil
   end
-  local key = string.format(CAMP_FIGHT, camp.id)
   local goal = { x = camp.x, y = camp.y, spread = 0, camp = camp.id }
-  goal.id = string.format("%s@%.0f,%.0f", key, camp.x, camp.y) -- (its units moved: a new way to it)
-  goal.deadline = deadline_of(cid, key, game.tick + ticks + walk_ticks(e, camp))
+  -- (its place in the id: its units moved, a new way to it)
+  goal.id = string.format(CAMP_FIGHT .. "@%.0f,%.0f", camp.id, camp.x, camp.y)
+  goal.deadline = deadline_of(tries(), cid, camp.id, game.tick + ticks + walk_ticks(e, camp))
   if gathering.reached(cid, e, camp) then
     M.answered(cid, goal)
     return nil
@@ -336,13 +354,15 @@ end
 -- The attack `rec` hitting the base as the goal of a guard who answers it, or nil: none, refused,
 -- beyond her gun, or past her answer's deadline (refused from then on).
 local function attack_goal(cid, e, nums, rec)
-  local off = storage.combat_defend_off and storage.combat_defend_off[cid]
-  if not rec or rec.id == off or beyond_her(rec, nums, e) then
+  local answer = answers()[cid]
+  local refused = answer and answer.refused
+  if not rec or rec.id == refused or beyond_her(rec, nums, e) then
     return nil
   end
+  tries()[cid] = nil -- (the attack comes first: a camp gone for after it is a new try)
   local goal = attack_book.area(rec)
   goal.id = rec.id
-  goal.deadline = deadline_of(cid, rec.id, rec.last + attack_book.HOT_TICKS + walk_ticks(e, goal))
+  goal.deadline = deadline_of(answers(), cid, rec.id, rec.last + attack_book.HOT_TICKS + walk_ticks(e, goal))
   if game.tick > goal.deadline then
     M.refuse(cid, rec.id)
     return nil
@@ -410,7 +430,7 @@ local function leave_camp(cid, camp, id, why)
     end
   end
   local wait = back_off.hold_off(waits, camp, CAMP_RETRY)
-  storage.combat_defend_until[cid] = nil -- (the next try has its own deadline)
+  tries()[cid] = nil -- (the next try has its own deadline)
   local text = "[ai-companion] [WHY] defence: #%d leaves %s until tick %d (try %d: %s)"
   log(string.format(text, cid, id, wait.until_tick, wait.n, why or "ended"))
 end
@@ -421,8 +441,12 @@ function M.refuse(cid, id, why)
     leave_camp(cid, camp, id, why)
     return
   end
-  storage.combat_defend_off = storage.combat_defend_off or {}
-  storage.combat_defend_off[cid] = id
+  if type(id) ~= "number" then
+    return -- (a home goal's or a companion's call's: no attack)
+  end
+  local answer = answers()[cid] or {}
+  answers()[cid] = answer
+  answer.refused = id
 end
 
 function M.fled(cid, was, group)
@@ -430,9 +454,9 @@ function M.fled(cid, was, group)
     M.refuse(cid, was.wave, "she fled")
     return
   end
-  local try = storage.combat_defend_until and storage.combat_defend_until[cid]
-  if try and camp_named(try.id) and #(group.units or {}) > 0 then
-    M.refuse(cid, try.id, "she fled")
+  local try = tries()[cid]
+  if try and #(group.units or {}) > 0 then
+    leave_camp(cid, try.id, string.format(CAMP_FIGHT, try.id), "she fled")
   end
 end
 
@@ -451,12 +475,15 @@ local function try_stands(cid, camp)
 end
 
 function M.sweep()
-  for cid, try in pairs(storage.combat_defend_until or {}) do
-    local camp = camp_named(try.id)
-    if camp and not try_stands(cid, camp) then
-      storage.combat_defend_until[cid] = nil
+  for cid, try in pairs(tries()) do
+    if not try_stands(cid, try.id) then
+      tries()[cid] = nil
     end
   end
+end
+
+function M.migrate()
+  storage.combat_defend_off, storage.combat_defend_until = nil, nil
 end
 
 -- Her goal `wave` reached with nothing left to answer there: a companion's call released (the

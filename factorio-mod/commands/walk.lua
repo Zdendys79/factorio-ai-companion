@@ -11,9 +11,9 @@
 --                                it leads to (then_walk: a way round); returns the table, which
 --                                its setter keeps to know its own walk. A walk set again goes
 --                                without `by`: it keeps its name
---   goal(walk)                -- the target of the last walk `walk` leads to (itself when it leads
---                                none): where a way round really takes her
---   is_mine(cid, walk)        -- whether `walk` is the one that runs (none kept: no)
+--   is_mine(cid, walk)        -- whether `walk`, or a walk it leads to, is the one that runs (none
+--                                kept: no)
+--   last(walk)                -- the walk `walk` leads to in the end (itself, when it leads to none)
 --   stop(cid, e)              -- whatever walk runs ends
 --   drop(cid, walk, e)        -- the walk that runs ends only when it is `walk`
 --   stop_of(cid, by, e)       -- the walk that runs ends only when the job `by` set it (one without a
@@ -48,15 +48,22 @@ function M.set(cid, walk, by)
   return walk
 end
 
-function M.goal(walk)
+function M.is_mine(cid, walk)
+  local running = M.get(cid)
+  while walk and running do
+    if walk == running then
+      return true
+    end
+    walk = walk.then_walk
+  end
+  return false
+end
+
+function M.last(walk)
   while walk.then_walk do
     walk = walk.then_walk
   end
-  return walk.target
-end
-
-function M.is_mine(cid, walk)
-  return walk ~= nil and M.get(cid) == walk
+  return walk
 end
 
 function M.still(e)

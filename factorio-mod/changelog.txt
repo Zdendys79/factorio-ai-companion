@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.362
+  Changes:
+    - What a companion holds free of an item has one count: an upkeep task leaves the stock fetched for a build and what
+      the queue holds; only a burner about to go dry and the plant's own fuel take from it.
+    - Coal fetched for a short burner goes to that burner first; what is left is the builds' again.
+    - Stock a hold of the controller lets go, or keeps past its deadline, is taken by the task that waits for it at once.
+    - A walk of the controller refused for its way no longer reads as arrived where the last one ended.
+    - A longer route and the felling on it move every walk's deadline; a place the pathfinder finds no way to twice in a
+      row ends its step at once with "no route", never while she fells her way.
+    - A gather, a move, a lay and the walk to a clearing's chest lead round the seen nests and camps, by points a
+      companion can stand on; an end "stuck on the way" blames no place.
+    - /fac_threats tells the turrets that guard a point; a fight's own turrets guard no side of the base, and a hit on
+      one books no attack. A turret whose pick-up failed is taken over by the next order on its nest.
+    - An attack a companion refused stays refused through a flight on her way home and while she answers another; one
+      the controller called home starts for no camp, whoever called her first.
+    - /fac_ore_edge is removed.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.361
   Changes:
     - A splitter takes one setting only, the side of its filter's item: any other priority is refused, a blueprint's

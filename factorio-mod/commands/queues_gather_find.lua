@@ -1,14 +1,8 @@
 -- The gather queue's FIND state (queues_gather.lua): the nearest usable tile of the
 -- resource (seen, not mined out, not built on, out of every seen nest's and camp's danger and
 -- every group she fled from -- P4: no step walks her into a danger she met --,
--- standable), and the walk to it started.
---   /fac_ore_edge <resource> <x> <y> [margin [refused]] -> {x, y} the tile a gather from (x, y) takes (an
---   edge tile where one is near) -- with `margin`, one whose ground within that many tiles lies
---   in no danger of a new site (task_pool_hold_refusal.site_danger: a seen nest's, a camp's or a
---   group's she fled from), the tiles failing it passed over (at most SITE_TRIES), and with
---   `refused` ("x,y;x,y") the ground within the margin of each of those spots passed over too
---   (sites the caller's queue refused) --, or {why} -- read-only
---   (factorio-ai src/rl/bootstrap_site.py: a plate line started anew where the enemy is not)
+-- standable), and the walk to it started, planned round the seen nests and camps (walk_nest_way): a
+-- tile no such way leads to is skipped with its cause and the next one tried.
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 local core = require("commands.queues_core")
@@ -16,6 +10,7 @@ local base_map = require("commands.base_map")
 local stand_spot = require("commands.stand_spot")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local walks = require("commands.walk")
+local nest_way = require("commands.walk_nest_way")
 
 local _tile_key = core.tile_key
 
@@ -54,27 +49,45 @@ local function in_danger(si, p)
   return hold_refusal.point_danger(si, p) ~= nil
 end
 
--- Whether the resource entity `e` is one she may gather (`blacklist`: tile keys skipped).
-local function usable(surf, e, blacklist)
+-- tiles round a tile no safe way leads to that are skipped with it: the danger that bars the one
+-- bars its neighbours, and a field's tiles are not planned to one by one
+local BARRED_RADIUS = 16
+
+-- Whether the tile at `position` lies by one of `barred`, the tiles no safe way leads to.
+local function is_barred(barred, position)
+  for _, spot in ipairs(barred or {}) do
+    if u.distance(spot, position) <= BARRED_RADIUS then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether the resource entity `e` is one she may gather (`blacklist`: tile keys skipped; `barred`:
+-- is_barred).
+local function usable(surf, e, blacklist, barred)
   -- (only what was seen: game rule 82, commands/seen_map.lua)
   return e.valid
     and (e.amount or 0) > 0
     and seen_map.is_seen(surf.index, e.position.x, e.position.y)
     and not (blacklist and blacklist[_tile_key(e.position)])
+    and not is_barred(barred, e.position)
     and not M.building_covers_tile(surf, e.position)
     and not in_danger(surf.index, e.position)
     and surf.find_non_colliding_position("character", e.position, 2.5, 0.5)
 end
 
 -- The count of `ores` by the first reason each is unusable (seen_map aside).
-local function rejections(surf, ores, blacklist)
-  local n = { depleted = 0, blacklisted = 0, built_on = 0, in_danger = 0, no_stand_pos = 0 }
+local function rejections(surf, ores, blacklist, barred)
+  local n = { depleted = 0, blacklisted = 0, no_way = 0, built_on = 0, in_danger = 0, no_stand_pos = 0 }
   for _, e in ipairs(ores) do
     if e.valid then
       if (e.amount or 0) <= 0 then
         n.depleted = n.depleted + 1
       elseif blacklist and blacklist[_tile_key(e.position)] then
         n.blacklisted = n.blacklisted + 1
+      elseif is_barred(barred, e.position) then
+        n.no_way = n.no_way + 1
       elseif M.building_covers_tile(surf, e.position) then
         n.built_on = n.built_on + 1
       elseif in_danger(surf.index, e.position) then
@@ -114,7 +127,7 @@ end
 -- The usable `resource` entity within SEARCH_RADIUS to take: the nearest edge tile, else
 -- the nearest usable one -- an edge tile is looked for no farther than EDGE_DETOUR beyond the
 -- nearest usable tile -- or nil and why none is usable.
-local function find_reachable_resource(surf, from, resource, blacklist)
+local function find_reachable_resource(surf, from, resource, blacklist, barred)
   local ores = surf.find_entities_filtered { name = resource, position = from, radius = SEARCH_RADIUS }
   table.sort(ores, function(a, b)
     return u.distance(a.position, from) < u.distance(b.position, from)
@@ -128,7 +141,7 @@ local function find_reachable_resource(surf, from, resource, blacklist)
     end
     -- (the cheap edge test first: a dense tile is judged only while no usable one is known)
     local edge = on_edge(e, tiles, from)
-    if (edge or not nearest_usable) and usable(surf, e, blacklist) then
+    if (edge or not nearest_usable) and usable(surf, e, blacklist, barred) then
       if edge then
         return e
       end
@@ -146,17 +159,18 @@ local function find_reachable_resource(surf, from, resource, blacklist)
   -- a specific filter), so the next occurrence shows the real reason instead of just
   -- "gathered 0" with no further clue. Zdendys: "If something is 'unreachable' it is a
   -- bug! NEVER the map's fault!" -- this is a diagnostic-only addition, no behavior change.
-  local n = rejections(surf, ores, blacklist)
+  local n = rejections(surf, ores, blacklist, barred)
   return nil,
     string.format(
       "find_reachable_resource: no usable %s within 400 tiles of (%.1f,%.1f) -- total=%d "
-        .. "depleted=%d blacklisted=%d built_on=%d in_danger=%d no_stand_pos=%d",
+        .. "depleted=%d blacklisted=%d no_way=%d built_on=%d in_danger=%d no_stand_pos=%d",
       resource,
       from.x,
       from.y,
       #ores,
       n.depleted,
       n.blacklisted,
+      n.no_way,
       n.built_on,
       n.in_danger,
       n.no_stand_pos
@@ -186,6 +200,31 @@ local function none_found(cid, q, why)
   q.state = "done" -- no reachable patch left after retrying -> done, return what we have
 end
 
+-- The tile at `position`, no way round the seen dangers leads to it now (`why`): skipped for this
+-- gather with its neighbours (is_barred), the cause kept for its end (barred_why), never a tile
+-- condemned; told once a gather.
+function M.bar(cid, q, position, why)
+  if not q.barred then
+    q.barred = {}
+    log(string.format("[ai-companion] gather: #%d skips the %s at (%.1f,%.1f): %s -- the next one tried",
+      cid, q.resource, position.x, position.y, why))
+  end
+  q.barred[#q.barred + 1] = { x = position.x, y = position.y }
+  q.barred_why = why
+end
+
+-- The way of her walk to the ore tile `e` (she stands at `stand` to mine it): walk_nest_way's
+-- waypoints, or nil when no safe way leads there -- the tile skipped (bar).
+local function way_to(cid, q, c, e, stand)
+  local ways, refused = nest_way.plan(c.entity, stand)
+  if ways then
+    return ways
+  end
+  M.bar(cid, q, e.position, refused)
+  q._stale_ticks = 0 -- (she stands while she looks: no stall, each look ends some tiles)
+  return nil
+end
+
 -- (an empty search is looked at again every FIND_RETRY_GAP ticks, not on every
 -- turn of the queue: each look scans 400 tiles; the reason is logged once, when the
 -- retry gives up)
@@ -193,9 +232,10 @@ function M.tick(cid, q, c, surf, inv)
   if q.find_next_tick and game.tick < q.find_next_tick then
     return
   end
-  local e, why = find_reachable_resource(surf, c.entity.position, q.resource, q.blacklist)
+  local from = c.entity.position
+  local e, why = find_reachable_resource(surf, from, q.resource, q.blacklist, q.barred)
   if not e then
-    none_found(cid, q, why)
+    none_found(cid, q, q.barred_why or why)
     return
   end
   local mp = e.prototype.mineable_properties
@@ -216,6 +256,14 @@ function M.tick(cid, q, c, surf, inv)
     )
     return
   end
+  -- radius=1 (not 3): walk essentially ONTO the resource tile, not just "in the
+  -- neighborhood" -- see MINE_ADJACENT_RANGE comment above (native mining needs real
+  -- adjacency, confirmed live 2026-07-03).
+  local stand = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position
+  local ways = way_to(cid, q, c, e, stand)
+  if not ways then
+    return
+  end
   -- (a patch found: a later search, once it is mined out, gets its own retry)
   q.find_retry_deadline, q.find_next_tick = nil, nil
   q.entity_pos = { x = e.position.x, y = e.position.y }
@@ -226,77 +274,12 @@ function M.tick(cid, q, c, surf, inv)
   -- distance-scaled deadline: 25 ticks/tile (~3.7x the expected walk) so a legit long walk is
   -- never aborted, but a companion STUCK on an obstacle (standable != path-reachable) bails fast
   -- instead of hanging the whole 180s (the "3 min and 0 coal" bug).
-  q.approach_deadline = u.approach_deadline(c.entity.position, e.position)
-  -- radius=1 (not 3): walk essentially ONTO the resource tile, not just "in the
-  -- neighborhood" -- see MINE_ADJACENT_RANGE comment above (native mining needs real
-  -- adjacency, confirmed live 2026-07-03).
-  local stand = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position
+  q.approach_deadline = u.approach_deadline(from, stand, nest_way.length(from, ways, stand))
   -- (her stop within mining reach of the tile, never on a belt or a rail: stand_spot)
   -- (kept as its own walk: the pathfinder's verdict on it)
-  q.walk = walks.set(cid, stand_spot.walk(stand, core.MINE_ADJACENT_RANGE, q.entity_pos), "gather approach")
+  local walk = stand_spot.walk(stand, core.MINE_ADJACENT_RANGE, q.entity_pos)
+  q.walk = walks.set(cid, nest_way.routed(ways, walk), "gather approach")
   q.state = "approach"
 end
-
--- the tiles a site search with a margin passes over at most (each a new search)
-local SITE_TRIES = 64
-
--- The tiles within `margin` of each spot of `refused` ("x,y;x,y": the caller's sites refused
--- before) as a passed-over set: a site search never returns to them.
-local function refused_tiles(refused, margin)
-  local passed = {}
-  for sx, sy in string.gmatch(refused or "", "(-?[%d.]+),(-?[%d.]+)") do
-    local cx, cy = math.floor(tonumber(sx)), math.floor(tonumber(sy))
-    for dx = -margin, margin do
-      for dy = -margin, margin do
-        passed[_tile_key({ x = cx + dx + 0.5, y = cy + dy + 0.5 })] = true
-      end
-    end
-  end
-  return passed
-end
-
--- The edge tile of `resource` from `from` whose ground within `margin` lies in no danger, off
--- the `refused` sites' ground, or nil and why (the last tile passed over and its danger).
-local function safe_site(surf, from, resource, margin, refused)
-  local passed, last = refused_tiles(refused, margin), nil
-  for _ = 1, SITE_TRIES do
-    local e, why = find_reachable_resource(surf, from, resource, passed)
-    if not e then
-      return nil, last or why
-    end
-    local danger = hold_refusal.site_danger(surf.index, e.position, margin)
-    if not danger then
-      return e
-    end
-    passed[_tile_key(e.position)] = true
-    local text = "the tile (%.1f,%.1f) within %d tiles of %s"
-    last = string.format(text, e.position.x, e.position.y, margin, danger)
-  end
-  return nil, last
-end
-
-commands.add_command("fac_ore_edge", nil, function(cmd)
-  u.safe_command(function()
-    local w = u.words(cmd.parameter)
-    local x, y = tonumber(w[2]), tonumber(w[3])
-    if not (w[1] and prototypes.entity[w[1]] and x and y) then
-      u.json_response({ error = "usage: /fac_ore_edge <resource> <x> <y>" })
-      return
-    end
-    local surf = game.surfaces[1]
-    local margin = tonumber(w[4])
-    local e, why
-    if margin then
-      e, why = safe_site(surf, { x = x, y = y }, w[1], margin, w[5])
-    else
-      e, why = find_reachable_resource(surf, { x = x, y = y }, w[1], nil)
-    end
-    if not e then
-      u.json_response({ why = why })
-      return
-    end
-    u.json_response({ x = e.position.x, y = e.position.y })
-  end)
-end)
 
 return M

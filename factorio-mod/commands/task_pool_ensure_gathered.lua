@@ -93,7 +93,7 @@ function M.hand_over(t)
   end
   t.gathered = nil
   if freed then
-    storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+    R.look_again()
   end
 end
 

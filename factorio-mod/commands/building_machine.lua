@@ -3,7 +3,7 @@
 local u = require("commands.init")
 local command_args = require("commands.command_args")
 local machine_fill = require("commands.machine_fill")
-local ledger = require("commands.task_pool_ledger")
+local Free = require("commands.free_stock")
 local machine_empty = require("commands.machine_empty")
 
 commands.add_command("fac_building_fuel", nil, function(cmd)
@@ -21,12 +21,15 @@ commands.add_command("fac_building_fuel", nil, function(cmd)
     end
     -- only what no task of hers reserved (the upkeep's coal, a feed's fuel -- as
     -- fac_building_fill and the task pool's fuel step)
-    local have, others = ledger.givable_count({ cid = id }, c, fuel, held)
+    local have, others = Free.givable({ cid = id }, c, fuel, held)
     if have <= 0 then
       u.json_response({
         id = id,
         error = string.format(
-          "No %s free (%d held, %d reserved by tasks, the rest her own arms)", fuel, held, others
+          "No %s free (%d held, %d reserved by tasks, the rest held for a build or her own arms)",
+          fuel,
+          held,
+          others
         ),
       })
       return
@@ -139,12 +142,15 @@ commands.add_command("fac_building_fill", nil, function(cmd)
     -- "Known": a fill from Python took plates a steel-furnace feed had reserved, whose
     -- insert then came up short) -- as the task pool's own fill and insert steps
     local held = c.entity.get_main_inventory().get_item_count(item)
-    local free, others = ledger.givable_count({ cid = id }, c, item, held)
+    local free, others = Free.givable({ cid = id }, c, item, held)
     if held > 0 and free <= 0 then
       u.json_response({
         id = id,
         error = string.format(
-          "No %s free (%d held, %d reserved by tasks, the rest her own arms)", item, held, others
+          "No %s free (%d held, %d reserved by tasks, the rest held for a build or her own arms)",
+          item,
+          held,
+          others
         ),
       })
       return

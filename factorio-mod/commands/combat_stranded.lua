@@ -96,7 +96,7 @@ local function cheapest(e, goal, fled)
   end
   weigh({ goal }, flight_way.exposure(e, goal, p))
   local rec = flight_way.way_enters(e, { p, goal }) or ground.group_at(e, p) or fled[#fled]
-  for _, w in ipairs(rec and gathering.detours(p, goal, rec) or {}) do
+  for _, w in ipairs(rec and gathering.detours(e, p, goal, rec) or {}) do
     weigh({ w, goal }, flight_way.exposure(e, w, p) + flight_way.exposure(e, goal, w))
   end
   return best

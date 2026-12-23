@@ -17,6 +17,7 @@ local Room = require("commands.upkeep_room")
 local rail_parts = require("commands.rail_parts")
 local body_collision = require("commands.body_collision")
 local walks = require("commands.walk")
+local nest_way = require("commands.walk_nest_way")
 local hand_mining = require("commands.hand_mining")
 local clearable = require("commands.clearable")
 local felling = require("commands.felling")
@@ -78,45 +79,47 @@ local function stop_walk(cid, e, st)
   end
 end
 
--- Her walk to the relief chest `chest`: started with a deadline scaled by its distance
--- (u.approach_deadline) when that fits RELIEF_WALK_TICKS -- the walker ends within 2 tiles
--- of its target --, given up past it; a chest farther off is never walked to from here (the
--- clearing's own bounds would end it half-way): her upkeep is asked for the room (a room
--- request: its put-away walks her there as a task of its own) and the obstacle is left.
--- @return string "busy" (walking) or "none" (gave up)
-local function walk_to_chest(cid, e, st, chest)
-  local at = chest.position
-  if not st.room_walk_until then
-    local deadline = u.approach_deadline(e.position, at)
-    local tiles = math.floor(u.distance(e.position, at))
-    if deadline - game.tick > M.RELIEF_WALK_TICKS then
-      Room.request(cid, 1, deadline - game.tick, "clearing: her inventory full, its chest far")
-      u.log_error(
-        string.format(
-          "clearing: her inventory is full and the chest with room lies %d tiles off -- "
-            .. "left to her upkeep, the obstacle is left",
-          tiles
-        ),
-        "clearing"
-      )
-      return "none"
-    end
-    walks.set(cid, { target = { x = at.x, y = at.y + 1.5 } }, "clearing")
-    st.walking, st.room_walk_until = true, deadline
-    return "busy"
-  end
-  if game.tick < st.room_walk_until then
-    return "busy"
-  end
+-- The room is left to her upkeep (a room request: its put-away walks her to a chest as a task of its
+-- own), `ticks` the longest it is asked for, and the obstacle is left: `why` told.
+-- @return string "none"
+local function leave_room_to_upkeep(cid, ticks, why)
+  Room.request(cid, 1, ticks, "clearing: her inventory full, " .. why)
   u.log_error(
-    string.format(
-      "clearing: the walk to the chest at (%.1f,%.1f) ran past its deadline -- the obstacle is left",
-      at.x,
-      at.y
-    ),
+    "clearing: her inventory is full and " .. why .. " -- left to her upkeep, the obstacle is left",
     "clearing"
   )
   return "none"
+end
+
+-- Her walk to the relief chest `chest`, planned round the seen nests and camps: started with a
+-- deadline scaled by its way (u.approach_deadline) when that fits RELIEF_WALK_TICKS -- the walker
+-- ends within 2 tiles of its target --, given up past it (moved on by the walk's grace); a chest
+-- farther off (the clearing's own bounds would end the walk half-way) or with no safe way is never
+-- walked to from here (leave_room_to_upkeep).
+-- @return string "busy" (walking) or "none" (gave up)
+local function walk_to_chest(cid, e, st, chest)
+  local at = chest.position
+  if st.room_walk_until then
+    if game.tick < st.room_walk_until + u.walk_grace(cid) then
+      return "busy"
+    end
+    local text = "the walk to the chest at (%.1f,%.1f) ran past its deadline -- the obstacle is left"
+    u.log_error("clearing: " .. string.format(text, at.x, at.y), "clearing")
+    return "none"
+  end
+  local spot = { x = at.x, y = at.y + 1.5 }
+  local ways, refused = nest_way.plan(e, spot)
+  local length = nest_way.length(e.position, ways or {}, at)
+  local deadline = u.approach_deadline(e.position, at, length)
+  if not ways then
+    return leave_room_to_upkeep(cid, deadline - game.tick, "no safe way leads to its chest: " .. refused)
+  elseif deadline - game.tick > M.RELIEF_WALK_TICKS then
+    local why = string.format("the chest with room lies %d tiles off", math.floor(length))
+    return leave_room_to_upkeep(cid, deadline - game.tick, why)
+  end
+  walks.set(cid, nest_way.routed(ways, { target = spot }), "clearing")
+  st.walking, st.room_walk_until = true, deadline
+  return "busy"
 end
 
 -- The RELIEF_ITEMS item she holds most of, and how many (nil, 0 when she holds none).

@@ -18,7 +18,7 @@
 --                                        structures `parts` round `place`, each its danger) --
 --                                        are not in its way, never a group on its way (with a
 --                                        heading: combat_still)
---   detours(a, b, rec)                 -- the points tried round the danger `rec` on the leg
+--   detours(e, a, b, rec)              -- the points tried round the danger `rec` on the leg
 --                                        a -> b: across the leg on both sides of it, her watch
 --                                        farther each step (combat_flight_ground.beside) -- the
 --                                        least exposed way home weighs them too (combat_stranded)
@@ -158,14 +158,14 @@ local function leg_why(m, a, b, far)
   return nil
 end
 
-function M.detours(a, b, rec)
-  return ground.beside(a, b, rec, DETOUR_OFFSETS)
+function M.detours(e, a, b, rec)
+  return ground.beside(e, a, b, rec, DETOUR_OFFSETS)
 end
 
 -- A known waypoint off the danger `rec` on the leg `a` -> `b` for her body `e` from which both
 -- legs are clear (`clear(from, to)`), or nil.
 function M.detour_off(e, a, b, rec, clear)
-  for _, w in ipairs(M.detours(a, b, rec)) do
+  for _, w in ipairs(M.detours(e, a, b, rec)) do
     if flight_way.known(e, w) and clear(a, w) and clear(w, b) then
       return w
     end
@@ -309,7 +309,7 @@ local function fills_lab(cid)
   end
   local task = storage.tasks and storage.tasks[task_id]
   return task ~= nil and task.status == "active"
-    and not (step.state == "walking" and game.tick > step.approach_deadline)
+    and not (step.state == "walking" and game.tick > step.approach_deadline + u.walk_grace(cid))
 end
 
 function M.unsafe(group, target)

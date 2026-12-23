@@ -1,4 +1,5 @@
--- A task's walk planned off the seen nests' keep-off and the camps' sight together (factorio-ai
+-- Her walk to a place -- a task's step, a fetch, a gather, a lay, the clearing's chest, the
+-- controller's move -- planned off the seen nests' keep-off and the camps' sight together (factorio-ai
 -- docs/combat.md 3.7; P28: a route into a danger on the walk walked round; B2: a cause that comes
 -- back is no reason to try the same again).
 --
@@ -24,7 +25,9 @@
 --   the sight of a booked group it enters (camp_hold.beside; but the groups she stands in sight of:
 --   her way out of them) -- or nil and why: a walk into a seen danger ends in her flight, and the
 --   same walk given again walks her into it again;
--- - routed(points, q): the walk `q` led by those waypoints (then_walk: walk_end.arrive hands over);
+-- - routed(points, q): the walk `q` led by those waypoints (then_walk: walk_end.arrive hands over),
+--   each leg as much the controller's own and as quickly given up as `q` itself (walk.lua's
+--   `controller`, `giveup_enabled`);
 -- - length(from, points, pos): the planned walk's length (its deadline: u.approach_deadline).
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
@@ -137,7 +140,12 @@ end
 
 function M.routed(points, q)
   for i = #points, 1, -1 do
-    q = { target = { x = points[i].x, y = points[i].y }, then_walk = q }
+    q = {
+      target = { x = points[i].x, y = points[i].y },
+      then_walk = q,
+      controller = q.controller,
+      giveup_enabled = q.giveup_enabled,
+    }
   end
   return q
 end

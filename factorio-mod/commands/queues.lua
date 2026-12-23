@@ -53,6 +53,7 @@ function M.init()
   storage.belt_queues = nil -- (the pipe route queue is gone: Python plans and lays pipes)
   storage.splitters_on_purpose = nil -- (a splitter's settings are its placing's: no record of them)
   storage.mine_diag = nil -- (the gather's per-cycle mining trace is gone)
+  storage.stand_turrets = nil -- (a fight's turrets are read from their owners' books: clearing_turrets.lua)
 end
 
 return M

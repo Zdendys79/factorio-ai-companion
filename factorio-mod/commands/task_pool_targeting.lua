@@ -242,7 +242,7 @@ end
 -- when its task's own unused reservation (reserved less consumed) covers its count --
 -- the cumulative sums no longer meet once a step put in less than its count, or an
 -- optional one used reservation the counts do not include -- and an OPTIONAL one is
--- never held back (it runs with what she holds free, ledger.free_count).
+-- never held back (it runs with what she holds free, free_stock.givable).
 function M.task_ready(t)
   local needed_so_far = ledger.derive_needs(t.steps, t.cursor, "places")
   for item, count in pairs(needed_so_far) do

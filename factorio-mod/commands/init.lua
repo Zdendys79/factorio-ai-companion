@@ -408,13 +408,14 @@ function M.approach_deadline(from_pos, to_pos, length)
   return game.tick + math.max(1800, walk)
 end
 
--- The ticks a walk's approach deadline moves on by: the time she spent mining obstacles
--- on the way that came down (walk_clearing.lua, walking_queues[cid].clearing_ticks --
--- progress, not a stall; one that never comes down counts nothing). For every approach
--- whose walk is her walking queue (factorio-ai live_verify_forest_walk_2026_11_19).
-function M.clearing_grace(cid)
+-- The ticks her walk's approach deadline moves on by, the same for every job that waits for a walk
+-- of hers: the time she spent mining obstacles on the way that came down (walk_clearing.lua:
+-- clearing_ticks -- progress, not a stall; one that never comes down counts nothing) and what the
+-- real routes of its legs are longer than the straight way the deadline was set by (walk_path.lua:
+-- route_ticks).
+function M.walk_grace(cid)
   local q = storage.walking_queues and storage.walking_queues[cid]
-  return (q and q.clearing_ticks) or 0
+  return q and (q.clearing_ticks or 0) + (q.route_ticks or 0) or 0
 end
 
 -- the 8-way direction by the signs of a step on x and y (get_direction's `lateral`)

@@ -3,6 +3,7 @@
 -- out when the step asks).
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
+local Free = require("commands.free_stock")
 local targeting = require("commands.task_pool_targeting")
 local steps = require("commands.task_pool_steps")
 
@@ -109,9 +110,9 @@ function M.run(c, t, step)
   local pos = targeting.step_target_pos(t, step)
   local inv = c.entity.get_main_inventory()
   -- what she holds free: her task's own reservation and what no other task
-  -- reserved (ledger.free_count -- an optional fuel step runs without its full
+  -- reserved (free_stock.givable -- an optional fuel step runs without its full
   -- reservation since 0.16.173, review)
-  local have = ledger.givable_count(t, c, step.item, inv.get_item_count(step.item))
+  local have = Free.givable(t, c, step.item, inv.get_item_count(step.item))
   -- NIL-POS CRASH (2026-07-28, live-caught: this exact step permanently wedged
   -- storage.active_step[cid] for the rest of a live episode -- `pos` reaching
   -- here nil, then flowing unguarded into the table.sort comparator added by

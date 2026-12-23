@@ -68,8 +68,7 @@ local FuelKeep = require("commands.upkeep_fuel_keep")
 local Surplus = require("commands.stock_surplus")
 local Fetch = require("commands.task_pool_fetch")
 local Policy = require("commands.hand_craft_policy")
-local R = require("commands.reservations")
-local Hold = require("commands.controller_hold")
+local Free = require("commands.free_stock")
 local Supply = require("commands.supply_stores")
 local priority = require("commands.priority")
 local ArmsKeep = require("commands.arms_keep")
@@ -211,12 +210,12 @@ local function prune(s, cid, c)
   return open
 end
 
--- What she holds free of `item`: less other tasks' reservations and the builds' fetched stocks
--- (as a stock step counts it, task_pool_ensure_item).
+-- What she holds free of an item beyond the builds' fetched stocks, as a stock step's ensure_item
+-- counts it -- which leaves the claims of the short tasks ranked above it too
+-- (task_pool_claims.above).
 local function free_counter(cid, c)
-  local inv = c.entity.get_main_inventory()
   return function(item)
-    return inv.get_item_count(item) - R.get(cid, item) - Hold.held_stock(cid, item)
+    return Free.free(cid, c, item, { hold = "stock" })
   end
 end
 

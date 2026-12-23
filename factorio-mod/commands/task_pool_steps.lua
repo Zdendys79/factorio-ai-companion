@@ -6,6 +6,7 @@
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
+local Free = require("commands.free_stock")
 local R = require("commands.reservations")
 local give_back = require("commands.give_back")
 local machine_empty = require("commands.machine_empty")
@@ -110,17 +111,18 @@ function M.run_insert(c, t, step)
   if raw == 0 then
     return false, "no " .. step.item .. " in inventory"
   end
-  -- what she holds less what OTHER tasks reserved (ledger.free_count): an optional
+  -- what she holds less what OTHER tasks reserved (free_stock.givable): an optional
   -- insert runs without its own full reservation since 0.16.173 and must not take
   -- another task's (review: an upkeep fuel task's coal went into a plan's fill)
-  local have, others = ledger.givable_count(t, c, step.item, raw)
+  local have, others = Free.givable(t, c, step.item, raw)
   if step.brought then
     have = math.min(have, R.own_unused(t, step.item))
   end
   if have <= 0 then
     return false,
       string.format(
-        "no %s free in inventory (%d held, %d reserved by other " .. "tasks, the rest her own arms)",
+        "no %s free in inventory (%d held, %d reserved by other "
+          .. "tasks, the rest held for a build or her own arms)",
         step.item,
         raw,
         others
@@ -188,7 +190,7 @@ end
 -- Nothing is moved unless all of it fits her inventory and she holds the step's whole
 -- count free (review: a partial swap, or too little coal, left it less fuel than
 -- before).
--- @param have what she holds of the item free (ledger.free_count -- what the fuel step
+-- @param have what she holds of the item free (free_stock.givable -- what the fuel step
 --   may put in; 0.16.173 review: her raw count let a swap empty the burner for 2 coal)
 -- @return nil (no swap asked, or done) or the error (not her burner at the position, too
 -- little of the item, or no room in her inventory for what would come out)

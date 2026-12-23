@@ -5,7 +5,7 @@
 -- item_fetch.fetch_planned.
 
 local targeting = require("commands.task_pool_targeting")
-local ledger = require("commands.task_pool_ledger")
+local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
 local give_back = require("commands.give_back")
 local machine_fill = require("commands.machine_fill")
@@ -47,7 +47,7 @@ end
 -- {type="fill", x=, y=, entity=NAME|nil, item=NAME, count=N}: up to N of the item from her
 -- inventory into the entity (of that name) at (x, y) -- fac_building_fill's load (machine_fill.fill).
 -- Not a need of the task (derive_needs): it loads what she holds FREE, up to N -- what
--- she holds less what other tasks reserved (ledger.free_count, as the fuel and insert
+-- she holds less what other tasks reserved (free_stock.givable, as the fuel and insert
 -- steps since 0.16.173 -- factorio-ai STATUS item 8h: a fill took another task's
 -- reserved items). Result {inserted, item, into}.
 -- @return boolean ok, string|nil err, table|nil result
@@ -57,11 +57,12 @@ function M.run_fill(c, t, step)
     return false, err
   end
   local raw = c.entity.get_main_inventory().get_item_count(item)
-  local have, others = ledger.givable_count(t, c, item, raw)
+  local have, others = Free.givable(t, c, item, raw)
   if raw > 0 and have <= 0 then
     return false,
       string.format(
-        "fill: no %s free in inventory (%d held, %d reserved by " .. "other tasks, the rest her own arms)",
+        "fill: no %s free in inventory (%d held, %d reserved by "
+          .. "other tasks, the rest held for a build or her own arms)",
         item,
         raw,
         others

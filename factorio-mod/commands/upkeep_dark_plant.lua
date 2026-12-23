@@ -33,6 +33,7 @@
 -- add) and a fight holds the task as any upkeep task's.
 -- status(cid): {began} for /fac_upkeep.
 local R = require("commands.reservations")
+local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
 local Fetch = require("commands.task_pool_fetch")
 local wood_pick = require("commands.task_pool_wood_pick")
@@ -193,9 +194,8 @@ end
 -- "item@place" -> count, from the places): what this scan gave the boilers before, booked (the
 -- places' promises against all they hold together).
 local function fuel_now(c, cid, e, promised)
-  local bag = c.entity.get_main_inventory()
   for _, item in ipairs({ WOOD, COAL }) do
-    local free = bag.get_item_count(item) - R.get(cid, item) - (promised[item] or 0)
+    local free = Free.free(cid, c, item) - (promised[item] or 0)
     if free > 0 then
       local count = math.min(free, portion(item))
       promised[item] = (promised[item] or 0) + count

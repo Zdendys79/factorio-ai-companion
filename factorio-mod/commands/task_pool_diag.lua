@@ -3,20 +3,22 @@
 local queues = require("commands.queues")
 local dispatch = require("commands.task_pool_dispatch")
 local walks = require("commands.walk")
+local u = require("commands.init")
 
 local M = {}
 
--- the active step's state and deadlines
-local function active_part(active)
+-- the active step's state and deadlines, her walk's with the grace it is judged by (u.walk_grace)
+local function active_part(cid, active)
   if not active then
     return nil
   end
+  local walk_until = active.approach_deadline and active.approach_deadline + u.walk_grace(cid)
   local t = storage.tasks[active.task_id]
   return {
     task_id = active.task_id,
     state = active.state,
-    approach_deadline = active.approach_deadline,
-    ticks_until_deadline = active.approach_deadline and (active.approach_deadline - game.tick) or nil,
+    approach_deadline = walk_until,
+    ticks_until_deadline = walk_until and (walk_until - game.tick),
     ensuring_kind = active.ensuring_kind,
     fetch_deadline = active.fetch_deadline,
     craft_queue_until = active.craft_queue_until,
@@ -89,7 +91,7 @@ function M.get_diag(cid)
   local active = storage.active_step and storage.active_step[cid]
   local walk = walks.get(cid)
   local out = {
-    active_step = active_part(active),
+    active_step = active_part(cid, active),
     walk_preempts = storage.walk_preempts and storage.walk_preempts[cid] or 0,
     walking_queue = walk and { target = walk.target } or nil,
     busy_gather = has_entry("gather_queues", cid),

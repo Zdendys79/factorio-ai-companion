@@ -185,7 +185,7 @@ function M.act(cid, c, active, t, step)
     -- this same tick on (each piece recorded in t.placed as it stands); the opening
     -- walk's deadline is not the lay's (each piece has its own)
     active.state = "laying"
-    active.approach_deadline, active.route_extend = nil, nil
+    active.approach_deadline = nil
   elseif step.type == "place" then
     return place.run(cid, c, active, t, step)
   elseif step.type == "ensure_item" then

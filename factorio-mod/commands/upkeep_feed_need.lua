@@ -4,7 +4,7 @@
 -- the line that feeds it, a wrong item jamming its output.
 local u = require("commands.init")
 local R = require("commands.reservations")
-local ArmsKept = require("commands.arms_kept")
+local Free = require("commands.free_stock")
 local lines = require("commands.upkeep_lines")
 local N = require("commands.upkeep_need")
 local Regs = require("commands.upkeep_feed_regs")
@@ -86,10 +86,17 @@ local function wrong_output(e, recipe)
   return nil
 end
 
--- Her unreserved count of `item` she may give (her own arms kept: arms_kept.givable).
+-- What she may feed a furnace of `item`: free of the builds' stock, not of the controller's own
+-- holds (ore it made for the hand-fed furnace is what this feed inserts).
 function M.free_of(c, item)
-  local free = c.entity.get_main_inventory().get_item_count(item) - R.get_of(c.entity, item)
-  return free > 0 and ArmsKept.givable(c, item, free) or free
+  return Free.free(R.cid_of(c.entity), c, item, { hold = "builds" })
+end
+
+-- What a feed's ensure_item step counts of `item` beyond the `free` she may feed (free_of): what the
+-- queued builds claim. Asked for on top of the feed's own count, else the step would end on it and
+-- the feed put it into the furnace.
+function M.kept_for_builds(c, item, free)
+  return math.max(0, Free.free(R.cid_of(c.entity), c, item, { hold = "stock" })) - free
 end
 
 -- A furnace recipe's seconds per craft in `e` and its target seconds of input:

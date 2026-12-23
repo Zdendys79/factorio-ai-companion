@@ -34,7 +34,7 @@ end
 local function drop_finished_target(q, e)
   if q.clearing_target and not q.clearing_target.valid then
     -- (the time she mined an obstacle that came down is progress, not a stall: a pool step's walk
-    -- deadline is moved on by it -- u.clearing_grace; one left standing gives no grace)
+    -- deadline is moved on by it -- u.walk_grace; one left standing gives no grace)
     local since = q.clearing_clock and q.clearing_clock.since or game.tick
     q.clearing_ticks = (q.clearing_ticks or 0) + game.tick - since
     drop_target(q) -- (fully mined, or otherwise removed)

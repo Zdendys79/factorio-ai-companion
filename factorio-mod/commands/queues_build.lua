@@ -13,6 +13,7 @@ local spots = require("commands.queues_build_spots")
 local place = require("commands.queues_build_place")
 local stand_spot = require("commands.stand_spot")
 local walks = require("commands.walk")
+local walk_path = require("commands.walk_path")
 
 local valid_companion = core.valid_companion
 local process_queue = core.process_queue
@@ -254,9 +255,13 @@ local function approaching(cid, q, c, _surf, reach)
   if ready_to_build(cid, q, c, reach) then
     walks.stop(cid, c.entity)
     q.state = "clearing"
-  elseif game.tick >= q.approach_deadline + u.clearing_grace(cid) then
+    return
+  end
+  local no_route = walk_path.no_route(walks.get(cid))
+  if no_route or game.tick >= q.approach_deadline + u.walk_grace(cid) then
     walks.stop(cid, c.entity)
-    spots.fail(q, "cannot reach build target (" .. q.position.x .. "," .. q.position.y .. ")")
+    local at = "(" .. q.position.x .. "," .. q.position.y .. ")"
+    spots.fail(q, "cannot reach build target " .. at .. (no_route and ": " .. no_route or ""))
   end
 end
 

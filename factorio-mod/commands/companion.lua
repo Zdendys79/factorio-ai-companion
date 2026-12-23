@@ -303,12 +303,12 @@ commands.add_command("fac_companion_position", nil, function(cmd)
     local summary = nearby_summary(c.entity, surf, pos)
     local players = nearby_players(surf, pos)
     -- walk_target: where the controller's own walk (q.controller) really takes her -- the walker moves
-    -- a target she cannot stand on --, so Python's wait_arrive accepts the arrival there; the goal
-    -- of a way round, never its point. No other walk's target: read as the controller's it would be
-    -- an arrival far off the one it gave.
+    -- a target she cannot stand on; the end of a way round, never its waypoint: walks.last --, so
+    -- Python's wait_arrive accepts the arrival there. No other walk's target: read as the
+    -- controller's it would be an arrival far off the one it gave.
     -- (`id` as 2nd argument of the reply: it also names the jobs she has under way)
     local wq = walks.get(id)
-    local goal = wq and wq.controller and walks.goal(wq)
+    local goal = wq and wq.controller and walks.last(wq).target
     local walk_target = goal and { x = goal.x, y = goal.y } or nil
     -- (the walk over: where its last one arrived -- it is gone the tick she arrives, a poll after
     -- it still reads the target)

@@ -6,31 +6,33 @@
 -- backline turret -- standing in an order, or left in a nest's reach when its order ended -- holds
 -- the few magazines its placer gave it, lies in a nest's danger where every fill is refused, and so
 -- counted as a dry guard for hundreds of thousands of ticks, holding the lab's fill back all along.
+-- One picked up after its fight guards no side of the base either (commands/attack_book.lua counts
+-- by this too).
 -- What: units() -- the unit numbers of the turrets placed by an open clearing order
--- (storage.nest_clear[cid].placed), booked as left standing by an ended one
--- (storage.nest_turrets_left) or marked as a stand's (storage.stand_turrets); read only.
+-- (storage.nest_clear[cid].placed), set down by a stand whose fight goes on
+-- (storage.combat_stand[cid].turrets) or waiting for their pick-up after either
+-- (storage.nest_turrets_left); one given up as lost leaves that last book and is the base's from
+-- then on. Read only, from the owners' books.
 local M = {}
 
--- `rec.turret`'s unit number added to `out` while it stands.
-local function add(out, turret)
-  if turret and turret.valid then
-    out[turret.unit_number] = true
+-- The unit numbers of the turrets of `records` ({turret}) that stand added to `out`.
+local function add(out, records)
+  for _, rec in ipairs(records or {}) do
+    if rec.turret and rec.turret.valid then
+      out[rec.turret.unit_number] = true
+    end
   end
 end
 
 function M.units()
   local out = {}
   for _, order in pairs(storage.nest_clear or {}) do
-    for _, rec in ipairs(order.placed or {}) do
-      add(out, rec.turret)
-    end
+    add(out, order.placed)
   end
-  for _, rec in ipairs(storage.nest_turrets_left or {}) do
-    add(out, rec.turret)
+  for _, stand in pairs(storage.combat_stand or {}) do
+    add(out, stand.turrets)
   end
-  for _, turret in pairs(storage.stand_turrets or {}) do
-    add(out, turret)
-  end
+  add(out, storage.nest_turrets_left)
   return out
 end
 

@@ -35,7 +35,7 @@
 local u = require("commands.init")
 local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
-local R = require("commands.reservations")
+local Free = require("commands.free_stock")
 local priority = require("commands.priority")
 local Surplus = require("commands.stock_surplus")
 local targeting = require("commands.task_pool_targeting")
@@ -90,8 +90,7 @@ end
 local function claim(book, item, count, depth)
   local free = book.left[item]
   if free == nil then
-    local cid = book.cid
-    free = math.max(0, book.inv.get_item_count(item) - R.get(cid, item))
+    free = math.max(0, (Free.balance(book.cid, item, book.inv.get_item_count(item))))
   end
   local taken = math.min(count, free)
   book.left[item] = free - taken

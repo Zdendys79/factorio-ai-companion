@@ -88,6 +88,16 @@ end
 
 local STATES = { find = find.tick, approach = approach.tick, mine = mine.tick }
 
+-- The gather's answer to the queues' backstop (queues_core.process_queue): true when it goes on.
+local function stalled(cid, q, c)
+  if q.state == "approach" then
+    return approach.stalled(cid, q, c)
+  elseif q.state == "mine" then
+    mine.stalled(q)
+  end
+  return false
+end
+
 function M.tick_gather_queues()
   process_queue("gather_queues", function(cid, q, c)
     -- TERMINAL: freeze here until get_gather_status consumes+clears this entry -- same fix
@@ -109,7 +119,7 @@ function M.tick_gather_queues()
     end
     state(cid, q, c, c.entity.surface, c.entity.get_main_inventory())
     return false
-  end, approach.afresh)
+  end, approach.afresh, stalled)
 end
 
 -- The gather's replacement of her body (queues_gather_respawn.lua) by hand: the operator's

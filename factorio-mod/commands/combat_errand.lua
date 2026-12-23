@@ -26,7 +26,7 @@
 -- from it would refuse it (combat_defend.refuse) -- never walked into only to flee. A camp's fight
 -- was judged where it was taken (combat_defend's camp goal).
 --   migrate() -- a way kept by an older version dropped, a stranded member's too (looked for again
---                at the next look)
+--                at the next look), and its records of her answers (combat_defend.migrate)
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
 local nest_clear = require("commands.nest_clear")
@@ -214,6 +214,7 @@ end
 -- kept way dropped on a mod change, found again by way_to at her next look; a stranded member's
 -- way too, whose record may lack whether its hold is over (combat_stranded).
 function M.migrate()
+  defend.migrate()
   storage.combat_defend_way = {}
   for cid in pairs(storage.combat_stranded or {}) do
     stranded.off_way(cid)

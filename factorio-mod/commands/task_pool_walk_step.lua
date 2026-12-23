@@ -6,6 +6,7 @@ local targeting = require("commands.task_pool_targeting")
 local pick = require("commands.task_pool_pick")
 local stand_spot = require("commands.stand_spot")
 local common = require("commands.task_pool_tick_common")
+local walk_path = require("commands.walk_path")
 
 local M = {}
 
@@ -17,7 +18,7 @@ local step_target_pos = targeting.step_target_pos
 -- be pushed out for ever by obstacle-clearing time, a blocked walk must not wait on it.
 local WALK_BLOCKED_TICKS = 1800
 local WALK_BLOCKED_PROGRESS = 8
--- No pool walk lasts longer than this whatever the clearing grace and the route added.
+-- No pool walk lasts longer than this whatever its grace adds (u.walk_grace).
 local WALK_HARD_MAX_TICKS = 36000
 
 -- Why the pool walk of `cid` must end now although its deadline has not run out, or nil.
@@ -80,18 +81,17 @@ local function fail(cid, c, active, why)
   common.fail_step(cid, active, why)
 end
 
--- Bounded give-up (2026-07-08/09, task-pool's OWN walking phase previously had
--- NO deadline at all -- see the dispatch site's own comment for the live
--- symptom this caused). Mirrors queues.lua's identical "cannot reach -> fail
--- and let the caller retry/relocate" pattern instead of spinning forever.
--- The reason keeps its start (the controller matches "could not reach") and
--- tells where the walk stood (a smoke's power plant block failed with no
--- detail -- STATUS 8 (q)): the tiles left, her position, the path's progress,
--- the walker's stuck state (control.lua: stuck = 5-tick samples without moving,
--- reset by each bypass round; bypass = the samples left in the current round;
--- tries = the bypass rounds of this stuck spell), the ticks she has not reached
--- the next waypoint, the walk's age.
-local function give_up(cid, c, active, walk_pos, step)
+-- The start of every reason of a step she never got to: the upkeep (upkeep.lua UNREACHABLE) and the
+-- controller (companion_tasks.UNREACHED) tell such a failure by it.
+local NOT_REACHED = "could not reach step target"
+
+-- Her walk is given up: `no_route` (walk_path.no_route), or its deadline passed ("walking timed
+-- out: <tiles left>"): the controller judges the spot by them (build_blame.walk_short_of_spot). The
+-- reason tells where the walk stood: the tiles left, her position, the path's progress, the
+-- walker's stuck state (stuck = 5-tick samples without moving, reset by each bypass round; bypass
+-- = the samples left in the current round; tries = the bypass rounds of this stuck spell), the
+-- ticks she has not reached the next waypoint, the walk's age.
+local function give_up(cid, c, active, walk_pos, step, no_route)
   local q = storage.walking_queues[cid] or {}
   local pos = c.entity.position
   local left = walk_pos and string.format("%.1f", u.distance(pos, walk_pos)) or "?"
@@ -102,7 +102,8 @@ local function give_up(cid, c, active, walk_pos, step)
   local inv = c.entity.get_main_inventory()
   local obstacle = q.clearing_target
   local why = string.format(
-    "could not reach step target (walking timed out: %s tiles left, she at %.1f,%.1f, path %s/%s%s, ",
+    NOT_REACHED .. " (%s: %s tiles left, she at %.1f,%.1f, path %s/%s%s, ",
+    no_route or "walking timed out",
     left,
     pos.x,
     pos.y,
@@ -148,22 +149,18 @@ local function walk_over(cid, c, active, step, walk_pos)
     return true
   end
   local pos = c.entity.position
-  fail(
-    cid,
-    c,
-    active,
-    no_stand
-      or string.format(
-        "the walk to (%.1f,%.1f) for the %s step ended at (%.1f,%.1f): out of its reach (%.1f) or on %s",
-        walk_pos.x,
-        walk_pos.y,
-        step.type,
-        pos.x,
-        pos.y,
-        targeting.stand_radius(c.entity, step),
-        stand_spot.why_not(c.entity.surface, pos) or "nothing"
-      )
-  )
+  local why = no_stand
+    or string.format(
+      "the walk to (%.1f,%.1f) for the %s step ended at (%.1f,%.1f): out of its reach (%.1f) or on %s",
+      walk_pos.x,
+      walk_pos.y,
+      step.type,
+      pos.x,
+      pos.y,
+      targeting.stand_radius(c.entity, step),
+      stand_spot.why_not(c.entity.surface, pos) or "nothing"
+    )
+  fail(cid, c, active, NOT_REACHED .. ": " .. why)
   return false
 end
 
@@ -182,11 +179,13 @@ function M.tick(cid, c, active, t, step)
     active.state = "acting"
     return true
   end
+  local no_route = walk_path.no_route(storage.walking_queues[cid])
   if
-    (active.approach_deadline and game.tick >= active.approach_deadline + u.clearing_grace(cid))
+    no_route
+    or (active.approach_deadline and game.tick >= active.approach_deadline + u.walk_grace(cid))
     or walk_blocked(cid, c, active)
   then
-    give_up(cid, c, active, walk_pos, step)
+    give_up(cid, c, active, walk_pos, step, no_route)
   elseif game.tick % pick.PREEMPT_CHECK_TICKS == 0 and pick.walk_preempted(cid, c, active, t) then
     preempt(cid, c, active)
   end

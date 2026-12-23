@@ -62,6 +62,13 @@ function M.add(cid, item, n)
   by[cid][item] = math.max(0, (by[cid][item] or 0) + n)
 end
 
+-- What a helper holds became free while her inventory did not change (a reservation given back, a
+-- hold of the controller's dropped, a task's rank changed): every needy task looks at its needs
+-- again (task_pool_needs.refresh), and the claims are read anew (task_pool_claims).
+function M.look_again()
+  storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+end
+
 -- The companion id owning a character entity (an inventory's entity_owner), or nil.
 function M.cid_of(entity)
   for cid, c in pairs(storage.companions or {}) do
@@ -70,12 +77,6 @@ function M.cid_of(entity)
     end
   end
   return nil
-end
-
--- What the helper owning character `entity` has reserved of `item`.
-function M.get_of(entity, item)
-  local cid = M.cid_of(entity)
-  return cid and M.get(cid, item) or 0
 end
 
 return M

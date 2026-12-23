@@ -29,8 +29,7 @@ local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
 local base_map = require("commands.base_map")
 local Sources = require("commands.item_sources")
-local R = require("commands.reservations")
-local Hold = require("commands.controller_hold")
+local Free = require("commands.free_stock")
 local Surplus = require("commands.upkeep_surplus")
 local Carry = require("commands.upkeep_carry")
 local Turret = require("commands.upkeep_turret")
@@ -88,15 +87,6 @@ local function prune(s, cid, c)
   return open
 end
 
--- What she holds of `pack` free: no other task reserved it and the controller does not hold it.
-local function free_of(cid, inv, pack)
-  local held = inv.get_item_count(pack)
-  if held == 0 then
-    return 0
-  end
-  return held - R.get(cid, pack) - Hold.held(cid, pack)
-end
-
 -- Whether a lab's input takes another `pack`. Its get_insertable_count ignores the slot each kind has
 -- (live: 2000 read with the slot full at 220); can_insert knows the slot, but answers only whether
 -- any fit, not how many -- the insert then puts in what fits.
@@ -128,7 +118,7 @@ end
 -- what the lab's prototype takes (lab_inputs: the science packs are plain items, no item type
 -- marks them). With it, why a lab that would take them is closed to her, or nil, and whether
 -- another companion is about to fill one.
-local function best_fill(s, c, cid, mine)
+local function best_fill(s, c, cid)
   local e = c.entity
   local others = Served.by_others(s.tasks, cid, function(other)
     return s.lab[other]
@@ -138,7 +128,7 @@ local function best_fill(s, c, cid, mine)
     local inv = lab.energy > 0 and lab.get_inventory(defines.inventory.lab_input)
     for _, pack in ipairs(inv and lab.prototype.lab_inputs or {}) do
       local key = lab.unit_number .. "|" .. pack
-      local free = free_of(cid, mine, pack)
+      local free = Free.free(cid, c, pack, { hold = "all" })
       local room = free > 0 and takes(inv, pack)
       if room and others[key] then
         served = true
@@ -197,10 +187,9 @@ function M.scan(cid, c, _acting, log_once)
     open.priority = fill_priority(c, open.aged_from or game.tick, open.steps and open.steps[1])
     return
   end
-  local inv = c.entity.get_main_inventory()
   local fill, closed, served
-  if inv then
-    fill, closed, served = best_fill(s, c, cid, inv)
+  if c.entity.get_main_inventory() then
+    fill, closed, served = best_fill(s, c, cid)
   end
   if not fill then
     s.since[cid] = served and (s.since[cid] or game.tick) or nil

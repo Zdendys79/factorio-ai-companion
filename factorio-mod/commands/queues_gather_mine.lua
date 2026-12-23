@@ -161,6 +161,18 @@ local function stuck(cid, c, q, at, gathered)
   leave_tile(cid, c, q)
 end
 
+-- The mine state's answer to the queues' backstop, for a stall neither of its own bounds caught
+-- (SELECT_FAIL_TICKS, MINE_STUCK_TICKS): the tile she mined -- the one she was sent to may be its
+-- neighbour -- blacklisted, so that the next gather does not walk back to it, and the cause named
+-- (none_why); the gather ends.
+function M.stalled(q)
+  local key = q.last_res_key or _tile_key(q.entity_pos)
+  q.blacklist = q.blacklist or {}
+  q.blacklist[key] = true
+  q.none_why = string.format("mining the %s tile %s made no progress", q.resource, key)
+  u.log_error("gather_queues: " .. q.none_why .. " -- blacklisted, the gather ends", "gather_queue")
+end
+
 -- The gather is done: she stops mining (an obstacle's clearing ends too). `why`: the cause of an end
 -- short of the target.
 local function finish(cid, c, q, why)

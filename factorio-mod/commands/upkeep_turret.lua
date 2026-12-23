@@ -40,10 +40,11 @@ local ArmsKept = require("commands.arms_kept")
 local Feeds = require("commands.upkeep_feeds")
 local ClearingTurrets = require("commands.clearing_turrets")
 local R = require("commands.reservations")
-local Hold = require("commands.controller_hold")
+local Free = require("commands.free_stock")
 local Fetch = require("commands.task_pool_fetch")
 local Policy = require("commands.hand_craft_policy")
 local Fit = require("commands.recipe_fit")
+local priority = require("commands.priority")
 
 local M = {}
 
@@ -226,13 +227,24 @@ local function in_places(c, item, least)
   return worth
 end
 
--- What of `item` she can have now with no wait: what she holds free (no other task's, no stock of a
--- build ranked at or above the fill) and what the places give (in_places).
+-- A fill not submitted yet, as free_stock judges it: an arms top-up of her upkeep at its rank.
+local FILL = {
+  kind = priority.UPKEEP_KIND,
+  priority = Carry.ARMS_PRIORITY,
+  steps = { { type = "ensure_item", item = ArmsKept.AMMO, arms = true } },
+}
+
+-- What of `item` she holds free for a fill (`open`: her open one, nil: none): no other task's, no stock
+-- of a build ranked at or above it (her own arms still in it).
+local function own_free(cid, c, item, open)
+  local count = c.entity.get_main_inventory().get_item_count(item)
+  return math.max(0, (Free.balance(cid, item, count, { task = open or FILL, hold = "stock" })))
+end
+
+-- What of `item` she can have now with no wait: what she holds free and what the places give
+-- (in_places).
 local function at_hand(cid, c, item, least)
-  local free = c.entity.get_main_inventory().get_item_count(item)
-    - R.get(cid, item)
-    - Hold.held_stock(cid, item, nil, Carry.ARMS_PRIORITY)
-  return math.max(0, free) + in_places(c, item, least)
+  return own_free(cid, c, item) + in_places(c, item, least)
 end
 
 -- The magazines her hands make now of what is at hand; none while the hand-craft rule lets them wait
@@ -289,12 +301,14 @@ function M.scan(cid, c, _acting, log_once)
   s.tasks[cid], s.turret[cid] = r.task_id, turret.unit_number
 end
 
--- Whether `e` can arm a turret now: she holds a magazine she may give (her own arms kept:
--- arms_kept.givable) or can hand-craft one from what she holds.
-local function can_arm(e)
-  local inv = e.get_main_inventory()
-  local have = inv and inv.get_item_count(ArmsKept.AMMO) or 0
-  return ArmsKept.givable({ entity = e }, ArmsKept.AMMO, have) > 0 or e.get_craftable_count(ArmsKept.AMMO) > 0
+-- Whether `e` can arm a turret now: she holds a magazine free beyond her own arms -- what her open
+-- fill (`s`: the part's record, nil: none yet) holds reserved is for that -- or can hand-craft one from
+-- what she holds.
+local function can_arm(e, s)
+  local cid, c = R.cid_of(e), { entity = e }
+  local open = s and storage.tasks[s.tasks[cid]]
+  local spare = e.get_main_inventory() and own_free(cid, c, ArmsKept.AMMO, open) or 0
+  return spare > ArmsKept.kept(c, ArmsKept.AMMO) or e.get_craftable_count(ArmsKept.AMMO) > 0
 end
 
 -- Whether a turret of `e`'s force on its surface wants a fill she can give now: an open fill task
@@ -303,10 +317,10 @@ end
 -- then (upkeep_lab_fill). With no magazine
 -- she holds or can craft, no fill goes, and nothing yields to one that cannot.
 function M.any_dry(e)
-  if not can_arm(e) then
+  local s = storage.upkeep and storage.upkeep.turret
+  if not can_arm(e, s) then
     return false
   end
-  local s = storage.upkeep and storage.upkeep.turret
   if s and next(s.tasks) then
     return true
   end

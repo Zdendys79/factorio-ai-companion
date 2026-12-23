@@ -9,20 +9,20 @@
 -- - book(placed, units, holder): the turrets still standing ({turret, placer} records; a stand's
 --   have no nest) booked with the companion who placed them (its placer, else `holder`) and the
 --   nest's structures `units` ({[unit] = true}; nil: a stand's) (storage.nest_turrets_left);
--- - standing(units): the booked turrets of that nest standing with no pick-up task, read only
---   (the backline's judge counts them);
+-- - standing(units): the booked turrets of that nest standing with no pick-up task open, read
+--   only (the backline's judge counts them);
 -- - adopt(units): the booked turrets of a nest one of whose structures `units` holds, handed to a
---   new order on it (its placed list: {turret, placer}) and dropped from the book;
+--   new order on it (its placed list: {turret, placer}) and dropped from the book -- but one whose
+--   pick-up task is open;
 -- - sweep(): each booked turret gone is dropped; one that stands off every seen nest's keep-off and
 --   every wave's area (combat_flight.in_danger: her walk to it is no fight) -- its nest dead or
 --   not: an order ended undone leaves none behind, the next order makes its own kit --
 --   becomes a pick-up task of her own ("remove": her mining, its magazines with it --
 --   task_pool_remove.lua) at the dismantling's priority, tried again RETRY_TICKS after one that
 --   ended with the turret still standing or was refused, at most TRIES times -- then a fault
---   logged and the turret given up as lost (a stand's no longer marked short-lived: a guard of the
---   base while it stands).
+--   logged and the turret given up as lost: out of the book, a guard of the base while it stands
+--   (commands/clearing_turrets.lua).
 local tools = require("commands.combat_tools")
-local stand_turrets = require("commands.stand_turrets")
 local flight_way = require("commands.combat_flight")
 local back_off = require("commands.back_off")
 -- (at load: the game allows require only while control.lua is parsed)
@@ -64,10 +64,21 @@ local function of_nest(rec, units)
   return false
 end
 
+-- Whether the pick-up task of `rec` is still open.
+local function open(rec)
+  local t = rec.task and storage.tasks and storage.tasks[rec.task]
+  return t ~= nil and t.status == "active"
+end
+
+-- Whether the booked turret `rec` is one a new order on the nest of `units` may take over.
+local function free_at(rec, units)
+  return rec.turret.valid and of_nest(rec, units) and not open(rec)
+end
+
 function M.standing(units)
   local out = {}
   for _, rec in ipairs(left()) do
-    if rec.turret.valid and of_nest(rec, units) and not rec.task then
+    if free_at(rec, units) then
       out[#out + 1] = rec
     end
   end
@@ -77,7 +88,7 @@ end
 function M.adopt(units)
   local kept, adopted = {}, {}
   for _, rec in ipairs(left()) do
-    if rec.turret.valid and of_nest(rec, units) and not rec.task then
+    if free_at(rec, units) then
       adopted[#adopted + 1] = { turret = rec.turret, placer = rec.holder }
     elseif rec.turret.valid then
       kept[#kept + 1] = rec
@@ -85,12 +96,6 @@ function M.adopt(units)
   end
   storage.nest_turrets_left = kept
   return adopted
-end
-
--- Whether the pick-up task of `rec` is still open.
-local function open(rec)
-  local t = rec.task and storage.tasks and storage.tasks[rec.task]
-  return t ~= nil and t.status == "active"
 end
 
 -- Her pick-up task of the booked turret `rec` submitted; logged either way.
@@ -128,10 +133,8 @@ local function due(rec)
     and not back_off.held(rec, "pick_up")
 end
 
--- The turret of `rec` given up as lost after TRIES pick-ups (a fault); a stand's is unmarked, so
--- that, standing on, it counts as a guard of the base (stand_turrets.marked_near).
+-- The turret of `rec` given up as lost after TRIES pick-ups: a fault.
 local function lost(rec)
-  stand_turrets.unmark(rec.turret)
   local p = rec.turret.position
   log(
     string.format(

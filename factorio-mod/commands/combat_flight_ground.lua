@@ -22,9 +22,10 @@
 --   (`passing`: a group on its way; `on`: its record), or nil;
 -- - group_at(e, q, walk): the booked group whose sight holds point `q` and that bars the walk, as
 --   that record, or nil;
--- - beside(a, b, rec, offsets): the points a way round the danger `rec` on the leg a -> b is tried
---   by: at each of `offsets` tiles across the leg from it, to one side and to the other -- the one
---   geometry of every planner's way round, each with its own offsets, test and choice;
+-- - beside(e, a, b, rec, offsets): the points a way round the danger `rec` on the leg a -> b is tried
+--   by: at each of `offsets` tiles across the leg from it, to one side and to the other, each a spot
+--   her body `e` can stand on (stand_near) -- the one geometry of every planner's way round, each
+--   with its own offsets, test and choice;
 -- - bars(rec, walk): whether the booked group `rec` (roam_book) bars a walk -- the one answer
 --   every planner of a way asks, its purpose the input (`walk` = {purpose, goal, own}; nil: home):
 --   "home" -- every booked group; "fight" (to a wave, to a companion's fight) -- all but the
@@ -282,12 +283,22 @@ function M.way_enters(e, points, walk)
   return nil
 end
 
-function M.beside(a, b, rec, offsets)
+-- The spot at `point` she can stand on, moved by u.ARRIVE at most, or nil (a lake, a building): a
+-- waypoint no route leads to would end her walk to a place she can reach. Ground never seen is not
+-- read: the point stays, for its planner to judge.
+local function stand_near(e, point)
+  if not seen_map.is_seen(e.surface.index, point.x, point.y) then
+    return point
+  end
+  return e.surface.find_non_colliding_position("character", point, u.ARRIVE, 0.5)
+end
+
+function M.beside(e, a, b, rec, offsets)
   local ux, uy, length = geometry.unit(b.x - a.x, b.y - a.y)
   local points = {}
   for _, off in ipairs(length > 0 and offsets or {}) do
     for _, side in ipairs({ 1, -1 }) do
-      points[#points + 1] = { x = rec.x - uy * side * off, y = rec.y + ux * side * off }
+      points[#points + 1] = stand_near(e, { x = rec.x - uy * side * off, y = rec.y + ux * side * off })
     end
   end
   return points

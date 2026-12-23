@@ -24,6 +24,13 @@ local STALL_WINDOWS = 10
 local WINDOW_TICKS = 60
 local WINDOW_MOVE = 0.3
 
+-- How the controller's walk ended (`result`, `why`), kept for its next poll (the table made here
+-- too: a save loaded without a version change never ran init).
+function M.book_outcome(cid, result, why)
+  storage.walk_last_outcome = storage.walk_last_outcome or {}
+  storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why }
+end
+
 -- the controller's walk replaced by one of the mod's own (a task-pool step, a flight, a build's
 -- approach): its end as a job-end event, status "taken", and as the walk_result of the next reply
 -- naming her, with the walk that took it -- its waiter otherwise saw it only by its next position
@@ -31,8 +38,7 @@ local WINDOW_MOVE = 0.3
 function M.note_taken(cid, q)
   if storage.controller_walk_open and storage.controller_walk_open[cid] and not q.controller then
     storage.controller_walk_open[cid] = nil
-    storage.walk_last_outcome = storage.walk_last_outcome or {}
-    storage.walk_last_outcome[cid] = { result = "taken", tick = game.tick, why = q.by }
+    M.book_outcome(cid, "taken", q.by)
     events.emit({ kind = "walk", id = cid, cid = cid, status = "taken" })
   end
 end
@@ -49,12 +55,22 @@ local function tell_controller(cid, status)
   storage.controller_walk_end[cid] = game.tick
 end
 
+-- The walk `q` leads to (a way round: walk_nest_way.routed) is hers now, with the grace of the whole
+-- way so far: one deadline bounds all its legs (init.lua walk_grace), so a leg that starts at
+-- nothing would end at once. The felling handed over is no felling of the new leg
+-- (unclearable_clear_seen: task_pool_walk_step).
+local function hand_over(cid, q)
+  local leg = q.then_walk
+  leg.clearing_ticks, leg.route_ticks = q.clearing_ticks, q.route_ticks
+  leg.unclearable_clear_seen = q.clearing_ticks
+  walks.set(cid, q.then_walk)
+end
+
 -- She is within 2 tiles of the target: she stops, and the walk ends (a follow_player
--- walk goes on; a walk that leads another -- q.then_walk, a way round a camp's sight or a
--- nest's keep-off: walk_nest_way.routed -- hands it over).
+-- walk goes on; a walk that leads another hands over to it).
 function M.arrive(cid, q, e)
   if q.then_walk then
-    walks.set(cid, q.then_walk) -- (a way round: on to the walk it led)
+    hand_over(cid, q)
     return
   end
   walks.still(e)
@@ -72,13 +88,18 @@ function M.arrive(cid, q, e)
   q.bypass_ticks = 0
 end
 
--- The walk given up: `result` noted on it for its owner -- for the controller's, stashed with `why`
--- (when known) and told --, the walk ended.
+-- The controller's walk given up as `result`: stashed for its poll with `why` (when known) and told.
+local function tell_given_up(cid, result, why)
+  M.book_outcome(cid, result, why)
+  tell_controller(cid, result)
+end
+
+-- The walk given up: `result` noted on it for its owner -- for the controller's, told --, the walk
+-- ended.
 local function give_up(cid, q, e, result, why)
   q.ended = result
   if q.controller then
-    storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why }
-    tell_controller(cid, result)
+    tell_given_up(cid, result, why)
   end
   walks.stop(cid, e)
 end
@@ -126,6 +147,12 @@ function M.gave_up(cid, q, e, dist)
     give_up(cid, q, e, near and "approx_arrived" or "unreachable")
   end
   return true
+end
+
+-- The controller's queued walk that could not start (`why`: no safe way) told as given up: nobody
+-- reads the start's reply any more, and its waiter would wait for a walk that never ran.
+function M.refuse_controller(cid, why)
+  tell_given_up(cid, "unreachable", why)
 end
 
 -- A walk with no spot to stop on near its goal (q.no_stand, stand_spot.fix_goal) ends at once as

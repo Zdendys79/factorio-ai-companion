@@ -7,6 +7,7 @@ local build_plan = require("commands.build_plan")
 local upkeep = require("commands.upkeep")
 local feed_regs = require("commands.upkeep_feed_regs")
 local hold = require("commands.controller_hold")
+local reservations = require("commands.reservations")
 local room = require("commands.upkeep_room")
 local upkeep_status = require("commands.upkeep_status")
 local team = require("commands.team")
@@ -207,13 +208,13 @@ local function requested_priority(kind, requested, id)
 end
 
 -- The fetched stocks a submit takes over (its "stock_owners": the owner names of the holds
--- factorio-ai hands over to this task), kept on the task: its own ensure_item may use them
--- (controller_hold.held_stock).
--- @param result table the submit_task reply
+-- factorio-ai hands over to this task), nil for none: its own steps may use them
+-- (free_stock.lua).
 -- @param raw any the parsed JSON
-local function keep_stock_owners(result, raw)
-  if not (result.task_id and type(raw) == "table" and type(raw.stock_owners) == "table") then
-    return
+-- @return table|nil the owner names
+local function stock_owners_of(raw)
+  if not (type(raw) == "table" and type(raw.stock_owners) == "table") then
+    return nil
   end
   local owners = {}
   for _, owner in ipairs(raw.stock_owners) do
@@ -221,7 +222,7 @@ local function keep_stock_owners(result, raw)
       owners[#owners + 1] = owner
     end
   end
-  storage.tasks[result.task_id].stock_owners = owners
+  return owners
 end
 
 -- The items a submit's build makes ("makes": the plates of a plate line, factorio-ai
@@ -335,9 +336,9 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     if not p_ok then
       return
     end
-    local result = task_pool.submit_task(id, steps, kind, build_p)
+    local claim = { stock_owners = stock_owners_of(raw) }
+    local result = task_pool.submit_task(id, steps, kind, build_p, claim)
     keep_name_anchor(result, name, anchor)
-    keep_stock_owners(result, raw)
     keep_makes(result, raw)
     task_resumes.keep(result, raw)
     keep_team_task(result, args[1] == team.WORD and not primary and not raw.stock_owners, surface)
@@ -445,7 +446,7 @@ commands.add_command("fac_task_rank", nil, function(cmd)
       return
     end
     t.priority = rank
-    storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+    reservations.look_again()
     u.json_response({ ranked = true, priority = rank })
   end)
 end)

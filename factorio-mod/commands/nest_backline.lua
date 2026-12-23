@@ -50,7 +50,7 @@
 --   for past the spawners' defenders: nest_clear_reads.expected)};
 -- - usable(group): whether the group may have gun turrets (the recipe unlocked, or one held);
 -- - free_turrets(m): the gun turrets member `m` ({cid, e}) holds that no task of hers reserved (a
---   defence group's: task_pool_ledger.free_count) -- the one count of the turrets she may set down
+--   defence group's: free_stock.of_step) -- the one count of the turrets she may set down
 --   at a nest or a camp: the backline and its forward turrets, a camp's kit and her stand;
 -- - camp_kit(group, count): why the group lacks the `count` gun turrets a camp's fight takes
 --   (nest_safety.judge_camp), shared out over its members' stands -- at most STAND_TURRETS a
@@ -72,7 +72,7 @@ local units = require("commands.nest_units_judge")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local ArmsKeep = require("commands.arms_keep")
-local ledger = require("commands.task_pool_ledger")
+local Free = require("commands.free_stock")
 local adopting = require("commands.nest_backline_adopt")
 local repair = require("commands.nest_backline_repair")
 local arc_search = require("commands.nest_arc_search")
@@ -87,7 +87,7 @@ M.HOME_BACK = spots.SPOT_GAP + u.ARRIVE
 
 function M.free_turrets(m)
   local held = tools.held(m.e, tools.TURRET)
-  return math.max(0, (ledger.free_count({ cid = m.cid }, tools.TURRET, held)))
+  return math.max(0, (Free.of_step({ cid = m.cid }, tools.TURRET, held)))
 end
 
 -- The gun turrets member `m` has for the backline: her free ones and those of an earlier order

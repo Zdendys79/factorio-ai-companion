@@ -9,22 +9,25 @@
 -- x2, y2: the wave's area). The newest RING attacks kept:
 --   storage.attack_book = {next_id, attacks = {[id] = record}, order = {id...}, open = {[key] = id}}
 --
--- /fac_threats [since_tick [id,id...]] -> {base = {x, y}, attacks = {{id, surface, x, y, hx, hy,
---                               sx, sy, first, last, over, damage, kinds, lost, ruins, turrets}},
---                               gone}:
+-- A fight's own turret (clearing_turrets.units: a clearing's backline, a stand's, one waiting to be
+-- picked up again) is no part of the base here: a hit on it books no attack, it is no guard.
+--
+-- /fac_threats [since_tick [id,id... [x,y]]] -> {base = {x, y}, attacks = {{id, surface, x, y,
+--                               hx, hy, sx, sy, first, last, over, damage, kinds, lost, ruins,
+--                               turrets}}, gone, guards}:
 --                               each attack whose last hit came after since_tick (at most
 --                               REPLY_MAX, the newest) and every attack asked by id (the ones the
 --                               controller holds open: always answered; gone: those asked the
 --                               book no longer keeps, past RING); over: GAP passed since its
 --                               last hit; ruins: those not standing again; turrets: the players'
---                               ammo turrets within a gun turret's range of its first hit (a stand's
---                               short-lived ones left out: stand_turrets.marked_near); base: the
---                               players' force's spawn;
+--                               ammo turrets within a gun turret's range of its first hit; guards:
+--                               the same count at the point x,y of surface 1, when one is asked
+--                               ("-" stands for no ids); base: the players' force's spawn;
 --                               polluted_nests: the seen nests' chunks of surface 1 the pollution
 --                               reaches or nears within FRONT tiles (a wave is coming); fronts:
 --                               one {x, y, ex, ey, turrets} each -- the nest, the base's building
 --                               nearest it (ex, ey: the edge a wave comes at) and the players' ammo
---                               turrets within a gun turret's range of that edge (a stand's left out)
+--                               turrets within a gun turret's range of that edge
 --
 -- area(rec)                     -> where the attack `rec` stands: {x, y, spread}, the centre and
 --                                  half-diagonal of the box of what it hit
@@ -36,7 +39,8 @@
 local u = require("commands.init")
 local geometry = require("commands.geometry")
 local base_map = require("commands.base_map")
-local stand_turrets = require("commands.stand_turrets")
+local clearing_turrets = require("commands.clearing_turrets")
+local command_args = require("commands.command_args")
 
 local M = {}
 
@@ -178,13 +182,19 @@ function M.wave_on_way(si, a, b, margin)
   return nil
 end
 
+-- Whether `e` is a turret set down for a fight, not the base's (module header).
+local function fights_own(e)
+  return e.type == "ammo-turret" and clearing_turrets.units()[e.unit_number] == true
+end
+
 -- The attack event `ev` on a base building by the enemy force, or nil: only a hit whose cause is a
 -- valid entity of the enemy force, dealt by the enemy force (a burning wreck, a fire with no cause
--- is no attack).
+-- is no attack) to what is the base's.
 local function enemy_hit(ev)
   local cause = ev.cause
   local by_enemy = cause ~= nil and cause.valid and cause.force ~= nil and cause.force.name == ENEMY
-  if by_enemy and ev.force and ev.force.name == ENEMY and base_map.keeps(ev.entity) then
+  local dealt = by_enemy and ev.force and ev.force.name == ENEMY
+  if dealt and base_map.keeps(ev.entity) and not fights_own(ev.entity) then
     return attack_on(ev.entity)
   end
   return nil
@@ -264,17 +274,20 @@ local function guard_radius()
   return prototypes.entity["gun-turret"].attack_parameters.range
 end
 
--- The players' ammo turrets that reach `p` (guard_radius) -- a stand's short-lived ones left out
--- (they are picked up after her fight: no guard).
+-- The one count of the base's guards: the players' ammo turrets that reach `p` (guard_radius) but
+-- the fights' own (module header: they are picked up again).
 local function guards_at(surface, p)
-  local radius = guard_radius()
-  local count = surface.count_entities_filtered({
+  local fights, count = clearing_turrets.units(), 0
+  local reaching = surface.find_entities_filtered({
     type = "ammo-turret",
     force = "player",
     position = { x = p.x, y = p.y },
-    radius = radius,
+    radius = guard_radius(),
   })
-  return count - stand_turrets.marked_near(surface, p, radius)
+  for _, turret in ipairs(reaching) do
+    count = count + (fights[turret.unit_number] and 0 or 1)
+  end
+  return count
 end
 
 -- The ruins of the attack `rec` not standing again, and the players' ammo turrets guarding it.
@@ -409,6 +422,13 @@ commands.add_command("fac_threats", nil, function(cmd)
     for id in string.gmatch(words[2] or "", "%d+") do
       asked[#asked + 1] = tonumber(id)
     end
+    local at = nil
+    if words[3] then
+      at = command_args.point_arg(words[3]:match("^([^,]+),([^,]+)$"))
+      if not at then
+        return -- (told by point_arg)
+      end
+    end
     local attacks, gone = M.answer(tonumber(words[1]) or -1, asked)
     local polluted, fronts = polluted_nests()
     u.json_response({
@@ -416,6 +436,7 @@ commands.add_command("fac_threats", nil, function(cmd)
       attacks = attacks,
       count = #attacks, -- (an empty list may come as {}: the count says how many)
       gone = gone,
+      guards = at and guards_at(game.surfaces[1], at) or nil,
       polluted_nests = polluted,
       fronts = fronts,
     })

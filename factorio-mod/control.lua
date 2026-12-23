@@ -45,7 +45,8 @@ local function init_storage()
   storage.companion_markers = storage.companion_markers or {}
   storage.path_requests = storage.path_requests or {}
   -- walk_last_outcome: how a controller's walk given up ended ("approx_arrived", "unreachable";
-  -- walk_end.lua), taken once by the next reply that tells her queues (init.lua
+  -- "taken" by a walk of the mod's own; walk_end.lua) or began ("moved": its goal moved off a
+  -- danger; move.lua), taken once by the next reply that tells her queues (init.lua
   -- companion_queue_status): the controller's wait sees it on its own position poll.
   storage.walk_last_outcome = storage.walk_last_outcome or {}
   -- walk_last_arrived: the target a controller's walk arrived at. The walker may move a target

@@ -27,7 +27,8 @@
 --   trees (an ensure_item step with no_pull, bounded in trees by task_pool_ensure_item and in
 --   time by FELL_MAX_TICKS) for what it lacks of FELL_STACKS stacks (one trip per stack used),
 --   less her own free wood above her keep (the put-away brings that; what her tasks reserve --
---   a build step's felled wood too -- is not hers to give), and inserts it; a felling that
+--   a build step's felled wood too -- and what the controller holds, the put-away leaves), and
+--   inserts it; a felling that
 --   ended short holds the chest off like any failure (the wood it brought goes in by the
 --   put-away), only one that reached its target ends the back-off; one task
 --   per companion at a time, a chest under another companion's task left to her; a failed or
@@ -42,7 +43,7 @@ local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
-local R = require("commands.reservations")
+local Free = require("commands.free_stock")
 local roles = require("commands.chest_roles")
 local Sources = require("commands.item_sources")
 local FuelKeep = require("commands.upkeep_fuel_keep")
@@ -235,9 +236,8 @@ end
 -- her keep, and that put in.
 local function fell_plan(cid, c, low)
   local inv = c.entity.get_main_inventory()
-  -- (her free wood: what her tasks reserve -- a build step's felled wood too -- is theirs)
-  local have = math.max(0, inv.get_item_count(M.WOOD) - R.get(cid, M.WOOD))
-  local above_keep = math.max(0, have - FuelKeep.wood_keep(c))
+  -- (what the put-away brings: its own count, upkeep_surplus.free_of)
+  local above_keep = math.max(0, Free.free(cid, c, M.WOOD, { hold = "all" }) - FuelKeep.wood_keep(c))
   local chest_room = low.entity.get_inventory(defines.inventory.chest).get_insertable_count(M.WOOD)
   local her_room = inv.get_insertable_count(M.WOOD)
   local fill = M.FELL_STACKS * prototypes.item[M.WOOD].stack_size
@@ -252,6 +252,8 @@ local function fell_plan(cid, c, low)
     return "its chest takes no more"
   end
   local e = low.entity
+  -- (the step's own count of what she has before it: wood a queued build holds is in it, and stays)
+  local have = math.max(0, Free.free(cid, c, M.WOOD, { hold = "stock" }))
   return nil, {
     {
       type = "ensure_item",

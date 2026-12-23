@@ -16,7 +16,7 @@ local Hold = require("commands.controller_hold")
 local task_book = require("commands.task_book")
 local recall = require("commands.home_recall")
 local Gathered = require("commands.task_pool_ensure_gathered")
-local ArmsKept = require("commands.arms_kept")
+local Free = require("commands.free_stock")
 
 local M = {}
 
@@ -149,7 +149,7 @@ local function release_reservations(t)
   t.consumed = {}
   -- (bumped on every release: what one task frees may be what another waits for, while her
   -- inventory does not change at all -- task_pool_needs.refresh looks at every need again)
-  storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+  R.look_again()
 end
 
 -- The stock owners task `t` (id `task_id`) names that no other open task of its helper names
@@ -212,20 +212,17 @@ local function complete_task(task_id)
   end_task(task_id, "done")
 end
 
--- What companion `cid` (record `c`) can reserve of `needs` (item -> count) from her
--- inventory, reserved now: (reserved item -> count, still needed item -> count). Only what is
--- genuinely UNCLAIMED by another active task can be reserved (Zdendys: "it calculates what
--- it needs... it must not count amounts already reserved").
-local function reserve_needs(cid, c, needs, steps)
-  local inv = c.entity.get_main_inventory()
+-- What task `t` can reserve of `needs` (item -> count) from the inventory of its companion (record
+-- `c`), reserved now: (reserved item -> count, still needed item -> count). Only what is
+-- genuinely UNCLAIMED by another active task and no stock of another build can be reserved
+-- (free_stock.reservable; Zdendys: "it calculates what it needs... it must not count amounts
+-- already reserved").
+local function reserve_needs(t, c, needs)
   local reserved, remaining = {}, {}
   for item, count in pairs(needs) do
-    -- (her own arms are no task's: arms_kept.givable)
-    local free = math.max(0, inv.get_item_count(item) - R.get(cid, item))
-    local available = ArmsKept.givable(c, item, free, steps)
-    local take = math.min(available, count)
+    local take = math.min(Free.reservable(t, c, item), count)
     if take > 0 then
-      R.add(cid, item, take)
+      R.add(t.cid, item, take)
       reserved[item] = take
     end
     if take < count then
@@ -277,8 +274,7 @@ function M.move_task(task_id, cid)
     M.clear_ensure_ctx(t) -- (defined below)
   end
   t.cid = cid
-  t.reserved, t.needs = reserve_needs(cid, c, derive_needs(t.steps), t.steps)
-  t.consumed = {}
+  t.reserved, t.needs = reserve_needs(t, c, derive_needs(t.steps))
   -- (no event: the mod's events end a job on the Python side, and the task goes on)
   t.moves = (t.moves or 0) + 1
   u.log_error(string.format("task %d passed to helper #%d (an idle helper)", task_id, cid), "task_moved")
@@ -292,7 +288,10 @@ end
 -- priority raised by nearness. The mod's own upkeep (commands/upkeep.lua) submits
 -- kind "upkeep" with its computed priority `p` (not open to /fac_task_submit). A build
 -- request may carry its own `p` (already validated by priority.build_request).
-function M.submit_task(cid, steps, kind, p)
+-- `claim`: what gives the task a right to stock the controller holds, known before its needs are
+-- reserved -- {stock_owners: the fetched stocks it takes over or borrows (controller_hold); comes_first,
+-- dry_tick: the burner it feeds (upkeep_need)}.
+function M.submit_task(cid, steps, kind, p, claim)
   local c = u.get_companion(cid)
   if not c then
     return { error = "Invalid companion" }
@@ -314,21 +313,21 @@ function M.submit_task(cid, steps, kind, p)
     return { error = "Unknown task kind: " .. tostring(kind) }
   end
 
-  local task_reserved, remaining_needs = reserve_needs(cid, c, derive_needs(steps), steps)
-
+  claim = claim or {}
   local task_id = storage.next_task_id
   storage.next_task_id = task_id + 1
-  storage.tasks[task_id] = {
+  local t = {
     id = task_id, -- (its steps know their own task by it; nil: a task of an older save)
     cid = cid,
     steps = steps,
     cursor = 1,
     ctx = {},
-    reserved = task_reserved,
-    needs = remaining_needs,
     status = "active",
     kind = kind,
     priority = base,
+    stock_owners = claim.stock_owners,
+    comes_first = claim.comes_first,
+    dry_tick = claim.dry_tick,
     created_tick = game.tick,
     -- step_ticks (2026-07-28, action-timing instrumentation): populated by
     -- task_pool.lua's M.tick at each cursor advance -- {[step_index] =
@@ -341,8 +340,10 @@ function M.submit_task(cid, steps, kind, p)
     -- (task_pool.lua's building state; commands/build_plan.lua M.placed)
     placed = {},
   }
+  t.reserved, t.needs = reserve_needs(t, c, derive_needs(steps))
+  storage.tasks[task_id] = t
   task_book.submitted(task_id)
-  return { task_id = task_id, needs = remaining_needs, kind = kind, priority = base }
+  return { task_id = task_id, needs = t.needs, kind = kind, priority = base }
 end
 
 function M.get_task_status(task_id)
@@ -472,28 +473,6 @@ local function step_failed(task_id, reason, start_tick, walked_from)
   end
 end
 
--- What of `item` the task `t` may use of the `held` she holds: her task's own unused
--- reservation and what no other task reserved (as task_pool_ensure_item's held(); the
--- fuel and insert steps -- an optional one runs without its full reservation since
--- 0.16.173 and must not take another task's). An optional step may use the task's whole
--- own reservation, also what a required step after it would need -- no plan has one
--- (its fills come last); when the reservations exceed what she holds, the other tasks'
--- go first.
-local function free_count(t, item, held)
-  local own = own_unused(t, item)
-  local others = math.max(0, R.get(t.cid, item) - own)
-  return held - others, others
-end
-
--- What of `item` the step of task `t` (a pseudo-task {cid} for a command's fill) may give
--- away of the `held` companion `c` holds: free_count less her own arms (arms_kept.givable --
--- the insert, fuel, fill and module steps and the machine commands ask it; her own stand asks
--- free_count, its turret hers). Returns (count, reserved by other tasks).
-local function givable_count(t, c, item, held)
-  local free, others = free_count(t, item, held)
-  return ArmsKept.givable(c, item, math.max(0, free), t.steps), others
-end
-
 -- The steps of `t` from its cursor on (what is still ahead).
 local function steps_ahead(t)
   local out = {}
@@ -547,7 +526,7 @@ local function step_passed(t, step, result)
     M.consume(t, item, own - ahead)
     -- (freed while it stays in her inventory: the other tasks' needs are looked at again
     -- -- refresh_needs, as release_reservations does; review)
-    storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+    R.look_again()
     own = ahead
   end
   local deficit = math.max(0, ahead - own)
@@ -557,7 +536,7 @@ end
 
 -- Up to `n` of task `t`'s own unused reservation of `item` given back to her free stock and
 -- owed again as its need (a short task lends what it cannot use yet to a burner about to go
--- dry -- task_pool_claims.lend); the others look again (reservation_epoch). Returns how many.
+-- dry -- task_pool_claims.lend); the others look again (reservations.look_again). Returns how many.
 local function unreserve(t, item, n)
   local own = own_unused(t, item)
   local back = math.min(own, math.max(0, n))
@@ -568,15 +547,13 @@ local function unreserve(t, item, n)
   R.add(t.cid, item, -back)
   t.needs = t.needs or {}
   t.needs[item] = (t.needs[item] or 0) + back
-  storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+  R.look_again()
   return back
 end
 
 M.derive_needs = derive_needs
 M.reserve_needs = reserve_needs
 M.clear_ensure_ctx = clear_ensure_ctx
-M.free_count = free_count
-M.givable_count = givable_count
 M.step_passed = step_passed
 M.required_missing = required_missing
 M.unreserve = unreserve

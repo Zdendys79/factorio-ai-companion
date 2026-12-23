@@ -40,7 +40,6 @@ local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
 local spots = require("commands.nest_turret_spots")
-local stand_turrets = require("commands.stand_turrets")
 local turret_place = require("commands.turret_place")
 local turrets_left = require("commands.nest_turret_left")
 local judge = require("commands.combat_stand_judge")
@@ -142,7 +141,6 @@ local function set_down(cid, e, st, group, kit, plan, new, reach)
     if not turret then
       return refuse(cid, e, st, group, "ground", why) -- (the spot was free a moment ago)
     end
-    stand_turrets.mark(turret)
     st.turrets[#st.turrets + 1] = { turret = turret }
     combat_log.change(
       cid,

@@ -180,37 +180,16 @@ local function start_step(cid, c, task_id)
       return false
     end
     walks.set(cid, nest_way.routed(ways, stand_spot.walk_step(pos, step)), "pool step")
-    -- approach_deadline (2026-07-08/09, live-caught: run_reactive's own new
-    -- async-pending stale-exemption -- added specifically to stop penalizing
-    -- LEGITIMATE in-flight task-pool work -- immediately started firing its
-    -- "task-pool work pending for 40 actions with no resolution" backstop
-    -- repeatedly, live, meaning this "walking" state genuinely never resolves
-    -- on its own sometimes). Root cause: unlike EVERY OTHER queue type in this
-    -- codebase (queues.lua's tick_gather_queues/tick_build_queues), this generic
-    -- task-pool "walking" state (tick()'s own handler right above) had NO
-    -- deadline at all -- if storage.walking_queues[cid] never clears (a
-    -- persistently blocked approach, or some other queue silently claiming the
-    -- companion mid-walk), active.state just sits at "walking" forever, the
-    -- task never transitions to done/failed, and Python's own task_status()
-    -- poll waits indefinitely. Distance-scaled exactly like
-    -- tick_gather_queues' own q.approach_deadline (25 ticks/tile, floor 1800)
-    -- for consistency with the rest of the codebase's convention.
+    -- (every walk ends: a blocked one fails its step at this deadline -- moved on by
+    -- u.walk_grace alone -- instead of holding her and her task for ever; step_start_tick covers
+    -- the walk too: a step's duration is told wall to wall)
     local from = c.entity.position
     local walk_deadline = u.approach_deadline(from, pos, nest_way.length(from, ways, pos))
-    -- step_start_tick (2026-07-28, action-timing instrumentation): stamped
-    -- once here, when the step FIRST enters active_step -- covers the
-    -- walking phase too, so the eventual step_ticks entry (see M.tick's own
-    -- cursor-advance sites) reflects the full wall-to-wall duration, not
-    -- just the "acting" sub-phase. Never reset by the later
-    -- walking->acting transition (M.tick just flips active.state in place).
-    -- route_extend: the walk's first route may extend the deadline to its length
-    -- (walk_path.lua on_path_finished)
     storage.active_step[cid] = {
       task_id = task_id,
       state = "walking",
       approach_deadline = walk_deadline,
       step_start_tick = game.tick,
-      route_extend = true,
       step_start_walked = activity.walked(cid),
     }
   else

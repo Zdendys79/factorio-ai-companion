@@ -236,7 +236,12 @@ local function steps_of(cid, c, n)
     else
       -- (got in a chunk -- from a store, else mined: at most MINE_CHUNK more than she has free)
       count = math.min(count, free + M.MINE_CHUNK)
-      steps[1] = { type = "ensure_item", item = n.item, count = count, no_mine = mined and "never" or nil }
+      steps[1] = {
+        type = "ensure_item",
+        item = n.item,
+        count = count + Need.kept_for_builds(c, n.item, free),
+        no_mine = mined and "never" or nil,
+      }
     end
   end
   if count <= 0 then

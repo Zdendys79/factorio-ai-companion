@@ -146,7 +146,7 @@ function M.init()
   --   last_scan = {[cid] = tick},
   --   backoff = {[cid] = {[key] = her hold of a burner (upkeep_part.hold_off)}},
   --   down = {[cid] = {[key] = {first, last, path}: scan ticks its supply delivered
-  --   nothing}} (made by the scan), fetch (commands/upkeep_fetch.lua),
+  --   nothing}} (made by the scan), fetch (commands/upkeep_fetch.lua), fetched (upkeep_fetched.lua),
   --   logs = {[book] = {[cid] = {[key] = tick logged}}} -- the books underfed, short,
   --   blocked (key "coal": another task waited for coal), noroom; under one table so a
   --   book's name can never be a state field's (review: a "fetch" book's pruning
@@ -228,9 +228,9 @@ for _, part in ipairs(PARTS) do
 end
 
 -- the errors of a task that failed because she could not get to its burner: her walk did not
--- reach it, or a fight refused its step (a camp's sight: camp_hold; a nest's keep-off:
--- walk_nest_way; task_pool_hold_refusal)
-local UNREACHABLE = { "could not reach", "a fight holds the step" }
+-- reach it, its step stood too far off (task_pool_act.too_far), or a fight refused its step (a camp's
+-- sight: camp_hold; a nest's keep-off: walk_nest_way; task_pool_hold_refusal)
+local UNREACHABLE = { "could not reach", "Too far", "a fight holds the step" }
 
 -- Whether task `t` failed because she could not get to its burner (UNREACHABLE).
 local function unreachable(t)

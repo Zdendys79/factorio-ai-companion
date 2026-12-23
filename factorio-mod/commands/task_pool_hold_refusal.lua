@@ -26,7 +26,7 @@
 --                                 centre and eight points on that circle): place_danger's, or a
 --                                 group she fled from (a site is built there over minutes: a
 --                                 roaming group's pursuit danger counts) -- or nil: the one test of
---                                 a new site (queues_gather_find /fac_ore_edge, /fac_site_danger)
+--                                 a new site (/fac_site_danger)
 --   site_dangers(si, points, margin) -- site_danger's answer for each of `points` ([i] = why, nil
 --                                 when safe): the books' dangers that may touch the band's box
 --                                 are picked once and its points tested against those alone (a

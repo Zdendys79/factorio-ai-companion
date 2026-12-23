@@ -3,6 +3,7 @@ local u = require("commands.init")
 local activity = require("commands.activity")
 local command_args = require("commands.command_args")
 local requests = require("commands.controller_requests")
+local walk_end = require("commands.walk_end")
 local walks = require("commands.walk")
 local nest_way = require("commands.walk_nest_way")
 
@@ -16,22 +17,17 @@ local M = {}
 -- with why no way is clear of them. The last walk's end is forgotten first: read as this one's, a
 -- walk given up at once would look arrived at the old target.
 local function start_move(id, x, y)
-  local ways, target, moved = nest_way.clear_way(u.get_companion(id).entity, { x = x, y = y })
-  if not ways then
-    return { error = "no way there: " .. target }
-  end
   if storage.walk_last_outcome then
     storage.walk_last_outcome[id] = nil
   end
   if storage.walk_last_arrived then
     storage.walk_last_arrived[id] = nil
   end
-  local walk = nest_way.routed(ways, { target = target })
-  local leg = walk
-  while leg do
-    leg.controller, leg.giveup_enabled = true, true
-    leg = leg.then_walk
+  local ways, target, moved = nest_way.clear_way(u.get_companion(id).entity, { x = x, y = y })
+  if not ways then
+    return { error = "no way there: " .. target }
   end
+  local walk = nest_way.routed(ways, { target = target, controller = true, giveup_enabled = true })
   walks.set(id, walk, "controller move")
   -- (open until it ends: a walk of the mod's own that replaces it sends its end event,
   -- status "taken" -- walk_end.lua)
@@ -63,11 +59,10 @@ end
 -- a danger as "moved" -- it never reads her arrival there as one at the place it asked for)
 requests.register("move", function(cid, a)
   local started = start_move(cid, a.x, a.y)
-  local result = started.error and "unreachable" or started.moved and "moved"
-  if result then
-    storage.walk_last_outcome = storage.walk_last_outcome or {}
-    local why = started.error or started.moved
-    storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why }
+  if started.error then
+    walk_end.refuse_controller(cid, started.error)
+  elseif started.moved then
+    walk_end.book_outcome(cid, "moved", started.moved)
   end
   return started
 end)

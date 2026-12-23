@@ -49,8 +49,7 @@
 -- for empty slots) puts away the item she holds most stacks of, also while a build of
 -- hers is ready -- into a chest anywhere on the surface when none within RADIUS has room.
 local u = require("commands.init")
-local R = require("commands.reservations")
-local ArmsKept = require("commands.arms_kept")
+local Free = require("commands.free_stock")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
@@ -203,16 +202,8 @@ end
 -- What she holds of `item` above what tasks reserved (this part's own open task's unused
 -- reservation counted back), what the controller holds and her own arms.
 local function free_of(k, item)
-  -- (what OTHER open tasks reserved is theirs, not a surplus -- the ledger's
-  -- storage.reserved less this part's own open task's unused reservation (review:
-  -- counting its own, the next scan read no surplus and cancelled it);
-  -- docs/mod_upkeep_supply.md C)
-  local t = k.mine[item] and storage.tasks[k.mine[item]]
-  local own = t and R.own_unused(t, item) or 0
-  local cid = k.cid
-  local free = k.inv.get_item_count(item) - R.get(cid, item) + own - Hold.held(cid, item)
-  -- (her own arms are no surplus: arms_kept.givable)
-  return free > 0 and ArmsKept.givable(k.c, item, free) or free
+  local task = k.mine[item] and storage.tasks[k.mine[item]] or nil
+  return Free.free(k.cid, k.c, item, { task = task, hold = "all" })
 end
 
 -- A fuel's keep (in stacks; nil: none of it put away now) and its target (in items).
