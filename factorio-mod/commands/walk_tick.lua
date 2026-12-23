@@ -85,7 +85,7 @@ local function walk_on(cid, q, e, dist)
   local goal = walk_waypoints.goal(cid, q, e)
   walk_steer.track_waypoint_stall(q)
   local moved = walk_steer.moved(q, e)
-  walk_clearing.stuck_scan(q, e, moved)
+  walk_clearing.stuck_scan(cid, q, e, moved)
   walk_steer.count_stuck(q, moved)
   walk_steer.steer(cid, q, e, walk_waypoints.direction(q, e, goal))
 end
@@ -127,7 +127,7 @@ local function walk_one(cid, q)
   end
   local dist = u.distance(e.position, q.target)
   -- (the trees and rocks in her way: commands/walk_clearing.lua)
-  walk_clearing.tick(q, e)
+  walk_clearing.tick(cid, q, e)
   if dist < u.ARRIVE and stand_spot.walk_on(q, e) then
     -- (arrived but on a belt or a rail: on toward the free goal itself)
     walk_on(cid, q, e, dist)

@@ -24,10 +24,6 @@ M.RING = u.ARRIVE -- tiles beyond a unit's attack range within which it holds he
 M.STILL_TILES = 0.5 -- under this moved over one look: her walk did not move her
 M.SIDE_DEGREES = 67.5 -- a unit within this of a direction stands on that side
 
-local SIDES = {
-  { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 },
-}
-
 -- The units of `group` holding her (within their attack range plus RING).
 local function adjacent(group)
   local out = {}
@@ -80,7 +76,7 @@ end
 local function opening(e, ring, p, goal, run)
   local worms = worms_near(e, run)
   local best, best_key = nil, nil
-  for _, side in ipairs(SIDES) do
+  for _, side in ipairs(u.SIDES) do
     local dx, dy, count = on_side(side, ring, p)
     local off = threat.off_worms(e, { x = p.x + dx * run, y = p.y + dy * run }, worms) and 0 or 1
     local lean = goal and ((goal.x - p.x) * dx + (goal.y - p.y) * dy) or 0

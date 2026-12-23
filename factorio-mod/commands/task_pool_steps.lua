@@ -1,7 +1,7 @@
 -- AI Companion -- task pool synchronous (non-walking) step handlers: the steps that act
--- at once (read_drop_position, find_existing, set_position, find_patch, verify_tile) and
--- their helpers. The scheduler (M.tick), which dispatches to these, is in task_pool.lua,
--- whose header comment block holds the step vocabulary.
+-- at once (insert, set_recipe, take, set_position, verify_tile) and their helpers. The
+-- scheduler (M.tick), which dispatches to these, is in task_pool.lua, whose header comment
+-- block holds the step vocabulary.
 
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
@@ -9,10 +9,8 @@ local ledger = require("commands.task_pool_ledger")
 local feeds = require("commands.upkeep_feeds")
 local inv_watch = require("commands.inventory_watch")
 local machine_recipe = require("commands.machine_recipe")
-local seen_map = require("commands.seen_map")
 
 local step_target_pos = targeting.step_target_pos
-local WALK_REACH = targeting.WALK_REACH
 
 local M = {}
 
@@ -369,53 +367,6 @@ function M.run_take(c, t, step)
   return true, nil
 end
 
-function M.run_read_drop_position(c, t, step)
-  local pos = step_target_pos(t, step)
-  if not pos then
-    return false, "read_drop_position: no source position resolved"
-  end
-  local es = c.entity.surface.find_entities_filtered {
-    name = step.entity,
-    position = pos,
-    radius = 1,
-  }
-  if #es == 0 then
-    return false, "read_drop_position: no " .. tostring(step.entity) .. " found at source"
-  end
-  local dp = es[1].drop_position
-  if not dp then
-    return false, "read_drop_position: entity has no drop_position"
-  end
-  t.ctx.saved = t.ctx.saved or {}
-  t.ctx.saved[step.save_as] = { x = dp.x, y = dp.y }
-  return true
-end
-
--- find_existing: ctx.px/py = the placed entity of that name nearest her, for a task that
--- adds to something already built.
-function M.run_find_existing(c, t, step)
-  local surf = c.entity.surface
-  local es = surf.find_entities_filtered {
-    name = step.entity,
-    position = c.entity.position,
-    radius = step.radius or 400,
-  }
-  local best, best_d = nil, math.huge
-  for _, e in ipairs(es) do
-    if e.valid then
-      local d = u.distance(e.position, c.entity.position)
-      if d < best_d then
-        best, best_d = e, d
-      end
-    end
-  end
-  if not best then
-    return false, "no existing " .. step.entity .. " found"
-  end
-  t.ctx.px, t.ctx.py = best.position.x, best.position.y
-  return true
-end
-
 -- set_position: sets ctx.px/py from caller-supplied coordinates -- the anchor a build
 -- plan's verify_tile and later steps read (commands/build_plan.lua), found by Python.
 function M.run_set_position(_c, t, step)
@@ -424,28 +375,6 @@ function M.run_set_position(_c, t, step)
   end
   t.ctx.px, t.ctx.py = step.x, step.y
   return true
-end
-
--- find_patch: ctx.px/py = the nearest tile of the resource that she can walk up to.
-function M.run_find_patch(c, t, step)
-  local surf = c.entity.surface
-  local es = surf.find_entities_filtered { name = step.resource, position = c.entity.position, radius = 400 }
-  table.sort(es, function(a, b)
-    return u.distance(a.position, c.entity.position) < u.distance(b.position, c.entity.position)
-  end)
-  for _, e in ipairs(es) do
-    -- (only what was seen: game rule 82, commands/seen_map.lua)
-    if
-      e.valid
-      and (e.amount or 1) > 0
-      and seen_map.is_seen(surf.index, e.position.x, e.position.y)
-      and surf.find_non_colliding_position("character", e.position, WALK_REACH, 0.5)
-    then
-      t.ctx.px, t.ctx.py = e.position.x, e.position.y
-      return true
-    end
-  end
-  return false, "no reachable " .. step.resource .. " patch found"
 end
 
 -- verify_tile: the resource tile at ctx.px/py must still be there.

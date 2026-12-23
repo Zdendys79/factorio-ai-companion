@@ -7,7 +7,6 @@
 -- The units come at once when a spawner is shot (its call for help) or a member walks within their
 -- sight, so the turrets stand where no unit sees them and every unit has to pass them.
 -- What:
--- - centre(parts): the nest's box centre (the arc's centre);
 -- - home(centre, middle): where a member returns to and runs round: behind the middle of the
 --   backline's spots by HOME_BACK tiles, away from the nest's centre -- the judge takes the nearest
 --   point behind it where her body stands and that is as sound as a spot; none: "home: no place
@@ -65,6 +64,8 @@
 --   false, why and whether its search carried on;
 -- - magazines(backline, cid): the magazines member `cid` loads into her spots.
 local u = require("commands.init")
+local geometry = require("commands.geometry")
+local nest_book = require("commands.nest_book")
 local seen_map = require("commands.seen_map")
 local tools = require("commands.combat_tools")
 local spots = require("commands.nest_turret_spots")
@@ -96,21 +97,8 @@ local function turrets_of(m, moving)
   return held(m, tools.TURRET) + (moving[m.cid] or 0)
 end
 
-function M.centre(parts)
-  local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
-  for _, rec in ipairs(parts) do
-    x1, y1, x2, y2 = math.min(x1, rec.x), math.min(y1, rec.y), math.max(x2, rec.x), math.max(y2, rec.y)
-  end
-  return { x = (x1 + x2) / 2, y = (y1 + y2) / 2 }
-end
-
 function M.home(centre, gather)
-  local length = u.distance(centre, gather)
-  if length == 0 then
-    return { x = gather.x, y = gather.y }
-  end
-  local t = (length + M.HOME_BACK) / length
-  return { x = centre.x + (gather.x - centre.x) * t, y = centre.y + (gather.y - centre.y) * t }
+  return u.toward(centre, gather, u.distance(centre, gather) + M.HOME_BACK)
 end
 
 -- Whether the group may have gun turrets: the recipe unlocked, or a member holds one.
@@ -209,15 +197,6 @@ local function lost_run(group, parts, evo, home)
   return string.format(text, run, name, limit, why)
 end
 
--- The farthest part's distance from `centre` (the nest's spread).
-local function spread_of(parts, centre)
-  local spread = 0
-  for _, rec in ipairs(parts) do
-    spread = math.max(spread, u.distance(centre, rec))
-  end
-  return spread
-end
-
 -- The farthest arc radius round `centre` whose home may still win the lure's run (lost_run): the
 -- home lies HOME_BACK behind the arc, so from a radius past her stand's gap + the shortest run +
 -- the farthest part's distance from the centre - HOME_BACK the run is lost to a defender; 0 when
@@ -227,7 +206,7 @@ local function catch_radius(group, parts, evo, centre)
   if shortest == math.huge then
     return 0
   end
-  return group[1].nums.range - u.ARRIVE + shortest - M.HOME_BACK + spread_of(parts, centre)
+  return group[1].nums.range - u.ARRIVE + shortest - M.HOME_BACK + nest_book.spread(parts, centre)
 end
 
 -- The farthest a defender of the nest sees (its prototype's vision_distance): what stands nearer
@@ -322,7 +301,7 @@ local function arc(group, own, parts, evo, plan, gather, turret, left)
     return unsound(spot) == nil
   end
   local outer = math.max(u.distance(centre, gather), catch_radius(group, parts, evo, centre),
-    clear + spread_of(parts, centre))
+    clear + nest_book.spread(parts, centre))
   local search = arc_search.resume(centre, parts, arc_search.key(parts, plan.count, clear, seen), {
     radius = clear, first = clear, clear = clear, tally = {}, gather = gather, outer = outer,
   })
@@ -361,8 +340,7 @@ end
 
 function M.home_at(e, centre, middle, sound)
   local first = M.home(centre, middle)
-  local length = math.max(u.distance(centre, first), 1e-6)
-  local bx, by = (first.x - centre.x) / length, (first.y - centre.y) / length
+  local bx, by = geometry.unit(first.x - centre.x, first.y - centre.y)
   for back = 0, 2 * spots.SPOT_GAP do
     for _, side in ipairs({ 0, 1, -1, 2, -2 }) do
       local q = {
@@ -552,7 +530,8 @@ function M.judge(group, parts, evo, gather)
     return nil, rounds .. tools.lifts(e.force, ammo) -- (the refusal names what lifts it, B1)
   end
   local each = math.max(1, math.ceil(rounds / count / turret.magazine - 1e-9))
-  local plan = { each = each, ammo = ammo, count = count, centre = M.centre(parts), sight = sight(parts, evo),
+  local _, centre = nest_book.extent(parts) -- (the arc's centre)
+  local plan = { each = each, ammo = ammo, count = count, centre = centre, sight = sight(parts, evo),
     beyond = units.fought(parts, near) - units.defenders(parts) }
   local own = owned(parts)
   local at, kept, moving, _, kept_turrets =

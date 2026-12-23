@@ -91,7 +91,7 @@ end
 commands.add_command("fac_nest_plan", nil, function(cmd)
   u.safe_command(function()
     local w = {}
-    for word in (cmd.parameter or ""):gmatch("%S+") do
+    for _, word in ipairs(u.words(cmd.parameter)) do
       w[#w + 1] = tonumber(word)
     end
     if not (w[1] and w[2]) or (w[3] ~= nil) ~= (w[4] ~= nil) then

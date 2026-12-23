@@ -1,11 +1,10 @@
 -- AI Companion -- GATHER queue (2026-07-19 size-refactor split out of queues.lua): the
 -- queue's start, its tick by state and its status. Its states: queues_gather_find.lua,
 -- queues_gather_approach.lua, queues_gather_mine.lua; its body respawn:
--- queues_gather_respawn.lua; its mining trace: queues_gather_diag.lua.
+-- queues_gather_respawn.lua.
 
 local core = require("commands.queues_core")
 local requests = require("commands.controller_requests")
-local mine_diag = require("commands.queues_gather_diag")
 local respawn = require("commands.queues_gather_respawn")
 local find = require("commands.queues_gather_find")
 local approach = require("commands.queues_gather_approach")
@@ -16,8 +15,6 @@ local valid_companion = core.valid_companion
 local process_queue = core.process_queue
 
 local M = {}
-
-M.get_mine_diag = mine_diag.get
 
 -- ============ GATHER (autonomous: find reachable patch -> walk -> mine to target) ============
 -- Self-contained composite: the mod finds the nearest REACHABLE + SAFE patch of `resource`, walks the
@@ -102,10 +99,7 @@ function M.tick_gather_queues()
     -- WHILE still active, which is systematically short of the real total whenever the
     -- final unit(s) are credited to inventory by the engine between one process_queue tick
     -- and the next, and this very completion sweep removes the queue before any poll can
-    -- ever observe "active:true, gathered:target". Root-caused 2026-07-11 from a
-    -- reproducibly exact target-1 result (never target) across 5 independent live attempts,
-    -- scripts/live_investigate_mode_a_preposition.py, /tmp/preposition.log -- see
-    -- game_progress.md's "gather()-returns-(target-1)" entry for the full trace.
+    -- ever observe "active:true, gathered:target".
     if q.state == "done" then
       return false
     end

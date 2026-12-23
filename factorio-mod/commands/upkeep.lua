@@ -71,6 +71,7 @@
 -- getting the coal is an action of its own (commands/upkeep_fetch.lua: a coal store --
 -- a coal drill's chest too -- or, while no drill with a chest can be had, mining).
 local u = require("commands.init")
+local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
 local Claims = require("commands.task_pool_claims")
 local Fetch = require("commands.upkeep_fetch")
@@ -95,7 +96,7 @@ local M = {}
 
 M.SCAN_TICKS = 120
 Turret.configure(M) -- (the turrets' dry span is counted in these scan intervals)
-M.TARGET_S = 300 -- the target stock, in seconds of a burner's consumption
+M.TARGET_S = N.TARGET_S -- the target stock, in seconds of a burner's consumption
 M.MAX_TASKS = 3
 -- the task slots a plant need that is not dark may hold (a dark one takes any slot): the
 -- plant's top-ups never crowd the other burners out of her slots
@@ -183,8 +184,8 @@ end
 -- coal from her meanwhile; an urgent one (a boiler about to die) still does
 -- (URGENT_FUEL_S: commands/upkeep_need.lua).
 local function coal_awaited_by_step(cid)
-  for _, t in pairs(storage.tasks) do
-    if t.cid == cid and t.status == "active" and t.kind ~= "upkeep" then
+  for _, t in task_book.open_of(cid) do
+    if t.kind ~= "upkeep" then
       local step = t.steps and t.steps[t.cursor]
       if step and step.type == "ensure_item" and step.item == M.FUEL then
         return true

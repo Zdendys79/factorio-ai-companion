@@ -144,10 +144,10 @@ local function new_flight(cid, e, group, why, turn, kept)
     defend.refuse(cid, was.wave) -- (that attack is the turrets')
   end
   if not (was and was.state == "flee") then -- (a renewal is the same flight: told once)
-    local met = nest_clear.fled(cid, storage.companions[cid], "fled: " .. why, group)
-    -- (its place a danger for a while: task_pool, flights; met on a clearing's way a camp, P28:
-    -- the next order goes round its sight, judges its units against the kit, or is not given)
-    roam_book.note(e.surface.index, group, met, e.position)
+    nest_clear.fled(cid, storage.companions[cid], "fled: " .. why, group)
+    -- (its place a danger for a while: task_pool, flights, ways -- a camp only by its knots' judge,
+    -- combat_still.threat)
+    roam_book.note(e.surface.index, group, false, e.position)
     stranded.fled(cid, e, group) -- (her stranded way home met them: planned again, off them)
   end
   local since = check.fight_health(was, e)
@@ -344,22 +344,15 @@ local function left_alone(cid, e, group, why)
   return far
 end
 
--- Whether no unit of `group` sees her on her errand's walk (decide, below).
-local function unseen_on_way(e, rec, group)
-  local walk = rec ~= nil and (rec.state == "defend" or rec.state == "clear")
-  return walk and #still.seen_by(e, group.units) == 0
-end
-
 -- Engage a group she kills alone (combat_engage_rule.judged) -- (or, once she fled
 -- the fight, one that outruns her and she outlives:
 -- rule.cornered; or one she cannot outrun, at a refuge; or held: no way off it; or one that falls
 -- to her and the turrets she carries, set down beside her: combat_stand.ready; only then one she
 -- kills with the companions who reach it in time, each called: combat_allies.together -- her
 -- own turrets first, docs/combat.md 3.4), else flee from it (a fight that outnumbered her is
--- marked so: she resumes only once it is gone) -- on her errand's walk (home, a clearing: its way
--- planned by the units' sight) only from a group a unit of which sees her (combat_still.seen_by:
--- its prototype's vision_distance and her look's run): from one that does not, no flight -- her
--- errand goes on.
+-- marked so: she resumes only once it is gone) -- only from a group that is a threat to her now
+-- (`group.threat`: the look's combat_still.threat, in every state): one that is not starts no
+-- flight, it is booked and her errand or work goes on.
 decide = function(cid, e, group, kit, nums)
   local rec = records()[cid]
   local can, seconds, why = rule.judged(cid, rec, e, group, kit, nums)
@@ -390,7 +383,7 @@ decide = function(cid, e, group, kit, nums)
   if helped then
     return engage(cid, e, group, nums, ticks, "together")
   end
-  if unseen_on_way(e, rec, group) then -- (her way, planned by their sight, goes on)
+  if not group.threat then -- (no threat: booked by the look, her way and work go on)
     return quiet(cid, storage.companions[cid], e, rec, nums, group)
   end
   flee(cid, e, group, kit and "outnumbered" or "unarmed")
@@ -468,6 +461,7 @@ local function look(cid, c)
   end
   local function refuge() return kit and check.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm) end
   group = still.read_of(stood, rec, group, hers, refuge) -- (units that come for her: her fight's)
+  group.threat = wide.threat -- (the look's one answer: combat_look_read)
   if rec and rec.state == "flee" then
     flee_on(cid, e, rec, group, nums, kit)
     still.break_out(cid, e, records()[cid]) -- (her steps out failed: another side)
@@ -496,7 +490,8 @@ function M.tick()
         look(cid, c)
       end
     else
-      recall.clear(cid) -- (no fight possible: no walk home of hers stands)
+      recall.clear(cid, "recall") -- (no fight possible: the mod's and the guard's calls end)
+      recall.clear(cid, "guard")
       stranded.clear(cid)
       if M.busy(cid) or nest_clear.owns(cid) then
         M.stop(cid, e) -- (dead, a role that does not fight, or the map turned peaceful)

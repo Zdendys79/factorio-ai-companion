@@ -58,8 +58,8 @@
 -- x16), every failure logged. Every furnace fed by hand is listed once its feed is done
 -- (rule 6: an emergency until a belt feeds it -- the controller plans one).
 -- (what a furnace needs -- its recipe, seconds left, line, wrong item: the constants
--- TARGET_S, FEED_SKIP_SHARE, MIN_P, LINE_RECHECK_TICKS, OUTPUT_STOP_SHARE -- is
--- upkeep_feed_need.lua)
+-- FEED_SKIP_SHARE, LINE_RECHECK_TICKS, OUTPUT_STOP_SHARE -- is upkeep_feed_need.lua; TARGET_S
+-- and MIN_P, the fuel upkeep's too, are upkeep_need.lua's)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
@@ -71,6 +71,7 @@ local Regs = require("commands.upkeep_feed_regs")
 local Stores = require("commands.supply_stores")
 local Fetch = require("commands.task_pool_fetch")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -150,8 +151,6 @@ function M.init()
   return f
 end
 
-local pos_key = Need.pos_key
-
 local function per(f, cid)
   f[cid] = f[cid] or {}
   return f[cid]
@@ -205,7 +204,7 @@ local function log_why(cid, n, log_once)
   if n.clear then
     return
   end
-  local at = pos_key(n.e)
+  local at = pos_key(n.e.position)
   if n.line == nil then
     -- (what it found round the machine: why it is hers)
     log_once(
@@ -285,7 +284,7 @@ local function collect(k)
       if e.unit_number then
         present[e.unit_number] = true
       end
-      seen_pos[pos_key(e)] = true
+      seen_pos[pos_key(e.position)] = true
       local need = Need.need_of(e, k.b, k.seen, k.c, k.inv, k.unknown, k.owned)
       local danger = need and hold_refusal.place_danger(k.surface.index, e.position)
       if danger then -- (P4: no feed walks her into a danger; its open task is cancelled)

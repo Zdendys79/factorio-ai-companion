@@ -2,8 +2,7 @@
 -- reserved from her inventory once it changed (or a reservation was released anywhere),
 -- and a task whose needs stay unmet too long failed.
 local u = require("commands.init")
-local R = require("commands.reservations")
-local ArmsKept = require("commands.arms_kept")
+local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 local priority = require("commands.priority")
@@ -72,8 +71,8 @@ local rank_of = priority.task_rank
 -- holds goes to the task that ranks first: when plates are short, a defence's parts first).
 local function needy_tasks()
   local ids = {}
-  for task_id, t in pairs(storage.tasks) do
-    if t.status == "active" and next(t.needs) ~= nil then
+  for task_id, t in task_book.open_of() do
+    if next(t.needs) ~= nil then
       ids[#ids + 1] = task_id
     end
   end
@@ -127,23 +126,12 @@ local function still_active(ids)
 end
 
 -- The task's needs reserved from what her inventory holds free.
-local function reserve(t, c, inv)
-  for item, deficit in pairs(t.needs) do
-    local have = inv.get_item_count(item)
-    local already_reserved = R.get(t.cid, item)
-    -- (her own arms are no task's: arms_kept.givable)
-    local available = ArmsKept.givable(c, item, math.max(0, have - already_reserved), t.steps)
-    local take = math.min(available, deficit)
-    if take > 0 then
-      R.add(t.cid, item, take)
-      t.reserved[item] = (t.reserved[item] or 0) + take
-      if take >= deficit then
-        t.needs[item] = nil
-      else
-        t.needs[item] = deficit - take
-      end
-    end
+local function reserve(t, c)
+  local reserved, still_needed = ledger.reserve_needs(t.cid, c, t.needs, t.steps)
+  for item, count in pairs(reserved) do
+    t.reserved[item] = (t.reserved[item] or 0) + count
   end
+  t.needs = still_needed
 end
 
 -- (per companion, decided once per call: the cache updated on her first task left
@@ -162,7 +150,7 @@ local function reserve_all(ids, epoch_changed)
         storage.inv_count_cache[t.cid] = total
       end
       if changed[t.cid] or epoch_changed then
-        reserve(t, c, inv)
+        reserve(t, c)
       end
     end
   end

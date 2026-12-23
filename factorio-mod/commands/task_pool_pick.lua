@@ -19,6 +19,7 @@ local priority = require("commands.priority")
 local requests = require("commands.controller_requests")
 local picklog = require("commands.task_pool_pick_log")
 local claims = require("commands.task_pool_claims")
+local task_book = require("commands.task_book")
 
 local M = {}
 
@@ -47,11 +48,10 @@ local function task_eff(t, c)
 end
 M.task_eff = task_eff
 
--- Whether task `t` (id `task_id`) is one of companion `cid`'s that can go next.
--- (`exclude`: a task id, or a set of them)
-local function ready_for(task_id, t, cid, exclude)
+-- Whether her open task `t` (id `task_id`) can go next. (`exclude`: a task id, or a set of them)
+local function ready_for(task_id, t, exclude)
   local left_out = type(exclude) == "table" and exclude[task_id] or task_id == exclude
-  return t.cid == cid and t.status == "active" and task_ready(t) and t.cursor <= #t.steps and not left_out
+  return task_ready(t) and t.cursor <= #t.steps and not left_out
 end
 
 -- Whether `eff` of task `id` beats the best so far (`best_eff` of `best_id`); a tie goes
@@ -87,8 +87,8 @@ end
 -- The ready tasks of `cid` whose turn is due (a list), not in `exclude`.
 local function due_tasks(cid, exclude)
   local out = {}
-  for task_id, t in pairs(storage.tasks) do
-    if turn_due(t) and ready_for(task_id, t, cid, exclude) then
+  for task_id, t in task_book.open_of(cid) do
+    if turn_due(t) and ready_for(task_id, t, exclude) then
       out[#out + 1] = t
     end
   end
@@ -115,8 +115,8 @@ local function scan(cid, c, exclude, cands)
   local best_task_id, best_eff, best_pos = nil, -math.huge, nil
   local held_id, held_eff, held_pos = nil, -math.huge, nil
   local dues = due_tasks(cid, exclude)
-  for task_id, t in pairs(storage.tasks) do
-    local ready = ready_for(task_id, t, cid, exclude)
+  for task_id, t in task_book.open_of(cid) do
+    local ready = ready_for(task_id, t, exclude)
     local held = ready
       and ((t.wait_held_until and game.tick < t.wait_held_until) or below_due(t, dues))
     if ready then
@@ -236,9 +236,9 @@ end
 -- those not in `exclude` (a set of task ids) and not held out after its own wait gave way
 -- (t.wait_held_until: no turn passed round a ring of waits), or nil.
 local function maker_ready(cid, item, exclude)
-  for id, other in pairs(storage.tasks) do
+  for id, other in task_book.open_of(cid) do
     local held = other.wait_held_until and game.tick < other.wait_held_until
-    if not held and ready_for(id, other, cid, exclude) and claims.makes(other, item) then
+    if not held and ready_for(id, other, exclude) and claims.makes(other, item) then
       return id
     end
   end
@@ -251,9 +251,12 @@ end
 local function gave_way_to(task_id)
   local out = { [task_id] = true }
   local t = storage.tasks[task_id]
-  for id, other in pairs(storage.tasks) do
+  if not t then
+    return out
+  end
+  for id, other in task_book.open_of(t.cid) do
     local mark = other.yielded_to
-    if t and mark and mark.task == task_id and mark.cursor == t.cursor then
+    if mark and mark.task == task_id and mark.cursor == t.cursor then
       out[id] = true
     end
   end

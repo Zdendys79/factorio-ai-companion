@@ -1,5 +1,6 @@
 -- AI Companion v0.7.0 - Move commands
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local requests = require("commands.controller_requests")
 local walks = require("commands.walk")
 
@@ -40,15 +41,12 @@ end)
 
 commands.add_command("fac_move_to", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+([%d.-]+)%s+([%d.-]+)$")
     if not id then
-      u.not_found()
       return
     end
-    local x, y = tonumber(args[2]), tonumber(args[3])
-    if not x or not y then
-      u.error_response("Invalid coordinates")
+    local pos = command_args.point_arg(args[2], args[3])
+    if not pos then
       return
     end
     -- Enemy-base protection (Zdendys): never walk the companion to a tile next to a biter
@@ -58,7 +56,7 @@ commands.add_command("fac_move_to", nil, function(cmd)
     if
       c.entity.surface.count_entities_filtered {
         type = "unit-spawner",
-        position = { x = x, y = y },
+        position = pos,
         radius = DANGER,
       } > 0
     then
@@ -69,22 +67,20 @@ commands.add_command("fac_move_to", nil, function(cmd)
     -- walking to its own target would never arrive there once redirected. The walk is
     -- queued instead (controller_requests.lua: never refused, started by the scheduler;
     -- fac_companion_position reports walk_queued meanwhile).
-    local queued = requests.gate(id, "move", { x = x, y = y }, { x = x, y = y })
+    local queued = requests.gate(id, "move", pos, pos)
     if queued then
       queued.id = id
       u.json_response(queued)
       return
     end
-    u.json_response(start_move(id, x, y))
+    u.json_response(start_move(id, pos.x, pos.y))
   end)
 end)
 
 commands.add_command("fac_move_follow", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(.+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id, _, args = command_args.companion_args(cmd, "^(%S+)%s+(.+)$")
     if not id then
-      u.not_found()
       return
     end
     local pname = args[2]
@@ -99,9 +95,8 @@ end)
 
 commands.add_command("fac_move_stop", nil, function(cmd)
   u.safe_command(function()
-    local id, c = u.find_companion(cmd.parameter)
+    local id, c = command_args.companion_args(cmd, "^(.*)$")
     if not id then
-      u.not_found()
       return
     end
     -- Same guard as fac_move_to above (2026-07-08, independent review caught this

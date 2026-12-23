@@ -24,6 +24,7 @@
 --   longest arc found short of it ({worm, length, left}: `left` the worms still standing then; no
 --   arc at all: length 0).
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local threat = require("commands.combat_threat")
 
 local M = {}
@@ -55,9 +56,7 @@ local function sampled(e, worm, others, off)
   local step = 2 * math.pi / points
   local clear = {}
   for i = 1, points do
-    local angle = (i - 1) * step
-    local p = { x = centre.x + off * math.cos(angle), y = centre.y + off * math.sin(angle) }
-    clear[i] = M.clear(e, p, others)
+    clear[i] = M.clear(e, geometry.at_bearing(centre, off, (i - 1) * step), others)
   end
   return clear, step
 end

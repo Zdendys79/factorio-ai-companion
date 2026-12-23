@@ -20,6 +20,7 @@ local u = require("commands.init")
 local roles = require("commands.chest_roles")
 local F = require("commands.upkeep_feeds")
 local Regs = require("commands.upkeep_feed_regs")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -70,7 +71,7 @@ local function emptiable(r, off)
   if share < M.FILL_SHARE or Regs.own(chest) then
     return nil
   end
-  local held = off[string.format("%.1f,%.1f|%s", chest.position.x, chest.position.y, r.item)]
+  local held = off[pos_key(chest.position) .. "|" .. r.item]
   if held and game.tick < held[1] then
     return nil
   end

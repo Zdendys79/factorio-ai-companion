@@ -1,6 +1,7 @@
 -- AI Companion v0.9.0
 local activity = require("commands.activity")
 local faults = require("commands.faults")
+local geometry = require("commands.geometry")
 local M = {}
 
 M.COLORS = {
@@ -344,7 +345,7 @@ function M.find_companion(identifier)
     end
   end
   for cid, c in pairs(storage.companions) do
-    if c.name and c.name:lower() == identifier:lower() and c.entity and c.entity.valid then
+    if identifier and c.name and c.name:lower() == identifier:lower() and c.entity and c.entity.valid then
       return cid, c
     end
   end
@@ -380,13 +381,22 @@ function M.distance(a, b)
   return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
 end
 
+-- The eight sides of a point, as steps {dx, dy}, clockwise from east -- read only; whoever ranks
+-- them takes the first of equals, so the order is part of the choice.
+M.SIDES = {
+  { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 },
+}
+
+-- The direction (dx, dy) turned by `angle` radians (clockwise on the map: y grows southward).
+function M.turned(dx, dy, angle)
+  local cosine, sine = math.cos(angle), math.sin(angle)
+  return dx * cosine - dy * sine, dx * sine + dy * cosine
+end
+
 -- The point `off` tiles from `from` towards `to` (`from` itself when they coincide).
 function M.toward(from, to, off)
-  local length = M.distance(from, to)
-  if length == 0 then
-    return { x = from.x, y = from.y }
-  end
-  return { x = from.x + (to.x - from.x) / length * off, y = from.y + (to.y - from.y) / length * off }
+  local dx, dy = geometry.unit(to.x - from.x, to.y - from.y)
+  return { x = from.x + dx * off, y = from.y + dy * off }
 end
 
 -- Distance-scaled approach/walk deadline: 25 ticks/tile (~3.7x the expected walk speed)

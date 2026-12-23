@@ -59,6 +59,7 @@ local Room = require("commands.upkeep_room")
 local InvWatch = require("commands.inventory_watch")
 local Emergency = require("commands.upkeep_emergency")
 local Target = require("commands.surplus_target")
+local pos_key = require("commands.map_keys").pos_key
 local priority = require("commands.priority")
 local Open = require("commands.upkeep_surplus_open")
 
@@ -216,11 +217,8 @@ local function free_of(k, item)
   -- storage.reserved less this part's own open task's unused reservation (review:
   -- counting its own, the next scan read no surplus and cancelled it);
   -- docs/mod_upkeep_supply.md C)
-  local own = 0
   local t = k.mine[item] and storage.tasks[k.mine[item]]
-  if t and t.reserved then
-    own = (t.reserved[item] or 0) - ((t.consumed and t.consumed[item]) or 0)
-  end
+  local own = t and R.own_unused(t, item) or 0
   local cid = k.cid
   local free = k.inv.get_item_count(item) - R.get(cid, item) + own - Hold.held(cid, item)
   -- (her own arms are no surplus: arms_kept.givable)
@@ -300,7 +298,7 @@ local function target_for(k, item)
     return box
   end
   return OreFurnace.nearest(k.c, item, k.c.entity.position, Target.RADIUS, function(e)
-    local until_tick = k.off[Target.pos_key(e) .. "|" .. item]
+    local until_tick = k.off[pos_key(e.position) .. "|" .. item]
     return until_tick ~= nil and game.tick < until_tick
   end)
 end
@@ -327,7 +325,7 @@ local function submit_deposit(k, item, surplus, box, kind)
     },
   }, "upkeep", put_away_priority(aged_from(k, item)))
   if r.task_id then
-    book_task(k, item, r.task_id, Target.pos_key(box), kind)
+    book_task(k, item, r.task_id, pos_key(box.position), kind)
   else
     u.log_error("upkeep surplus: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
   end

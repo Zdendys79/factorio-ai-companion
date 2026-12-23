@@ -140,7 +140,7 @@ local function start_step(cid, c, task_id)
       log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, refused))
       ledger.step_failed(task_id, refused, game.tick, activity.walked(cid))
       if not (c.entity.surface.peaceful_mode or defend.is_home(cid, c.entity)) then
-        recall.book(cid, refused) -- (not home: home first; no fight on a peaceful map)
+        recall.book(cid, refused, nil, c.entity.position) -- (not home: home first; none on a peaceful map)
       end
       return false
     end

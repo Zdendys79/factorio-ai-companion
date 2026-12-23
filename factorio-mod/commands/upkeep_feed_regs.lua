@@ -13,9 +13,9 @@
 -- does not inherit it, and a visit to another surface keeps it. One word for every
 -- companion (review: an "own" made through one companion did not hold for another's
 -- upkeep). Dropped with the furnace (its surface's feed scan).
-local u = require("commands.init")
 local base_map = require("commands.base_map")
 local Fit = require("commands.recipe_fit")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -30,10 +30,6 @@ function M.init()
   storage.upkeep = storage.upkeep or {}
   storage.upkeep.feed_regs = storage.upkeep.feed_regs or {}
   return storage.upkeep.feed_regs
-end
-
-local function pos_key(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
 end
 
 local function reg_entry(e)
@@ -83,22 +79,7 @@ local WORDS = { [M.OWN] = true, [M.LOADING] = true, [M.RELEASE] = true }
 
 -- The furnace of her force nearest (x, y) within 1 tile, or nil.
 local function furnace_at(c, x, y)
-  local best, bd = nil, math.huge
-  for _, e in
-    pairs(base_map.find {
-      surface = c.entity.surface,
-      type = "furnace",
-      position = { x, y },
-      radius = 1,
-      force = c.entity.force,
-    })
-  do
-    local d = u.distance(e.position, { x = x, y = y })
-    if d < bd then
-      best, bd = e, d
-    end
-  end
-  return best
+  return base_map.nearest(c.entity.surface, { x = x, y = y }, 1, "furnace", c.entity.force)
 end
 
 -- The registration `reg` changed by `word` for the companion `cid`.
@@ -137,17 +118,17 @@ function M.register(c, x, y, word, cid)
   end
   if proto and not smeltable(best, proto) then
     return {
-      error = "the " .. best.name .. " at " .. pos_key(best) .. " does not smelt " .. word,
+      error = "the " .. best.name .. " at " .. pos_key(best.position) .. " does not smelt " .. word,
     }
   end
   if not best.unit_number then
-    return { error = "the " .. best.name .. " at " .. pos_key(best) .. " has no unit number" }
+    return { error = "the " .. best.name .. " at " .. pos_key(best.position) .. " has no unit number" }
   end
   local regs = M.init()
-  local reg = regs[best.unit_number] or { surface = best.surface.index, at = pos_key(best) }
+  local reg = regs[best.unit_number] or { surface = best.surface.index, at = pos_key(best.position) }
   apply_word(reg, word, cid)
   regs[best.unit_number] = (reg.recipe or reg.loading) and reg or nil
-  return { registered = true, at = pos_key(best) }
+  return { registered = true, at = pos_key(best.position) }
 end
 
 -- The companion `cid`'s "loading" marks dropped (her upkeep switched on or off: no loop

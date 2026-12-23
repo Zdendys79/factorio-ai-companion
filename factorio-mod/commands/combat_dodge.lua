@@ -37,6 +37,8 @@
 --                            game's worms (behemoth 2, enemy-constants.lua) -- the run-time API
 --                            gives no fire's extent
 local u = require("commands.init")
+local geometry = require("commands.geometry")
+local nearest = require("commands.nearest")
 local flight_way = require("commands.combat_flight")
 local threat = require("commands.combat_threat")
 
@@ -52,25 +54,11 @@ local function acid_near(surface, p)
     type = "fire",
     force = "enemy",
   })
-  local best, best_distance = nil, math.huge
-  for _, puddle in pairs(found) do
-    local dx, dy = puddle.position.x - p.x, puddle.position.y - p.y
-    local distance = math.sqrt(dx * dx + dy * dy)
-    if distance < best_distance then
-      best, best_distance = puddle, distance
-    end
-  end
-  return best
+  return nearest.closest_in(found, p)
 end
 
 function M.acid_at(e)
   return acid_near(e.surface, e.position)
-end
-
--- The direction (dx, dy) turned by `degrees`.
-local function turned(dx, dy, degrees)
-  local a = math.rad(degrees)
-  return dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
 end
 
 -- The direction (dx, dy) as her walk takes it: the nearest of the eight a walk has (a step's
@@ -86,15 +74,11 @@ function M.circle(cid, e, goal, safe)
   local side = -(storage.dodge[cid] or 1)
   storage.dodge[cid] = side
   local p = e.position
-  local length = u.distance(p, goal)
-  local dx, dy = 1, 0
-  if length > 0 then
-    dx, dy = (goal.x - p.x) / length, (goal.y - p.y) / length
-  end
+  local dx, dy = geometry.heading(p, goal)
   local ahead = threat.look_run(e)
   local first
   for _, degrees in ipairs({ 45 * side, -45 * side, 0, 90 * side, -90 * side }) do
-    local vx, vy = walked(turned(dx, dy, degrees))
+    local vx, vy = walked(u.turned(dx, dy, math.rad(degrees)))
     local q = { x = p.x + vx * ahead, y = p.y + vy * ahead } -- (where her step really takes her)
     first = first or q
     if not acid_near(e.surface, q) and (not safe or safe(q)) then
@@ -113,14 +97,8 @@ function M.orbit_goal(cid, e, centre, radius)
   storage.orbit_sense = storage.orbit_sense or {}
   local sense = storage.orbit_sense[cid] or 1
   storage.orbit_sense[cid] = sense
-  local p = e.position
-  local length = u.distance(p, centre)
-  local dx, dy = 1, 0
-  if length > 0 then
-    dx, dy = (p.x - centre.x) / length, (p.y - centre.y) / length
-  end
-  local step = math.deg(sense * threat.look_run(e) / math.max(radius, 1))
-  local vx, vy = turned(dx, dy, step)
+  local dx, dy = geometry.heading(centre, e.position)
+  local vx, vy = u.turned(dx, dy, sense * threat.look_run(e) / math.max(radius, 1))
   return { x = centre.x + radius * vx, y = centre.y + radius * vy }
 end
 

@@ -25,12 +25,13 @@
 --   on_way(e, pos, reach, cid) -- the wave on her straight way to `pos` or round her work within
 --                          `reach` of it, or nil (a group whose hold of companion `cid` is past its
 --                          bound with a way round holds nothing: camp_hold.goes_on)
--- storage.wave_rest[si] = {since, seen, told}: the tick the base's waves began without rest, the
--- last look that saw one, and whether the bound's fault was logged
+-- The waves' hold is the bounded hold "wave:<si>" of the base on surface `si`, its start the tick the
+-- waves began without rest (commands/bounded_hold.lua).
 local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
 local camp_hold = require("commands.camp_hold")
+local bounded_hold = require("commands.bounded_hold")
 
 local M = {}
 
@@ -42,27 +43,22 @@ M.AHEAD = threat.SIGHT -- tiles of her walk looked at once (the rest at the walk
 -- Whether the base on surface `si` has had waves without rest past BOUND_TICKS (module header);
 -- a look that sees none, or none for a whole hot span, starts the span afresh.
 local function restless(si)
-  storage.wave_rest = storage.wave_rest or {}
-  local rest = storage.wave_rest[si]
+  local key = "wave:" .. si
   if not attack_book.hot(si) then
-    storage.wave_rest[si] = nil
+    bounded_hold.clear(key)
     return false
   end
-  if not rest or game.tick - rest.seen > attack_book.HOT_TICKS then
-    rest = { since = game.tick }
-    storage.wave_rest[si] = rest
-  end
-  rest.seen = game.tick
-  local held = game.tick - rest.since
-  if held <= M.BOUND_TICKS then
-    return false
-  end
-  if not rest.told then
-    rest.told = true
-    log(string.format("[ai-companion] [HOLD FAULT] wave: the base's waves held her steps %d ticks, past "
-      .. "their bound (%d): the steps go on, the defence and the repairs first", held, M.BOUND_TICKS))
-  end
-  return true
+  return bounded_hold.wait(key, {
+    state = "wave",
+    why = "steps on the way of the base's waves",
+    bound = M.BOUND_TICKS,
+    keep = attack_book.HOT_TICKS,
+    keep_past = true,
+    fault = {
+      what = "the base's waves held her steps",
+      after = "the steps go on, the defence and the repairs first",
+    },
+  }) == "past"
 end
 
 -- The point (x, y) added to `way`, its leg cut where the way reaches its length left.

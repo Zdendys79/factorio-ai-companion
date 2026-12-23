@@ -15,7 +15,10 @@ local inv_watch = require("commands.inventory_watch")
 local Surplus = require("commands.upkeep_surplus")
 local Room = require("commands.upkeep_room")
 local rail_parts = require("commands.rail_parts")
+local body_collision = require("commands.body_collision")
 local walks = require("commands.walk")
+local hand_mining = require("commands.hand_mining")
+local closest_in = require("commands.nearest").closest_in
 
 local M = {}
 
@@ -56,11 +59,7 @@ local function footprint(entity_name, position, direction)
   if rail_parts.TYPES[proto.type] then
     x1, y1, x2, y2 = rail_parts.box(entity_name, { x = 0, y = 0 }, rail_parts.index(direction))
   else
-    local bb = proto.collision_box
-    x1, y1, x2, y2 = bb.left_top.x, bb.left_top.y, bb.right_bottom.x, bb.right_bottom.y
-    for _ = 1, math.floor((direction or 0) / 4 + 0.5) % 4 do
-      x1, y1, x2, y2 = -y1, x1, -y2, x2
-    end
+    x1, y1, x2, y2 = body_collision.box_at(proto, { x = 0, y = 0 }, direction)
   end
   return {
     { x = position.x + math.min(x1, x2) - 0.5, y = position.y + math.min(y1, y2) - 0.5 },
@@ -225,10 +224,8 @@ end
 
 -- Stand down: her mining and the walk toward an obstacle stop.
 local function stand_down(cid, c, st)
-  if st.mining or c.entity.mining_state.mining then
-    c.entity.mining_state = { mining = false }
-    st.mining = nil
-  end
+  hand_mining.stop(cid, c.entity)
+  st.mining = nil
   stop_walk(cid, c.entity, st)
 end
 
@@ -255,6 +252,7 @@ local function prelude(cid, c, st)
     -- (it came down: its wood or stone is in her inventory)
     inv_watch.gained(c.entity)
     st.target = nil
+    st.cleared = (st.cleared or 0) + 1
   end
   return false
 end
@@ -441,18 +439,8 @@ local function mine(cid, c, st, best, spot)
     )
     return "busy"
   end
-  -- (stamped every cycle she mines here: the orphan-mining backstop of queues_harvest
-  -- leaves a clearing's mining alone)
-  storage.clearing_mining = storage.clearing_mining or {}
-  storage.clearing_mining[cid] = game.tick
-  if not st.mining then
-    e.selected = best
-    e.mining_state = { mining = true, position = spot }
-    st.mining = true
-  elseif not e.mining_state.mining then
-    e.selected = best
-    e.mining_state = { mining = true, position = spot }
-  end
+  st.mining = true -- (she works on it: queues_core's backstop waits for a build that does)
+  hand_mining.start(cid, e, best, spot)
   return "busy"
 end
 
@@ -488,43 +476,58 @@ function M.count_on(surf, entity_name, position, direction)
     + surf.count_entities_filtered { area = area, type = "item-entity" }
 end
 
--- One cycle of the clearing of the footprint of `entity_name` at `position`.
--- @param cid number the companion's id
--- @param c table the companion record
--- @param st table the caller's state for this footprint
--- @return string "busy" (call again next cycle) or "done"
-function M.step(cid, c, st, entity_name, position, direction)
-  local e = c.entity
+-- What of `area` she clears next: the nearest tree, rock or (unless `leave_items`) loose item that
+-- is not given up, and its kind -- nil when none is left.
+local function next_in(e, st, area, leave_items)
   local surf = e.surface
-  local area = footprint(entity_name, position, direction)
-  if not area then
-    return "done"
+  local function open(o)
+    return o.valid and not st.skip[key(o)]
   end
+  local found = surf.find_entities_filtered { area = area, type = OBSTACLE_TYPES }
+  local best = closest_in(found, e.position, open)
+  if leave_items then
+    return best, "obstacle"
+  end
+  local lying = surf.find_entities_filtered { area = area, type = "item-entity" }
+  local item = closest_in(lying, e.position, function(it)
+    return open(it) and it.stack and it.stack.valid_for_read
+  end)
+  if item and (not best or u.distance(e.position, item.position) < u.distance(e.position, best.position)) then
+    return item, "item"
+  end
+  return best, "obstacle"
+end
+
+-- Whether a tree or rock stands in `area`.
+function M.blocked(surf, area)
+  return surf.count_entities_filtered { area = area, type = OBSTACLE_TYPES } > 0
+end
+
+-- One cycle of the clearing of `area`: the one loop over what stands in a way.
+-- @param st table the caller's state for this area (a fresh {} per area); st.cleared: how many
+--   came down so far
+-- @param opts table|nil {leave_items = true}: loose items stay where they lie
+-- @return string "busy" (call again next cycle) or "done"
+function M.step_area(cid, c, st, area, opts)
   if prelude(cid, c, st) then
     return "busy"
   end
-  local best, best_d, kind = nil, math.huge, nil
-  for _, o in ipairs(surf.find_entities_filtered { area = area, type = OBSTACLE_TYPES }) do
-    if o.valid and not st.skip[key(o)] then
-      local d = u.distance(e.position, o.position)
-      if d < best_d then
-        best, best_d, kind = o, d, "obstacle"
-      end
-    end
-  end
-  for _, it in ipairs(surf.find_entities_filtered { area = area, type = "item-entity" }) do
-    if it.valid and it.stack and it.stack.valid_for_read and not st.skip[key(it)] then
-      local d = u.distance(e.position, it.position)
-      if d < best_d then
-        best, best_d, kind = it, d, "item"
-      end
-    end
-  end
+  local best, kind = next_in(c.entity, st, area, opts and opts.leave_items)
   if not best then
     stand_down(cid, c, st)
     return "done"
   end
   return work(cid, c, st, best, kind)
+end
+
+-- One cycle of the clearing of the footprint of `entity_name` at `position` (step_area).
+-- @return string "busy" (call again next cycle) or "done"
+function M.step(cid, c, st, entity_name, position, direction)
+  local area = footprint(entity_name, position, direction)
+  if not area then
+    return "done"
+  end
+  return M.step_area(cid, c, st, area)
 end
 
 -- One cycle of felling the one tree `target`: she walks to it and mines it with the
@@ -546,9 +549,7 @@ end
 -- Her mining and her walk stop at once (a task, a build or a lay that ends or is
 -- cancelled mid-clearing: nothing else resets them).
 function M.release(cid, c)
-  if c.entity.mining_state.mining then
-    c.entity.mining_state = { mining = false }
-  end
+  hand_mining.stop(cid, c.entity)
   walks.stop(cid, c.entity)
 end
 

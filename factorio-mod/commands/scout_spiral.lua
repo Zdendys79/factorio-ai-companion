@@ -48,6 +48,7 @@ local gathering = require("commands.nest_gather")
 local wave_guard = require("commands.wave_guard")
 local arms_ready = require("commands.arms_ready")
 local walks = require("commands.walk")
+local task_book = require("commands.task_book")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -292,12 +293,7 @@ end
 
 -- Whether companion `cid` has a task of the pool still open (her spiral yields to it).
 local function has_task(cid)
-  for _, t in pairs(storage.tasks or {}) do
-    if t.cid == cid and t.status == "active" then
-      return true
-    end
-  end
-  return false
+  return task_book.open_of(cid)() ~= nil
 end
 
 -- A walker with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
@@ -415,10 +411,7 @@ end
 
 commands.add_command("fac_scout_spiral", nil, function(cmd)
   u.safe_command(function()
-    local w = {}
-    for x in string.gmatch(cmd.parameter or "", "%S+") do
-      w[#w + 1] = x
-    end
+    local w = u.words(cmd.parameter)
     local id, c = u.find_companion(w[1] or "")
     if not c or (w[2] ~= "on" and w[2] ~= "off" and w[2] ~= "status" and w[2] ~= "bound") then
       u.json_response({ error = "usage: /fac_scout_spiral <cid> <on|off|status|bound> [cx cy|mode]" })

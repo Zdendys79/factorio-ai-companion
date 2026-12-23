@@ -63,11 +63,8 @@ local RUNNERS = {
   take_belt = machine_steps.run_take_belt,
   module_swap = module_swap.run,
   take = ok_err(steps.run_take),
-  find_patch = ok_err(steps.run_find_patch),
-  find_existing = ok_err(steps.run_find_existing),
   set_position = ok_err(steps.run_set_position),
   verify_tile = ok_err(steps.run_verify_tile),
-  read_drop_position = ok_err(steps.run_read_drop_position),
   walk = reach_steps.run_walk,
   wire = reach_steps.run_wire,
   wire_chain = reach_steps.run_wire_chain,
@@ -171,28 +168,11 @@ local function resolve(cid, active, t, step, ok, err, result)
     common.fail_step(cid, active, err)
     return
   end
-  -- step_ticks: see the "ensure_item" cursor-advance site above for the
-  -- full rationale (same capture, same pre-increment cursor key).
-  ledger.step_record(t, step, active.step_start_tick, active.step_start_walked)
-  if result then
-    -- what the step moved (a fill's {inserted, item, into}, a take_out's
-    -- {extracted, item}), reported back:
-    -- [{step = index, ...}] in fac_task_status step_results
-    result.step = t.cursor
-    t.step_results = t.step_results or {}
-    t.step_results[#t.step_results + 1] = result
-  end
-  t.cursor = t.cursor + 1
-  -- (a fuel / insert step's item: the need recomputed for the steps ahead)
-  ledger.step_passed(t, step)
-  storage.active_step[cid] = nil
-  if t.cursor > #t.steps then
-    ledger.complete_task(active.task_id)
-  end
+  common.finish_step(cid, active, t, step, result)
 end
 
 -- The acting step of `active` (task t, its step); true when the tick ends here (a place
--- step that fails, waits or clears first).
+-- step that failed), false when it goes on in the state the step went to.
 function M.act(cid, c, active, t, step)
   local ok, err, result = true, nil, nil
   local far = too_far(c, active, t, step)
@@ -237,7 +217,7 @@ end
 local function record_placed(t, step, st)
   -- Sync ctx to the REAL placed position (2026-07-07, live-caught): create_entity
   -- can snap a 2x2 entity to a different grid alignment than the 1x1 ore tile
-  -- position find_patch recorded (observed: requested (46.5,-185.5), actually
+  -- position its plan names (observed: requested (46.5,-185.5), actually
   -- landed at (47,-185)). Fuel steps use step_target_pos too, so this must happen
   -- before a later step's target position is read.
   if step.which == "primary" and st.position then
@@ -249,7 +229,7 @@ local function record_placed(t, step, st)
   -- a rail's placing item, rail_parts.item_of)
   ledger.consume(t, rail_parts.item_of(step.entity))
   -- what the task put down, at its REAL position (build_plan.placed: what to pick
-  -- up again after a task that did not finish -- for any task, a candidate's place too)
+  -- up again after a task that did not finish)
   -- (an adopted piece -- it stood before -- is marked: a failed task's pick-up leaves it)
   if st.position then
     local rec = rail_parts.record(step.entity, st.position, st.direction)
@@ -260,10 +240,11 @@ local function record_placed(t, step, st)
 end
 
 -- One tick of the "building" state: the build still going, placed (the cursor on), or failed.
+-- True when the build has ended: its result can be read only once, so whoever asks books it here.
 function M.poll_building(cid, active, t, step)
   local st = queues.get_build_status(cid)
   if st.active then
-    return -- still building, check again next tick
+    return false -- still building, check again next tick
   end
   if st.placed then
     record_placed(t, step, st)
@@ -273,6 +254,7 @@ function M.poll_building(cid, active, t, step)
   else
     common.fail_step(cid, active, st.error or "build failed")
   end
+  return true
 end
 
 return M

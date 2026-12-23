@@ -13,6 +13,7 @@
 --   in her ammo slot as it is made; logged; the count begun, else nil.
 local combat_log = require("commands.combat_log")
 local numbers = require("commands.combat_numbers")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -73,12 +74,13 @@ function M.craft(cid, e, units)
   if not recipe then
     return nil
   end
-  local product = e.force.recipes[recipe].products[1]
-  local short = magazines_for(product.name, units) - held(e, product.name)
+  local made = e.force.recipes[recipe]
+  local ammo = made.products[1].name
+  local short = magazines_for(ammo, units) - held(e, ammo)
   if short <= 0 then
     return nil
   end
-  local crafts = math.min(count, math.ceil(short / (product.amount or 1)))
+  local crafts = math.min(count, math.ceil(short / Fit.yield_of(made, ammo)))
   local begun = e.begin_crafting({ recipe = recipe, count = crafts })
   if begun > 0 then
     combat_log.change(cid, e, "rearm", string.format("%d %s", begun, recipe), "her ammo short of the units")

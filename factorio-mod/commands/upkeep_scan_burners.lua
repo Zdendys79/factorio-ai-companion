@@ -9,11 +9,13 @@
 -- itself).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local task_book = require("commands.task_book")
 local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
 local Chests = require("commands.upkeep_chests")
 local Logs = require("commands.upkeep_logs")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -42,10 +44,6 @@ local function keeps_production(e)
   end
   local recipe = e.force.recipes["electric-mining-drill"]
   return not (recipe and recipe.enabled)
-end
-
-local function key_of(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
 end
 
 -- A burner whose supply line delivers nothing: {[key] = {first, last judged ticks,
@@ -94,13 +92,14 @@ end
 local function add(s, need, e)
   local danger = need and hold_refusal.place_danger(s.si, e.position)
   if danger then -- (P4: no fuel walk into a danger -- as upkeep_feed's furnaces; the clearing frees it)
-    log_once("underfed", s.cid, key_of(e) .. "|danger", UNDERFED_LOG_TICKS,
-      string.format("upkeep: the %s at %s is not fuelled: it lies in %s", e.name, key_of(e), danger))
+    local key = pos_key(e.position)
+    log_once("underfed", s.cid, key .. "|danger", UNDERFED_LOG_TICKS,
+      string.format("upkeep: the %s at %s is not fuelled: it lies in %s", e.name, key, danger))
     return
   end
   if need then
     N.plant_first(need, e.type == "boiler")
-    need.e, need.key = e, key_of(e)
+    need.e, need.key = e, pos_key(e.position)
     need.dist = u.distance(s.pos, e.position)
     s.needs[#s.needs + 1] = need
   end
@@ -112,14 +111,12 @@ end
 -- slot would hold her wood and take none of the plan's coal.
 local function pending_fuel_fills(cid)
   local fills = {}
-  for _, t in pairs(storage.tasks or {}) do
-    if t.cid == cid and t.status == "active" then
-      for i = t.cursor or 1, #(t.steps or {}) do
-        local step = t.steps[i]
-        local item = step.type == "insert" and step.x and prototypes.item[step.item or ""]
-        if item and (item.fuel_value or 0) > 0 then
-          fills[#fills + 1] = { entity = step.entity, x = step.x, y = step.y }
-        end
+  for _, t in task_book.open_of(cid) do
+    for i = t.cursor or 1, #(t.steps or {}) do
+      local step = t.steps[i]
+      local item = step.type == "insert" and step.x and prototypes.item[step.item or ""]
+      if item and (item.fuel_value or 0) > 0 then
+        fills[#fills + 1] = { entity = step.entity, x = step.x, y = step.y }
       end
     end
   end
@@ -156,7 +153,7 @@ end
 -- Whether the burner is held off after its task failed (upkeep.lua prune), or another
 -- companion's upkeep task serves it.
 local function is_off(s, e)
-  local key = key_of(e)
+  local key = pos_key(e.position)
   if s.others[key] then
     return true
   end
@@ -178,7 +175,7 @@ local function down_twice(s, key, path)
 end
 
 local function need_of(s, e)
-  return s.cfg.burner_need(e, s.fill[key_of(e)] ~= nil)
+  return s.cfg.burner_need(e, s.fill[pos_key(e.position)] ~= nil)
 end
 
 -- A burner inserter's need (live: one that picks up a fuel feeds itself from what it
@@ -188,7 +185,7 @@ end
 -- a row, then served by hand (named underfed); any other one (it moves ore, plates or
 -- nothing) has no fuel feed -- served by its fuel time like an unfed burner.
 local function inserter_need(s, e)
-  local key = key_of(e)
+  local key = pos_key(e.position)
   if not F.inserter_self_fed(e) then
     if not is_off(s, e) then
       add(s, need_of(s, e), e)
@@ -227,44 +224,44 @@ end
 -- plant never goes dark; its surplus chest, an overflow buffer the belt fills, is never hers).
 local function line_fed(s, e, f, own_t)
   if f.other_ok or own_t >= s.cfg.LINE_DRY_S then
-    s.down[key_of(e)] = nil
+    s.down[pos_key(e.position)] = nil
   elseif
     not is_off(s, e)
     and e.type ~= "boiler"
     and not keeps_production(e)
-    and down_twice(s, key_of(e), "line")
+    and down_twice(s, pos_key(e.position), "line")
   then
     -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
     -- line's supply is what is repaired)
     log_once(
       "underfed",
       s.cid,
-      key_of(e),
+      pos_key(e.position),
       UNDERFED_LOG_TICKS,
       string.format(
         "[UNDERFED] %s at %s: its supply line delivers nothing "
           .. "(%s), %.0f s of fuel left -- not fed by hand (a belt "
           .. "leads to it): its line's supply is to be repaired",
         e.name,
-        key_of(e),
+        pos_key(e.position),
         tostring(f.why),
         own_t
       )
     )
-  elseif not is_off(s, e) and down_twice(s, key_of(e), "line") then
+  elseif not is_off(s, e) and down_twice(s, pos_key(e.position), "line") then
     local need = need_of(s, e)
     if need then
       log_once(
         "underfed",
         s.cid,
-        key_of(e),
+        pos_key(e.position),
         UNDERFED_LOG_TICKS,
         string.format(
           (e.type == "boiler" and "[PLANT FAULT]" or "[UNDERFED]")
             .. " %s at %s: its supply line delivers nothing "
             .. "(%s), %.0f s of fuel left -- served by hand",
           e.name,
-          key_of(e),
+          pos_key(e.position),
           tostring(f.why),
           need.t
         )
@@ -277,7 +274,7 @@ end
 -- A burner fed from a fuel chest by an inserter.
 local function chest_fed(s, e, f, own_t)
   local chest = f.chests[1]
-  local ck = key_of(chest)
+  local ck = pos_key(chest.position)
   -- (its chest judged at every scan: kept at CHEST_STACKS, upkeep_need.chest_need)
   Chests.remember(s.chests, chest)
   -- running dry with no inserter from its chest supplying it at two scans in a row
@@ -286,8 +283,8 @@ local function chest_fed(s, e, f, own_t)
   -- has fuel to give (an inserter from a chest with fuel waits for room in it at
   -- the insertion limit -- a boiler's ~12 s: no rescue then)
   if f.chest_ok or own_t >= s.cfg.FED_DRY_S then
-    s.down[key_of(e)] = nil
-  elseif not is_off(s, e) and down_twice(s, key_of(e), "chest") then
+    s.down[pos_key(e.position)] = nil
+  elseif not is_off(s, e) and down_twice(s, pos_key(e.position), "chest") then
     local has_fuel = F.inventory_fuel(chest.get_inventory(defines.inventory.chest)) > 0
     if has_fuel and e.type == "boiler" then
       -- (P15: the plant restarts from its side chest by its burner inserter; a chest
@@ -297,13 +294,13 @@ local function chest_fed(s, e, f, own_t)
       log_once(
         "underfed",
         s.cid,
-        key_of(e),
+        pos_key(e.position),
         UNDERFED_LOG_TICKS,
         string.format(
           "[PLANT FAULT] boiler at %s: %.0f s of fuel left though its fuel chest at %s "
             .. "holds fuel -- its chest's inserter: %s; the boiler: %s; no belt inserter feeds it "
             .. "from the front (its coal belt is missing)",
-          key_of(e),
+          pos_key(e.position),
           own_t,
           ck,
           tostring(f.chest_why),
@@ -314,14 +311,14 @@ local function chest_fed(s, e, f, own_t)
       log_once(
         "underfed",
         s.cid,
-        key_of(e),
+        pos_key(e.position),
         UNDERFED_LOG_TICKS,
         string.format(
           "[UNDERFED] %s at %s: %.0f s of fuel left though its "
             .. "fuel chest at %s holds fuel -- its chest's inserter "
             .. "does not deliver (%s)",
           e.name,
-          key_of(e),
+          pos_key(e.position),
           own_t,
           ck,
           tostring(f.chest_why)
@@ -348,7 +345,7 @@ local function judge_feeds(s, e, k, own_t, calm)
     }
   end
   if f.other and f.chest_ok then
-    s.down[key_of(e)] = nil
+    s.down[pos_key(e.position)] = nil
   elseif f.other then
     line_fed(s, e, f, own_t)
   elseif #f.chests > 0 then
@@ -385,7 +382,7 @@ local function fuel_state(s, e)
   -- supply line's delivery)
   local fuel, fill = s.cfg.FUEL, s.fill
   local own_t = e.valid and e.burner and not N.no_need(e) and N.fuel_seconds(e, fuel)
-  local k = own_t and key_of(e)
+  local k = own_t and pos_key(e.position)
   local share, room
   if own_t then
     share, room = N.fuel_slot_share(e, fuel)
@@ -464,7 +461,7 @@ end
 -- where she stands now).
 local function with_kept(s, slice, cur)
   for _, e in ipairs(slice) do
-    cur.needs[key_of(e)] = nil
+    cur.needs[pos_key(e.position)] = nil
   end
   local fresh = {}
   for _, need in ipairs(s.needs) do

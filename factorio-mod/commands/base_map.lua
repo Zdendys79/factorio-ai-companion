@@ -21,10 +21,12 @@
 -- placements (M.add: a create_entity raises no event) and from on_object_destroyed (every
 -- entry registered). The rolling sweep reads SWEEP_CELLS cells every SWEEP_TICKS over the
 -- box of the base, so a building no event told of (another mod's create_entity) is found.
+-- Until the first full read is done, a search is answered from the surface itself (on_surface).
 -- Contents are not kept: the game raises no event when a chest's or a machine's inventory
 -- changes, so a query reads them from the entity when it is asked.
 local u = require("commands.init")
 local entity_at = require("commands.entity_at")
+local nearest = require("commands.nearest")
 
 local M = {}
 
@@ -255,12 +257,46 @@ local function units_of(b, types)
   return out
 end
 
+-- The players' forces (every force but the enemy and the neutral one).
+local function player_forces()
+  local out = {}
+  for _, f in pairs(game.forces) do
+    if not NOT_PLAYER_FORCES[f.name] then
+      out[#out + 1] = f
+    end
+  end
+  return out
+end
+
+-- The buildings the surface itself shows for a find's `opts`: the answer while the first full read
+-- lasts, when the map misses what its chunks still hold.
+local function on_surface(opts)
+  local found = opts.surface.find_entities_filtered {
+    position = opts.position,
+    radius = opts.position and opts.radius,
+    type = opts.type,
+    name = opts.name,
+    force = opts.force or player_forces(),
+  }
+  local out = {}
+  for _, e in ipairs(found) do
+    if M.keeps(e) then
+      out[#out + 1] = e
+    end
+  end
+  return out
+end
+
 -- The buildings of the map matching `opts`, the map's answer to a find_entities_filtered of
 -- a force's buildings: {surface (LuaSurface), force (LuaForce, optional), type (a string or
 -- a list, optional), name (optional), position and radius (optional: the whole surface;
--- an entity's centre within radius)}. Returns a list of LuaEntity, in no order.
+-- an entity's centre within radius -- what covers a point is M.covering's question)}. Returns a
+-- list of LuaEntity, in no order.
 function M.find(opts)
   local b = M.book()
+  if not b.filled then
+    return on_surface(opts)
+  end
   local q = {
     surface = opts.surface.index,
     force = opts.force and opts.force.index,
@@ -283,49 +319,57 @@ function M.find(opts)
   return out
 end
 
--- The building of `types` nearest `position` within `radius` on `surface`, or nil.
-function M.nearest(surface, position, radius, types)
-  local best, best_d = nil, math.huge
-  for _, e in ipairs(M.find { surface = surface, position = position, radius = radius, type = types }) do
-    local d = u.distance(position, e.position)
-    if d < best_d then
-      best, best_d = e, d
-    end
-  end
-  return best
+-- The building of `types` nearest `position` ({x, y}) within `radius` (nil: on the whole
+-- surface), of `force` (nil: any players' force) and one `accept(e)` takes (nil: each), or nil.
+function M.nearest(surface, position, radius, types, force, accept)
+  local found = M.find {
+    surface = surface,
+    position = radius and position,
+    radius = radius,
+    type = types,
+    force = force,
+  }
+  return nearest.closest_in(found, position, accept)
 end
 
 -- How far from a tile the centre of a building covering it may lie: a rocket silo's (9x9)
 -- corner reaches a tile 4.5 x sqrt(2) + 0.5 tiles from its centre.
 local COVER_REACH = 7
+-- half the side of the square of a tile a building must overlap to cover the tile
+local TILE_HALF = 0.45
+
+-- Whether the box of `e` overlaps the square reaching `half` tiles from `position` each way.
+local function overlaps(e, position, half)
+  local box = e.bounding_box
+  return box.left_top.x < position.x + half
+    and box.right_bottom.x > position.x - half
+    and box.left_top.y < position.y + half
+    and box.right_bottom.y > position.y - half
+end
+
+-- The buildings of `types` and `force` (nil: any) that cover the point `position` ({x, y}), or
+-- the square reaching `half` tiles from it each way (0: the point alone): by their boxes, where
+-- M.find asks for a centre -- a splitter covers two tiles and has its centre on neither.
+function M.covering(surface, position, half, types, force)
+  local near = { surface = surface, position = position, radius = COVER_REACH, type = types, force = force }
+  local out = {}
+  for _, e in ipairs(M.find(near)) do
+    if overlaps(e, position, half) then
+      out[#out + 1] = e
+    end
+  end
+  return out
+end
 
 -- Whether a building of the map covers the tile at `position` (its box overlaps the tile's
 -- square, not only its centre: a 3x3 drill whose centre lies 1.4 tiles off covers it).
 function M.covers_tile(surface, position)
-  local x, y = position.x, position.y
   for _, e in ipairs(M.find { surface = surface, position = position, radius = COVER_REACH }) do
-    local box = e.bounding_box
-    if
-      box.left_top.x < x + 0.45
-      and box.right_bottom.x > x - 0.45
-      and box.left_top.y < y + 0.45
-      and box.right_bottom.y > y - 0.45
-    then
+    if overlaps(e, position, TILE_HALF) then
       return true
     end
   end
   return false
-end
-
--- The players' forces (every force but the enemy and the neutral one).
-local function player_forces()
-  local out = {}
-  for _, f in pairs(game.forces) do
-    if not NOT_PLAYER_FORCES[f.name] then
-      out[#out + 1] = f
-    end
-  end
-  return out
 end
 
 -- Every building of the players' forces in `area` (nil: the whole surface) added (`quiet`:

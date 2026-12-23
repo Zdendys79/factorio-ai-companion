@@ -25,11 +25,9 @@
 --
 -- Step vocabulary (v1 -- exactly what iron_drill/stone_drill/coal_pair/coal_pair
 -- upgrade/furnace-upgrade need, not yet a fully general DSL):
---   {type="find_patch", resource=NAME}                 -> ctx.px, ctx.py
---   {type="find_existing", entity=NAME, radius=N}       -> ctx.px, ctx.py
 --   {type="set_position", x=, y=}                       -> ctx.px, ctx.py
 --   {type="verify_tile", resource=NAME}                -> aborts task if patch gone
---   {type="place", which=/x,y/ref/candidates={{x=,y=,dir=},...}, entity=NAME, dir=N,
+--   {type="place", which=/x,y, entity=NAME, dir=N,
 --                  mirror=true|nil, filter=ITEM|"ITEM|..."|nil,
 --                  ug="input"|"output"|nil, dir16=0-15|nil}
 --                                                       -> dir16: a rail's, signal's or
@@ -46,11 +44,11 @@
 --                                                             she walks along (0.16.192,
 --                                                             task_pool_lay.lua; a build
 --                                                             plan's expand makes it)
---   {type="remove", which=/x,y/ref=, entity=NAME, dir16=0-15|nil}
+--   {type="remove", which=/x,y, entity=NAME, dir16=0-15|nil}
 --                                                       -> dir16: a rail's, signal's or
 --                                                             stop's direction (a crossing's
 --                                                             two rails share a centre)
---   {type="fuel", which=/x,y/ref=, item=NAME, count=N, swap=true|nil}
+--   {type="fuel", which=/x,y, item=NAME, count=N, swap=true|nil}
 --                                                       -> swap: the target's other fuel
 --                                                          into her inventory first
 --                                                          (task_pool_steps.swap_at_target)
@@ -96,8 +94,6 @@
 --   {type="wire_chain", x=, y=, reach=R, links={...}} -> she walks to within R of (x, y)
 --                                                          and lays that part of the mall's
 --                                                          circuit chain (inserter_circuit.chain)
---   {type="read_drop_position", which=/x,y/ref=, entity=NAME, save_as=NAME}
---                                                       -> ctx.saved[save_as]
 --   {type="ensure_item", item=NAME, count=N}            -> gets / crafts NAME
 --                                                          up to N in inventory
 --                                                          BEFORE the next step
@@ -137,14 +133,9 @@
 -- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace, swap_belt, wire) act
 -- only within her reach (replace: her build distance); a walk ends within its own reach.
 --
--- ensure_item (2026-07-17, Zdendys's own architecture correction: procurement was
--- kept OUT of this module by the ORIGINAL v1 design above, back when neither
--- recipe resolution nor a hand-craftable check existed anywhere in this repo --
--- both now do (resolve_recipe/HAND_CRAFTABLE_CATEGORIES below, mirroring
--- companion.py's get_recipe_ingredients; queues.start_gather/start_craft), so
--- there is no longer a reason to keep this Python's job). Recursively resolves
--- missing INGREDIENTS first (bottom-up, exactly like ColdStartOpening.ensure_item,
--- spatial_demo.py) via an explicit stack in ctx.ensure_stack, ending with the recipe
+-- ensure_item: the one resolver of what an item is made of and where it comes from (Python asks,
+-- it never resolves). Missing ingredients are resolved
+-- first (bottom-up) via an explicit stack in ctx.ensure_stack, ending with the recipe
 -- tree (a recipe loop fails) -- a raw/minable resource (no recipe) is gathered via the
 -- existing gather_queues machinery, a non-hand-craftable recipe (smelting) fails
 -- fast instead of wasting a doomed start_craft attempt, and wood (no
@@ -153,44 +144,16 @@
 -- Should normally be the FIRST step of a task whose later place/fuel steps
 -- consume the same item, so the whole task is self-sufficient once submitted.
 --
--- find_existing (2026-07-07, furnace-upgrade task): locates an ALREADY-PLACED
--- entity by name nearest the companion's CURRENT position (radius search, no
--- ore/resource patch involved) and sets ctx.px/py to it -- for a task that
--- upgrades something already built (e.g. adding a drill next to a lone
--- bootstrap furnace, Zdendys: "it's the same as building a new pair, but the
--- furnace is already there, just add a drill to it") rather than starting from a raw
--- resource tile like find_patch does.
---
--- Every place/fuel/remove/read_drop_position step resolves ITS OWN target
--- position the SAME way (step_target_pos), trying in order: explicit {x=,y=}
--- (caller precomputed it) > candidates[1] (nominal walking target only -- see
--- "place"'s own candidates note for actual placement resolution) > {ref=NAME}
--- (a position an earlier read_drop_position step in THIS task saved under that
--- name) > which="primary"|"secondary" (ctx.px/py or ctx.sx/sy, set by the position
--- steps and by a finished place step with that which).
---
--- "place"'s candidates (2026-07-07, live-caught TWICE across separate runs: a
--- single precomputed position -- e.g. an inserter placed exactly 1 tile from a
--- chest's read_drop_position -- can intermittently fail with "Cannot place
--- (collision)" from sub-tile snap variance at that specific spot, even though
--- the SAME code succeeds on a different map). An optional list of {x=,y=,dir=}
--- alternatives lets the caller offer a few nearby fallback spots; the FIRST one
--- that passes can_place_entity at "acting" time is used.
---
--- read_drop_position (2026-07-07, coal_pair upgrade task) reads an entity's LIVE
--- LuaEntity.drop_position -- the engine's own already-rotated absolute output
--- position -- rather than reimplementing vector_to_place_result rotation math on
--- the Python side (a real, verified-via-doc field; deliberately not guessed).
--- Lets a task place a chest/container exactly where an EXISTING drill's mined
--- output actually lands, whatever direction that drill happens to face.
+-- Every place/fuel/remove step resolves ITS OWN target position the SAME way
+-- (task_pool_targeting.step_target_pos), trying in order: explicit {x=,y=} (caller
+-- precomputed it) > which="primary"|"secondary" (ctx.px/py or ctx.sx/sy, set by the
+-- position steps and by a finished place step with that which).
 --
 -- "place" takes its direction from an explicit simple-0-3 `dir` (north when absent).
 
 local u = require("commands.init")
-local queues = require("commands.queues")
-local clearing = require("commands.clearing")
+local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
-local rail_parts = require("commands.rail_parts")
 local pick = require("commands.task_pool_pick")
 local common = require("commands.task_pool_tick_common")
 local needs = require("commands.task_pool_needs")
@@ -219,6 +182,7 @@ local M = {}
 function M.init()
   storage.tasks = storage.tasks or {}
   storage.next_task_id = storage.next_task_id or 1
+  task_book.reset()
   -- storage.active_step[cid] = {task_id=, state="walking"|"acting"} -- at most ONE step
   -- in flight per companion at a time (single physical entity, can only do one thing).
   storage.active_step = storage.active_step or {}
@@ -244,15 +208,10 @@ end
 
 -- Withdraw a task its submitter no longer waits for (/fac_task_cancel: Python gave up
 -- on it -- left in the pool, it would still run later, unseen). Status "cancelled",
--- its reservations released (ledger.cancel_task); when it is her current step, the
--- step is dropped: her walk to it stopped (the step's own walk, its wood or fetch walk), a
--- build it started ended (no entity placed after the cancel), a hand gather it started
--- ended with its own walk and her mining (end_step_gather -- a gather with no task to
--- serve holds her; ended, not only its walk stopped, so it does not judge its tile
--- unreachable).
--- A craft queue a step started ends by itself. Returns {cancelled = true} or
--- {cancelled = false, status | error}.
--- (the hand gather an ensuring step started: task_pool_tick_common.end_step_gather)
+-- its reservations released (ledger.cancel_task); when it is her current step, the step is
+-- dropped first (task_pool_tick_common.drop_step): what it left running stops, and a piece its
+-- build had just placed is on the task's list of placed pieces when the cancel is reported.
+-- Returns {cancelled = true} or {cancelled = false, status | error}.
 function M.cancel_task(task_id)
   local t = storage.tasks[task_id]
   if not t then
@@ -263,26 +222,7 @@ function M.cancel_task(task_id)
   end
   local active = storage.active_step[t.cid]
   if active and active.task_id == task_id then
-    storage.active_step[t.cid] = nil
-    local own_walk = active.state == "building" or common.walks_own(active)
-    if active.state == "building" then
-      storage.build_queues[t.cid] = nil
-    end
-    common.end_own_gather(t.cid, active)
-    if common.holds_mining(active) then
-      local c = u.get_companion(t.cid)
-      if c then
-        clearing.release(t.cid, c)
-      end -- (mid-clearing: her mining and steps stop)
-    end
-    if own_walk then
-      local c = u.get_companion(t.cid)
-      if c then
-        clearing.release(t.cid, c)
-      else
-        walks.stop(t.cid)
-      end
-    end
+    common.drop_step(t.cid, u.get_companion(t.cid), active, t)
   end
   ledger.cancel_task(task_id, "cancelled by its submitter")
   return { cancelled = true }
@@ -296,40 +236,11 @@ M.CONTROLLER = pick.CONTROLLER
 -- team, so it lands on a helper that stands (the helpers are interchangeable). Before, such a task
 -- stayed active for good.
 local function fail_orphans()
-  for task_id, t in pairs(storage.tasks) do
-    if t.status == "active" and t.cid and not u.get_companion(t.cid) then
+  for task_id, t in task_book.open_of() do
+    if t.cid and not u.get_companion(t.cid) then
       ledger.fail_task(task_id, "its helper is gone (companion #" .. t.cid .. ")")
     end
   end
-end
-
--- The active step dropped -- its task no longer active (failed or cancelled through the
--- ledger), or held by a fight: what it left running stops.
-local function drop_step(cid, c, active, t)
-  -- (a walk of the step's own stops with it -- review: a task failed or cancelled
-  -- through the ledger left her walking to its target, the idle pick blocked)
-  if common.holds_mining(active) then
-    clearing.release(cid, c) -- (mid-clearing: her mining and steps stop)
-  end
-  if common.walks_own(active) then
-    clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
-  end
-  common.end_own_gather(cid, active) -- (as M.cancel_task)
-  -- (a build it started ends too -- as M.cancel_task: no entity placed after it;
-  -- one that finished in this same tick before the task ended -- the needs
-  -- give-up runs after the build tick -- is still recorded as placed, review)
-  if active.state == "building" then
-    local st = queues.get_build_status(cid)
-    if t and st.placed and st.position then
-      local s = t.steps[t.cursor]
-      local rec = rail_parts.record(s and s.entity, st.position, st.direction)
-      rec.adopted = st.adopted or nil -- (it stood before: a pick-up leaves it)
-      t.placed = t.placed or {}
-      t.placed[#t.placed + 1] = rec
-    end
-    storage.build_queues[cid] = nil
-  end
-  storage.active_step[cid] = nil
 end
 
 -- A fight of hers (commands/combat_loop.lua; docs/combat.md 3.7) holds her step: it stops, the
@@ -338,15 +249,15 @@ end
 -- ensure state cleared, so no wait or attempt bound of it counts the fight, but the step's own
 -- deadline (ensure_since) kept: a step
 -- held again and again still ends (P8); her flight's walk is kept. A build that already ended
--- is booked by its own poll first (placed: consumed and the step done -- never placed twice).
+-- is booked by its own poll first (placed: consumed and the step done -- never placed twice;
+-- failed: the step fails with the build's own reason).
 -- A step whose place lies in a seen nest's danger, or one fights held HOLD_LIMIT times, is
 -- refused with that cause (commands/task_pool_hold_refusal.lua; a clearing order's hold not counted).
 local function hold_for_fight(cid, c, active, t, step)
-  if active.state == "building" and not queues.get_build_status(cid).active then
-    act.poll_building(cid, active, t, step)
+  if active.state == "building" and act.poll_building(cid, active, t, step) then
     return
   end
-  drop_step(cid, c, active, t)
+  common.drop_step(cid, c, active, t)
   local ordered = nest_clear.owns(cid) ~= nil -- (a clearing order's hold: not counted)
   local place = targeting.step_target_pos(t, step)
   local refused = hold_refusal.why(c.entity, t, place, ordered, hold_refusal.flight_cause(cid))
@@ -391,7 +302,7 @@ local function tick_one(cid, active)
   end
   local t = storage.tasks[active.task_id]
   if not t or t.status ~= "active" then
-    drop_step(cid, c, active, t)
+    common.drop_step(cid, c, active, t)
     return
   end
   local step = t.steps[t.cursor]

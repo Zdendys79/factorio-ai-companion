@@ -18,6 +18,7 @@
 -- inserter to inserter, only the limited ones with a condition (factorio-ai docs/sushi_mall.md).
 -- Every failure of either answers its own reason.
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 
 local M = {}
 
@@ -91,17 +92,15 @@ end
 
 -- Why the inserter or the target stands beyond her reach, nil when both are within it.
 local function out_of_reach(body, ins, target)
-  local reach = body.reach_distance or 10
   for _, e in ipairs({ ins, target }) do
-    local d = u.distance(body.position, e.position)
-    if d > reach then
+    if not command_args.in_reach(body, e.position) then
       return string.format(
         "the %s at %s is %.1f tiles from her at %s, beyond her reach %.1f",
         e.name,
         at(e.position),
-        d,
+        u.distance(body.position, e.position),
         at(body.position),
-        reach
+        command_args.reach(body)
       )
     end
   end

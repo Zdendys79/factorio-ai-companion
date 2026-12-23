@@ -59,6 +59,7 @@
 --   as lost, not as a pick-up that gave nothing back;
 -- - order.placed = {{turret, spot, placer, move, left}}; order.picking[cid] = her pick-up under way.
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local tools = require("commands.combat_tools")
 local spots = require("commands.nest_turret_spots")
 local turret_place = require("commands.turret_place")
@@ -274,7 +275,7 @@ local function arm(order, cid, e)
   if sources[1].get_item_count(ammo) + (sources[2] and sources[2].get_item_count(ammo) or 0) < 1 then
     return nil
   end
-  local reach = (e.reach_distance or 10) - 0.5
+  local reach = command_args.reach(e) - 0.5
   for _, rec in ipairs(order.placed or {}) do
     local short = rec.placer == cid and short_of(order, rec) or 0
     if short > 0 and u.distance(e.position, rec.turret.position) > reach then
@@ -341,7 +342,7 @@ end
 
 -- Her move at the next spot of hers of that kind not yet placed (place_move), nil with none.
 local function spot_move(order, cid, e, forward)
-  local reach = (e.reach_distance or 10) - 0.5
+  local reach = command_args.reach(e) - 0.5
   for _, i in ipairs(due_spots(order, cid, e, forward)) do
     local spot = order.backline.spots[i]
     if u.distance(e.position, spot) > reach and forward then
@@ -506,7 +507,7 @@ function M.pickup(order, cid, e, moving)
   if not turret then
     return nil
   end
-  local reach = (e.reach_distance or 10) - 0.5
+  local reach = command_args.reach(e) - 0.5
   if u.distance(e.position, turret.position) > reach then
     return { walk = u.toward(turret.position, e.position, reach - u.ARRIVE) }
   end

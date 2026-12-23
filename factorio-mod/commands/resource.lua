@@ -1,5 +1,6 @@
 -- AI Companion v0.9.0 - Resource commands
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local nearest = require("commands.nearest")
@@ -22,10 +23,8 @@ local LIST_MAX_RADIUS = 200
 
 commands.add_command("fac_resource_list", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s*(%S*)%s*(%d*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s*(%S*)%s*(%d*)$")
     if not id then
-      u.not_found()
       return
     end
     local filter = args[2] ~= "" and args[2] or nil
@@ -68,23 +67,21 @@ end)
 -- resource_name is optional - if provided, only mines that specific resource type
 commands.add_command("fac_resource_mine", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s*(%d*)%s*(%S*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args =
+      command_args.companion_args(cmd, "^(%S+)%s+(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s*(%d*)%s*(%S*)$")
     if not id then
-      u.not_found()
       return
     end
-    local x, y, count = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]) or 1
+    local count = tonumber(args[4]) or 1
     local resource_name = args[5] ~= "" and args[5] or nil
     -- Normalize common resource names
     if resource_name then
       resource_name = normalize[resource_name] or resource_name
     end
-    if not x or not y then
-      u.error_response("Invalid coordinates")
+    local tpos = command_args.point_arg(args[2], args[3])
+    if not tpos then
       return
     end
-    local tpos = { x = x, y = y }
     if u.distance(c.entity.position, tpos) > 5 then
       u.json_response({ id = id, error = "Too far" })
       return
@@ -109,10 +106,8 @@ end)
 -- Check mining status
 commands.add_command("fac_resource_mine_status", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     local status = queues.get_harvest_status(id)
@@ -126,10 +121,8 @@ end)
 -- Stop mining
 commands.add_command("fac_resource_mine_stop", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     local result = queues.stop_harvest(id)
@@ -147,10 +140,8 @@ end)
 -- patch search instead of being silently re-discovered.
 commands.add_command("fac_gather", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s+(%d+)%s*(%S*)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id, _, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s+(%d+)%s*(%S*)$")
     if not id then
-      u.not_found()
       return
     end
     local resource = args[2] and (normalize[args[2]] or args[2]) or nil
@@ -183,10 +174,8 @@ end)
 
 commands.add_command("fac_gather_status", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     -- id passed as 2nd arg (2026-07-05): free queue-status attachment, see init.lua.
@@ -198,31 +187,10 @@ commands.add_command("fac_gather_status", nil, function(cmd)
   end)
 end)
 
--- DIAGNOSTIC (2026-07-11, Mode A/B gather-select-fail investigation -- see queues.lua's
--- MINE_DIAG_CAP comment for the full mechanism/scope and current findings). Returns the
--- per-cycle "approach" (walking) + "mine" state trace recorded since the companion last
--- started walking toward a candidate resource tile (extended same day to also cover the
--- walking phase, see queues.lua's EXTENSION comment). Kept deliberately (not removed) --
--- the investigation is still open and will likely need this again; see queues.lua's
--- comment before removing.
-commands.add_command("fac_mine_diag", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    u.json_response({ id = id, samples = queues.get_mine_diag(id) })
-  end)
-end)
-
 commands.add_command("fac_resource_nearest", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     local name = normalize[args[2]] or args[2]

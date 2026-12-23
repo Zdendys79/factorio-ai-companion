@@ -1,6 +1,7 @@
 -- AI Companion -- queue-processing shared core (2026-07-19 size-refactor split out of
 -- queues.lua). Owns the generic process_queue() tick-driver every tick_*_queues function
--- calls, valid_companion(), and the 2 constants genuinely shared across more than one
+-- calls, valid_companion(), the one no-progress clock of a job (advance_stale, its limit
+-- UNIVERSAL_STALE_TICKS), and the 2 constants genuinely shared across more than one
 -- queue-domain file (TICK_INTERVAL: harvest/gather/combat; MINE_ADJACENT_RANGE: harvest/
 -- gather). Everything section-specific (HARVEST/GATHER/CRAFT/BUILD) stays in its own file;
 -- queues.lua is the facade over them.
@@ -28,11 +29,13 @@ function M.tile_key(pos)
   return math.floor(pos.x) .. "," .. math.floor(pos.y)
 end
 
--- Universal stale-progress backstop threshold (2026-07-06, Zdendys: "we could do
--- that as a generic fallback for all actions" -- then: "if there's already 600
--- ticks somewhere, let's use 600 too!", matching tick_harvest_queues's own existing stale-progress
--- constant below, for one consistent number project-wide).
-local UNIVERSAL_STALE_TICKS = 600
+-- The one no-progress limit of every job of hers (Zdendys: "we could do that as a generic
+-- fallback for all actions", "if there's already 600 ticks somewhere, let's use 600 too!"): the
+-- queues below and the task pool's lay step (task_pool_lay.lua).
+M.UNIVERSAL_STALE_TICKS = 600
+-- tiles she must have moved to count as progress (Zdendys: "zmena pozice znamena alespon o 5"):
+-- the walker's bypass shuffles her sideways in small steps while she is stuck
+local STALE_MOVE = 5
 
 -- Registration indirection (2026-07-19, size-refactor fix): process_queue's own
 -- APPROACH-STALL-RESPAWN recovery (see below) needs to call GATHER's own
@@ -85,75 +88,46 @@ function M.emit_end(queue_name, cid, q, why)
   })
 end
 
--- The no-progress clock of one queue entry advanced (q._stale_*) from her inventory count
--- `total` and her position `pos`.
--- UNIVERSAL stale-progress backstop, ONE level above every queue type's own
--- specific checks (2026-07-06, Zdendys: "a generic fallback for all actions" -- if
--- NEITHER the companion's total inventory item count NOR its position has changed
--- in UNIVERSAL_STALE_TICKS ticks, whatever this queue is doing isn't making real
--- progress, regardless of queue type or the specific reason -- including cases
--- where the queue-specific logic never even runs, or a bug like the orphaned-
--- mining one found earlier tonight where a queue got silently dropped elsewhere
--- without ever reaching this check). Position is checked TOGETHER with item count
--- (not item count alone) so a long, genuinely-in-progress walk toward a distant
--- target -- which changes position but not inventory -- is correctly NOT flagged
--- as stuck; only a companion that is BOTH stationary AND not gaining/losing items
--- counts as truly stuck. Tracked ON the queue entry itself (q._stale_*), so
--- concurrent queues on the same companion (e.g. walking + harvesting) don't
--- interfere with each other's own staleness tracking.
--- moved threshold raised 0.1 -> 5 tiles (2026-07-06, Zdendys live-caught: "zmena
--- pozice znamena alespon o 5" -- control.lua's own perpendicular-bypass mechanism
--- shuffles the companion sideways in small steps while stuck against a large
--- obstacle, which satisfied the old near-zero threshold on almost every check,
--- continuously resetting _stale_pos to the CURRENT position and defeating this
--- entire backstop (confirmed live: stuck against the big wreck's collision for 3+
--- minutes, this check never fired). At 5 tiles, small shuffle movements stay
--- within range of the ORIGINAL reference point (so _stale_pos does NOT get
--- updated and stale_ticks keeps accumulating correctly); only cumulative movement
--- that actually clears 5 tiles counts as real progress and resets the counter.
-local function update_stale(queue_name, q, total, pos)
-  local moved = q._stale_pos and (u.distance(q._stale_pos, pos) > 5)
-  -- STEPPING_AWAY EXEMPTION (2026-07-13, closing the approach_deadline_vs_universal_
-  -- stale_gap bug class for build_queues specifically -- live-caught: real tick
-  -- 618490, stuck_at=(197.6,-37.4) queue_state=stepping_away, force-killed via THIS
-  -- generic backstop's own to_remove path below (not q.state='failed'), so
-  -- get_build_status then returned a bare {active=false} with NO error key --
-  -- place_smart's _on_done, trusting any error-less status as success, incorrectly
-  -- reported {'placed': True} for a build that never happened). ROOT CAUSE:
-  -- "stepping_away"'s own step_away_deadline floors at 1800 ticks (same
-  -- math.max(1800, distance*25) formula as every other bounded-approach deadline in
-  -- this file) -- comfortably ABOVE this generic backstop's UNIVERSAL_STALE_TICKS=600
-  -- -- and for a SMALL building, step_away_distance() can compute an actual step-away
-  -- displacement UNDER the 5-tile "moved" threshold above, so the round trip never
-  -- resets _stale_pos/_stale_ticks even though she IS genuinely walking -- meaning this
-  -- backstop always wins the race and fires before "stepping_away"'s own deadline ever
-  -- gets a chance to. Unlike gather_queues' "approach" state (which has no
-  -- graceful continuation once force-stopped elsewhere, hence its fix instead runs a
-  -- recovery sweep before freezing to "done"), build_queues' "stepping_away" handler
-  -- already does the right thing once given the chance to keep running (arrives ->
-  -- re-approach normally; own deadline expires -> ALSO re-approaches normally, see
-  -- tick_build_queues' own "stepping_away" block) -- so the correct fix is simply to
-  -- PAUSE the staleness clock (not merely skip the force-stop check) for the duration of
-  -- this one state: q._stale_ticks is kept at 0 the whole time she is in it, and the
-  -- clock resumes counting fresh (from a live position/inventory snapshot) the very
-  -- first tick after she leaves it -- no separate reset needed at the
-  -- stepping_away->approaching transition, and this state's OWN bounded deadline
-  -- (mirrored above, capped at MAX_SELF_COLLISION_STEP_AWAY cycles) is what actually
-  -- bounds total time spent here, exactly as intended.
-  -- A build's clearing pauses it too while she mines an obstacle she reached (its
-  -- "clearing" state or a collision retry's): a huge rock takes 360 ticks of mining after
-  -- her walk to it; the clearing's own MINE_TICKS bounds each obstacle (clearing.lua).
-  local paused = q.state == "stepping_away"
-    or q.state == "escaping"
-    or (q.clear ~= nil and q.clear.mining == true)
-  if queue_name == "build_queues" and paused then
-    q._stale_total, q._stale_pos, q._stale_ticks = total, { x = pos.x, y = pos.y }, 0
-  elseif q._stale_total == total and q._stale_pos and not moved then
-    q._stale_ticks = (q._stale_ticks or 0) + M.TICK_INTERVAL
+-- The no-progress clock of the record `rec` (rec._stale_*) starts again from `total` and `pos`.
+local function reset_stale(rec, total, pos)
+  rec._stale_total = total
+  rec._stale_pos = { x = pos.x, y = pos.y }
+  rec._stale_ticks = 0
+end
+
+-- The no-progress clock of a job advanced by one pass (TICK_INTERVAL): rec._stale_ticks counts
+-- while NEITHER `total` (what the job changes: her inventory count, or a key holding it and more)
+-- NOR her position changed, whatever the job's own checks say. Both together, so a long walk --
+-- it changes no item -- is not taken for a stall. The record is the job's own, so jobs that run
+-- beside each other keep their own clocks. Its reader compares it to UNIVERSAL_STALE_TICKS.
+-- @param rec table the job's record (a queue entry, the lay step's sample)
+-- @param total number|string compared for equality
+-- @param pos MapPosition
+function M.advance_stale(rec, total, pos)
+  local moved = rec._stale_pos and u.distance(rec._stale_pos, pos) > STALE_MOVE
+  if rec._stale_total == total and rec._stale_pos and not moved then
+    rec._stale_ticks = (rec._stale_ticks or 0) + M.TICK_INTERVAL
   else
-    q._stale_total = total
-    q._stale_pos = { x = pos.x, y = pos.y }
-    q._stale_ticks = 0
+    reset_stale(rec, total, pos)
+  end
+end
+
+-- Whether a build is in a state that bounds itself and may show no progress for longer than the
+-- backstop allows: she steps off the footprint or keeps her way out (each its own deadline of
+-- 1800 ticks or more and a count of its rounds), or she mines an obstacle she reached (a huge
+-- rock takes 360 ticks after her walk to it; clearing.lua's MINE_TICKS bounds each).
+local function bounds_itself(q)
+  return q.state == "stepping_away" or q.state == "escaping" or (q.clear ~= nil and q.clear.mining == true)
+end
+
+-- The no-progress clock of one queue entry advanced from her inventory count `total` and her
+-- position `pos`; it stands still for a build that bounds itself, and counts afresh once it left
+-- that state.
+local function update_stale(queue_name, q, total, pos)
+  if queue_name == "build_queues" and bounds_itself(q) then
+    reset_stale(q, total, pos)
+  else
+    M.advance_stale(q, total, pos)
   end
 end
 
@@ -216,8 +190,8 @@ local function recover_gather_approach(cid, c, q)
   -- can't progress for an unrelated reason". The mode-A/B select-fail
   -- investigation elsewhere in this file already documents a near-identical,
   -- still-not-fully-understood per-entity engine defect that can make EVERY
-  -- candidate fail identically for a whole session, walking-triggered specifically
-  -- (see the STATUS comment above MINE_DIAG_CAP) -- and the "mine"-state sibling of
+  -- candidate fail identically for a whole session, walking-triggered specifically --
+  -- and the "mine"-state sibling of
   -- this exact bug (SELECT_FAIL_RESPAWN_STREAK below) was already fixed by
   -- respawning the companion's entity BEFORE condemning anything, confirmed live to
   -- resolve the identical symptom. Apply the SAME already-validated mitigation
@@ -272,7 +246,7 @@ local function recover_gather_approach(cid, c, q)
         q.entity_pos.x,
         q.entity_pos.y,
         tostring(q.approach_deadline),
-        UNIVERSAL_STALE_TICKS,
+        M.UNIVERSAL_STALE_TICKS,
         q._approach_stall_respawned and " (after an earlier respawn-retry also stalled)" or ""
       ),
       "gather_queue"
@@ -433,7 +407,7 @@ local function process_one(queue_name, processor, cid, q, c, to_remove)
   local pos = c.entity.position
   update_stale(queue_name, q, total, pos)
   if
-    q._stale_ticks > UNIVERSAL_STALE_TICKS
+    q._stale_ticks > M.UNIVERSAL_STALE_TICKS
     and (
       q.state == "done"
       or (q.state == "failed" and queue_name == "build_queues")
@@ -443,7 +417,7 @@ local function process_one(queue_name, processor, cid, q, c, to_remove)
     -- clock runs on, and stopping it again each tick would only repeat the log)
     return
   end
-  if q._stale_ticks > UNIVERSAL_STALE_TICKS then
+  if q._stale_ticks > M.UNIVERSAL_STALE_TICKS then
     u.log_error(
       string.format(
         "%s queue for companion %d force-stopped: neither inventory count nor "

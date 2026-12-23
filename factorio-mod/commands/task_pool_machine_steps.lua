@@ -1,11 +1,12 @@
 -- AI Companion -- the task pool's machine steps: loading a machine or a chest ("fill")
 -- and taking out of one ("take_out"), the mod walking there (task_pool.lua's acting
 -- state, a hand step within her reach). Their result is the step's result
--- (fac_task_status step_results). factorio-ai: CompanionAPI.fill / fill_many /
--- collect / collect_many.
+-- (fac_task_status step_results). factorio-ai: CompanionAPI.fill / fill_many,
+-- item_fetch.fetch_planned.
 
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
+local base_map = require("commands.base_map")
 local machine_fill = require("commands.machine_fill")
 local machine_empty = require("commands.machine_empty")
 
@@ -13,6 +14,12 @@ local M = {}
 
 -- a lane of one straight belt tile holds 4 items; full at a belt's last tile means backed up
 M.BELT_FULL_LANE = 4
+
+-- the belts an item may be stuck on, and how far round its spot they are asked for
+local PURGE_TYPES = { "transport-belt", "underground-belt", "splitter" }
+local PURGE_HALF = 0.3
+-- how far a belt's last tile may lie from the spot she takes from
+local BELT_END_RADIUS = 1.5
 
 -- Whether `b` is a belt's last tile: a transport belt with no belt after it.
 function M.belt_end(b)
@@ -79,6 +86,29 @@ function M.run_take_out(c, t, step)
   return true, nil, machine_empty.empty(c, pos, item, count)
 end
 
+-- The belts a take_belt step takes from: with `purge` every one covering `pos`, else the last
+-- tiles of the belts at it and next to it; the nearest first.
+local function belts_at(c, pos, purge)
+  local surface, force = c.entity.surface, c.entity.force
+  local belts = {}
+  if purge then
+    belts = base_map.covering(surface, pos, PURGE_HALF, PURGE_TYPES, force)
+  else
+    local near =
+      { surface = surface, force = force, type = "transport-belt", position = pos, radius = BELT_END_RADIUS }
+    for _, b in ipairs(base_map.find(near)) do
+      if M.belt_end(b) then
+        belts[#belts + 1] = b
+      end
+    end
+  end
+  table.sort(belts, function(a, b)
+    return (a.position.x - pos.x) ^ 2 + (a.position.y - pos.y) ^ 2
+      < (b.position.x - pos.x) ^ 2 + (b.position.y - pos.y) ^ 2
+  end)
+  return belts
+end
+
 -- {type="take_belt", x=, y=, item=NAME, count=N}: up to N of the item taken off the belts
 -- at (x, y) and next to it (within 1.5 tiles), lane by lane, into her inventory -- a
 -- player's pick-up off a belt (factorio-ai: her stock taken from a belt nearer than any
@@ -100,32 +130,7 @@ function M.run_take_belt(c, t, step)
   local inv = c.entity.get_main_inventory()
   local left = math.min(count, inv.get_insertable_count(item))
   local got = 0
-  local belts = {}
-  if step.purge then
-    belts = c.entity.surface.find_entities_filtered {
-      type = { "transport-belt", "underground-belt", "splitter" },
-      force = c.entity.force,
-      area = { { pos.x - 0.3, pos.y - 0.3 }, { pos.x + 0.3, pos.y + 0.3 } },
-    }
-  else
-    for _, b in
-      pairs(c.entity.surface.find_entities_filtered {
-        type = "transport-belt",
-        position = pos,
-        radius = 1.5,
-        force = c.entity.force,
-      })
-    do
-      if M.belt_end(b) then
-        belts[#belts + 1] = b
-      end
-    end
-  end
-  table.sort(belts, function(a, b)
-    return (a.position.x - pos.x) ^ 2 + (a.position.y - pos.y) ^ 2
-      < (b.position.x - pos.x) ^ 2 + (b.position.y - pos.y) ^ 2
-  end)
-  for _, b in ipairs(belts) do
+  for _, b in ipairs(belts_at(c, pos, step.purge)) do
     for i = 1, b.get_max_transport_line_index() do
       if left < 1 then
         break

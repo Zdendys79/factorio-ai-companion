@@ -22,13 +22,19 @@
 --                                walking: past its bound, her least exposed way home taken})}
 -- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
+-- extent(parts)                -> the box {x1, y1, x2, y2} of a nest's structure records (at least
+--                                one), its middle -- the nest's centre in a clearing -- and half its
+--                                diagonal
+-- spread(parts, centre)        -> the distance of the farthest of those records from `centre`
 -- entity_of(unit)              -> the booked structure `unit` as it stands in the game now (a fresh
 --                                read at its place: the run-time API finds no worm or spawner by
 --                                its unit number), or nil -- one not found there leaves the book
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local seen_map = require("commands.seen_map")
 local numbers = require("commands.combat_numbers")
 local roam_book = require("commands.roam_book")
+local chunk_key = require("commands.map_keys").chunk_key
 
 local M = {}
 
@@ -39,10 +45,6 @@ M.EVERY = 15 -- ticks between two looks
 local STRUCTURES = { "unit-spawner", "turret" }
 local IS_STRUCTURE = { ["unit-spawner"] = true, turret = true }
 local ENEMY = "enemy"
-
-local function chunk_key(x, y)
-  return math.floor(x / 32) .. "," .. math.floor(y / 32)
-end
 
 -- The book made for a save that has none (a new game, or one made before the book): every
 -- chunk seen so far queued to be looked into.
@@ -227,8 +229,6 @@ local function gather(si, first, taken)
   return members
 end
 
--- The structures of the nest one of whose structures lies within NEST_GAP of point `p` on
--- surface `si` (the nearest such), or nil.
 -- The structures a fight with the nest `members` on surface `si` meets: the members and every
 -- other seen structure whose `reach(rec)` covers ground within a member's danger (where she stands
 -- to fight it); `widest` bounds every reach(rec) (combat_threat.widest_reach).
@@ -248,6 +248,8 @@ function M.fight_parts(si, members, reach, widest)
   return out
 end
 
+-- The structures of the nest one of whose structures lies within NEST_GAP of point `p` on
+-- surface `si` (the nearest such), or nil.
 function M.members(si, p)
   local first = M.within(si, p, function()
     return M.NEST_GAP
@@ -255,15 +257,28 @@ function M.members(si, p)
   return first and gather(si, first, {}) or nil
 end
 
--- One nest's summary.
+function M.extent(parts)
+  local box = geometry.box_of(parts)
+  local centre, half = geometry.box_middle(box)
+  return box, centre, half
+end
+
+function M.spread(parts, centre)
+  local spread = 0
+  for _, rec in ipairs(parts) do
+    spread = math.max(spread, u.distance(centre, rec))
+  end
+  return spread
+end
+
+-- One nest's summary: its place (x, y), by which Python names the nest, the mean of its structures.
 local function summary(surface, members)
   local out =
     { x = 0, y = 0, spawners = 0, worms = 0, kinds = {}, danger = 0, seen = math.huge, units = {} }
-  out.x1, out.y1, out.x2, out.y2 = math.huge, math.huge, -math.huge, -math.huge
+  local box = M.extent(members)
+  out.x1, out.y1, out.x2, out.y2 = box.x1, box.y1, box.x2, box.y2
   for _, rec in ipairs(members) do
     out.x, out.y = out.x + rec.x / #members, out.y + rec.y / #members
-    out.x1, out.y1 = math.min(out.x1, rec.x), math.min(out.y1, rec.y)
-    out.x2, out.y2 = math.max(out.x2, rec.x), math.max(out.y2, rec.y)
     out.danger = math.max(out.danger, numbers.danger(rec.name))
     if rec.type == "unit-spawner" then
       out.spawners = out.spawners + 1

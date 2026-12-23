@@ -9,11 +9,15 @@
 --   heal her gun's range, or her sight as a guard or unarmed); the read (`rule.skipped`: her
 --   clearing's own structures) and the units that joined it (combat_threat.joined);
 -- - each camp whose whole place she sees counted (roam_book.look: one seen empty is gone);
--- - with no fight of hers (`rec` nil) and a threat in the read, or a group she cannot kill and
---   flees at sight (roam_book.fled_on_sight: a booked camp only once in her SIGHT), the fight
---   starts on all she watches (`wide`, its spawners the read's): never one biter of a wave.
+-- - whether what she watches is a threat to her now (combat_still.threat: asked at every look, in
+--   every state; one that is not is booked), its answer the read's and the watch's `threat`;
+-- - a threat she cannot kill in her watch (in every state: a heal reads no farther than her gun
+--   or her sight, and a group coming from her watch's edge is fled from then), or with no fight of
+--   hers (`rec` nil) a threat in the read: the look decides on all she watches (`wide`, its
+--   spawners the read's) -- never on one biter of a wave.
 local threat = require("commands.combat_threat")
 local roam_book = require("commands.roam_book")
+local still = require("commands.combat_still")
 local rule = require("commands.combat_engage_rule")
 
 local M = {}
@@ -25,10 +29,12 @@ function M.read(cid, e, rec, kit, nums, guard)
   -- (judged on every unit that joins the fight: a spawner's call for help of one of its units)
   group, wide = threat.joined(e, group, wide, kinds)
   roam_book.look(e.surface.index, e.position, wide.units)
-  local outnumbered = roam_book.fled_on_sight(e.surface.index, wide) and not rule.killable(e, wide, kit, nums)
-  if not rec and (#group.units + #group.worms > 0 or outnumbered) then
+  local why = #wide.units > 0 and still.threat(cid, e, wide) or nil
+  local outnumbered = why and not rule.killable(e, wide, kit, nums)
+  if outnumbered or (not rec and #group.units + #group.worms > 0) then
     group, wide.spawners = wide, group.spawners
   end
+  group.threat, wide.threat = why, why
   return group, wide, found
 end
 

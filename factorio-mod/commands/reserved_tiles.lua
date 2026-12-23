@@ -153,10 +153,7 @@ local OPS = { add = true, remove = true, list = true, all = true }
 
 commands.add_command("fac_reserve_tiles", nil, function(cmd)
   u.safe_command(function()
-    local words = {}
-    for w in (cmd.parameter or ""):gmatch("%S+") do
-      words[#words + 1] = w
-    end
+    local words = u.words(cmd.parameter)
     local owner, op = words[1], words[2]
     if not owner or not OPS[op] then
       u.json_response({ error = "usage: <owner> add|remove|list|all [x y ...]" })

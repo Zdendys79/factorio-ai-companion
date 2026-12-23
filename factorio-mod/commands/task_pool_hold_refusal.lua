@@ -28,6 +28,7 @@
 --                                 roaming group's pursuit danger counts) -- or nil: the one test of
 --                                 a new site (queues_gather_find /fac_ore_edge, /fac_site_danger)
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local nest_book = require("commands.nest_book")
 local roam_book = require("commands.roam_book")
 
@@ -92,9 +93,7 @@ end
 
 function M.site_danger(si, p, margin)
   for i = 0, 8 do
-    local a = i * math.pi / 4
-    local r = i == 8 and 0 or margin
-    local why = M.point_danger(si, { x = p.x + r * math.cos(a), y = p.y + r * math.sin(a) })
+    local why = M.point_danger(si, geometry.at_bearing(p, i == 8 and 0 or margin, i * math.pi / 4))
     if why then
       return why
     end

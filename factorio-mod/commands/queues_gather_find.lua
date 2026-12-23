@@ -12,7 +12,6 @@
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 local core = require("commands.queues_core")
-local mine_diag = require("commands.queues_gather_diag")
 local base_map = require("commands.base_map")
 local stand_spot = require("commands.stand_spot")
 local hold_refusal = require("commands.task_pool_hold_refusal")
@@ -254,14 +253,6 @@ function M.tick(cid, q, c, surf, inv)
   -- (kept as its own walk: the pathfinder's verdict on it)
   q.walk = walks.set(cid, stand_spot.walk(stand, core.MINE_ADJACENT_RANGE, q.entity_pos), "gather approach")
   q.state = "approach"
-  -- DIAGNOSTIC (2026-07-11 extension -- see MINE_DIAG_CAP/STATUS comment above):
-  -- the fresh per-attempt mine_diag buffer now starts HERE, at the very beginning
-  -- of the WALKING approach, instead of only once "mine" begins. The open Mode A/B
-  -- investigation's own next concrete step was to observe the walking-to-mine
-  -- transition boundary itself (previously entirely unrecorded, since the old
-  -- reset point discarded every approach-phase tick before any sample of it could
-  -- ever be taken).
-  mine_diag.reset(cid)
 end
 
 -- the tiles a site search with a margin passes over at most (each a new search)

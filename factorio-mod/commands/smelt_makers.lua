@@ -13,6 +13,7 @@
 --
 --   working(force, surface, item) -> boolean
 
+local base_map = require("commands.base_map")
 local Fit = require("commands.recipe_fit")
 
 local M = {}
@@ -96,9 +97,8 @@ end
 -- Whether a crafting machine of `force` on `surface`, with fuel or power, crafts `item` now or
 -- (a furnace) holds an ingredient it makes `item` from.
 local function machine_making(force, surface, item)
-  local found = surface.find_entities_filtered({ type = { "furnace", "assembling-machine" },
-    force = force })
-  for _, e in pairs(found) do
+  local machines = { surface = surface, force = force, type = { "furnace", "assembling-machine" } }
+  for _, e in ipairs(base_map.find(machines)) do
     if powered(e) and (crafting(e, item) or (e.type == "furnace" and loaded(e, item))) then
       return true
     end

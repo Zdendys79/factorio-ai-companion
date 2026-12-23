@@ -10,6 +10,7 @@ local ensure_item = require("commands.task_pool_ensure_item")
 local fetch = require("commands.task_pool_fetch")
 local pick = require("commands.task_pool_pick")
 local common = require("commands.task_pool_tick_common")
+local nearest = require("commands.nearest")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local walks = require("commands.walk")
 
@@ -27,14 +28,7 @@ local WAIT_YIELD_TICKS = 600
 
 -- The tree standing at `pos` (the nearest of those within a tile), or nil.
 local function nearest_tree(surface, pos)
-  local best, best_d = nil, math.huge
-  for _, tr in ipairs(surface.find_entities_filtered { type = "tree", position = pos, radius = 1 }) do
-    local d = u.distance(pos, tr.position)
-    if tr.valid and d < best_d then
-      best, best_d = tr, d
-    end
-  end
-  return best
+  return nearest.closest_in(surface.find_entities_filtered { type = "tree", position = pos, radius = 1 }, pos)
 end
 
 -- The timed chop of the tree at the task's wood target begins (its wood counted first).
@@ -80,13 +74,7 @@ function M.timed_out(cid, c, active, t, step)
     return false
   end
   local why = timeout_why(active, t)
-  common.end_own_gather(cid, active)
-  if
-    active.state == "ensuring"
-    and (active.ensuring_kind == "chop" or active.ensuring_kind == "fetch_walk")
-  then
-    clearing.release(cid, c) -- (as M.cancel_task: its own walk or chop stops)
-  end
+  common.drop_step(cid, c, active, t)
   u.log_error(why, "task_pool")
   common.fail_step(cid, active, why)
   return true

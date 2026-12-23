@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.357
+  Changes:
+    - A group of units is a danger to a companion when it sees her, comes at her or bars her way; other groups are
+      booked and gone round, and what bars a way depends on where she goes.
+    - A home call has one record and one bound, whoever gave it; a task moves to the other companion at most once.
+    - A machine's output whose inserter delivers nowhere may be taken by hand.
+    - One owner each for a step's end, hand mining, own buildings, task books and plane geometry.
+    - Waits past their bound and camps that hold work are reported as faults.
+    - Unused step types and the commands fac_regenerate_map, fac_regenerate_map_status and fac_mine_diag are removed.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.356
   Changes:
     - Every walk of a companion is set, changed and ended by one service; the old fuel round is gone.

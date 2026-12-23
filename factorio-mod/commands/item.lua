@@ -1,10 +1,12 @@
 -- AI Companion v0.9.0 - Item commands
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local HandCrafts = require("commands.hand_crafts")
 local queues = require("commands.queues")
 local inv_watch = require("commands.inventory_watch")
 local fetch = require("commands.task_pool_fetch")
 local Policy = require("commands.hand_craft_policy")
+local Fit = require("commands.recipe_fit")
 
 -- Why a hand craft of `item` is booked (hand_craft_policy.lua's reason; "far" / "far-part"
 -- when Python crafts a few pieces on the spot as their store lay far), or nil.
@@ -14,16 +16,6 @@ local function craft_reason(item, under)
     why = under
   end
   return why
-end
-
--- How many `item` one craft of `recipe` yields (1 when the recipe does not name it).
-local function recipe_yield(recipe, item)
-  for _, p in ipairs(recipe.products) do
-    if p.name == item then
-      return p.amount or 1
-    end
-  end
-  return 1
 end
 
 -- The ingredients `entity`'s main inventory lacks for `count` crafts of `recipe`:
@@ -50,10 +42,8 @@ end
 -- taken]} ("No room": her inventory has no room for the item -- no craft is begun).
 commands.add_command("fac_item_craft", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)%s*([%w%-_]*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s*(%d*)%s*([%w%-_]*)$")
     if not id then
-      u.not_found()
       return
     end
     local item, count = args[2], tonumber(args[3]) or 1
@@ -75,7 +65,7 @@ commands.add_command("fac_item_craft", nil, function(cmd)
     -- (under "far" / "far-part": Python crafts a few pieces on the spot as their store lay
     -- far -- booked far, its ingredients nowhere)
     local why = craft_reason(item, under)
-    local yield = recipe_yield(recipe, item)
+    local yield = Fit.yield_of(recipe, item)
     local taken = 0
     if why ~= "free" then
       taken = fetch.take_near(c, item, count * yield)
@@ -116,10 +106,8 @@ end)
 -- {id, crafts = {[recipe] = n}, total}. Read-only.
 commands.add_command("fac_item_hand_crafts", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     local book = storage.hand_crafts and storage.hand_crafts[id] or {}
@@ -133,10 +121,8 @@ end)
 
 commands.add_command("fac_item_pick", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s*(%S*)%s*(%d*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s*(%S*)%s*(%d*)$")
     if not id then
-      u.not_found()
       return
     end
     local filter = args[2] ~= "" and args[2] or nil
@@ -167,10 +153,8 @@ end)
 
 commands.add_command("fac_item_recipes", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s*(%S*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s*(%S*)$")
     if not id then
-      u.not_found()
       return
     end
     local filter = args[2]
@@ -210,10 +194,8 @@ end)
 -- stores first).
 commands.add_command("fac_item_craft_start", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id, _, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s*(%d*)$")
     if not id then
-      u.not_found()
       return
     end
     local recipe = args[2]
@@ -230,10 +212,8 @@ end)
 
 commands.add_command("fac_item_craft_status", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     local status = queues.get_craft_status(id)
@@ -244,10 +224,8 @@ end)
 
 commands.add_command("fac_item_craft_stop", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     local result = queues.stop_craft(id)

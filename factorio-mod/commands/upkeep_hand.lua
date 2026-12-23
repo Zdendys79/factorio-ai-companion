@@ -5,12 +5,16 @@
 -- delivered nothing (the fuel upkeep's down book) -- or "none"}; kept KEEP_TICKS after
 -- the last serving, reported for her current surface only and only while something
 -- still stands there (a device taken down leaves the list).
+local base_map = require("commands.base_map")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
 M.KEEP_TICKS = 36000
 -- what may stand at a served spot: a burner, or the fuel chest it was filled through
 local TYPES = { "furnace", "mining-drill", "boiler", "inserter", "container" }
+-- how far from the served spot its centre may lie
+local SAME_SPOT = 0.6
 
 -- The index of her current surface, or nil while she has no valid entity.
 local function surface_index(cid)
@@ -64,18 +68,15 @@ end
 -- and nothing in its fuel slots, a fuel chest empty -- what only her hand would end (the clearing
 -- waits for it: factorio-ai src/rl/clear_base_hold.py).
 local function out_of_fuel(surface, h)
-  local types = h.fills == "insert" and "container" or TYPES
-  local found = surface.find_entities_filtered({ position = { h.x, h.y }, radius = 0.6, type = types })
-  for _, e in pairs(found) do
-    if h.fills == "insert" then
-      local chest = e.get_inventory(defines.inventory.chest)
-      return chest ~= nil and chest.is_empty()
-    end
-    if e.burner then
-      return e.burner.inventory.is_empty() and e.burner.remaining_burning_fuel <= 0
-    end
+  if h.fills == "insert" then
+    local box = base_map.nearest(surface, h, SAME_SPOT, "container")
+    local chest = box and box.get_inventory(defines.inventory.chest)
+    return chest ~= nil and chest.is_empty()
   end
-  return false
+  local device = base_map.nearest(surface, h, SAME_SPOT, TYPES, nil, function(e)
+    return e.burner ~= nil
+  end)
+  return device ~= nil and device.burner.inventory.is_empty() and device.burner.remaining_burning_fuel <= 0
 end
 
 -- Whether a companion's upkeep has a fuel task open for the device `key`: its scan judged that
@@ -103,18 +104,12 @@ function M.status(cid)
   local up = storage.upkeep
   local book = up and up.hand and up.hand[cid] and up.hand[cid][surface.index]
   for key, h in pairs(book or {}) do
-    local stands = h.x
-      and surface.count_entities_filtered {
-          position = { h.x, h.y },
-          radius = 0.6,
-          type = TYPES,
-        }
-        > 0
+    local stands = h.x and base_map.nearest(surface, h, SAME_SPOT, TYPES) ~= nil
     if game.tick - (h.tick or 0) >= M.KEEP_TICKS or not stands then
       book[key] = nil
     else
       out[#out + 1] = {
-        at = string.format("%.1f,%.1f", h.x, h.y),
+        at = pos_key(h),
         fills = h.fills,
         item = h.item,
         tick = h.tick,

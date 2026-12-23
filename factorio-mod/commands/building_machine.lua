@@ -1,16 +1,15 @@
 -- The building commands that move items into or out of a machine her hands reach:
 -- fuel, empty and fill (split from building.lua, which requires this module).
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local machine_fill = require("commands.machine_fill")
 local ledger = require("commands.task_pool_ledger")
 local machine_empty = require("commands.machine_empty")
 
 commands.add_command("fac_building_fuel", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s*(%d*)$")
     if not id then
-      u.not_found()
       return
     end
     local fuel, amount = args[2], tonumber(args[3]) or 5
@@ -52,10 +51,8 @@ commands.add_command("fac_building_fuel", nil, function(cmd)
       radius = 6,
       type = { "furnace", "boiler", "inserter", "car", "locomotive", "mining-drill" },
     }
-    -- Only entities that actually HAVE a fuel inventory count (2026-10-23, independent
-    -- review): with "inserter" in the filter, electric inserters (no fuel inventory) would
-    -- otherwise suppress "No burner nearby" -- a string spatial_demo.py's dead-furnace
-    -- detection relies on (3 strikes -> drop a furnace position whose entity is gone).
+    -- Only entities that have a fuel inventory count: an electric inserter in reach would
+    -- otherwise suppress "No burner nearby".
     local es = {}
     for _, e in ipairs(found) do
       local fi = e.get_fuel_inventory()
@@ -101,20 +98,28 @@ commands.add_command("fac_building_fuel", nil, function(cmd)
   end)
 end)
 
+-- The arguments of fac_building_empty / fac_building_fill: id, c, item, count and the machine's
+-- spot (her own when none is named) -- nil after the reply when the companion is unknown or the
+-- spot lies beyond her hands (no action at a distance).
+local function hand_args(cmd)
+  local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s*(%d*)%s*([%d.-]*)%s*([%d.-]*)$")
+  if not id then
+    return nil
+  end
+  local x, y = tonumber(args[4]), tonumber(args[5])
+  local pos = x and y and { x = x, y = y } or c.entity.position
+  if not command_args.in_reach(c.entity, pos) then
+    u.json_response({ id = id, error = "Too far" })
+    return nil
+  end
+  return id, c, args[2], tonumber(args[3]) or 10, pos
+end
+
 commands.add_command("fac_building_empty", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)%s*([%d.-]*)%s*([%d.-]*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, item, count, pos = hand_args(cmd)
     if not id then
-      u.not_found()
       return
-    end
-    local item, count = args[2], tonumber(args[3]) or 10
-    local pos = (tonumber(args[4]) and tonumber(args[5])) and { x = tonumber(args[4]), y = tonumber(args[5]) }
-      or c.entity.position
-    if u.distance(c.entity.position, pos) > (c.entity.reach_distance or 10) then
-      u.json_response({ id = id, error = "Too far" })
-      return -- must be in reach to extract (no action-at-a-distance)
     end
     -- the entity closest to the target tile (machine_empty.empty, shared with the task
     -- pool's "take_out" step)
@@ -126,18 +131,9 @@ end)
 
 commands.add_command("fac_building_fill", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s*(%d*)%s*([%d.-]*)%s*([%d.-]*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, item, count, pos = hand_args(cmd)
     if not id then
-      u.not_found()
       return
-    end
-    local item, count = args[2], tonumber(args[3]) or 10
-    local pos = (tonumber(args[4]) and tonumber(args[5])) and { x = tonumber(args[4]), y = tonumber(args[5]) }
-      or c.entity.position
-    if u.distance(c.entity.position, pos) > (c.entity.reach_distance or 10) then
-      u.json_response({ id = id, error = "Too far" })
-      return -- must be in reach to load a machine
     end
     -- only what no task of hers reserved (factorio-ai docs/mod_upkeep_supply.md stage 2,
     -- "Known": a fill from Python took plates a steel-furnace feed had reserved, whose

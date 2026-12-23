@@ -22,6 +22,7 @@
 -- on is cancelled when one becomes ready. At most MAX_TASKS stock tasks per companion.
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 local F = require("commands.upkeep_feeds")
@@ -30,6 +31,8 @@ local Regs = require("commands.upkeep_feed_regs")
 local roles = require("commands.chest_roles")
 local machine_steps = require("commands.task_pool_machine_steps")
 local rail_parts = require("commands.rail_parts")
+local Fit = require("commands.recipe_fit")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -73,10 +76,6 @@ function M.init()
   return s
 end
 
-local function pos_key(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
-end
-
 local function per(t, cid)
   t[cid] = t[cid] or {}
   return t[cid]
@@ -87,41 +86,21 @@ local function priority_of(want)
   return math.log(math.max(2, want), 2)
 end
 
--- Whether `t` is a build / relocate / dismantle task of hers that is ready to run.
-local function ready_build(t, cid)
-  return t.cid == cid
-    and t.status == "active"
-    and BUILDING[t.kind or "build"]
+-- Whether her open task `t` is a build / relocate / dismantle that is ready to run.
+local function ready_build(t)
+  return BUILDING[t.kind or "build"]
     and t.cursor <= #t.steps
     and targeting.task_ready(t)
 end
 
 -- Whether a build / relocate / dismantle task of hers is ready to run (the gate).
 function M.building(cid)
-  for _, t in pairs(storage.tasks) do
-    if ready_build(t, cid) then
+  for _, t in task_book.open_of(cid) do
+    if ready_build(t) then
       return true
     end
   end
   return false
-end
-
--- `item` and, PART_DEPTH recipe levels down, the ingredients she may craft it from, added into
--- `parts`.
-local function add_part(parts, item, depth)
-  if not item or (parts[item] or -1) >= depth then
-    return
-  end
-  parts[item] = depth
-  local recipe = prototypes.recipe[item]
-  if depth == 0 or not recipe then
-    return
-  end
-  for _, ing in ipairs(recipe.ingredients) do
-    if ing.type == "item" then
-      add_part(parts, ing.name, depth - 1)
-    end
-  end
 end
 
 -- The items one step names: what it places, takes up, lays, fills or gathers.
@@ -147,11 +126,11 @@ end
 -- ingredients of each PART_DEPTH recipe levels down; empty while no build of hers is ready.
 function M.build_parts(cid)
   local parts = {}
-  for _, t in pairs(storage.tasks) do
-    if ready_build(t, cid) then
+  for _, t in task_book.open_of(cid) do
+    if ready_build(t) then
       for i = t.cursor, #t.steps do
         for _, item in ipairs(step_items(t.steps[i])) do
-          add_part(parts, item, PART_DEPTH)
+          Fit.parts_of(item, PART_DEPTH, parts)
         end
       end
     end
@@ -178,7 +157,7 @@ end
 
 -- Whether the source `e` is held off for `item` (`off`: a failed take's back-off).
 local function held_off(e, off, item)
-  local v = off[pos_key(e) .. "|" .. item]
+  local v = off[pos_key(e.position) .. "|" .. item]
   return v ~= nil and game.tick < v[1]
 end
 
@@ -313,9 +292,7 @@ local function pick_source(k, item, want)
   local step_type = "take_out"
   local limit = src and u.distance(c.entity.position, src.position) or math.huge
   local belt, bn = belt_source(c, item, math.min(M.MIN_TAKE, want), limit)
-  if
-    belt and not (off[pos_key(belt) .. "|" .. item] and game.tick < off[pos_key(belt) .. "|" .. item][1])
-  then
+  if belt and not held_off(belt, off, item) then
     src, n, step_type = belt, bn, "take_belt"
   end
   return src, n, step_type
@@ -350,7 +327,7 @@ local function submit_take(k, item, want, have)
   }, "upkeep", priority_of(want))
   if r.task_id then
     k.mine[item] = r.task_id
-    k.from[item] = pos_key(src)
+    k.from[item] = pos_key(src.position)
     k.open = k.open + 1
   else
     u.log_error("upkeep stock: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")

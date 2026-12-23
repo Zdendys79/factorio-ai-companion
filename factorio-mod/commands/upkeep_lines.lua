@@ -68,24 +68,12 @@ local function source_holds(from, item, memory)
   return "unknown"
 end
 
--- Whether a mining drill mines `item` (its resource's product).
-local function mines(drill, item)
-  local res = drill.mining_target
-  local mineable = res and res.valid and res.prototype.mineable_properties
-  for _, product in pairs((mineable and mineable.products) or {}) do
-    if product.type == "item" and product.name == item then
-      return true
-    end
-  end
-  return false
-end
-
 -- How a source dropping into the machine relates to `item`: its (a source for `item`),
 -- stocked (it has the item at hand -- in its hand or at its pickup), unknown (its pickup
 -- never seen holding anything), gone (a drill of another item with its resource gone).
 local function read_source(src, item, memory)
   if src.type == "mining-drill" then
-    local its = mines(src, item)
+    local its = F.mines_item(src, item)
     return its, false, false, not its and F.drill_mined_out(src)
   end
   local held = src.held_stack

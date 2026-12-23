@@ -32,10 +32,9 @@ function M.blocked(e, from, q)
   end
   local stretch = math.min(length, threat.run_speed(e) * M.CHECK_TICKS)
   local step = body_width(e)
-  local dx, dy = (q.x - from.x) / length, (q.y - from.y) / length
   local surface = e.surface
   for k = 2, math.floor(stretch / step) do -- (from a body's width beyond her own body)
-    local at = { x = from.x + dx * step * k, y = from.y + dy * step * k }
+    local at = u.toward(from, q, step * k)
     if not surface.can_place_entity({ name = e.name, position = at, force = e.force }) then
       return at
     end

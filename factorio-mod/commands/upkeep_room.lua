@@ -17,6 +17,8 @@
 -- a second one keeps the larger slot count and the later deadline.
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local task_book = require("commands.task_book")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -105,33 +107,21 @@ function M.open(cid, inv)
   return r
 end
 
--- `item` and every ingredient of its recipe tree into the set `out` (each item once).
-local function add_tree(out, item)
-  if out[item] then
-    return
-  end
-  out[item] = true
-  local recipe = prototypes.recipe[item]
-  for _, ingredient in ipairs(recipe and recipe.ingredients or {}) do
-    add_tree(out, ingredient.name)
-  end
-end
-
 -- The items no room put-away of companion `cid` takes: of each of her active tasks in an
 -- ensure_item step (its ensure stack stands) the items of that stack and of its
 -- ensure_item steps from the cursor on, with their recipe trees.
 function M.protected(cid)
   local out = {}
-  for _, t in pairs(storage.tasks or {}) do
-    local stack = t.cid == cid and t.status == "active" and t.ctx and t.ctx.ensure_stack
+  for _, t in task_book.open_of(cid) do
+    local stack = t.ctx and t.ctx.ensure_stack
     if stack then
       for _, need in ipairs(stack) do
-        add_tree(out, need.item)
+        Fit.parts_of(need.item, nil, out)
       end
       for i = t.cursor, #t.steps do
         local step = t.steps[i]
         if step.type == "ensure_item" and step.item then
-          add_tree(out, step.item)
+          Fit.parts_of(step.item, nil, out)
         end
       end
     end

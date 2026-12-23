@@ -11,7 +11,9 @@
 --   -- none once she carries the heavy armour above it --, heavy armour);
 -- armed(c): she keeps her arms by the book (not on a peaceful surface, the force researched by
 --   labs: storage.arms_keep.researched);
--- carries(e, item): whether her body `e` carries `item` in her main inventory, gun or armour slots;
+-- in_slots(e, item): what her body `e` has of `item` in its gun, ammo and armour slots;
+-- carried(e, item): what it carries of `item` in all: its main inventory and those slots;
+-- carries(e, item): whether it carries any;
 -- is_gear(item); gun_keep(c, full): her gun's magazines (none on a peaceful surface), at most
 --   `full`; turret_load(c): the magazines her own turret takes while she carries one (the
 --   prototype's automated_ammo_count);
@@ -60,12 +62,20 @@ local function count_in(e, item, kinds)
   return n
 end
 
-function M.carries(e, item)
+function M.in_slots(e, item)
   return count_in(e, item, {
-    defines.inventory.character_main,
     defines.inventory.character_guns,
+    defines.inventory.character_ammo,
     defines.inventory.character_armor,
-  }) > 0
+  })
+end
+
+function M.carried(e, item)
+  return count_in(e, item, { defines.inventory.character_main }) + M.in_slots(e, item)
+end
+
+function M.carries(e, item)
+  return M.carried(e, item) > 0
 end
 
 function M.gun_keep(c, full)
@@ -107,12 +117,7 @@ function M.kept(c, item)
   else
     return 0
   end
-  local slots = count_in(c.entity, item, {
-    defines.inventory.character_guns,
-    defines.inventory.character_ammo,
-    defines.inventory.character_armor,
-  })
-  return math.max(0, keep - slots)
+  return math.max(0, keep - M.in_slots(c.entity, item))
 end
 
 -- Whether the step list `steps` is an arms one (an ensure_item step marked `arms`).

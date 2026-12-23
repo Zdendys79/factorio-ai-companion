@@ -10,6 +10,7 @@ local Hand = require("commands.upkeep_hand")
 local Policy = require("commands.hand_craft_policy")
 local SideFeed = require("commands.upkeep_side_feed")
 local Carry = require("commands.upkeep_carry")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -28,7 +29,7 @@ local function open_tasks(up, cid)
         status = t.status,
         priority = t.priority,
         fills = s and s.type,
-        at = s and string.format("%.1f,%.1f", s.x, s.y),
+        at = s and pos_key(s),
       }
     end
   end

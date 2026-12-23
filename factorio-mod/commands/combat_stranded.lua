@@ -17,9 +17,9 @@
 --   the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks) --
 --   from an outlying building of the base too (home is the one home test, combat_defend.at_home);
 --   a waypoint counts as reached at the spot the walker moved it to (nest_gather.reached); a walk
---   given up drops its way (its waypoint kept as a place, below: the next least exposed way), and
---   the way walked to its end, or given up at its last point, ends the stranding and her recall:
---   she is free (a home call of the controller's books a new one: its own bound);
+--   given up drops its way (its waypoint, its last one too, kept as a place, below: the next least
+--   exposed way, or none); the way walked to its end ends the stranding -- her call only the home
+--   test ends (combat_defend.at_home);
 --   A way met by units she flees from is no way on: at the flight (fled) the units' place is kept
 --   (their centre, their spread plus their sight: roam_book.names_of) and her way dropped,
 --   planned again from where she stands once the flight is over (their place booked meanwhile,
@@ -139,18 +139,15 @@ local function keep(rec, at, radius)
 end
 
 -- Her next waypoint on the way `rec.ways` (module header: reached, given up, walked to its end).
-local function follow(cid, e, rec, why)
-  while #rec.ways > 1 and gathering.reached(cid, e, rec.ways[1]) do
+local function follow(cid, e, rec)
+  while #rec.ways > 0 and gathering.reached(cid, e, rec.ways[1]) do
     table.remove(rec.ways, 1)
   end
   local at = rec.ways[1]
-  local ended = gathering.ended_at(cid, at)
-  if ended and #rec.ways == 1 then
-    tell(cid, e, "WHY", "her least exposed way home " .. ended .. " at its end: free for her work", why)
-    M.clear(cid)
-    recall.clear(cid)
+  if not at then
+    M.clear(cid) -- (walked to its end: the home test ends her call)
     return nil
-  elseif ended then -- (given up on the way: that waypoint a kept place, the next way at her next look)
+  elseif gathering.ended_at(cid, at) then -- (given up: a kept place, the next way at her next look)
     keep(rec, at, u.ARRIVE)
     return nil
   end
@@ -188,7 +185,7 @@ function M.move(cid, e, goal, why)
       tell(cid, e, "WHY", "past its bound: the least exposed way home taken, armed", why)
     end
   end
-  return follow(cid, e, rec, why)
+  return follow(cid, e, rec)
 end
 
 -- Whether she walks her least exposed way home now (past the bound): a structure's keep-off on

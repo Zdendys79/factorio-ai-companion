@@ -71,6 +71,7 @@
 --                               "no way on": reached among units; "stuck": not reachable
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
+local bounded_hold = require("commands.bounded_hold")
 local flight_way = require("commands.combat_flight")
 local threat = require("commands.combat_threat")
 local way_walk = require("commands.combat_way_walk")
@@ -216,9 +217,8 @@ function M.at_haven(cid, e, rec, flight, group, stand_tiles, bound)
   end
   rec.refuge_since = rec.refuge_since or game.tick -- (the fight's first circle: B2, the total counts)
   if game.tick - rec.refuge_since > bound then
-    local text = "[ai-companion] [HOLD FAULT] combat: #%d circled her refuge at (%.1f,%.1f) %d ticks,"
-      .. " past its bound %d -- released: she fights there"
-    log(string.format(text, cid, refuge.x, refuge.y, game.tick - rec.refuge_since, bound))
+    local what = string.format("#%d circled her refuge at (%.1f,%.1f)", cid, refuge.x, refuge.y)
+    bounded_hold.fault("combat", what, game.tick - rec.refuge_since, bound, "she fights there")
     return "fight"
   end
   walks.drop(cid, flight.queue)
@@ -250,9 +250,9 @@ local function arcs_spent(cid, e, rec, group, bound)
   end
   rec.disengaged = true
   if past then
-    local text = "[ai-companion] [HOLD FAULT] combat: #%d circled units on arcs at (%.1f,%.1f) %d ticks, "
-      .. "past its bound %d -- she disengages out of their sight"
-    log(string.format(text, cid, e.position.x, e.position.y, game.tick - rec.arcs_since, bound))
+    local what = string.format("#%d circled units on arcs at (%.1f,%.1f)", cid, e.position.x, e.position.y)
+    local after = "she disengages out of their sight"
+    bounded_hold.fault("combat", what, game.tick - rec.arcs_since, bound, after)
   else
     local why = "she does not outlive them, no turret near"
     combat_log.change(cid, e, "disengage", combat_log.about(group), why)
@@ -384,20 +384,11 @@ end
 
 function M.hold_bound(cid, e, rec, bound)
   local held = rec and rec.held
-  if not held or held.told or game.tick - held.since <= bound then
+  if not held or game.tick - held.since <= bound then
     return
   end
-  held.told = true
-  log(
-    string.format(
-      "[ai-companion] [FAULT] combat: #%d held in a fight for %d ticks (bound %d) at (%.1f,%.1f)",
-      cid,
-      game.tick - held.since,
-      bound,
-      e.position.x,
-      e.position.y
-    )
-  )
+  local what = string.format("#%d held in a fight at (%.1f,%.1f)", cid, e.position.x, e.position.y)
+  bounded_hold.fault_once(held, "combat", what, game.tick - held.since, bound, "the fight goes on")
 end
 
 function M.books(cid, e, rec, bound)

@@ -9,23 +9,15 @@ local lines = require("commands.upkeep_lines")
 local N = require("commands.upkeep_need")
 local Regs = require("commands.upkeep_feed_regs")
 local Fit = require("commands.recipe_fit")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
-M.TARGET_S = 300
 M.LINE_RECHECK_TICKS = 600 -- a furnace seen fed by a line: judged again after this
 M.OUTPUT_STOP_SHARE = 0.5 -- an output this full (of a stack): no feed
 -- Zdendys 2026-11-09: a device whose input holds more than this share of a stack is not
 -- fed; below it, it is fed to full
 M.FEED_SKIP_SHARE = 0.5
--- the least priority of a feed below FEED_SKIP_SHARE (its input may still last longer
--- than TARGET_S -- a slow recipe: it is a task, the lowest)
-M.MIN_P = 1.01
-
-function M.pos_key(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
-end
-local pos_key = M.pos_key
 
 -- Whether `item` is a raw input -- some resource's product (ore, stone, coal): she
 -- mines it; the rest (plates) she does not make by hand. Cached per item.
@@ -55,7 +47,8 @@ function M.recipe_of(e)
   local ok, r = pcall(e.get_recipe)
   if not ok then
     u.log_error(
-      "upkeep feed: get_recipe of the " .. e.name .. " at " .. pos_key(e) .. " failed: " .. tostring(r),
+      string.format("upkeep feed: get_recipe of the %s at %s failed: %s", e.name, pos_key(e.position),
+        tostring(r)),
       "upkeep"
     )
   elseif r then
@@ -110,7 +103,7 @@ local function timing(e, recipe, item, amount)
   end
   local secs = recipe.energy / speed
   local stack = prototypes.item[item].stack_size
-  return secs, math.min(M.TARGET_S, stack / amount * secs), stack
+  return secs, math.min(N.TARGET_S, stack / amount * secs), stack
 end
 
 -- Whether the furnace `e` stands out of the feed now: a full output, no power or an
@@ -166,7 +159,7 @@ local function on_mined_out(b, key, e)
         "[ai-companion] upkeep feed: the drill into the %s at %s is mined "
           .. "out -- not fed by hand (the controller's to replace)",
         e.name,
-        pos_key(e)
+        pos_key(e.position)
       )
     )
   end
@@ -185,7 +178,7 @@ local function on_foreign(b, key, e, item, why)
         "[ai-companion] upkeep feed: a drill of another ore drops into the "
           .. "%s at %s -- no %s fed by hand (%s)",
         e.name,
-        pos_key(e),
+        pos_key(e.position),
         item,
         table.concat(why or {}, " ")
       )
@@ -237,7 +230,7 @@ local function feed_need(e, recipe, b, seen, c)
   if not item then
     return nil
   end
-  local key = pos_key(e) .. "|" .. item
+  local key = pos_key(e.position) .. "|" .. item
   seen[key] = true
   local secs, target, stack = timing(e, recipe, item, amount)
   if not secs or idle_by_choice(e) then
@@ -254,8 +247,8 @@ local function feed_need(e, recipe, b, seen, c)
     return nil
   end
   local t = held / amount * secs
-  local p = math.log(target / math.max(1, t), 2)
-  p = math.max(M.MIN_P, 1 + (p - 1) * (1 - 0.9 * N.output_fill(e)))
+  -- (at least MIN_P: a slow recipe's input may still last longer than its target)
+  local p = math.max(N.MIN_P, N.priority_of(t, target, N.output_fill(e)) or N.MIN_P)
   local line, why, by_hand = judge_line(e, item, b, key, t)
   if not by_hand then
     return nil
@@ -295,21 +288,21 @@ local NEVER_BY_HAND = { ["steel-plate"] = true }
 function M.need_of(e, b, seen, c, inv, unknown, owned)
   local recipe = M.recipe_of(e)
   if recipe == nil then
-    unknown[pos_key(e)] = game.tick
+    unknown[pos_key(e.position)] = game.tick
     return nil
   end
   if not recipe then
-    owned[pos_key(e)] = true
+    owned[pos_key(e.position)] = true
     return nil
   end
   local bad, n = wrong_output(e, recipe)
   if bad then
-    local key = pos_key(e) .. "|clear"
+    local key = pos_key(e.position) .. "|clear"
     local item, amount = input_of(recipe)
     seen[key] = true
     -- (its feed key stays judged too: its back-off and its marks are kept -- review)
     if item then
-      seen[pos_key(e) .. "|" .. item] = true
+      seen[pos_key(e.position) .. "|" .. item] = true
     end
     if inv.get_insertable_count(bad) < 1 then
       return nil

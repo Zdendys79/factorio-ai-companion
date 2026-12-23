@@ -1,5 +1,6 @@
 -- AI Companion v0.9.0 - Building commands
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local nearest = require("commands.nearest")
@@ -18,25 +19,22 @@ end)
 -- The arguments of fac_building_can_place / fac_building_place: id, c, name, pos, dir --
 -- nil after the reply when the companion or the coordinates are bad.
 local function place_args(cmd)
-  local args = u.parse_args("^(%S+)%s+(%S+)%s+([%d.-]+)%s+([%d.-]+)%s*(%d*)$", cmd.parameter)
-  local id, c = u.find_companion(args[1])
+  local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s+([%d.-]+)%s+([%d.-]+)%s*(%d*)$")
   if not id then
-    u.not_found()
     return nil
   end
-  local name, x, y = args[2], tonumber(args[3]), tonumber(args[4])
+  local pos = command_args.point_arg(args[3], args[4])
+  if not pos then
+    return nil
+  end
   local dir = u.dir_map[tonumber(args[5]) or 0] or defines.direction.north
-  if not x or not y then
-    u.error_response("Invalid coordinates")
-    return nil
-  end
-  return id, c, name, { x = x, y = y }, dir
+  return id, c, args[2], pos, dir
 end
 
 -- Why she cannot place `name` at `pos` from where she stands: "Too far", "Not in
 -- inventory", or nil.
 local function hand_refusal(c, name, pos)
-  if u.distance(c.entity.position, pos) > (c.entity.reach_distance or 10) then
+  if not command_args.in_reach(c.entity, pos) then
     return "Too far"
   end
   if c.entity.get_inventory(defines.inventory.character_main).get_item_count(name) == 0 then
@@ -71,7 +69,7 @@ end)
 local function site_refusal(c, name, pos, dir)
   -- A direct placement builds only where the footprint is free: trees, rocks and lying
   -- items are cleared by her own hands in real time (commands/clearing.lua, through the
-  -- task pool's place step and place_smart), never from afar here. Her own body on the
+  -- task pool's place step), never from afar here. Her own body on the
   -- footprint is refused: the caller (which walked here) stands off it first.
   local proto = prototypes.entity[name]
   if proto and proto.collision_box and body_collision.blocks(c.entity, name, pos, dir) then
@@ -123,10 +121,8 @@ end)
 -- the task pool's "remove" step (CompanionAPI.pick_up / remove).
 commands.add_command("fac_building_remove", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)")
     if not id then
-      u.not_found()
       return
     end
     u.json_response({
@@ -139,29 +135,26 @@ end)
 
 commands.add_command("fac_building_rotate", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s*(%d*)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s*(%d*)$")
     if not id then
-      u.not_found()
       return
     end
-    local x, y, dir = tonumber(args[2]), tonumber(args[3]), tonumber(args[4])
-    if not x or not y then
-      u.error_response("Invalid coordinates")
+    local pos, dir = command_args.point_arg(args[2], args[3]), tonumber(args[4])
+    if not pos then
       return
     end
     -- Same nearest-not-first tie-break fix as fac_inserter_set_filter below (found while
     -- fixing that one, 2026-07-04): a bare [1]/first-match pick over a radius=1 query can
     -- land on the wrong entity when several rotatable things are packed tightly together.
-    local es = c.entity.surface.find_entities_filtered { position = { x = x, y = y }, radius = 1 }
-    local t = nearest.closest_in(es, { x = x, y = y }, function(e)
+    local es = c.entity.surface.find_entities_filtered { position = pos, radius = 1 }
+    local t = nearest.closest_in(es, pos, function(e)
       return e.valid and e ~= c.entity and e.type ~= "character" and e.rotatable
     end)
     if not t then
       u.json_response({ id = id, error = "No rotatable entity" })
       return
     end
-    if u.distance(c.entity.position, t.position) > (c.entity.reach_distance or 10) then
+    if not command_args.in_reach(c.entity, t.position) then
       u.json_response({ id = id, error = "Too far" })
       return -- must be in reach to rotate (no action-at-a-distance)
     end
@@ -199,23 +192,20 @@ end
 
 commands.add_command("fac_building_info", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+([%d.-]+)%s+([%d.-]+)$")
     if not id then
-      u.not_found()
       return
     end
-    local x, y = tonumber(args[2]), tonumber(args[3])
-    if not x or not y then
-      u.error_response("Invalid coordinates")
+    local pos = command_args.point_arg(args[2], args[3])
+    if not pos then
       return
     end
-    local es = c.entity.surface.find_entities_filtered { position = { x = x, y = y }, radius = 2 }
+    local es = c.entity.surface.find_entities_filtered { position = pos, radius = 2 }
     if #es == 0 then
       u.json_response({ id = id, error = "Not found" })
       return
     end
-    local t = nearest.closest_in(es, { x = x, y = y }, function(e)
+    local t = nearest.closest_in(es, pos, function(e)
       return e.valid
         and e ~= c.entity
         and e.type ~= "character"
@@ -232,23 +222,20 @@ end)
 
 commands.add_command("fac_building_recipe", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s+([%d.-]+)%s+([%d.-]+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s+([%d.-]+)%s+([%d.-]+)$")
     if not id then
-      u.not_found()
       return
     end
-    local recipe, x, y = args[2], tonumber(args[3]), tonumber(args[4])
-    if not x or not y then
-      u.error_response("Invalid coordinates")
+    local recipe, pos = args[2], command_args.point_arg(args[3], args[4])
+    if not pos then
       return
     end
-    if u.distance(c.entity.position, { x = x, y = y }) > (c.entity.reach_distance or 10) then
+    if not command_args.in_reach(c.entity, pos) then
       u.json_response({ id = id, error = "Too far" })
       return -- must be in reach to set a recipe
     end
     -- the nearest machine; what it held for its old recipe comes back to her
-    local ok, err = machine_recipe.set(c, { x = x, y = y }, recipe, nil, "building")
+    local ok, err = machine_recipe.set(c, pos, recipe, nil, "building")
     if not ok then
       u.json_response({ id = id, error = err })
       return
@@ -259,10 +246,9 @@ end)
 
 commands.add_command("fac_building_place_start", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+(%S+)%s+(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s*(%S*)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id, _, args =
+      command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s+(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s*(%S*)$")
     if not id then
-      u.not_found()
       return
     end
     local entity = args[2]
@@ -281,10 +267,8 @@ end)
 
 commands.add_command("fac_building_place_status", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
+    local id = command_args.companion_args(cmd, "^(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     -- a queued build reports "queued" (or its failed start) before its own queue does
@@ -317,15 +301,12 @@ end
 -- fac_building_rotate's read-back style), not just that the pcall didn't error.
 commands.add_command("fac_inserter_set_filter", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)$")
     if not id then
-      u.not_found()
       return
     end
-    local x, y, item = tonumber(args[2]), tonumber(args[3]), args[4]
-    if not x or not y then
-      u.error_response("Invalid coordinates")
+    local pos, item = command_args.point_arg(args[2], args[3]), args[4]
+    if not pos then
       return
     end
     -- Pick the NEAREST inserter to (x,y), not just find_entities_filtered's [1] (engine
@@ -333,15 +314,15 @@ commands.add_command("fac_inserter_set_filter", nil, function(cmd)
     -- 1x1 inserters packed in a tight row, silently configuring the wrong one (cubic dev ai
     -- bot, 2026-07-04: same tie-break class already fixed in fac_building_empty/_fill below).
     local es =
-      c.entity.surface.find_entities_filtered { position = { x = x, y = y }, radius = 1, type = "inserter" }
-    local t = nearest.closest_in(es, { x = x, y = y }, function(e)
+      c.entity.surface.find_entities_filtered { position = pos, radius = 1, type = "inserter" }
+    local t = nearest.closest_in(es, pos, function(e)
       return e.valid
     end)
     if not t then
       u.json_response({ id = id, error = "No inserter" })
       return
     end
-    if u.distance(c.entity.position, t.position) > (c.entity.reach_distance or 10) then
+    if not command_args.in_reach(c.entity, t.position) then
       u.json_response({ id = id, error = "Too far" })
       return
     end

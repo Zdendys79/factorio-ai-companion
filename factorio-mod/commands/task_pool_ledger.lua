@@ -1,10 +1,8 @@
--- AI Companion -- task pool needs derivation + reservation ledger (2026-07-12 split
--- out of task_pool.lua, which had grown to 1015 lines). This is the one piece of that
--- file that is genuinely self-contained: computing what a task's steps need, claiming
--- shared inventory stock against those needs, and releasing/finalizing a task once it
--- fails or completes. Everything else (step readiness/target-position, the 9 step
--- executors, the scheduler tick) stays in task_pool.lua, which requires this module
--- and calls into it for the functions below.
+-- The task pool's ledger: what a task's steps need, what of her stock is reserved for it, and a
+-- task's start and end (submitted, failed, cancelled, done), with its status for the submitter.
+-- Every reservation is booked here (reserve_needs, consume, unreserve, the release at the end) but
+-- what a running step gathers (task_pool_ensure_gathered.lua); which tasks are open:
+-- commands/task_book.lua, told by this module alone.
 
 local u = require("commands.init")
 local R = require("commands.reservations")
@@ -15,6 +13,7 @@ local events = require("commands.events")
 local activity = require("commands.activity")
 local journal = require("commands.task_journal")
 local Hold = require("commands.controller_hold")
+local task_book = require("commands.task_book")
 local recall = require("commands.home_recall")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local ArmsKept = require("commands.arms_kept")
@@ -137,22 +136,8 @@ local function release_reservations(t)
   Gathered.release(t)
   t.reserved = {}
   t.consumed = {}
-  -- reservation_epoch (2026-07-09, root-caused via careful live log re-analysis, task
-  -- pool investigation): refresh_needs() below only re-checks a task's needs when
-  -- THAT COMPANION's raw inventory total changes -- it has no way to notice that a
-  -- DIFFERENT task's release_reservations() call just freed up stock in the shared
-  -- storage.reserved pool. Live-caught: task 1 (coal_pair) held a reservation on
-  -- burner-mining-drill while task 2 (iron_drill_upgrade) was submitted concurrently
-  -- with an outstanding need for the SAME item; by the time task 1 completed and
-  -- released its reservation, the companion's inventory total had ALREADY stopped
-  -- changing (a freshly-crafted drill sat idle in inventory, nothing else moved
-  -- afterward) -- so refresh_needs() never re-evaluated task 2's needs again, even
-  -- though the reservation blocking it had long since cleared, and the task sat
-  -- "active" forever with a perfectly available drill sitting unused in inventory
-  -- (confirmed live: episode's final inventory dump showed burner-mining-drill=1).
-  -- A global epoch counter, bumped on every release, lets refresh_needs() detect
-  -- "some reservation freed up, worth re-checking every pending task" independent of
-  -- whether inventory itself moved this tick.
+  -- (bumped on every release: what one task frees may be what another waits for, while her
+  -- inventory does not change at all -- task_pool_needs.refresh looks at every need again)
   storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
 end
 
@@ -162,8 +147,8 @@ local function sole_owners(task_id, t)
   local out = {}
   for _, owner in ipairs(t.stock_owners or {}) do
     local shared = false
-    for other_id, o in pairs(storage.tasks) do
-      if other_id ~= task_id and o.cid == t.cid and o.status == "active" then
+    for other_id, o in task_book.open_of(t.cid) do
+      if other_id ~= task_id then
         for _, name in ipairs(o.stock_owners or {}) do
           shared = shared or name == owner
         end
@@ -176,70 +161,44 @@ local function sole_owners(task_id, t)
   return out
 end
 
--- What an ended task held released: its reservations, and the holds of the fetched stocks
--- only it took over or borrowed (controller_hold.release_owners: the rest is surplus now, P8).
-local function release_ended(task_id, t)
+-- An open task's one end, `status` "done", "failed" or "cancelled" with its `reason`: what it held
+-- is released -- its reservations, and the holds of the fetched stocks only it took over or
+-- borrowed (controller_hold.release_owners: the rest is surplus now, P8) --, then it is written
+-- into the journal and the book and told as an event. Whether it was open.
+local function end_task(task_id, status, reason)
+  local t = storage.tasks[task_id]
+  if not t or t.status ~= "active" then
+    return false
+  end
   release_reservations(t)
   Hold.release_owners(t.cid, sole_owners(task_id, t), task_id, t.created_tick or 0)
+  t.status, t.error, t.done_tick = status, reason, game.tick
+  journal.add(task_id, t)
+  task_book.ended(task_id, t)
+  events.emit({
+    kind = "task",
+    id = task_id,
+    cid = t.cid,
+    status = status,
+    error = reason and tostring(reason) or nil,
+  })
+  return true
 end
 
 local function fail_task(task_id, reason)
-  local t = storage.tasks[task_id]
-  if not t or t.status ~= "active" then
-    return
+  if end_task(task_id, "failed", reason) then
+    u.log_error(string.format("task %d failed: %s", task_id, tostring(reason)), "task_pool")
   end
-  release_ended(task_id, t)
-  t.status = "failed"
-  t.error = reason
-  -- done_tick (2026-07-28, action-timing instrumentation): the tick this task
-  -- reached a terminal state, whether by failure or success (see complete_task
-  -- below) -- lets Python compute a whole-task wall duration (done_tick -
-  -- created_tick) alongside the finer per-step breakdown in step_ticks.
-  t.done_tick = game.tick
-  journal.add(task_id, t)
-  u.log_error(string.format("task %d failed: %s", task_id, tostring(reason)), "task_pool")
-  events.emit({
-    kind = "task",
-    id = task_id,
-    cid = t.cid,
-    status = "failed",
-    error = tostring(reason),
-  })
 end
 
--- A task withdrawn by its own submitter (the mod's upkeep, commands/upkeep.lua: the need
--- went away or a bigger one replaced it) -- like fail_task, but status "cancelled" and
--- not an error (review: the cancellations filled the 50-entry error ring and pushed the
--- real errors out of view).
+-- A task withdrawn by its own submitter (the mod's upkeep, commands/upkeep.lua: the need went away
+-- or a bigger one replaced it; /fac_task_cancel): no error, so it is not in the error ring.
 local function cancel_task(task_id, reason)
-  local t = storage.tasks[task_id]
-  if not t or t.status ~= "active" then
-    return
-  end
-  release_ended(task_id, t)
-  t.status = "cancelled"
-  t.error = reason
-  t.done_tick = game.tick
-  journal.add(task_id, t)
-  events.emit({
-    kind = "task",
-    id = task_id,
-    cid = t.cid,
-    status = "cancelled",
-    error = reason and tostring(reason) or nil,
-  })
+  end_task(task_id, "cancelled", reason)
 end
 
 local function complete_task(task_id)
-  local t = storage.tasks[task_id]
-  if not t or t.status ~= "active" then
-    return
-  end
-  release_ended(task_id, t)
-  t.status = "done"
-  t.done_tick = game.tick
-  journal.add(task_id, t)
-  events.emit({ kind = "task", id = task_id, cid = t.cid, status = "done" })
+  end_task(task_id, "done")
 end
 
 -- What companion `cid` (record `c`) can reserve of `needs` (item -> count) from her
@@ -268,16 +227,17 @@ end
 -- Whether task `t` may pass to another helper (P2, P25: an idle helper gets the next build):
 -- a team task given to no body in particular (t.shared), not started (its first step never
 -- ran, nothing placed) and holding no reservation -- nothing of it lies in its helper's hands --
--- or, its helper called home or stranded (home_recall.away), nothing of it placed.
+-- or, its helper called home or stranded (home_recall.away), nothing of it placed; a task moves
+-- at most once in its life.
 function M.movable(task_id, t)
-  if not (t.status == "active" and t.shared and t.cursor == 1) then
+  if not (t.status == "active" and t.shared and t.cursor == 1 and (t.moves or 0) == 0) then
     return false
   end
   if next(t.placed or {}) then
     return false
   end
-  -- (her helper called home or stranded: what she holds of it, and a step begun and held by her
-  -- fight, go with the task -- reserved anew from the partner, M.move_task)
+  -- (her helper called home or stranded: a step begun and held by her fight goes with the task --
+  -- its needs reserved anew from the partner, M.move_task)
   if not recall.away(t.cid) and (next(t.reserved or {}) or next(t.step_ticks or {})) then
     return false
   end
@@ -285,8 +245,12 @@ function M.movable(task_id, t)
   return not (active and active.task_id == task_id)
 end
 
--- Task `task_id` passed to companion `cid` (M.movable checked by the caller): its needs
--- reserved anew from her inventory. Returns whether it moved.
+-- Task `task_id` passed to companion `cid` (M.movable checked by the caller): its helper's
+-- reservations freed and the controller's holds of its stock moved to the new helper (the old
+-- helper's parts of it are then surplus, put away into the stores at home, where the new
+-- helper's ensure finds them: upkeep_surplus, task_pool_fetch), its ensure state (the old
+-- helper's resolution of her own inventory) dropped, its needs reserved anew from the new
+-- helper's inventory. Returns whether it moved.
 function M.move_task(task_id, cid)
   local t = storage.tasks[task_id]
   local c = u.get_companion(cid)
@@ -298,6 +262,9 @@ function M.move_task(task_id, cid)
     storage.held_step[t.cid] = nil -- (the fight's hold of her step stays hers, not the task's)
   end
   Hold.move_owners(t.cid, cid, sole_owners(task_id, t))
+  if t.ctx then
+    M.clear_ensure_ctx(t) -- (defined below)
+  end
   t.cid = cid
   t.reserved, t.needs = reserve_needs(cid, c, derive_needs(t.steps), t.steps)
   t.consumed = {}
@@ -362,6 +329,7 @@ function M.submit_task(cid, steps, kind, p)
     -- (task_pool.lua's building state; commands/build_plan.lua M.placed)
     placed = {},
   }
+  task_book.submitted(task_id)
   return { task_id = task_id, needs = remaining_needs, kind = kind, priority = base }
 end
 
@@ -370,6 +338,8 @@ function M.get_task_status(task_id)
   if not t then
     return { active = false }
   end
+  -- (a task ended long ago has no steps any more: task_book.lua)
+  local step = (t.steps or {})[t.cursor] or t.last_step or {}
   return {
     active = t.status == "active",
     status = t.status,
@@ -378,19 +348,15 @@ function M.get_task_status(task_id)
     -- the type of the step at the cursor: the one running, the one a failed task
     -- failed on, the one a cancelled task stopped in (nil once every step is done) --
     -- a controller tells a spot that does not work from parts it could not gather
-    cursor_type = (t.steps[t.cursor] or {}).type,
+    cursor_type = step.type,
     -- the lane check's refusal of the step at the cursor, {x, y, lane, has, brings}
     -- (lane_check.lua: the request is planned again; nil: none)
-    lane = (t.steps[t.cursor] or {}).lane_refusal,
-    total_steps = #t.steps,
+    lane = step.lane_refusal,
+    total_steps = t.steps and #t.steps or t.total_steps,
     needs = t.needs,
     ctx = t.ctx, -- px/py/sx/sy/dir: useful for diagnosing placement failures externally
-    -- Action-timing instrumentation (2026-07-28): created_tick already existed
-    -- (used internally) but was never returned to callers before; done_tick/
-    -- step_ticks are new. All three are nil-safe for a task created before a
-    -- mid-save mod upgrade (storage.tasks is never pruned) -- a caller reading
-    -- an old record simply sees created_tick=nil/done_tick=nil/step_ticks=nil
-    -- rather than an error.
+    -- when it was made and ended, and each step's record (step_record; nil: a task from an
+    -- older save, or one ended long ago)
     created_tick = t.created_tick,
     done_tick = t.done_tick,
     step_ticks = t.step_ticks,
@@ -407,7 +373,7 @@ function M.get_task_status(task_id)
     placed = build_plan.placed(t),
     -- what the steps moved, [{step = index, ...}] (a fill's inserted / item / into, a
     -- take_out's extracted / item;
-    -- nil: none, or a task from an older save)
+    -- nil: none, or a task from an older save or ended long ago)
     step_results = t.step_results,
   }
 end
@@ -578,6 +544,7 @@ local function unreserve(t, item, n)
 end
 
 M.derive_needs = derive_needs
+M.reserve_needs = reserve_needs
 M.clear_ensure_ctx = clear_ensure_ctx
 M.free_count = free_count
 M.givable_count = givable_count

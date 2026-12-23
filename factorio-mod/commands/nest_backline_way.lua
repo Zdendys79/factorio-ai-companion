@@ -17,21 +17,9 @@
 --   `target`'s bearing by the longest turn whose straight leg keeps that far (at most to its
 --   bearing).
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 
 local M = {}
-
--- The nearest distance of the segment `a` -> `b` to point `c`.
-local function off_leg(c, a, b)
-  local dx, dy = b.x - a.x, b.y - a.y
-  local length2 = dx * dx + dy * dy
-  local t = length2 > 0 and math.max(0, math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / length2)) or 0
-  return u.distance(c, { x = a.x + t * dx, y = a.y + t * dy })
-end
-
--- The point `radius` off `centre` at bearing `angle`.
-local function at_bearing(centre, radius, angle)
-  return { x = centre.x + radius * math.cos(angle), y = centre.y + radius * math.sin(angle) }
-end
 
 function M.stand(backline, e, spot, reach)
   local p = u.toward(spot, backline.centre, -(reach - u.ARRIVE))
@@ -40,19 +28,20 @@ end
 
 function M.toward(backline, from, target)
   local centre, keep = backline.centre, backline.radius - u.ARRIVE
-  if off_leg(centre, from, target) >= keep then
+  local _, nearest2 = geometry.leg_share(centre.x, centre.y, from.x, from.y, target.x, target.y)
+  if math.sqrt(nearest2) >= keep then
     return target
   end
   local here = u.distance(centre, from)
   local mine = math.atan2(from.y - centre.y, from.x - centre.x)
   if here < backline.radius - u.ARRIVE / 2 then
-    return at_bearing(centre, backline.radius, mine) -- (out first: on the arc a turn moves her on)
+    return geometry.at_bearing(centre, backline.radius, mine) -- (out first: on the arc a turn moves her on)
   end
   local goal = math.atan2(target.y - centre.y, target.x - centre.x)
   local turn = (goal - mine + math.pi) % (2 * math.pi) - math.pi
   local most = 2 * math.acos(math.min(1, keep / here))
   local step = math.max(-most, math.min(most, turn))
-  return at_bearing(centre, here, mine + step)
+  return geometry.at_bearing(centre, here, mine + step)
 end
 
 return M

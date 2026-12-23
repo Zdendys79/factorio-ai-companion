@@ -11,17 +11,17 @@
 --
 -- /fac_companion_role <cid> <scout|rover|none> -> {id, role}
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local threat = require("commands.combat_threat")
 
 commands.add_command("fac_companion_role", nil, function(cmd)
   u.safe_command(function()
-    local w = {}
-    for x in string.gmatch(cmd.parameter or "", "%S+") do
-      w[#w + 1] = x
+    local id, c, args = command_args.companion_args(cmd, "^%s*(%S+)%s*(%S*)")
+    if not id then
+      return
     end
-    local id, c = u.find_companion(w[1] or "")
-    local role = w[2] ~= "none" and w[2] or nil
-    if not (c and w[2]) or (role and (role == "builder" or not threat.ROLES[role])) then
+    local role = args[2] ~= "none" and args[2] or nil
+    if role and (role == "builder" or not threat.ROLES[role]) then
       u.json_response({ error = "usage: /fac_companion_role <cid> <scout|rover|none>" })
       return
     end

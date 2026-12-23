@@ -15,7 +15,7 @@ local base_map = require("commands.base_map")
 local keep_off = require("commands.keep_off")
 local reserved_tiles = require("commands.reserved_tiles")
 local ledger = require("commands.task_pool_ledger")
-local Target = require("commands.surplus_target")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -163,7 +163,7 @@ function M.submit(cid, c, item, count, book, priority)
       fits
     )
   )
-  return r.task_id, Target.pos_key({ position = at })
+  return r.task_id, pos_key(at)
 end
 
 return M

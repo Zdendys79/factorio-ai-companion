@@ -21,6 +21,7 @@
 -- With one companion it is that one: nothing changes for a single helper.
 local u = require("commands.init")
 local recall = require("commands.home_recall")
+local task_book = require("commands.task_book")
 
 local M = {}
 
@@ -57,8 +58,8 @@ end
 -- Open (active) tasks of each companion: {[cid] = n}, and the anchors of those tasks.
 local function open_tasks()
   local n, anchors = {}, {}
-  for _, t in pairs(storage.tasks or {}) do
-    if t.status == "active" and t.cid then
+  for _, t in task_book.open_of() do
+    if t.cid then
       n[t.cid] = (n[t.cid] or 0) + 1
       if t.anchor then
         anchors[t.cid] = anchors[t.cid] or {}
@@ -108,7 +109,7 @@ local function scan(anchor, surface)
       local n = load_of(cid, open)
       local d = anchor and u.distance(c.entity.position, anchor) or 0
       -- 1. already working in that area (with something open): it keeps the area
-      local away = recall.stands(cid)
+      local away = recall.away(cid)
       if not away and anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
         near_id, near_c, near_d = cid, c, d
       end
@@ -198,7 +199,7 @@ function M.hand_over(cid, c, ledger)
   local open = open_tasks()
   local surface = c.entity.surface.name
   local best_id, best, best_d = nil, nil, nil
-  for task_id, t in pairs(storage.tasks or {}) do
+  for task_id, t in task_book.open_of() do
     local d = may_take(cid, surface, task_id, t, open, ledger) and task_distance(c, t)
     local near = d and (d <= M.HAND_OVER_R or recall.away(t.cid))
     if near and better(task_id, d, t, best_id, best_d, best) then

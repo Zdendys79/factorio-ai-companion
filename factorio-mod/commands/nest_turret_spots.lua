@@ -19,18 +19,24 @@
 --   stays on the gather point's side of the nest, its turrets side by side); the nearest window
 --   holding `count` spots, or nil;
 -- - places_along(off, count): the most places pick_along tests there (every window's);
+-- - collect(count, taken, gap, place_at, fits): the search every set of turret spots runs by: the
+--   places `place_at(k)` (nil: none there) of the steps k = 0, -1, 1, -2, 2 ..., TRIES x `count`
+--   of them, each on a turret's grid (whole), `gap` off every spot of `taken` and of its own, and
+--   one `fits(spot)` accepts: the first `count`, or nil when fewer stand;
+-- - whole(p): the point on a gun turret's grid (its centre a whole tile);
 -- - blockers(surface, spot): the trees and rocks standing on a spot (her felling), {} when none;
 -- - fell_ticks(e, spot, look): the ticks she fells them in -- each one's mining time (its
 --   prototype's mineable_properties) at her mining speed (her prototype's, with the force's manual
 --   and her own modifiers), rounded up to her looks (`look` ticks: one is mined at a time);
 -- - state(surface, force, spot): "free", "fell" (only trees, rocks or a character on it) or nil.
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local tools = require("commands.combat_tools")
 
 local M = {}
 
 M.SPOT_GAP = 2.5 -- tiles between two turret spots (a gun turret is 2 x 2)
-M.TRIES = 4 -- arc places tried for each turret
+M.TRIES = 4 -- places tried for each turret
 M.SIDE_ANGLE = math.pi / 2 -- radians to either side of the gather point pick_along slides to
 local HALF = 1 -- half a gun turret's side
 local FELLED = { tree = true, ["simple-entity"] = true } -- (trees and rocks: she mines them)
@@ -77,35 +83,39 @@ function M.state(surface, force, spot)
   return "fell"
 end
 
--- The direction (dx, dy) turned by the arc of `k` places at `off` tiles from the centre.
-local function turned(dx, dy, off, k)
-  local a = k * M.SPOT_GAP / off
-  return dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
+function M.whole(p)
+  return { x = math.floor(p.x + 0.5), y = math.floor(p.y + 0.5) }
 end
 
--- The arc's place `k` steps from its middle (the side `toward`), snapped to a turret's grid.
+-- The arc's place `k` steps of SPOT_GAP from its middle in the direction (dx, dy).
 local function arc_place(centre, dx, dy, off, k)
-  local vx, vy = turned(dx, dy, off, k)
-  return { x = math.floor(centre.x + vx * off + 0.5), y = math.floor(centre.y + vy * off + 0.5) }
+  local vx, vy = u.turned(dx, dy, k * M.SPOT_GAP / off)
+  return { x = centre.x + vx * off, y = centre.y + vy * off }
 end
 
--- Whether `spot` keeps a turret's side off every spot of `taken`.
-local function apart(spot, taken)
+-- Whether `spot` keeps `gap` tiles off every spot of `taken`.
+local function apart(spot, taken, gap)
   for _, other in ipairs(taken) do
-    if u.distance(spot, other) < 2 * HALF then
+    if u.distance(spot, other) < gap then
       return false
     end
   end
   return true
 end
 
--- The unit direction from `centre` to `toward` ((1, 0) when they meet).
-local function heading(centre, toward)
-  local length = u.distance(centre, toward)
-  if length == 0 then
-    return 1, 0
+function M.collect(count, taken, gap, place_at, fits)
+  local out = {}
+  for i = 0, M.TRIES * count - 1 do
+    local place = place_at((i % 2 == 0) and i / 2 or -(i + 1) / 2)
+    local spot = place and M.whole(place)
+    if spot and apart(spot, taken, gap) and apart(spot, out, gap) and fits(spot) then
+      out[#out + 1] = spot
+      if #out == count then
+        return out
+      end
+    end
   end
-  return (toward.x - centre.x) / length, (toward.y - centre.y) / length
+  return nil
 end
 
 -- The test of a place by its ground alone (state): pick's test when it is given none.
@@ -116,20 +126,11 @@ local function accepts_ground(surface, force)
 end
 
 function M.pick(surface, force, centre, toward, off, count, taken, fits)
-  local dx, dy = heading(centre, toward)
-  local out, test = {}, fits or accepts_ground(surface, force)
-  for i = 0, M.TRIES * count - 1 do
-    local k = (i % 2 == 0) and i / 2 or -(i + 1) / 2
-    local spot = arc_place(centre, dx, dy, off, k)
-    local free = apart(spot, taken or {}) and apart(spot, out)
-    if free and test(spot) then
-      out[#out + 1] = spot
-      if #out == count then
-        return out
-      end
-    end
+  local dx, dy = geometry.heading(centre, toward)
+  local function place_at(k)
+    return arc_place(centre, dx, dy, off, k)
   end
-  return nil
+  return M.collect(count, taken or {}, 2 * HALF, place_at, fits or accepts_ground(surface, force))
 end
 
 -- The width of pick's window of `count` spots and the arc places to either side of the point
@@ -144,12 +145,11 @@ function M.places_along(off, count)
 end
 
 function M.pick_along(surface, force, centre, toward, off, count, taken, fits)
-  local dx, dy = heading(centre, toward)
+  local dx, dy = geometry.heading(centre, toward)
   local width, span = window(off, count)
   for shift = 0, span, width do
     for _, side in ipairs(shift == 0 and { 1 } or { 1, -1 }) do
-      local vx, vy = turned(dx, dy, off, side * shift)
-      local middle = { x = centre.x + vx * off, y = centre.y + vy * off }
+      local middle = arc_place(centre, dx, dy, off, side * shift)
       local at = M.pick(surface, force, centre, middle, off, count, taken, fits)
       if at then
         return at

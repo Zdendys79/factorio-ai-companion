@@ -14,8 +14,8 @@
 --        the item `entity` placed as its tile on the tile under (x, y), only where that tile
 --        is water.
 -- The task's active step carries the lay's walk: state "laying", walking (a walk of
--- its own runs), approach_deadline, approach_tries, and the no-progress sample
--- (lay_since, lay_pos, lay_inv, lay_laid).
+-- its own runs), approach_deadline, approach_tries, and the record of its no-progress clock
+-- (stale: queues_core.advance_stale).
 
 local u = require("commands.init")
 local build_area = require("commands.build_area")
@@ -27,6 +27,7 @@ local stand_spot = require("commands.stand_spot")
 local lane_check = require("commands.lane_check")
 local piece_adopt = require("commands.piece_adopt")
 local walks = require("commands.walk")
+local core = require("commands.queues_core")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
 local CLEARING = {}
@@ -34,8 +35,6 @@ local CLEARING = {}
 local M = {}
 
 M.APPROACH_RETRIES = 2 -- fresh walks to a piece before the step fails (as the belt queue)
-M.STALL_TICKS = 600 -- no progress this long fails the step (queues_core's backstop)
-M.STALL_MOVE = 5 -- tiles she must move to count as progress (bypass shuffles)
 M.LOOKAHEAD = 8 -- pieces ahead she walks toward while laying (walk_ahead)
 
 -- Stop a walk of the lay's own (the step ends or is cancelled, a deadline ran out).
@@ -275,24 +274,14 @@ local function place(cid, c, t, p, done, total, st)
   return nil
 end
 
--- Whether the lay made no progress for STALL_TICKS: her inventory total unchanged, she
--- within STALL_MOVE tiles of the sample's spot and no piece laid (queues_core's
--- backstop rule -- the move threshold because the walker's bypass shuffles reset an
--- exact compare, the inventory because a walk through a forest brings wood).
+-- Whether the lay made no progress for the queues' own limit (queues_core.advance_stale). Its
+-- progress is what she holds AND the pieces laid, both in the key: a walk through a forest brings
+-- wood, a piece adopted costs no item, and a sum of the two would not change when a piece is laid.
 local function stalled(c, active, laid)
-  local inv = c.entity.get_main_inventory().get_item_count()
-  local pos = c.entity.position
-  if
-    not active.lay_since
-    or active.lay_laid ~= laid
-    or active.lay_inv ~= inv
-    or u.distance(pos, active.lay_pos) > M.STALL_MOVE
-  then
-    active.lay_since, active.lay_laid, active.lay_inv = game.tick, laid, inv
-    active.lay_pos = { x = pos.x, y = pos.y }
-    return false
-  end
-  return game.tick - active.lay_since >= M.STALL_TICKS
+  local held = c.entity.get_main_inventory().get_item_count()
+  active.stale = active.stale or {}
+  core.advance_stale(active.stale, held .. ":" .. laid, c.entity.position)
+  return active.stale._stale_ticks >= core.UNIVERSAL_STALE_TICKS
 end
 
 -- One pass of a lay step (task_pool.lua M.tick, state "laying"). Returns "running",
@@ -335,7 +324,8 @@ function M.tick(cid, c, t, step, active)
   end
   if stalled(c, active, done) then
     M.stop_walk(cid, c, active)
-    return nil, string.format("lay made no progress for %d ticks (%d/%d laid)", M.STALL_TICKS, done, total)
+    return nil,
+      string.format("lay made no progress for %d ticks (%d/%d laid)", active.stale._stale_ticks, done, total)
   end
   local no_stand = walk_ended(cid, active)
   if no_stand then
@@ -356,7 +346,7 @@ function M.tick(cid, c, t, step, active)
   active.clear_state = active.clear_state or {}
   local why = place(cid, c, t, p, done, total, active.clear_state)
   if why == CLEARING then
-    active.lay_since = nil -- (mining a tree is progress: no stall meanwhile)
+    active.stale = nil -- (mining a tree is progress: no stall meanwhile)
     return "running"
   end
   if why then

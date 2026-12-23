@@ -27,6 +27,7 @@
 -- places are searched again every RESCAN_TICKS only (the step's smelt wait calls this
 -- every tick).
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
 local Regs = require("commands.upkeep_feed_regs")
 local Stock = require("commands.upkeep_stock")
@@ -36,6 +37,7 @@ local stand_spot = require("commands.stand_spot")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local nest_way = require("commands.walk_nest_way")
 local walks = require("commands.walk")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -48,10 +50,6 @@ M.STORE_MISSES = 2 -- a place's walks past their deadline before it is left out 
 M.UNREACHABLE_TICKS = 18000 -- a place left out of every step's fetch this long
 local SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
 local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
-
-local function pos_key(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
-end
 
 -- The inventory a place gives from: a machine's output, a chest's chest.
 local function source_inv(e)
@@ -68,12 +66,12 @@ end
 local function share_of(e, item, n)
   if not MACHINE_TYPES[e.type] then
     -- (a store chest the stock upkeep is about to take from is not a source for a fetch)
-    if Stock.claimed(pos_key(e), item) then
+    if Stock.claimed(pos_key(e.position), item) then
       return 0
     end
     return F.store_share(e, item)
   end
-  if e.type == "furnace" and (Regs.own(e) or Stock.claimed(pos_key(e), item)) then
+  if e.type == "furnace" and (Regs.own(e) or Stock.claimed(pos_key(e.position), item)) then
     return 0
   end
   return F.picked_from(e) and 0 or n
@@ -81,7 +79,7 @@ end
 
 -- The tried-book key of a place for an item.
 local function tried_key(e, item)
-  return pos_key(e) .. "|" .. item
+  return pos_key(e.position) .. "|" .. item
 end
 
 -- Whether the step gave up on that place for now: an entry is the tick it may be
@@ -113,7 +111,7 @@ end
 local function open_place(e, item, tried, out)
   return e.valid
     and not given_up(tried, tried_key(e, item))
-    and not out[pos_key(e)]
+    and not out[pos_key(e.position)]
     and not hold_refusal.place_danger(e.surface.index, e.position)
 end
 
@@ -126,7 +124,7 @@ local function holder_left_out(c, item, least, out)
       force = c.entity.force,
     })
   do
-    local inv = e.valid and out[pos_key(e)] and source_inv(e)
+    local inv = e.valid and out[pos_key(e.position)] and source_inv(e)
     if inv and inv.get_item_count(item) >= least then
       return true
     end
@@ -253,7 +251,7 @@ end
 local function give_up(t, e, item, why)
   t.ctx.fetch_tried[tried_key(e, item)] = game.tick + M.TRIED_TICKS
   log(string.format("[ai-companion] ensure_item: %s at %s for %s: %s -- not tried again for %d ticks",
-    e.name, pos_key(e), item, why, M.TRIED_TICKS))
+    e.name, pos_key(e.position), item, why, M.TRIED_TICKS))
 end
 
 -- The place to take `item` from (pick's; `far_deficit`, the whole shortfall when far places may
@@ -329,14 +327,14 @@ function M.start(c, t, item, want, far_ok)
       give_up(t, e, item, "nothing could be taken")
       return nil
     end
-    note_take(t, pos_key(e))
+    note_take(t, pos_key(e.position))
     return "taken", got
   end
   t.ctx.fetch = {
     x = e.position.x,
     y = e.position.y,
     key = tried_key(e, item),
-    place = pos_key(e),
+    place = pos_key(e.position),
     item = item,
     want = want,
     ways = ways, -- (her walk's waypoints round the seen nests and camps: begin_walk)
@@ -391,20 +389,8 @@ end
 -- The take on arrival: from the place nearest the fetch's spot (never the first match).
 -- @return number how many were taken
 local function take_at(c, f)
-  local found = c.entity.surface.find_entities_filtered {
-    type = SOURCE_TYPES,
-    position = f,
-    radius = 0.6,
-    force = c.entity.force,
-  }
-  local best, bd = nil, math.huge
-  for _, e in pairs(found) do
-    local d = u.distance(e.position, f)
-    if d < bd then
-      best, bd = e, d
-    end
-  end
-  return take(c, best, f.item, f.want)
+  local place = base_map.nearest(c.entity.surface, f, 0.6, SOURCE_TYPES, c.entity.force)
+  return take(c, place, f.item, f.want)
 end
 
 -- Why a fetch walk ended with nothing taken, for the log: past its deadline (left out now
@@ -470,7 +456,7 @@ function M.poll(c, cid, active, t)
     return false
   end
   -- (a fetch a save of an older mod began has no place key: its position's)
-  f.place = f.place or pos_key({ position = f })
+  f.place = f.place or pos_key(f)
   local got = near and take_at(c, f) or 0
   if got > 0 then
     took(t, f)

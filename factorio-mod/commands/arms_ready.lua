@@ -5,9 +5,8 @@
 -- she would have killed with a full keep chased her to death. The base is where her magazines are
 -- made; out on her way she only crafts what her iron makes.
 -- What:
--- - MAGAZINE: the ammo she keeps (her pistol's and the submachine gun's);
--- - short(c): the magazines she lacks of her keep (arms_keep.magazines of MAGAZINE_KEEP), counted
---   in her main inventory and her ammo slots;
+-- - short(c): the magazines she lacks of her keep (arms_keep.magazines of MAGAZINE_KEEP), of
+--   what she carries (arms_kept.carried);
 -- - at_base(e): whether she stands at the base proper -- a building of ours within her watch
 --   that is no turret, wall or gate (a clearing's backline turrets are no base);
 -- - top_up_share(c): under which share of her keep her magazines are topped up -- 1 at the base
@@ -16,32 +15,30 @@
 --   waits for her keep: at the base, short of it, its top-up not held off (a top-up that can get
 --   none -- upkeep_carry's backoff -- never holds an errand) and the wait within BOUND_TICKS of
 --   its start (B2: past it a [HOLD FAULT] once, and she goes with what she has); logged once a
---   wait; a defence of the base is never held (it goes with what she has, crafting on the way);
--- - holds(): the waits now, as the companions' watch reports holds ({["arms:<cid>"] = {state,
---   why, until}}: Python's hold registry, src/rl/combat_holds.py).
--- storage.arms_ready_wait[cid] = {since, errand, told, fault}: her wait now.
+--   wait; a defence of the base is never held (it goes with what she has, crafting on the way).
+--   Her wait is the bounded hold "arms:<cid>" (commands/bounded_hold.lua), one wait across asks at
+--   most KEEP_TICKS apart; an errand asked for later begins its own;
+-- - forget(cid): her wait dropped (she is removed).
 local threat = require("commands.combat_threat")
 local arms_keep = require("commands.arms_keep")
+local arms_kept = require("commands.arms_kept")
+local bounded_hold = require("commands.bounded_hold")
 
 local M = {}
 
-M.MAGAZINE = "firearm-magazine"
 M.LOW_SHARE = 0.5 -- (out of the base: below half her keep she crafts)
 -- a wait's bound: two retry windows of her top-up (upkeep_carry FAIL_BACKOFF_TICKS 3600), time for
 -- a fetch and the crafts of a whole keep (20 magazines x 1 s)
 M.BOUND_TICKS = 7200
+-- the longest pause between two asks of one wait: a retry window of her top-up, whose own task runs
+-- while the errand asks nothing
+M.KEEP_TICKS = 3600
 -- our entities that make no base: she herself, and a clearing's backline (turrets, walls)
 local NOT_BASE = { "character", "ammo-turret", "electric-turret", "fluid-turret", "wall", "gate" }
 
--- The magazines she carries: her main inventory and her ammo slots.
-local function carried(e)
-  local main = e.get_main_inventory()
-  local ammo = e.get_inventory(defines.inventory.character_ammo)
-  return (main and main.get_item_count(M.MAGAZINE) or 0) + (ammo and ammo.get_item_count(M.MAGAZINE) or 0)
-end
-
 function M.short(c)
-  return math.max(0, arms_keep.magazines(c, arms_keep.MAGAZINE_KEEP) - carried(c.entity))
+  local keep = arms_keep.magazines(c, arms_keep.MAGAZINE_KEEP)
+  return math.max(0, keep - arms_kept.carried(c.entity, arms_kept.AMMO))
 end
 
 function M.at_base(e)
@@ -57,53 +54,38 @@ end
 -- Whether her magazines' top-up is held off now (upkeep_carry's book: it could get none).
 local function held_off(cid)
   local carry = storage.upkeep and storage.upkeep.carry
-  local off = carry and carry.backoff and carry.backoff[cid] and carry.backoff[cid][M.MAGAZINE]
+  local off = carry and carry.backoff and carry.backoff[cid] and carry.backoff[cid][arms_kept.AMMO]
   return off ~= nil and game.tick < off.until_tick
 end
 
--- Her wait's record, begun when none is (logged once a wait); past its bound a fault once.
-local function wait_of(cid, short, errand)
-  storage.arms_ready_wait = storage.arms_ready_wait or {}
-  local wait = storage.arms_ready_wait[cid]
-  if not wait then
-    wait = { since = game.tick, errand = errand }
-    storage.arms_ready_wait[cid] = wait
-    local text = "[ai-companion] [WHY] arms: #%d waits at the base for %d magazines before %s"
-    log(string.format(text, cid, short, errand))
-  end
-  return wait
+local function key_of(cid)
+  return "arms:" .. cid
+end
+
+function M.forget(cid)
+  bounded_hold.clear(key_of(cid))
 end
 
 function M.waits(cid, c, errand)
+  local key = key_of(cid)
   local short = M.short(c)
-  local waits = short > 0 and not held_off(cid) and M.at_base(c.entity)
-  if not waits then
-    storage.arms_ready_wait = storage.arms_ready_wait or {}
-    storage.arms_ready_wait[cid] = nil
+  if short == 0 or held_off(cid) or not M.at_base(c.entity) then
+    bounded_hold.clear(key)
     return false
   end
-  local wait = wait_of(cid, short, errand)
-  if game.tick - wait.since <= M.BOUND_TICKS then
-    return true
+  if not bounded_hold.since(key) then
+    local text = "[ai-companion] [WHY] arms: #%d waits at the base for %d magazines before %s"
+    log(string.format(text, cid, short, errand))
   end
-  if not wait.fault then
-    wait.fault = true
-    local text = "[ai-companion] [HOLD FAULT] arms: #%d waited %d ticks for %d magazines before %s, "
-      .. "past its bound %d -- she goes with what she has"
-    log(string.format(text, cid, game.tick - wait.since, short, errand, M.BOUND_TICKS))
-  end
-  return false
-end
-
-function M.holds()
-  local out = {}
-  for cid, wait in pairs(storage.arms_ready_wait or {}) do
-    if not wait.fault then
-      out["arms:" .. cid] = { state = "arms", why = "magazines before " .. wait.errand,
-        ["until"] = wait.since + M.BOUND_TICKS }
-    end
-  end
-  return out
+  local what = string.format("#%d waited for %d magazines before %s", cid, short, errand)
+  return bounded_hold.wait(key, {
+    state = "arms",
+    why = "magazines before " .. errand,
+    bound = M.BOUND_TICKS,
+    keep = M.KEEP_TICKS,
+    keep_past = true, -- (let go past it, she is not held again on her way out of the base)
+    fault = { what = what, after = "she goes with what she has" },
+  }) == "held"
 end
 
 return M

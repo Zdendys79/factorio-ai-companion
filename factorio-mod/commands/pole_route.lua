@@ -40,6 +40,7 @@
 --   rectangles no pole route may take (planned expansions), by owner (not "clear"; an
 --   identical rectangle is added once)
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 local reserved = require("commands.reserved_tiles")
 local State = require("commands.pole_route_state")
 local keep_off = require("commands.keep_off")
@@ -53,6 +54,7 @@ local NODE_CAP = 40000 -- expansions of one search at most ("node_cap")
 -- (STRIDE_BIG, DEADLINE_UNITS, MAX_POLES, HOP_MARGIN, RESOURCE_COST: pole_route_state.lua)
 local REPLY_TTL = 36000 -- ticks a search waits unasked / a reply after its last read
 local PROFILE_EVERY = 200 -- every Nth pass is timed and logged
+local SAME_SPOT = 0.6 -- how far from a named spot the centre of its pole may lie
 local key = State.key
 local finish = State.finish
 
@@ -148,39 +150,27 @@ local function start_of(e)
   }
 end
 
+-- The pole standing at the spot (x, y) -- the nearest within SAME_SPOT --, or nil.
+local function pole_at(surf, x, y)
+  return base_map.nearest(surf, { x = x, y = y }, SAME_SPOT, "electric-pole", game.forces.player)
+end
+
 -- The poles a route may start from: one named pole (the nearest at that spot), or every
 -- pole on a generator's network. [{x, y, wire, supply, room}] -- one without room for
 -- a wire may still cover a supply goal itself, it starts no route.
 local function starts_of(surf, s)
-  local out = {}
   if s.from then
-    local fx, fy = s.from[1], s.from[2]
-    local best, bd = nil, math.huge
-    for _, e in
-      pairs(surf.find_entities_filtered {
-        position = { fx, fy },
-        radius = 0.6,
-        type = "electric-pole",
-        force = "player",
-      })
-    do
-      local d = (e.position.x - fx) ^ 2 + (e.position.y - fy) ^ 2
-      if d < bd then
-        best, bd = e, d
-      end
-    end
-    if best then
-      out[1] = start_of(best)
-    end
-    return out
+    local pole = pole_at(surf, s.from[1], s.from[2])
+    return pole and { start_of(pole) } or {}
   end
-  local nets = {}
-  for _, g in pairs(surf.find_entities_filtered { type = "generator", force = "player" }) do
+  local out, nets = {}, {}
+  local player = game.forces.player
+  for _, g in ipairs(base_map.find { surface = surf, type = "generator", force = player }) do
     if g.electric_network_id then
       nets[g.electric_network_id] = true
     end
   end
-  for _, p in pairs(surf.find_entities_filtered { type = "electric-pole", force = "player" }) do
+  for _, p in ipairs(base_map.find { surface = surf, type = "electric-pole", force = player }) do
     if p.electric_network_id and nets[p.electric_network_id] then
       out[#out + 1] = start_of(p)
     end
@@ -327,31 +317,18 @@ local function start_reaches(s, st, goal_net)
   return d <= math.min(s.reach, st[4])
 end
 
--- The network id of the pole standing on the goal spot of a {pole} goal (the nearest
--- within 0.6; -1 when it has none: no start is on it), false when none stands, nil for
+-- The network id of the pole standing on the goal spot of a {pole} goal (pole_at; -1 when it
+-- has none: no start is on it), false when none stands, nil for
 -- a supply goal.
 local function goal_network(surf, s)
   if s.kind ~= "pole" then
     return nil
   end
-  local best, bd = nil, math.huge
-  for _, e in
-    pairs(surf.find_entities_filtered {
-      position = { s.goal[1], s.goal[2] },
-      radius = 0.6,
-      type = "electric-pole",
-      force = "player",
-    })
-  do
-    local d = (e.position.x - s.goal[1]) ^ 2 + (e.position.y - s.goal[2]) ^ 2
-    if d < bd then
-      best, bd = e, d
-    end
-  end
-  if not best then
+  local pole = pole_at(surf, s.goal[1], s.goal[2])
+  if not pole then
     return false
   end
-  return best.electric_network_id or -1
+  return pole.electric_network_id or -1
 end
 
 -- The search's first pass: a start pole that reaches the goal itself ends it (the

@@ -30,6 +30,7 @@
 -- `lend(cid, item, n, claimers)` gives it what those claimers hold reserved and cannot use
 -- yet -- never the one she is acting on (a restart walking to its furnace keeps its coal).
 local u = require("commands.init")
+local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
 local R = require("commands.reservations")
 local priority = require("commands.priority")
@@ -37,6 +38,7 @@ local Surplus = require("commands.stock_surplus")
 local targeting = require("commands.task_pool_targeting")
 local wave_guard = require("commands.wave_guard")
 local Needs = require("commands.task_pool_needs")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -64,14 +66,7 @@ local function hand_recipe(item)
   if not (recipe and Surplus.hand_craftable(recipe)) then
     return nil
   end
-  local yield = 1
-  for _, product in ipairs(recipe.products) do
-    if product.name == item then
-      yield = product.amount or 1
-      break
-    end
-  end
-  return recipe.ingredients, yield
+  return recipe.ingredients, Fit.yield_of(recipe, item)
 end
 
 -- `count` of `item` claimed into `book.claims`: what she holds free of it (`book.left`, counted
@@ -134,11 +129,9 @@ local function claimed(t, rank)
   return out
 end
 
--- Whether task `t` claims for helper `cid` above `rank` (module header).
-local function claims_above(t, cid, rank)
-  return t.cid == cid
-    and t.status == "active"
-    and t.kind ~= priority.UPKEEP_KIND
+-- Whether her open task `t` claims above `rank` (module header).
+local function claims_above(t, rank)
+  return t.kind ~= priority.UPKEEP_KIND
     and priority.task_rank(t) > rank
     and t.cursor <= #t.steps
     and next(claimed(t, rank)) ~= nil
@@ -148,8 +141,8 @@ end
 -- The claimers of helper `cid` above `rank`, the highest rank first, the older on a tie.
 local function claimers(cid, rank)
   local out = {}
-  for task_id, t in pairs(storage.tasks) do
-    if claims_above(t, cid, rank) then
+  for task_id, t in task_book.open_of(cid) do
+    if claims_above(t, rank) then
       out[#out + 1] = task_id
     end
   end
@@ -185,12 +178,12 @@ local function claims_of(cid, rank, inv)
   return cache.by[key]
 end
 
--- What task `t` of helper `cid` claims of `item` against her upkeep (module header): what
+-- What her open task `t` claims of `item` against her upkeep (module header): what
 -- its required steps ahead still miss, while it can run now and its claim is younger than
 -- UNMET_GIVEUP_TICKS (t.claim_since[item]: the tick it was first claimed, cleared once
 -- nothing is missing); 0 otherwise.
-local function upkeep_claim(t, cid, item)
-  if not (t.cid == cid and t.status == "active" and t.kind ~= priority.UPKEEP_KIND) then
+local function upkeep_claim(t, item)
+  if t.kind == priority.UPKEEP_KIND then
     return 0
   end
   local missing = ledger.required_missing(t, item)
@@ -216,8 +209,8 @@ end
 -- served lends first) -- worked out once a scan, the claimers handed to lend.
 function M.short_of(cid, item)
   local out, total = {}, 0
-  for task_id, t in pairs(storage.tasks) do
-    local missing = upkeep_claim(t, cid, item)
+  for task_id, t in task_book.open_of(cid) do
+    local missing = upkeep_claim(t, item)
     if missing > 0 then
       out[#out + 1] = { task_id = task_id, missing = missing }
       total = total + missing

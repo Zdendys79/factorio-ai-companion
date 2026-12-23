@@ -18,6 +18,7 @@ local Surplus = require("commands.stock_surplus")
 local Claims = require("commands.task_pool_claims")
 local ArmsKept = require("commands.arms_kept")
 local Makers = require("commands.smelt_makers")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -79,14 +80,11 @@ local function resolve_recipe(item)
   for _, x in ipairs(r.ingredients) do
     ingredients[#ingredients + 1] = { name = x.name, amount = x.amount }
   end
-  local yield = 1
-  for _, p in ipairs(r.products) do
-    if p.name == item then
-      yield = p.amount
-      break
-    end
-  end
-  return { ingredients = ingredients, yield = yield, hand_craftable = Surplus.hand_craftable(r) }
+  return {
+    ingredients = ingredients,
+    yield = Fit.yield_of(r, item),
+    hand_craftable = Surplus.hand_craftable(r),
+  }
 end
 
 -- The need's shortfall taken from the places holding it (task_pool_fetch): "fetch" (a

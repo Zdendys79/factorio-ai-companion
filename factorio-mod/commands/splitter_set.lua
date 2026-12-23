@@ -11,6 +11,7 @@
 -- (splitter_settings.set_on_purpose: a sorter's filter, a priority -- never fought) and no player
 -- as its last user. Reply {id, set, entity, position, output, filter} or {error}.
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local splitter_settings = require("commands.splitter_settings")
 
 local SIDES = { left = true, none = true, right = true }
@@ -50,10 +51,8 @@ end
 
 commands.add_command("fac_splitter_set", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)%s+(%S+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)%s+(%S+)$")
     if not id then
-      u.not_found()
       return
     end
     local x, y = tonumber(args[2]), tonumber(args[3])
@@ -84,7 +83,7 @@ commands.add_command("fac_splitter_set", nil, function(cmd)
       u.json_response({ id = id, error = "placed by a player" })
       return
     end
-    if u.distance(c.entity.position, splitter.position) > (c.entity.reach_distance or 10) then
+    if not command_args.in_reach(c.entity, splitter.position) then
       u.json_response({ id = id, error = "Too far" })
       return
     end

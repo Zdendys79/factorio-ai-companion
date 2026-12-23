@@ -34,6 +34,8 @@ M.MIN_ROOM = 5
 -- longer than the target -- a stone furnace's half slot ~1100 s: a task still, the
 -- lowest)
 M.MIN_P = 1.01
+-- the most seconds of fuel or input a need's time left is measured against
+M.TARGET_S = 300
 -- Zdendys 2026-11-09 (Decided 5): a supply chest holds this many stacks of coal at
 -- least -- filled up to it once it holds CHEST_LOW_STACKS or less (the half, as a
 -- burner's slot) or its burners' fuel lasts under FUEL_LOW_S
@@ -233,7 +235,7 @@ function M.burner_need(e, target_s, fuel, filling)
   end
   local target = math.min(target_s, full)
   local fill = M.output_fill(e)
-  local p = math.max(M.MIN_P, 1 + (math.log(target / math.max(1, t), 2) - 1) * (1 - 0.9 * fill))
+  local p = math.max(M.MIN_P, M.priority_of(t, target, fill) or M.MIN_P)
   return { p = p, t = t, target = target, usage = usage, fill = fill, full = true }
 end
 

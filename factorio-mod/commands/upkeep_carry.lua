@@ -17,8 +17,8 @@
 --   of magazines (P28: she sets it down and fights beside it) -- arms_keep.gear; the grenades,
 --   more gun turrets and the repair packs a nest clearing's worm technique and backline need: no
 --   keep of their own, only a clearing's ask -- arms_keep.asked);
---   what she carries of an item counts her gun, ammo and armour slots too (carried), a top-up fills her
---   main inventory to the keep less them;
+--   what she carries of an item counts her gun, ammo and armour slots too (arms_kept.carried), a
+--   top-up fills her main inventory to the keep less them;
 -- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
 --   without `stock` (crafted from any plates she holds or fetches, its ingredients gathered as
 --   any need's) at ARMS_PRIORITY, above every build, so she is armed before her next errand --
@@ -66,6 +66,7 @@ local Hold = require("commands.controller_hold")
 local Supply = require("commands.supply_stores")
 local priority = require("commands.priority")
 local ArmsKeep = require("commands.arms_keep")
+local ArmsKept = require("commands.arms_kept")
 local ArmsReady = require("commands.arms_ready")
 
 local M = {}
@@ -138,24 +139,6 @@ function M.keep_of(c, item)
     return ArmsKeep.magazines(c, M.KEEP[item])
   end
   return M.KEEP[item] or 0
-end
-
--- What she has of `item` in her gun, ammo and armour slots (the combat loop arms her from her
--- inventory).
-local function in_arms(c, item)
-  local n = 0
-  local slots =
-    { defines.inventory.character_guns, defines.inventory.character_ammo, defines.inventory.character_armor }
-  for _, kind in ipairs(slots) do
-    local inv = c.entity.get_inventory(kind)
-    n = n + (inv and inv.get_item_count(item) or 0)
-  end
-  return n
-end
-
--- What she carries of `item`: her main inventory and her arms.
-local function carried(c, item)
-  return c.entity.get_main_inventory().get_item_count(item) + in_arms(c, item)
 end
 
 -- Whether her force can make or gather `item` at all (wood always; a recipe once unlocked).
@@ -287,7 +270,7 @@ end
 -- clearing asks (to that count, not urgent) -- or nil.
 local function want_of(c, item)
   local keep = M.keep_of(c, item)
-  local have = carried(c, item)
+  local have = ArmsKept.carried(c.entity, item)
   local low = M.ARMS[item] and ArmsReady.top_up_share(c) or M.LOW_SHARE
   if keep > 0 and have / keep < low then
     return { item = item, keep = keep, share = have / keep, urgent = M.ARMS[item] == true }
@@ -321,7 +304,7 @@ end
 -- wanted one that gets none held off (a task for it could only fail).
 local function most_wanted(s, cid, c, arms_only)
   for _, w in ipairs(wanted(s, cid, c, arms_only)) do
-    if M.gets_any(cid, c, w.item, w.keep - carried(c, w.item)) then
+    if M.gets_any(cid, c, w.item, w.keep - ArmsKept.carried(c.entity, w.item)) then
       return w
     end
     hold_off(s, cid, w.item, "gets none now (no place holds it, her surplus makes none)")
@@ -334,7 +317,7 @@ end
 -- carries alone); a refused submit logged.
 local function submit(s, cid, c, w, only_carried)
   local arms = M.ARMS[w.item] == true
-  local count = w.keep - in_arms(c, w.item)
+  local count = w.keep - ArmsKept.in_slots(c.entity, w.item)
   local r = ledger.submit_task(cid, {
     {
       type = "ensure_item",
@@ -345,7 +328,7 @@ local function submit(s, cid, c, w, only_carried)
       -- (her own magazine keep alone, bounded by it: crafted though its plates' production
       -- starves, task_pool_ensure_item's "waits" -- P28, magazines made steadily; her gun and
       -- armour wait like any craft)
-      keep = (w.item == ArmsReady.MAGAZINE and w.urgent) or nil,
+      keep = (w.item == ArmsKept.AMMO and w.urgent) or nil,
       -- (the scout away from the base: from what she carries alone, no walk home for it)
       carried = only_carried or nil,
     },
@@ -366,7 +349,7 @@ function M.scan(cid, c, acting, _log_once, arms_only)
   local building = Stock.building(cid)
   if open then
     local item, target = s.item[cid], s.target[cid] or {}
-    local filled = item and carried(c, item) >= (target.count or M.keep_of(c, item))
+    local filled = item and ArmsKept.carried(c.entity, item) >= (target.count or M.keep_of(c, item))
     local gives_way = building and not target.urgent -- (her own arms are no stock: a build waits)
     if (gives_way or filled) and not acting(s.tasks[cid]) then
       local why = building and "upkeep carry: a build is ready" or "upkeep carry: filled"

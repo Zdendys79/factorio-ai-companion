@@ -1,0 +1,85 @@
+-- Plane geometry of the map: segments, directions, bearings and boxes on plain numbers and
+-- {x, y} points. It requires no module, so every module may ask it.
+--
+-- Why: the walks, flights, nests, waves and camps all ask the same few questions -- how near a leg
+-- comes to a point, which way a point lies, what box holds a set of places -- and each is answered
+-- here once. A distance, the point towards another, a turned direction and the eight sides are
+-- commands/init.lua's (distance, toward, turned, SIDES).
+-- What:
+-- - leg_share(px, py, ax, ay, bx, by): where the segment a -> b comes nearest to the point p: its
+--   share of the segment (0 at `a`, 1 at `b`) and the squared distance there;
+-- - unit(dx, dy): the unit vector of a step and the step's length; 0, 0, 0 for no step;
+-- - heading(from, to): the unit vector from one point to another and their distance; for two equal
+--   points a fixed direction, due east, and 0 -- whoever must go some way always has one;
+-- - at_bearing(centre, radius, angle): the point at a bearing (radians from east, clockwise on the
+--   map) and distance;
+-- - point_on(from, to, share): the point at that share of a leg;
+-- - leg_points(from, to, step): the points of a leg after its start, evenly spaced at most `step`
+--   apart, its end the last;
+-- - widen(box, x, y): `box` {x1, y1, x2, y2} (one with no corners yet: empty) grown to hold a point;
+-- - box_of(points): the box of a list of points ({} for none);
+-- - box_middle(box): the middle of a box that holds a point, and half its diagonal.
+local M = {}
+
+function M.leg_share(px, py, ax, ay, bx, by)
+  local dx, dy = bx - ax, by - ay
+  local length2 = dx * dx + dy * dy
+  local share = length2 > 0 and ((px - ax) * dx + (py - ay) * dy) / length2 or 0
+  share = share < 0 and 0 or (share > 1 and 1 or share)
+  local ox, oy = ax + dx * share - px, ay + dy * share - py
+  return share, ox * ox + oy * oy
+end
+
+function M.unit(dx, dy)
+  local length = math.sqrt(dx * dx + dy * dy)
+  if length == 0 then
+    return 0, 0, 0
+  end
+  return dx / length, dy / length, length
+end
+
+function M.heading(from, to)
+  local ux, uy, length = M.unit(to.x - from.x, to.y - from.y)
+  if length == 0 then
+    return 1, 0, 0
+  end
+  return ux, uy, length
+end
+
+function M.at_bearing(centre, radius, angle)
+  return { x = centre.x + radius * math.cos(angle), y = centre.y + radius * math.sin(angle) }
+end
+
+function M.point_on(from, to, share)
+  return { x = from.x + (to.x - from.x) * share, y = from.y + (to.y - from.y) * share }
+end
+
+function M.leg_points(from, to, step)
+  local _, _, length = M.unit(to.x - from.x, to.y - from.y)
+  local count = math.max(1, math.ceil(length / step))
+  local points = {}
+  for k = 1, count do
+    points[k] = M.point_on(from, to, k / count)
+  end
+  return points
+end
+
+function M.widen(box, x, y)
+  box.x1, box.y1 = math.min(box.x1 or x, x), math.min(box.y1 or y, y)
+  box.x2, box.y2 = math.max(box.x2 or x, x), math.max(box.y2 or y, y)
+end
+
+function M.box_of(points)
+  local box = {}
+  for _, p in ipairs(points) do
+    M.widen(box, p.x, p.y)
+  end
+  return box
+end
+
+function M.box_middle(box)
+  local _, _, diagonal = M.unit(box.x2 - box.x1, box.y2 - box.y1)
+  return { x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2 }, diagonal / 2
+end
+
+return M

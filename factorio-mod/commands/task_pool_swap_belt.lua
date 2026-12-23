@@ -18,6 +18,7 @@ local ledger = require("commands.task_pool_ledger")
 local pickup = require("commands.task_pool_remove")
 local chest_roles = require("commands.chest_roles")
 local base_map = require("commands.base_map")
+local entity_at = require("commands.entity_at")
 local rail_parts = require("commands.rail_parts")
 local u = require("commands.init")
 
@@ -31,15 +32,9 @@ local SAME_SPOT = 0.15
 -- The chest of her force standing on `pos` -- the nearest, never the first match -- or nil (a
 -- player's build is never taken: P6).
 local function chest_on(surf, force, pos)
-  local found = surf.find_entities_filtered { type = "container", position = pos, force = force }
-  local chest, best = nil, math.huge
-  for _, e in pairs(found) do
-    local d = u.distance(e.position, pos)
-    if e.valid and d <= SAME_SPOT and d < best and e.last_user == nil then
-      chest, best = e, d
-    end
-  end
-  return chest
+  return base_map.nearest(surf, pos, SAME_SPOT, "container", force, function(chest)
+    return not entity_at.player_built(chest)
+  end)
 end
 
 -- What the chest holds and its role, kept for its putting back.

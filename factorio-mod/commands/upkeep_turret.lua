@@ -37,7 +37,6 @@ local ClearingTurrets = require("commands.clearing_turrets")
 
 local M = {}
 
-M.AMMO = "firearm-magazine"
 M.KEEP = 20 -- magazines a turret is filled to (docs/combat.md 3.6)
 M.LOW_SHARE = 0.5 -- under this share of KEEP: a fill
 local FAIL_BACKOFF_TICKS = 3600
@@ -68,13 +67,13 @@ end
 -- The magazines in `turret`'s ammo slots.
 local function held(turret)
   local inv = turret.get_inventory(defines.inventory.turret_ammo)
-  return inv and inv.get_item_count(M.AMMO) or 0
+  return inv and inv.get_item_count(ArmsKept.AMMO) or 0
 end
 
 -- Whether a belt holds a magazine on any of its lanes.
 local function carries_ammo(belt)
   for i = 1, belt.get_max_transport_line_index() do
-    if belt.get_transport_line(i).get_item_count(M.AMMO) > 0 then
+    if belt.get_transport_line(i).get_item_count(ArmsKept.AMMO) > 0 then
       return true
     end
   end
@@ -82,7 +81,7 @@ local function carries_ammo(belt)
 end
 
 -- The inserter dropping into `turret`: the cached one while it is valid and still drops into it,
--- else one entity search (none found: not searched again for FEEDER_SEARCH_TICKS).
+-- else one search of the base map (none found: not searched again for FEEDER_SEARCH_TICKS).
 local function feeder(s, turret)
   local unit = turret.unit_number
   local known = s.feeder[unit] or {}
@@ -93,13 +92,14 @@ local function feeder(s, turret)
   if known.searched and game.tick - known.searched < FEEDER_SEARCH_TICKS then
     return nil
   end
-  local inserters = turret.surface.find_entities_filtered({
+  local near = {
+    surface = turret.surface,
     position = turret.position,
     radius = 3,
     type = "inserter",
     force = turret.force,
-  })
-  for _, inserter in ipairs(inserters) do
+  }
+  for _, inserter in ipairs(base_map.find(near)) do
     if inserter.drop_target == turret then
       s.feeder[unit] = { entity = inserter }
       return inserter
@@ -116,7 +116,7 @@ local function belt_runs(s, turret)
     return false
   end
   local hand = inserter.held_stack
-  if hand and hand.valid_for_read and hand.name == M.AMMO then
+  if hand and hand.valid_for_read and hand.name == ArmsKept.AMMO then
     return true
   end
   local belt = inserter.pickup_target
@@ -227,7 +227,7 @@ end
 -- The fill scan of one companion (module header).
 function M.scan(cid, c, _acting, _log_once)
   local s = M.init()
-  if prune(s, cid) or not (c.entity.force.recipes[M.AMMO] or {}).enabled then
+  if prune(s, cid) or not (c.entity.force.recipes[ArmsKept.AMMO] or {}).enabled then
     return
   end
   local turret = wanting(s, cid, c)
@@ -237,8 +237,8 @@ function M.scan(cid, c, _acting, _log_once)
   local count = M.KEEP - held(turret)
   local p = turret.position
   local r = ledger.submit_task(cid, {
-    { type = "ensure_item", item = M.AMMO, count = count },
-    { type = "insert", x = p.x, y = p.y, entity = turret.name, item = M.AMMO, count = count },
+    { type = "ensure_item", item = ArmsKept.AMMO, count = count },
+    { type = "insert", x = p.x, y = p.y, entity = turret.name, item = ArmsKept.AMMO, count = count },
   }, "upkeep", Carry.ARMS_PRIORITY)
   if not r.task_id then
     log("[ai-companion] upkeep turret: the fill not submitted: " .. tostring(r.error))
@@ -251,8 +251,8 @@ end
 -- arms_kept.givable) or can hand-craft one from what she holds.
 local function can_arm(e)
   local inv = e.get_main_inventory()
-  local have = inv and inv.get_item_count(M.AMMO) or 0
-  return ArmsKept.givable({ entity = e }, M.AMMO, have) > 0 or e.get_craftable_count(M.AMMO) > 0
+  local have = inv and inv.get_item_count(ArmsKept.AMMO) or 0
+  return ArmsKept.givable({ entity = e }, ArmsKept.AMMO, have) > 0 or e.get_craftable_count(ArmsKept.AMMO) > 0
 end
 
 -- Whether a turret of `e`'s force on its surface wants a fill she can give now: an open fill task
@@ -289,7 +289,7 @@ function M.kept_magazines()
   for _, c in pairs(storage.companions or {}) do
     local e = c.entity
     if e and e.valid then
-      n = n + ArmsKeep.known(c, Carry.KEEP[M.AMMO])
+      n = n + ArmsKeep.known(c, Carry.KEEP[ArmsKept.AMMO])
       surfaces[e.surface.index] = e
     end
   end

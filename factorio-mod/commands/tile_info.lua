@@ -14,6 +14,7 @@
 -- /fac_area_info <x0> <y0> <x1> <y1> -- read-only: an area's sums (M.area_info; the map's
 -- areas: a line, a block, a corridor -- docs/dashboard.md, "Areas").
 local u = require("commands.init")
+local base_map = require("commands.base_map")
 
 local M = {}
 
@@ -102,7 +103,7 @@ local function network_of(en, memo)
   net.draw_kw = flow(st.input_counts, "input")
   net.make_kw = flow(st.output_counts, "output")
   local max = 0
-  for _, g in pairs(en.surface.find_entities_filtered { type = GENERATORS, force = en.force }) do
+  for _, g in ipairs(base_map.find { surface = en.surface, type = GENERATORS, force = en.force }) do
     if g.electric_network_id == id then
       local ok, w = pcall(function()
         return g.prototype.get_max_energy_production()
@@ -352,7 +353,7 @@ end
 commands.add_command("fac_area_info", nil, function(cmd)
   u.safe_command(function()
     local a = {}
-    for w in string.gmatch(cmd.parameter or "", "%S+") do
+    for _, w in ipairs(u.words(cmd.parameter)) do
       a[#a + 1] = tonumber(w)
     end
     if #a ~= 4 or not (a[1] and a[2] and a[3] and a[4]) then
@@ -371,10 +372,7 @@ end)
 
 commands.add_command("fac_chunk_info", nil, function(cmd)
   u.safe_command(function()
-    local args = {}
-    for w in string.gmatch(cmd.parameter or "", "%S+") do
-      args[#args + 1] = w
-    end
+    local args = u.words(cmd.parameter)
     local x, y = tonumber(args[1]), tonumber(args[2])
     if not (x and y) then
       u.json_response({ error = "usage: /fac_chunk_info <x0> <y0>" })

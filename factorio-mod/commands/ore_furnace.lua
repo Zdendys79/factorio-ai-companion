@@ -6,7 +6,6 @@
 -- holds it -- and whose input takes some more (never a furnace that never ran: the other
 -- ore in a drill-fed furnace standing empty would stop its drill), not a controller-owned
 -- one and not held off.
-local u = require("commands.init")
 local base_map = require("commands.base_map")
 local Regs = require("commands.upkeep_feed_regs")
 local Need = require("commands.upkeep_feed_need")
@@ -43,24 +42,9 @@ end
 -- now and takes some of it (module header); `skip(e)` true leaves a furnace out (the
 -- caller's back-off). Returns the furnace or nil.
 function M.nearest(c, item, pos, radius, skip)
-  local best, best_d = nil, math.huge
-  for _, e in
-    pairs(base_map.find {
-      surface = c.entity.surface,
-      type = "furnace",
-      force = c.entity.force,
-      position = pos,
-      radius = radius,
-    })
-  do
-    if e.valid and not Regs.own(e) and not skip(e) and M.room(e, item) > 0 and smelts(e, item) then
-      local d = u.distance(pos, e.position)
-      if d < best_d then
-        best, best_d = e, d
-      end
-    end
-  end
-  return best
+  return base_map.nearest(c.entity.surface, pos, radius, "furnace", c.entity.force, function(e)
+    return not Regs.own(e) and not skip(e) and M.room(e, item) > 0 and smelts(e, item)
+  end)
 end
 
 return M

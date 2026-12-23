@@ -1,5 +1,6 @@
 -- AI Companion -- RCON entry points for the generic task pool (2026-07-07)
 local u = require("commands.init")
+local task_book = require("commands.task_book")
 local task_pool = require("commands.task_pool")
 local priority = require("commands.priority")
 local build_plan = require("commands.build_plan")
@@ -277,7 +278,7 @@ end
 -- "makes": [item, ...] names what the build makes (keep_makes); an optional "resumes": task_id the
 -- try it resumes, ended whatever its end -- cancelled, failed (task_resumes.keep).
 -- json_step_list is a JSON array of step objects, e.g.
---   [{"type":"find_patch","resource":"iron-ore"},
+--   [{"type":"set_position","x":10.5,"y":20.5},
 --    {"type":"verify_tile","resource":"iron-ore"},
 --    {"type":"place","which":"primary","entity":"burner-mining-drill","x":10.5,"y":20.5,"dir":0},
 --    {"type":"fuel","which":"primary","item":"coal","count":10}]
@@ -360,12 +361,13 @@ end)
 
 -- Every active task a submitter outside the mod left in the pool withdrawn, oldest first
 -- (task_pool.cancel_task each); the mod's own upkeep tasks stay. For a controller that starts
--- on a loaded save: it knows none of the tasks the save carries, and nobody waits for them.
+-- on a loaded save: it goes on with none of the builds the save carries. Each one's end stays to be
+-- read by a record of the run context that names it; the long ended ones go (task_book.forget_old).
 -- @return number how many were withdrawn
 local function cancel_submitted()
   local ids = {}
-  for task_id, t in pairs(storage.tasks or {}) do
-    if t.status == "active" and t.kind ~= priority.UPKEEP_KIND then
+  for task_id, t in task_book.open_of() do
+    if t.kind ~= priority.UPKEEP_KIND then
       ids[#ids + 1] = task_id
     end
   end
@@ -376,6 +378,7 @@ local function cancel_submitted()
       cancelled = cancelled + 1
     end
   end
+  task_book.forget_old()
   return cancelled
 end
 

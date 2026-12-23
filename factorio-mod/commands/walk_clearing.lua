@@ -7,6 +7,7 @@ local u = require("commands.init")
 local queues_core = require("commands.queues_core")
 local inv_watch = require("commands.inventory_watch")
 local obstacles = require("commands.walk_obstacles")
+local hand_mining = require("commands.hand_mining")
 
 local M = {}
 
@@ -84,7 +85,7 @@ local function pick_target_ahead(q, e)
 end
 
 -- The time she mines her target is counted; past CLEAR_TARGET_MAX_TICKS it is left.
-local function time_target(q, e)
+local function time_target(cid, q, e)
   if not q.clearing_target then
     return
   end
@@ -109,65 +110,34 @@ local function time_target(q, e)
       "walk_clearing"
     )
     q.clearing_target, q.clearing_pending = nil, nil
-    e.mining_state = { mining = false }
+    hand_mining.stop(cid, e)
   end
 end
 
--- She mines her target: selected, and the engine's mining set once.
-local function mine_target(q, e)
-  if not q.clearing_target then
-    return
-  end
-  if e.selected ~= q.clearing_target then
-    e.selected = q.clearing_target
-  end
-  if not e.mining_state.mining then
-    e.mining_state = { mining = true, position = q.clearing_target.position }
-  end
+-- `obstacle` becomes the one she mines on her way.
+local function take_target(cid, q, e, obstacle)
+  q.clearing_target = obstacle
+  hand_mining.start(cid, e, obstacle)
 end
 
--- Proactive reach=1 clearing (2026-07-05, Zdendys): "whenever the companion
--- encounters a decorative rock (an entity, not an ore deposit), or any tree
--- (within reach 1 of the character), it mines it" -- ANY tree or decorative rock
--- within reach=1 gets mined on
--- sight, regardless of whether the companion is stuck, still approaching, or has
--- just arrived. MUST run unconditionally BEFORE the dist<2 arrival check below, not
--- inside the still-approaching `else` branch: live-testing found the two states race
--- -- a target whose collision box keeps the companion within [1, 2) tiles (e.g. a
--- big-rock placed as the destination itself) satisfies "arrived" (dist<2) on the very
--- tick it FIRST comes within reach=1, so a check placed only in the "still walking"
--- branch never runs at all for that tick (arrival short-circuits into the `if` branch
--- and removes the queue entry before the `else`'s clearing logic is ever reached).
---
--- NATIVE sustained mining (2026-07-05, Zdendys: "to je zakladni pozadavek jakehokoli
--- mininguu, to mod nevi?" -- correctly called out): a big-rock's mining_time is real
--- (tens of ticks or more, same as a player holding the mine button) -- a single
--- scripted `entity.mine{}` call does NOT model that gradual progress and simply fails
--- silently on anything with non-trivial mining_time. Reusing the EXACT pattern already
--- proven for ore/resource harvesting elsewhere in this mod (queues.lua's
--- start_mining_next/tick_harvest_queues): set `selected` + `mining_state={mining=true,
--- position=...}` and let the GAME ENGINE run the real mining cycle -- same speed,
--- animation, extraction as a real player. `q.clearing_target` tracks which entity is
--- currently being sustained-mined so mining_state is only ever ASSIGNED once per
--- target: re-assigning it every cycle (every 5 ticks here) would restart the engine's
--- mining_time countdown from zero every time and it would NEVER complete (the exact
--- "re-setting mining_state every tick" bug already caught and fixed in
--- tick_gather_queues, 2026-07-03).
-function M.tick(q, e)
+-- One update of a walk's clearing (Zdendys: any tree or rock she meets, within reach of her, she
+-- mines): stuck, walking or just arrived alike -- so it runs before the walk's arrival is judged:
+-- an obstacle on the goal itself keeps her at arrival's distance and would never come down.
+function M.tick(cid, q, e)
   if q.no_clearing then
     return -- (a walk that must not stop: a combat flight is never held by a tree)
   end
   drop_finished_target(q, e)
   pick_target_ahead(q, e)
-  time_target(q, e)
-  mine_target(q, e)
+  time_target(cid, q, e)
+  if q.clearing_target then
+    hand_mining.start(cid, e, q.clearing_target)
+  end
 end
 
 -- A flagged waypoint's blocker found: she mines it now (logged).
 local function clear_blocker(cid, q, e, goal, blocker)
-  q.clearing_target = blocker
-  e.selected = blocker
-  e.mining_state = { mining = true, position = blocker.position }
+  take_target(cid, q, e, blocker)
   -- Positive-path diagnostic (task #49, 2026-07-09): without this, a run
   -- where the flag fires AND gets successfully cleared looks IDENTICAL to a
   -- run where it never fired at all (both show 0 walk_path_* log entries) --
@@ -225,6 +195,9 @@ end
 -- a walk: this runs every update while she heads for the waypoint, and a re-path
 -- flags the same spot again (nil-safe: q.unclearable is made on first use)
 function M.flagged_waypoint(cid, q, e, goal)
+  if q.no_clearing then
+    return
+  end
   local spot = q.path[q.path_idx].needs_destroy_to_reach
     and string.format("%d,%d", math.floor(goal.x), math.floor(goal.y))
   if spot and not q.clearing_target and not (q.unclearable and q.unclearable[spot]) then
@@ -238,20 +211,14 @@ function M.flagged_waypoint(cid, q, e, goal)
   end
 end
 
--- Stuck AND nothing within reach=1 to sustained-mine (the block above already
--- covers the common case): the actual blocker may be slightly farther away than
--- reach=1 (a wider obstacle's collision edge, or simply not centered under the
--- reach=1 sample point) -- widen the search to radius=4 and target it via the SAME
--- q.clearing_target + mining_state mechanism (not a separate one-shot entity.mine{}
--- -- same reasoning as above: mining_time is real, one-shot calls fail silently).
-function M.stuck_scan(q, e, moved)
+-- Stuck with no obstacle right in her way: what holds her may stand a little farther off (a wide
+-- rock's edge), so the nearest one within 4 tiles becomes her target.
+function M.stuck_scan(cid, q, e, moved)
   if moved < 0.3 and not q.clearing_target and not q.no_clearing then
     local nearby = obstacles.find_clearable_obstacles(e.surface, e.position, 4)
     local near = obstacles.minable_ahead(e, q, nearby, e.position, obstacles.walk_heading(q), nil)
     if near then
-      q.clearing_target = near
-      e.selected = near
-      e.mining_state = { mining = true, position = near.position }
+      take_target(cid, q, e, near)
     end
   end
 end

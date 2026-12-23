@@ -16,6 +16,7 @@ local u = require("commands.init")
 local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local task_book = require("commands.task_book")
 
 local M = {}
 
@@ -118,14 +119,8 @@ function M.clear(cid, item)
   if not entry or entry.mining then
     return
   end
-  for _, t in pairs(storage.tasks or {}) do
-    if
-      t.cid == cid
-      and t.status == "active"
-      and t.ctx
-      and t.ctx.raw_wait_deadline
-      and t.ctx.raw_wait_deadline[item]
-    then
+  for _, t in task_book.open_of(cid) do
+    if t.ctx and t.ctx.raw_wait_deadline and t.ctx.raw_wait_deadline[item] then
       return
     end
   end

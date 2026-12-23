@@ -77,14 +77,16 @@
 --   known_margin(e)          -- that keep-off (combat_threat.widest_reach of the worms)
 --   way_clear(e, q, from)    -- whether her straight way (from `from`) to q is known ground off
 --                               every seen nest; exposure(e, q, from): how much of it is not
---   way_enters(e, points)    -- the seen structure the way through `points` comes nearer to within
---                               its keep-off, or nil
+--   way_enters(e, points)    -- the seen structure or booked group (a camp, or a group on its
+--                               way) the way through `points` comes nearer to within its
+--                               keep-off, or nil
 --   nest_on_leg(e, from, to, skip, sight_only) -- the seen structure (booked or in her sight;
 --                               `skip` aside; `sight_only`: in her sight alone) whose keep-off the
 --                               straight leg enters past its start, the first on it, or nil: the
 --                               one test her walk is planned by (walk_nest_way: booked and in
 --                               sight) and her flight looks ahead by (combat_unseen: in sight)
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local threat = require("commands.combat_threat")
 local attack_book = require("commands.attack_book")
 local way_walk = require("commands.combat_way_walk")
@@ -113,22 +115,10 @@ function M.escapes(e, group)
   return gain <= 0 or gain * (group.pursue_ticks or 0) < gap
 end
 
--- The direction (dx, dy) turned by `degrees`.
-local function turned(dx, dy, degrees)
-  local a = math.rad(degrees)
-  return dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
-end
-
-local function unit(dx, dy)
-  local length = math.sqrt(dx * dx + dy * dy)
-  return length > 0 and dx / length or 0, length > 0 and dy / length or 0
-end
-
 function M.reach(e, group)
   local her = threat.run_speed(e)
   local gain = math.max(0, (group.speed or 0) - her) * (group.pursue_ticks or 0)
-  local p = e.position
-  local near = math.sqrt((p.x - group.x) ^ 2 + (p.y - group.y) ^ 2)
+  local near = u.distance(e.position, group)
   return math.max(threat.SIGHT, threat.WATCH + (group.spread or 0) - near) + gain
 end
 
@@ -213,7 +203,7 @@ local function haven(cid, e, reach, may_join, base, units, failed)
   for _, kind in ipairs(havens(cid, e, reach, may_join, base)) do
     local best, best_distance = nil, math.huge
     for _, q in ipairs(kind[1]) do
-      local distance = math.sqrt((q.x - e.position.x) ^ 2 + (q.y - e.position.y) ^ 2)
+      local distance = u.distance(q, e.position)
       if distance < best_distance and safe(e, q, kind[2], units, failed) then
         best, best_distance = q, distance
       end
@@ -230,9 +220,8 @@ end
 local function trail_ways(cid, p, reach)
   local out = {}
   for _, q in ipairs(storage.combat_trail and storage.combat_trail[cid] or {}) do
-    local length = u.distance(p, q)
+    local dx, dy, length = geometry.heading(p, q)
     if length > u.ARRIVE then
-      local dx, dy = unit(q.x - p.x, q.y - p.y)
       out[#out + 1] = { dx, dy, math.min(reach, length) }
     end
   end
@@ -258,16 +247,16 @@ end
 -- The flight's direction from where she stands (module header): away from the group's centre
 -- (turned by the flight's `turn`), blended towards her haven `haven_q` when there is one.
 local function heading(p, group, turn, haven_q)
-  local ax, ay = unit(p.x - group.x, p.y - group.y)
+  local ax, ay = geometry.unit(p.x - group.x, p.y - group.y)
   if turn then
-    ax, ay = turned(ax, ay, M.TURNS[turn % #M.TURNS + 1])
+    ax, ay = u.turned(ax, ay, math.rad(M.TURNS[turn % #M.TURNS + 1]))
   end
   if not haven_q then
     return ax, ay
   end
-  local bx, by = unit(haven_q.x - p.x, haven_q.y - p.y)
-  local dx, dy = unit(ax + bx, ay + by)
-  if dx == 0 and dy == 0 then
+  local bx, by = geometry.unit(haven_q.x - p.x, haven_q.y - p.y)
+  local dx, dy, length = geometry.unit(ax + bx, ay + by)
+  if length == 0 then
     return ax, ay
   end
   return dx, dy
@@ -294,12 +283,11 @@ local function candidates(cid, e, group, may_join, reach, flight)
     out[#out + 1] = { way[1], way[2], reach, side = true }
   end
   for _, degrees in ipairs(M.TURNS) do
-    local tx, ty = turned(dx, dy, degrees)
+    local tx, ty = u.turned(dx, dy, math.rad(degrees))
     out[#out + 1] = { tx, ty, reach }
   end
-  local to_home = u.distance(p, home)
+  local hx, hy, to_home = geometry.heading(p, home)
   if to_home > u.ARRIVE and not home_hot then
-    local hx, hy = unit(home.x - p.x, home.y - p.y)
     out[#out + 1] = { hx, hy, math.min(reach, to_home) }
   end
   return out
@@ -377,11 +365,7 @@ end
 -- picked drops it, whatever the way's summed threat).
 local function crosses_nest(e, q)
   local p = e.position
-  local length = u.distance(p, q)
-  if length == 0 then
-    return nest_at(e, q) ~= nil
-  end
-  for _, point in ipairs(samples(p, (q.x - p.x) / length, (q.y - p.y) / length, length)) do
+  for _, point in ipairs(samples(p, q)) do
     if nest_at(e, point) then
       return true
     end
@@ -426,12 +410,9 @@ function M.off_mass(e, units, reach)
     return nil
   end
   local p = e.position
-  local dx, dy = unit(p.x - sx / n, p.y - sy / n)
-  if dx == 0 and dy == 0 then
-    dx = 1
-  end
+  local dx, dy = geometry.heading({ x = sx / n, y = sy / n }, p)
   for _, degrees in ipairs({ 0, 30, -30, 60, -60, 90, -90 }) do
-    local tx, ty = turned(dx, dy, degrees)
+    local tx, ty = u.turned(dx, dy, math.rad(degrees))
     local q = free_end(e, p, { tx, ty, reach })
     if q and M.known(e, q) and not nest_at(e, q) and M.wave_safe(e, q, p) then
       return q
@@ -465,7 +446,7 @@ end
 
 function M.refuge(cid, e, reach, may_join)
   local q = haven(cid, e, reach, may_join, false)
-  return q and math.sqrt((q.x - e.position.x) ^ 2 + (q.y - e.position.y) ^ 2) <= reach and q or nil
+  return q and u.distance(q, e.position) <= reach and q or nil
 end
 
 return M

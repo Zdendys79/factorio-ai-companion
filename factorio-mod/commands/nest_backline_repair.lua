@@ -24,6 +24,7 @@
 -- - pending(order): whether a backline turret below its full health waits for a repair (a member
 --   holds a pack): the backline phase ends only after it.
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 
@@ -161,7 +162,7 @@ function M.move(order, cid, e, turret)
   if not turret or held(e) < 1 then
     return nil
   end
-  local reach = (e.reach_distance or 10) - 0.5
+  local reach = command_args.reach(e) - 0.5
   if u.distance(e.position, turret.position) > reach then
     return { walk = u.toward(turret.position, e.position, reach - u.ARRIVE) }
   end

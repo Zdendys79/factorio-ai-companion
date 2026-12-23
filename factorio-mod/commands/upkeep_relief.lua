@@ -29,6 +29,7 @@ local Stock = require("commands.upkeep_stock")
 local base_map = require("commands.base_map")
 local Surplus = require("commands.upkeep_surplus")
 local Chests = require("commands.upkeep_relief_chests")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -49,10 +50,6 @@ function M.init()
   end
   storage.upkeep.relief = s
   return s
-end
-
-local function key_of(e, item)
-  return string.format("%.1f,%.1f|%s", e.position.x, e.position.y, item)
 end
 
 local MACHINES = { "furnace", "assembling-machine" }
@@ -79,7 +76,7 @@ local function output_to_empty(e, off)
   if not item or Regs.own(e) or F.picked_from(e) then
     return nil
   end
-  local held = off[key_of(e, item)]
+  local held = off[pos_key(e.position) .. "|" .. item]
   if held and game.tick < held[1] then
     return nil
   end
@@ -182,7 +179,7 @@ local function submit_relief(cid, c, s, full)
     },
   }, "upkeep", M.PRIORITY)
   if r.task_id then
-    s.tasks[cid], s.from[cid] = r.task_id, key_of(src, item)
+    s.tasks[cid], s.from[cid] = r.task_id, pos_key(src.position) .. "|" .. item
     return true
   end
   u.log_error("upkeep relief: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")

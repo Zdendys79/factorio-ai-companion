@@ -4,6 +4,8 @@
 local u = require("commands.init")
 local core = require("commands.queues_core")
 local inv_watch = require("commands.inventory_watch")
+local hand_mining = require("commands.hand_mining")
+local walks = require("commands.walk")
 
 local TICK_INTERVAL = core.TICK_INTERVAL
 local MINE_ADJACENT_RANGE = core.MINE_ADJACENT_RANGE
@@ -100,33 +102,42 @@ function M.start_mining_next(cid)
     return false
   end
 
-  -- NATIVE mining, the SAME mechanic a real player uses: setting mining_state lets the GAME
-  -- ENGINE run the whole mining cycle itself (real per-resource mining_time, real swinging
-  -- animation, real extraction into the inventory) -- we do NOT call entity.mine{} ourselves
-  -- at all (Zdendys 2026-07-03: "pouzit proste nativni schopnosti postavy", same as
-  -- character.mining_state a player's client sets while holding the mine button). The engine
-  -- keeps mining the SAME target automatically, one unit per completed swing, for as long as
-  -- mining_state stays true and the target is valid+in range -- tick_harvest_queues just
-  -- watches inventory deltas and moves mining_state to the next tile once one depletes.
-  --
-  -- mining_state.position is ONLY consulted for TILE mining (e.g. landfill/cliffs); per the
-  -- Factorio API docs, "when the player isn't mining tiles the player will mine whatever
-  -- entity is currently selected" -- so an ore/resource ENTITY must be set via `selected`
-  -- first, or mining_state silently does nothing (0 extraction forever, no error) even
-  -- though mining=true and the position looks correct. Live-caught 2026-07-03: harvest
-  -- queues stuck at "0/N harvested" indefinitely until this was added.
+  -- The engine keeps mining the same tile, one unit per swing, until it is empty; harvest_step
+  -- watches what comes in and moves on to the next one. (A tile that refuses the selection is asked
+  -- for again: hold_tile.)
   while #q.entities > 0 do
     local entity = q.entities[1]
     if not (entity and entity.valid and entity.type == "resource") then
       table.remove(q.entities, 1) -- invalid / non-resource -> skip to next tile
     else
-      c.entity.selected = entity
-      c.entity.mining_state = { mining = true, position = entity.position }
+      hand_mining.start(cid, c.entity, entity)
       q.current = { entity = entity, done = false }
       return true
     end
   end
   return false
+end
+
+-- The harvest ends: she stops mining.
+local function finish(cid, q, c)
+  hand_mining.stop(cid, c.entity)
+  q.run_end_tick = game.tick
+  return true
+end
+
+-- Her mining of the current tile goes on. One she does not mine -- it refused the selection, or
+-- something else had her hands meanwhile -- is started again, until stale_ended gives up. Not while
+-- she walks: the walk may fell a tree in her way, or take her off a spot she may not stand on.
+local function hold_tile(cid, q, c)
+  local e = c.entity
+  if e.selected and e.mining_state.mining then
+    hand_mining.renew(cid)
+    return
+  end
+  local tile = q.current and q.current.entity
+  if tile and tile.valid and not walks.get(cid) then
+    hand_mining.start(cid, e, tile)
+  end
 end
 
 -- TRUE adjacency check (2026-07-05, Zdendys live-caught: harvest queue froze forever at
@@ -161,7 +172,6 @@ local function skip_out_of_reach(cid, q, c)
   end
   q.current = nil
   if not M.start_mining_next(cid) then
-    c.entity.mining_state = { mining = false }
     u.log_error(
       string.format(
         "harvest queue for companion %d ended short (%d/%d %s): no candidate entity was ever "
@@ -181,8 +191,7 @@ local function skip_out_of_reach(cid, q, c)
     -- same function that share the "harvest_queue" tag) is the stone-harvest
     -- adjacency-exhaustion stall.
     u.rare_symptom_save("RARE-MINE-01")
-    q.run_end_tick = game.tick
-    return true
+    return finish(cid, q, c)
   end
   return false -- fresh candidate selected -- re-check adjacency/progress next tick
 end
@@ -199,7 +208,6 @@ local function stale_ended(cid, q, c)
   if q.stale_ticks <= 600 then
     return false
   end
-  c.entity.mining_state = { mining = false }
   u.log_error(
     string.format(
       "harvest queue for companion %d ended short (%d/%d %s): no progress for %d ticks despite "
@@ -212,14 +220,10 @@ local function stale_ended(cid, q, c)
     ),
     "harvest_queue"
   )
-  q.run_end_tick = game.tick
-  return true
+  return finish(cid, q, c)
 end
 
--- NATIVE mining (Zdendys 2026-07-03: "pouzit proste nativni schopnosti postavy"): the
--- engine itself runs the mining cycle once mining_state is set in start_mining_next --
--- same speed, same animation, same extraction as a real player holding the mine button.
--- We just watch the inventory for what the engine actually produced.
+-- The engine mines (commands/hand_mining.lua); what it brought is read from her inventory.
 --
 -- Track the SPECIFIC mined ITEM (q.product, resolved in start_harvest from the resource
 -- prototype's mineable_properties -- NOT q.resource_name, which is the resource ENTITY name
@@ -265,7 +269,6 @@ local function next_tile_or_end(cid, q, c)
   if M.start_mining_next(cid) then
     return false
   end
-  c.entity.mining_state = { mining = false }
   -- A depleted tile normally means its full amount was MINED (game inserts or, if the
   -- inventory is full, spills the item on the ground -- either way the tile empties).
   -- If harvested is still short of target here, every listed entity ran out while
@@ -284,17 +287,14 @@ local function next_tile_or_end(cid, q, c)
       "harvest_queue"
     )
   end
-  q.run_end_tick = game.tick
-  return true
+  return finish(cid, q, c)
 end
 
 -- One harvest queue's turn: true when the queue is finished (process_queue drops it).
 local function harvest_step(cid, q, c)
   -- Target reached, or too far from the mining area
   if q.harvested >= q.target or u.distance(c.entity.position, q.position) > MINING_RANGE then
-    c.entity.mining_state = { mining = false }
-    q.run_end_tick = game.tick
-    return true
+    return finish(cid, q, c)
   end
   local out = skip_out_of_reach(cid, q, c)
   if out ~= nil then
@@ -303,15 +303,12 @@ local function harvest_step(cid, q, c)
   if stale_ended(cid, q, c) then
     return true
   end
+  hold_tile(cid, q, c)
   count_gain(q, c)
   if next_tile_or_end(cid, q, c) then
     return true
   end
-  local done = q.harvested >= q.target
-  if done then
-    q.run_end_tick = game.tick
-  end
-  return done
+  return q.harvested >= q.target and finish(cid, q, c)
 end
 
 function M.tick_harvest_queues()
@@ -342,7 +339,7 @@ function M.stop_harvest(cid)
 
   local c = valid_companion(cid)
   if c then
-    c.entity.mining_state = { mining = false }
+    hand_mining.stop(cid, c.entity)
   end
 
   local harvested = q.harvested
@@ -351,54 +348,25 @@ function M.stop_harvest(cid)
 end
 
 -- ============ ORPHANED MINING SAFETY NET ============
--- Defense in depth (2026-07-06, Zdendys live-caught: a companion mined a single stone
--- tile CONTINUOUSLY for 10+ minutes -- stone climbing from ~144 to 335+ -- while BOTH
--- storage.harvest_queues and storage.gather_queues were confirmed completely EMPTY for
--- every companion id (checked via direct RCON query, no race). Every normal completion
--- path in tick_harvest_queues/tick_gather_queues explicitly sets mining_state=false
--- before returning, but process_queue's own early-exit branch (when valid_companion(cid)
--- returns falsy) removes the queue entry WITHOUT ever calling the processor callback --
--- so if a companion's registry entry ever goes missing while its physical character
--- entity and native mining_state persist (exact trigger not fully pinned down this
--- session), nothing is left to ever stop it; the engine just keeps mining the same tile
--- forever, completely untracked. Regardless of the precise trigger, nothing should ever
--- be able to mine with zero tracking -- this backstop periodically scans every
--- COMPANION (non-player) character actually mining and stops any that isn't accounted
--- for by an in-flight harvest/gather queue, mirroring the stale-progress backstop
--- pattern tick_harvest_queues already uses internally, one level up (whole-mod scan,
--- not per-queue). `not e.player` excludes real human-controlled characters (e.g. Zdendys
--- connected and mining by hand) -- this must NEVER touch a player's own actions.
+-- Mining no job holds any more (a queue that went with its companion's record, a walk that ended
+-- beside a tree) runs on until its entity is empty: every companion character that mines without
+-- a job holding it is stopped. A character a player controls is never touched.
 local ORPHAN_CHECK_INTERVAL = 300 -- ~5s at 60 UPS -- a backstop, not time-critical
 
--- Marks the character of companion `cid` (when it is valid) as accounted for.
-local function mark_tracked(tracked, cid)
-  local c = valid_companion(cid)
-  if c then
-    tracked[c.entity.unit_number] = true
-  end
+-- Whether a job holds companion `cid`'s mining: hand_mining's own mark, or the one the clearing's
+-- backline sets each combat look for the pick-up it runs itself (nest_backline_place.lua).
+local function held(cid)
+  local backline = storage.clearing_mining and storage.clearing_mining[cid]
+  return hand_mining.mining(cid) or (backline ~= nil and game.tick - backline <= ORPHAN_CHECK_INTERVAL)
 end
 
--- The unit numbers of every companion character whose mining a queue or a clearing owns.
+-- The unit numbers of every companion character whose mining a job holds.
 local function tracked_miners()
   local tracked = {}
-  for cid in pairs(storage.harvest_queues or {}) do
-    mark_tracked(tracked, cid)
-  end
-  for cid in pairs(storage.gather_queues or {}) do
-    mark_tracked(tracked, cid)
-  end
-  -- (a tree or rock the walker fells in her way, walk_clearing.lua: its mining may last longer than
-  -- ORPHAN_CHECK_INTERVAL, and stopped at every check it would never come down)
-  for cid, q in pairs(storage.walking_queues or {}) do
-    if q.clearing_target then
-      mark_tracked(tracked, cid)
-    end
-  end
-  -- (clearing.lua: a tree, rock or loose item in the way of a build, a lay or a wood
-  -- chop -- it stamps the tick of its last mining cycle)
-  for cid, tick in pairs(storage.clearing_mining or {}) do
-    if game.tick - tick <= ORPHAN_CHECK_INTERVAL then
-      mark_tracked(tracked, cid)
+  for cid in pairs(storage.companions) do
+    local c = valid_companion(cid)
+    if c and held(cid) then
+      tracked[c.entity.unit_number] = true
     end
   end
   return tracked

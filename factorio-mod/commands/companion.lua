@@ -5,6 +5,8 @@ local requests = require("commands.controller_requests")
 local carry = require("commands.inventory_carry")
 local combat_loop = require("commands.combat_loop")
 local roam_book = require("commands.roam_book")
+local camp_hold = require("commands.camp_hold")
+local arms_ready = require("commands.arms_ready")
 local R = require("commands.reservations")
 local walks = require("commands.walk")
 
@@ -178,18 +180,16 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     storage.companions[id] = nil
     walks.stop(id)
     forget_book("controller_walk_open", id)
-    -- (her hand-craft count goes with her: a new companion under the id starts at 0)
-    forget_book("hand_crafts", id)
-    -- (her walk's books too: a new companion under the id inherits no hold, no arrival)
-    forget_book("controller_walk_end", id)
+    forget_book("hand_crafts", id) -- (her hand-craft count: a new companion starts at 0)
+    forget_book("controller_walk_end", id) -- (her walk's books too: no hold, no arrival inherited)
     forget_book("controller_hold_since", id)
     forget_book("walk_last_arrived", id)
-    -- (her spiral too: a new companion under the id is no scout on her way)
-    forget_book("scout_spiral", id)
+    forget_book("scout_spiral", id) -- (her spiral too: a new companion is no scout on her way)
     forget_book("worm_hits", id) -- (and a spit her next look had not answered)
     forget_book("refuge_wait", id) -- (her wait at a refuge: never read by another companion)
     forget_book("combat_still", id) -- (her stand in reach: a new companion starts unwatched)
-    forget_book("camp_hold", id) -- (her camp hold: a new companion starts with none)
+    camp_hold.forget(id) -- (her camp hold: a new companion starts with none)
+    arms_ready.forget(id) -- (her wait for magazines too)
     forget_book("home_recall", id) -- (her recall and stranding: a new companion is not called home)
     forget_book("combat_stranded", id)
     roam_book.forget(id) -- (her marks on the camps: no clearing first for her refused work)
@@ -543,12 +543,8 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
       -- e.g. copper-plate:2800 (28 full stacks) counts as used=1 there, making
       -- "used >= slots" useless for detecting this. count_empty_stacks() is the
       -- real, stack-aware signal LuaInventory provides for "is there room left".
-      -- crafting_queue_size (2026-10-23): the companion's own hand-craft queue length.
-      -- Python's craft_wait used to read it via a raw `/c storage.companions[cid]...`
-      -- console command -- which runs in the LEVEL script context where the mod's
-      -- `storage` doesn't exist, so it failed on EVERY call ("attempt to index field
-      -- 'companions' (a nil value)" -- the long-unexplained task #48 error) and its
-      -- "queue empty -> stop waiting" early exit never worked.
+      -- crafting_queue_size: her own hand-craft queue's length, which only the mod can tell (a
+      -- console command does not reach the mod's `storage`).
       u.json_response({
         id = id,
         items = items,

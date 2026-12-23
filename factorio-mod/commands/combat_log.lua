@@ -13,14 +13,16 @@
 --                                        (by, distance, damage, health) -- the live measure of the
 --                                        circling judge's hit share (combat_dodge.hit_share) --
 --                                        and booked for her next look (combat_worm_hit)
---   watch()                           -- {fights = {[cid] = {state, why, until}} and her waits
---                                        for magazines ({["arms:<cid>"] = ...}: arms_ready),
+--   watch()                           -- {fights = {[cid] = {state, why, until}} and every
+--                                        bounded wait of hers (bounded_hold.all: "arms:<cid>",
+--                                        "camp:<cid>", "wave:<surface>") and every camp that
+--                                        refuses a step (camp_hold.refusals: "refusal:<camp>"),
 --                                        deaths = {[cid] = {tick, x, y, cause, force,
 --                                        damage_type, state, step}}}
 --   storage.dead_companions[cid] = the death's record -- the one death book (init.get_companion
 --   books a body found gone with its tick only); a respawn clears it (companion.lua)
 local worm_hit = require("commands.combat_worm_hit")
-local arms_ready = require("commands.arms_ready")
+local bounded_hold = require("commands.bounded_hold")
 local camp_hold = require("commands.camp_hold")
 
 local M = {}
@@ -189,13 +191,13 @@ function M.on_died(ev)
   M.change(cid, entity, "death", by, death.state .. ", move " .. death.move .. ", task step " .. death.step)
 end
 
--- The fights and the deaths for Python (string keys: a JSON object); her waits for magazines
--- (arms_ready.holds, keys "arms:<cid>") and her steps held by a camp's sight (camp_hold.holds,
--- keys "camp:<cid>") reported with the fights: holds in Python's registry.
+-- The fights and the deaths for Python (string keys: a JSON object); every bounded wait of hers
+-- (bounded_hold.all) and every camp's refusal (camp_hold.refusals) reported with the fights: holds
+-- in Python's registry.
 function M.watch()
-  local fights, deaths = arms_ready.holds(), {} -- (her wait for magazines a hold too)
-  for key, hold in pairs(camp_hold.holds()) do
-    fights[key] = hold
+  local fights, deaths = bounded_hold.all(), {}
+  for key, row in pairs(camp_hold.refusals()) do
+    fights[key] = row
   end
   for cid, rec in pairs(storage.combat_loop or {}) do
     fights[tostring(cid)] = { state = rec.state, why = rec.why, ["until"] = rec.deadline }

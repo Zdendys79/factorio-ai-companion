@@ -3,8 +3,8 @@
 -- blacklisted (after one respawn of her body), and the next candidate is found.
 local u = require("commands.init")
 local core = require("commands.queues_core")
+local nearest = require("commands.nearest")
 local obstruction = require("commands.gather_obstruction")
-local mine_diag = require("commands.queues_gather_diag")
 local respawn = require("commands.queues_gather_respawn")
 local stand_spot = require("commands.stand_spot")
 local walks = require("commands.walk")
@@ -16,28 +16,6 @@ local APPROACH_CLEAR_RANGE = 6
 local APPROACH_STILL_TICKS = 90
 
 local M = {}
-
--- DIAGNOSTIC (2026-07-11 extension, see comment at the "find"->"approach"
--- transition above): per-cycle sample of the WALKING phase, same cadence
--- (every TICK_INTERVAL=5 ticks) and buffer as the "mine" phase's own samples
--- below, tagged st="approach" so a consumer can split/filter the two phases of
--- one continuous attempt. Reuses q.entity_pos's tile key as `r` (same identity
--- format the "mine" phase's `res_key` uses) so the whole trace for one candidate
--- -- approach AND mine -- shares one consistent target identifier.
-local function sample(cid, q, c, inv, d_to_target)
-  mine_diag.record(cid, {
-    t = game.tick,
-    st = "approach",
-    r = _tile_key(q.entity_pos),
-    d = d_to_target,
-    pos = { x = c.entity.position.x, y = c.entity.position.y },
-    w = c.entity.walking_state and c.entity.walking_state.walking or false,
-    dir = c.entity.walking_state and c.entity.walking_state.direction or false,
-    sel = c.entity.selected and c.entity.selected.name or false,
-    ti = inv.get_item_count(),
-    g = q.product and (inv.get_item_count(q.product) - (q.start_count or 0)) or 0,
-  })
-end
 
 -- (a tree or rock keeps her from the ore tile: she clears it herself first; the
 -- clearing's own mining is progress for the stale backstop and its own deadline
@@ -54,20 +32,8 @@ end
 
 -- The resource entity on the ore tile (the nearest within 0.5), or nil.
 local function ore_on_tile(c, q)
-  local res, res_d = nil, math.huge
-  for _, r in
-    ipairs(c.entity.surface.find_entities_filtered {
-      name = q.resource,
-      position = q.entity_pos,
-      radius = 0.5,
-    })
-  do
-    local d = u.distance(r.position, q.entity_pos)
-    if r.valid and d < res_d then
-      res, res_d = r, d
-    end
-  end
-  return res
+  local on_tile = { name = q.resource, position = q.entity_pos, radius = 0.5 }
+  return nearest.closest_in(c.entity.surface.find_entities_filtered(on_tile), q.entity_pos)
 end
 
 -- near the tile but not moving: something may stand on or beside it -- its clearing
@@ -265,12 +231,11 @@ local function may_mine(cid, q, c)
   return false
 end
 
-function M.tick(cid, q, c, _, inv)
+function M.tick(cid, q, c)
   local d_to_target = u.distance(c.entity.position, q.entity_pos)
   if q.walk and q.walk.path then
     q.no_route_run = 0
   end -- (a route: the run ends)
-  sample(cid, q, c, inv, d_to_target)
   if no_stand(cid, q, c) then
     return
   end
@@ -289,10 +254,6 @@ function M.tick(cid, q, c, _, inv)
     walks.stop(cid, c.entity)
     q.no_route_run = 0 -- (a tile reached: the run of verdicts ends)
     q.state = "mine"
-  -- (mine_diag buffer already started at the "find"->"approach" transition
-  -- above -- 2026-07-11 extension -- so it is deliberately NOT reset again here;
-  -- this keeps the walking-phase trace attached to the mine-phase trace that
-  -- follows, for the SAME candidate, in one continuous buffer.)
   elseif walks.is_mine(cid, q.walk) and q.walk.no_path_tick then
     no_route(cid, q, c)
   elseif game.tick >= (q.approach_deadline or 0) + u.clearing_grace(cid) then

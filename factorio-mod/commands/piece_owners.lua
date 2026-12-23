@@ -6,6 +6,8 @@
 -- than `own_task` that put the piece down (its t.placed: its pick-up after a failure takes it) or
 -- whose step not run yet removes it (a "remove" step at its spot: a pick-up queued), as
 -- "task <id>"; nil when none.
+local task_book = require("commands.task_book")
+
 local M = {}
 
 local SPOT = 0.01 -- (a record's spot and the entity's position agree within it)
@@ -36,8 +38,8 @@ local function holds(t, entity)
 end
 
 function M.owner(entity, own_task)
-  for id, t in pairs(storage.tasks or {}) do
-    if id ~= own_task and t.status == "active" and holds(t, entity) then
+  for id, t in task_book.open_of() do
+    if id ~= own_task and holds(t, entity) then
       return "task " .. tostring(id)
     end
   end

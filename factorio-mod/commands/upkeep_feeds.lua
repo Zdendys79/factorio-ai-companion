@@ -3,6 +3,7 @@
 -- supplies a production or a chest no belt with that material reaches yet).
 local u = require("commands.init")
 local roles = require("commands.chest_roles")
+local nearest = require("commands.nearest")
 
 local M = {}
 
@@ -115,31 +116,27 @@ local function sources_around(entity)
   return entity.surface.find_entities_filtered { area = area, type = { "inserter", "mining-drill" } }, box
 end
 
--- The entity an inserter picks up from: one whose box holds its pickup position (a 2x2
--- furnace's centre lies 0.7 from it -- live: an iron furnace feeding a steel furnace was
--- no source by a radius search), else the nearest within PICKUP_RADIUS; or nil.
+-- The entity standing at an inserter's spot `p`: one whose box holds it (a 2x2 furnace's
+-- centre lies 0.7 from it -- live: an iron furnace feeding a steel furnace was no source by
+-- a radius search), else the nearest within PICKUP_RADIUS, of no type in `skip`; or nil.
+local function standing_at(ins, p, skip)
+  local function is_one(s)
+    return s.valid and s ~= ins and not NOT_SOURCES[s.type] and s.type ~= skip
+  end
+  local surface = ins.surface
+  return nearest.closest_in(surface.find_entities_filtered { position = p }, p, is_one)
+    or nearest.closest_in(surface.find_entities_filtered { position = p, radius = PICKUP_RADIUS }, p, is_one)
+end
+
+-- The entity an inserter picks up from, or nil.
 local function pickup_source(ins)
-  local p = ins.pickup_position
-  local best, bd = nil, math.huge
-  local found = ins.surface.find_entities_filtered { position = p }
-  local any = false
-  for _, s in pairs(found) do
-    if s.valid and s ~= ins and not NOT_SOURCES[s.type] then
-      any = true
-    end
-  end
-  if not any then
-    found = ins.surface.find_entities_filtered { position = p, radius = PICKUP_RADIUS }
-  end
-  for _, s in pairs(found) do
-    if s.valid and s ~= ins and not NOT_SOURCES[s.type] then
-      local d = u.distance(s.position, p)
-      if d < bd then
-        best, bd = s, d
-      end
-    end
-  end
-  return best
+  return standing_at(ins, ins.pickup_position)
+end
+
+-- The entity an inserter drops into, read from the ground (drop_target is nil until it acted:
+-- a new or unpowered one), or nil -- an item it dropped on the ground is none.
+local function drop_into(ins)
+  return standing_at(ins, ins.drop_position, "item-entity")
 end
 
 -- What fills the chest: "fuel" (an inserter or a fuel-mining drill drops into it -- a
@@ -411,30 +408,31 @@ function M.feeds(e)
   return f
 end
 
+-- the burners a chest feeds through its inserters
+local FED_TYPES = { "furnace", "mining-drill", "boiler" }
+
+-- The burner of the inserter's force it drops into (the nearest covering its drop position), or nil.
+local function fed_burner(ins)
+  local d = ins.drop_position
+  local covering = ins.surface.find_entities_filtered {
+    area = { { d.x - 0.1, d.y - 0.1 }, { d.x + 0.1, d.y + 0.1 } },
+    type = FED_TYPES,
+    force = ins.force,
+  }
+  return nearest.closest_in(covering, d, function(b)
+    return b.burner ~= nil
+  end)
+end
+
 -- The burners (furnace, mining drill, boiler) the inserters picking up from the chest
 -- drop into -- all that the chest feeds (review: a group of only the burners under the
 -- scan's cheap check overrated its time left), each once.
-local FED_TYPES = { furnace = true, ["mining-drill"] = true, boiler = true }
 function M.chest_burners(chest)
   local out, seen = {}, {}
   local sources = sources_around(chest)
   for _, ins in pairs(sources) do
     if ins.type == "inserter" and pickup_source(ins) == chest then
-      local d = ins.drop_position
-      local best, bd = nil, math.huge
-      for _, b in
-        pairs(ins.surface.find_entities_filtered {
-          area = { { d.x - 0.1, d.y - 0.1 }, { d.x + 0.1, d.y + 0.1 } },
-          force = ins.force,
-        })
-      do
-        if b.valid and FED_TYPES[b.type] and b.burner then
-          local dist = u.distance(b.position, d)
-          if dist < bd then
-            best, bd = b, dist
-          end
-        end
-      end
+      local best = fed_burner(ins)
       if best and not seen[best.unit_number or best] then
         seen[best.unit_number or best] = true
         out[#out + 1] = best
@@ -477,11 +475,18 @@ function M.inserter_self_fed(ins)
   return kind == "fuel" or (kind == "empty" and not holds_no_fuel(ins))
 end
 
--- Whether an inserter picks up from the chest (it feeds a machine or a line -- its coal
--- is that machine's, not a store she may take from).
+-- Whether the inserter `ins` picks up from `e` and delivers it somewhere; one with nothing
+-- at its drop spot (its chest gone) feeds nothing. The one test of picked_from and of
+-- Python's makers read (rebuild_bootstrap.MAKERS_LUA, through remote "fac_feeds").
+function M.takes_from(ins, e)
+  return ins.type == "inserter" and pickup_source(ins) == e and drop_into(ins) ~= nil
+end
+
+-- Whether an inserter takes from the chest (or machine) on to a machine or a line: "may she
+-- take from this output", the one answer every taker asks.
 function M.picked_from(chest)
   for _, ins in pairs(sources_around(chest)) do
-    if ins.type == "inserter" and pickup_source(ins) == chest then
+    if M.takes_from(ins, chest) then
       return true
     end
   end
@@ -577,6 +582,7 @@ M.pickup_source = pickup_source
 M.supplying = supplying
 M.status_name = status_name
 M.BELT_TYPES = BELT_TYPES
+remote.add_interface("fac_feeds", { takes_from = M.takes_from })
 
 -- Whether a drill's resource is gone: its status says so, or no resource lies in its
 -- mining area (0.16.188: a burner drill mined out while it had no fuel -- her hand

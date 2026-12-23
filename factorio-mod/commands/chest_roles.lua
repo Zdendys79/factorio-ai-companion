@@ -166,9 +166,14 @@ end
 
 local BELT_TYPES = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
 
--- Whether an inserter of the map beside `chest` passes `test(inserter)`.
-local function any_inserter(chest, test)
-  local near = { surface = chest.surface, position = chest.position, radius = 3, type = "inserter" }
+-- how far from a chest the centre of an inserter serving it may lie (a long-handed one too), and
+-- of one right beside it
+local INSERTER_REACH = 3
+local BESIDE = 1.5
+
+-- Whether an inserter of the map within `radius` of `chest` passes `test(inserter)`.
+local function any_inserter(chest, radius, test)
+  local near = { surface = chest.surface, position = chest.position, radius = radius, type = "inserter" }
   for _, ins in ipairs(base_map.find(near)) do
     if test(ins) then
       return true
@@ -179,7 +184,7 @@ end
 
 -- Whether an inserter of the map drops into `chest` what it picks from a belt.
 local function filled_from_belt(chest)
-  return any_inserter(chest, function(ins)
+  return any_inserter(chest, INSERTER_REACH, function(ins)
     local from = ins.pickup_target
     return ins.drop_target == chest and from ~= nil and BELT_TYPES[from.type] == true
   end)
@@ -187,7 +192,7 @@ end
 
 -- Whether an inserter takes from `chest` into a boiler: the plant's side fuel chest (P15).
 function M.feeds_boiler(chest)
-  return any_inserter(chest, function(ins)
+  return any_inserter(chest, INSERTER_REACH, function(ins)
     local into = ins.drop_target
     return ins.pickup_target == chest and into ~= nil and into.type == "boiler"
   end)
@@ -241,18 +246,13 @@ function M.set_target(item, count)
   return { item = item, count = count, slots = M.store_slots(item) or "unbarred", stores = store_count(item) }
 end
 
--- Whether `chest` is filled by an inserter taking from an assembling machine: a lone machine's
--- output store.
+-- Whether `chest` is filled by an inserter right beside it taking from an assembling machine: a
+-- lone machine's output store.
 local function at_machine(chest)
-  local p = chest.position
-  local area = { { p.x - 1.5, p.y - 1.5 }, { p.x + 1.5, p.y + 1.5 } }
-  for _, ins in pairs(chest.surface.find_entities_filtered({ area = area, type = "inserter" })) do
+  return any_inserter(chest, BESIDE, function(ins)
     local from = ins.pickup_target
-    if ins.drop_target == chest and from and from.valid and from.type == "assembling-machine" then
-      return true
-    end
-  end
-  return false
+    return ins.drop_target == chest and from ~= nil and from.valid and from.type == "assembling-machine"
+  end)
 end
 
 -- A store registered without its place (before a store knew `at`) given `at` "machine" when a

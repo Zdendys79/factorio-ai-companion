@@ -3,23 +3,23 @@
 -- Why: the put-away (upkeep_surplus) and the relief of her full inventory or a full furnace
 -- (clearing.lua, upkeep_relief.lua through upkeep_surplus.relief_chest) look for the same
 -- targets; the search itself holds no state.
--- What: RADIUS; pos_key(e) (a chest's key in the back-off books); store_for(c, item, off,
--- near) the best chest of `item` by role within RADIUS (chest_roles.target_rank: its store,
--- else a surplus chest of it at a consumer or a belt's start, else a central one; the
--- nearest within a rank; not the controller's own, not held off in `off`, never a unit's
--- output chest), store_anywhere the same on the whole surface; relief_for(c, item, near) the
--- same for what her relief takes out of a full output, by relief_rank (a chest the builds
--- fetch from first); ore_furnace(c, item, near) the nearest furnace smelting the
--- ore with room in its input. Her wood (Zdendys's answer B, P8) goes by wood_rank: the small
--- pole cell's wood chest (side_feed_book) first, then any surplus chest of fuel -- wood's own,
--- or coal's at a belt's start or at a boiler (wood burns there as coal does) --, then wood's
--- store, then a central one.
+-- What: RADIUS; store_for(c, item, off, near) the best chest of `item` by role within RADIUS
+-- (chest_roles.target_rank: its store, else a surplus chest of it at a consumer or a belt's
+-- start, else a central one; the nearest within a rank; not the controller's own, not held off
+-- in `off`, never a unit's output chest), store_anywhere the same on the whole surface;
+-- relief_for(c, item, near) the same for what her relief takes out of a full output, by
+-- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near) the nearest
+-- furnace smelting the ore with room in its input. Her wood (Zdendys's answer B, P8) goes by
+-- wood_rank: the small pole cell's wood chest (side_feed_book) first, then any surplus chest of
+-- fuel -- wood's own, or coal's at a belt's start or at a boiler (wood burns there as coal
+-- does) --, then wood's store, then a central one.
 local u = require("commands.init")
 local Regs = require("commands.upkeep_feed_regs")
 local roles = require("commands.chest_roles")
 local OreFurnace = require("commands.ore_furnace")
 local Book = require("commands.side_feed_book")
 local UnitChests = require("commands.upkeep_relief_chests")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -28,11 +28,6 @@ local WOOD = Book.WOOD
 -- wood's rank by chest_roles.target_rank of a chest of wood: a surplus chest of it (a boiler's
 -- or any other) is a fuel chest (1), its store next (2), a central one last (3)
 local WOOD_BY_ROLE_RANK = { [0] = 1, [1] = 2, [2] = 1, [3] = 3 }
-
--- A chest's key in the back-off books ("x,y" of its centre, one decimal).
-function M.pos_key(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
-end
 
 -- The rank of `chest` for her wood (module header), or nil: no target for it.
 function M.wood_rank(chest)
@@ -122,7 +117,7 @@ local function best_chest(chests, item, off, pos, rank_of)
   local best, best_d, best_rank = nil, math.huge, math.huge
   for _, e in pairs(chests) do
     local inv = e.get_inventory(defines.inventory.chest)
-    local held_off = off[M.pos_key(e) .. "|" .. item]
+    local held_off = off[pos_key(e.position) .. "|" .. item]
     if
       inv
       and inv.get_insertable_count(item) > 0

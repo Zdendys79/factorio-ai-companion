@@ -13,12 +13,9 @@
 local F = require("commands.upkeep_feeds")
 local LegacyTap = require("commands.upkeep_legacy_tap")
 local N = require("commands.upkeep_need")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
-
-local function key_of(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
-end
 
 -- The companion's book: {[chest key] = {chest, burners = the burners it feeds, tick =
 -- when they were read, tap = an older save's head chest, fed = its belt is fed otherwise}}
@@ -31,7 +28,7 @@ end
 
 -- The chest in the book (a new entity at the key starts afresh).
 function M.remember(book, chest)
-  local ck = key_of(chest)
+  local ck = pos_key(chest.position)
   if not book[ck] or book[ck].chest ~= chest then
     book[ck] = { chest = chest }
   end

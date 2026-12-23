@@ -33,6 +33,7 @@
 -- wave_on_way(si, a, b, margin) -> the same for any point of the straight way from a to b
 -- hot(si)                       -> the attack record hitting surface si now, the newest, or nil
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local base_map = require("commands.base_map")
 local turret_place = require("commands.turret_place")
 
@@ -88,7 +89,8 @@ local function attack_on(e)
   local key = e.surface.index .. ":" .. cx .. "," .. cy
   local rec = b.attacks[b.open[key]]
   if rec and game.tick - rec.last <= M.GAP then
-    return M.widen(rec, e.position)
+    geometry.widen(rec, e.position.x, e.position.y)
+    return rec
   end
   b.next_id = b.next_id + 1
   rec = {
@@ -105,18 +107,11 @@ local function attack_on(e)
     lost = {},
     ruins = {},
   }
-  M.widen(rec, e.position)
+  geometry.widen(rec, e.position.x, e.position.y)
   b.attacks[rec.id] = rec
   b.order[#b.order + 1] = rec.id
   b.open[key] = rec.id
   trim(b)
-  return rec
-end
-
--- The attack `rec`'s area widened to the hit point `p`; the record.
-function M.widen(rec, p)
-  rec.x1, rec.y1 = math.min(rec.x1 or p.x, p.x), math.min(rec.y1 or p.y, p.y)
-  rec.x2, rec.y2 = math.max(rec.x2 or p.x, p.x), math.max(rec.y2 or p.y, p.y)
   return rec
 end
 
@@ -139,14 +134,14 @@ function M.wave_at(si, p, margin)
       and p.y >= rec.y1 - margin
       and p.y <= rec.y2 + margin
     if holds then
-      local x, y = (rec.x1 + rec.x2) / 2, (rec.y1 + rec.y2) / 2
-      local d = (x - p.x) ^ 2 + (y - p.y) ^ 2
+      local centre, spread = geometry.box_middle(rec)
+      local d = (centre.x - p.x) ^ 2 + (centre.y - p.y) ^ 2
       if d < best_d then
         best_d = d
         best = {
-          x = x,
-          y = y,
-          spread = math.sqrt((rec.x2 - rec.x1) ^ 2 + (rec.y2 - rec.y1) ^ 2) / 2,
+          x = centre.x,
+          y = centre.y,
+          spread = spread,
           wave = rec.id,
           last = rec.last,
         }
@@ -170,11 +165,12 @@ function M.hot(si)
 end
 
 function M.wave_on_way(si, a, b, margin)
-  local length = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
-  local samples = math.max(1, math.ceil(length / M.WAY_STEP))
-  for k = 0, samples do
-    local t = k / samples
-    local wave = M.wave_at(si, { x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t }, margin)
+  local wave = M.wave_at(si, a, margin)
+  if wave then
+    return wave
+  end
+  for _, q in ipairs(geometry.leg_points(a, b, M.WAY_STEP)) do
+    wave = M.wave_at(si, q, margin)
     if wave then
       return wave
     end

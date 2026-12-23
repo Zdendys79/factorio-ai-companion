@@ -35,6 +35,7 @@
 --   seen nest's and wave's danger, at most its TRIES, then a fault); the record dropped.
 -- storage.combat_stand[cid] = {turrets = {{turret}}, told = {[kind] = true}}
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
@@ -92,21 +93,12 @@ local function counted(near, guns, turret, ammo)
   return stand
 end
 
-local function whole(p)
-  return { x = math.floor(p.x + 0.5), y = math.floor(p.y + 0.5) }
-end
-
 -- Whether `at` suits a new turret (module header): within `reach` of her, farther from the group's
--- centre than she is, off every seen nest's danger, free now and SPOT_GAP off every spot `taken`.
-local function suits(e, group, reach, at, taken)
+-- centre than she is, off every seen nest's danger and free now.
+local function suits(e, group, reach, at)
   local p = e.position
   if u.distance(at, p) > reach or u.distance(at, group) <= u.distance(p, group) then
     return false
-  end
-  for _, other in ipairs(taken) do
-    if u.distance(at, other) < spots.SPOT_GAP then
-      return false
-    end
   end
   return not flight_way.nest_danger(e, at)
     and e.surface.can_place_entity({ name = tools.TURRET, position = at, force = e.force })
@@ -114,29 +106,18 @@ end
 
 -- `count` spots for new turrets (module header), all found before any is set down, or nil. The
 -- search starts SPOT_GAP behind her, then that far to either side in turn, each start a whole
--- tile (a gun turret's centre), at most TRIES x `count` starts.
+-- tile (a gun turret's centre), at most TRIES x `count` starts (nest_turret_spots.collect).
 local function spots_for(e, group, reach, count)
   local p, gap = e.position, spots.SPOT_GAP
-  local dx, dy = p.x - group.x, p.y - group.y
-  local length = math.sqrt(dx * dx + dy * dy)
-  if length == 0 then
-    dx, dy, length = 1, 0, 1
+  local dx, dy = geometry.heading(group, p)
+  local function place_at(k)
+    local side = k * gap
+    local start = spots.whole({ x = p.x + dx * gap - dy * side, y = p.y + dy * gap + dx * side })
+    return e.surface.find_non_colliding_position(tools.TURRET, start, reach - gap, 1)
   end
-  dx, dy = dx / length, dy / length
-  local out = {}
-  for i = 0, spots.TRIES * count - 1 do
-    local side = ((i % 2 == 0) and i / 2 or -(i + 1) / 2) * gap
-    local start = whole({ x = p.x + dx * gap - dy * side, y = p.y + dy * gap + dx * side })
-    local found = e.surface.find_non_colliding_position(tools.TURRET, start, reach - gap, 1)
-    found = found and whole(found)
-    if found and suits(e, group, reach, found, out) then
-      out[#out + 1] = found
-      if #out == count then
-        return out
-      end
-    end
-  end
-  return nil
+  return spots.collect(count, {}, gap, place_at, function(at)
+    return suits(e, group, reach, at)
+  end)
 end
 
 -- Her turrets beside her topped up to their share (plan.tops), then `new` turrets set down --

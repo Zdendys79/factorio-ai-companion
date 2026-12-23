@@ -17,8 +17,6 @@ local function active_part(active)
     state = active.state,
     approach_deadline = active.approach_deadline,
     ticks_until_deadline = active.approach_deadline and (active.approach_deadline - game.tick) or nil,
-    candidate_retry_deadline = active.candidate_retry_deadline,
-    candidates_cleared = active.candidates_cleared,
     ensuring_kind = active.ensuring_kind,
     fetch_deadline = active.fetch_deadline,
     craft_queue_until = active.craft_queue_until,

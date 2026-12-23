@@ -19,6 +19,22 @@ local function seen_only(surf, list)
   return out
 end
 
+-- The entity (or tile) of `list` nearest to `pos` among those `accept(e)` takes (nil: every one;
+-- the first of equal distances), or nil -- a pick from an engine result, whose order is no
+-- nearest-first.
+-- `accept` is asked only for an entity nearer than the best so far: its test may be a dear one.
+function M.closest_in(list, pos, accept)
+  local best, bd = nil, math.huge
+  for _, e in ipairs(list) do
+    local dx, dy = e.position.x - pos.x, e.position.y - pos.y
+    local d = dx * dx + dy * dy
+    if d < bd and (accept == nil or accept(e)) then
+      best, bd = e, d
+    end
+  end
+  return best
+end
+
 -- Circle radii tried in order; past the last one the whole MAX_HALF square is searched.
 local RINGS = { 32, 96, 200 }
 M.MAX_HALF = 200
@@ -53,18 +69,11 @@ function M.nearest_entity(surf, center, filter)
     local es = seen_only(surf, surf.find_entities_filtered(with_area(filter, area)))
     if #es > 0 then
       local best = surf.get_closest(center, es)
-      if best and best.valid then
-        return best, u.distance(best.position, center)
+      if not (best and best.valid) then
+        u.log_error("surface.get_closest returned no entity for " .. #es .. " candidates", "nearest_entity")
+        best = M.closest_in(es, center)
       end
-      u.log_error("surface.get_closest returned no entity for " .. #es .. " candidates", "nearest_entity")
-      local min
-      for _, e in ipairs(es) do
-        local d = u.distance(e.position, center)
-        if not min or d < min then
-          min, best = d, e
-        end
-      end
-      return best, min
+      return best, u.distance(best.position, center)
     end
   end
   return nil
@@ -75,15 +84,13 @@ end
 -- the first one; this much margin on the re-search covers it.
 local TILE_MARGIN = 1.5
 
+-- The position of the tile of `tiles` nearest to `center` and its distance, or nil.
 local function min_tile(tiles, center)
-  local best, min
-  for _, t in ipairs(tiles) do
-    local d = u.distance(t.position, center)
-    if not min or d < min then
-      min, best = d, t.position
-    end
+  local tile = M.closest_in(tiles, center)
+  if not tile then
+    return nil
   end
-  return best, min
+  return tile.position, u.distance(tile.position, center)
 end
 
 -- The position of the tile of `names` nearest to `center` and its distance; nil when
@@ -104,22 +111,6 @@ function M.nearest_tile(surf, center, names)
     end
   end
   return nil
-end
-
--- The entity of `list` nearest to `pos` among those `accept(e)` takes (the first of equal
--- distances), or nil -- a pick from an engine result, whose order is no nearest-first.
-function M.closest_in(list, pos, accept)
-  local best, bd = nil, math.huge
-  for _, e in ipairs(list) do
-    if accept(e) then
-      local dx, dy = e.position.x - pos.x, e.position.y - pos.y
-      local d = dx * dx + dy * dy
-      if d < bd then
-        best, bd = e, d
-      end
-    end
-  end
-  return best
 end
 
 return M

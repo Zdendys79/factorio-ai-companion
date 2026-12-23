@@ -15,6 +15,7 @@
 -- - cover(points, q): how many of `points` (our armed turrets) stand within a gun turret's range
 --   of `q` (its prototype's attack range; it counts itself).
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 local attack_book = require("commands.attack_book")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
@@ -29,12 +30,11 @@ local function heading(record, wave, group)
   if not (fx and tx) then
     fx, fy, tx, ty = group.x, group.y, wave.x, wave.y
   end
-  local dx, dy = tx - fx, ty - fy
-  local length = math.sqrt(dx * dx + dy * dy)
+  local dx, dy, length = geometry.unit(tx - fx, ty - fy)
   if length == 0 then
     return nil
   end
-  return dx / length, dy / length
+  return dx, dy
 end
 
 function M.side_ways(e, group)

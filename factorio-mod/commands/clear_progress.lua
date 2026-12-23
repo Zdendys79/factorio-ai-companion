@@ -20,11 +20,13 @@
 --   set to the look's;
 -- - away(order, members): one member at a time is enough for the base's upkeep and research --
 --   an order holding every companion (`members`: its bodies) past one no-progress window
---   (nest_gather.BUSY_BOUND_TICKS) from its start (order.started) holds them: a [HOLD FAULT] once.
+--   (nest_gather.BUSY_BOUND_TICKS) from its start (order.started) holds them: a [HOLD FAULT] once
+--   (order.told; Python books the order itself as a hold, so no row of the watch).
 local u = require("commands.init")
 local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
 local gathering = require("commands.nest_gather")
+local bounded_hold = require("commands.bounded_hold")
 
 local M = {}
 
@@ -64,7 +66,7 @@ end
 
 function M.away(order, members)
   local held = game.tick - order.started
-  if order.told_away or held <= gathering.BUSY_BOUND_TICKS then
+  if order.told or held <= gathering.BUSY_BOUND_TICKS then
     return
   end
   for cid, c in pairs(storage.companions or {}) do
@@ -72,10 +74,9 @@ function M.away(order, members)
       return
     end
   end
-  order.told_away = true
-  local text = "[ai-companion] [HOLD FAULT] clearing: every companion (%d) away on the order at (%.0f,%.0f) "
-    .. "%d ticks, past one window (%d): the base's research and upkeep held"
-  log(string.format(text, #members, order.x, order.y, held, gathering.BUSY_BOUND_TICKS))
+  local text = "every companion (%d) away on the order at (%.0f,%.0f)"
+  bounded_hold.fault_once(order, "clearing", string.format(text, #members, order.x, order.y), held,
+    gathering.BUSY_BOUND_TICKS, "the base's research and upkeep held")
 end
 
 return M

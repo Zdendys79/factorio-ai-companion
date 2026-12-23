@@ -23,7 +23,6 @@ M.start_gather = gather.start_gather
 M.tick_gather_queues = gather.tick_gather_queues
 M.get_gather_status = gather.get_gather_status
 M.debug_respawn_entity = gather.debug_respawn_entity
-M.get_mine_diag = gather.get_mine_diag
 
 -- BUILD (see queues_build.lua)
 M.start_build = build.start_build
@@ -51,7 +50,7 @@ function M.init()
   storage.fuel_queues = nil -- (the fuel round is gone: her upkeep refuels, commands/upkeep.lua)
   storage.combat_queues = nil -- (the old attack queue is gone: commands/combat_loop.lua)
   storage.belt_queues = nil -- (the pipe route queue is gone: Python plans and lays pipes)
-  storage.mine_diag = storage.mine_diag or {} -- diagnostic, see queues_gather.lua's own MINE_DIAG_CAP comment
+  storage.mine_diag = nil -- (the gather's per-cycle mining trace is gone)
 end
 
 return M

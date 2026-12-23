@@ -22,6 +22,8 @@
 -- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)),
 -- and by a flight's walk, cut at the edge of the seen map (seen_end, seen_goal: combat_loop).
 local u = require("commands.init")
+local geometry = require("commands.geometry")
+local chunk_key = require("commands.map_keys").chunk_key
 
 local M = {}
 
@@ -117,7 +119,7 @@ local function seed_from_buildings()
   for _, s in pairs(game.surfaces) do
     local seen = book(s.index)
     for _, e in pairs(s.find_entities_filtered { force = "player" }) do
-      local k = math.floor(e.position.x / 32) .. "," .. math.floor(e.position.y / 32)
+      local k = chunk_key(e.position.x, e.position.y)
       if not seen[k] then
         note_seen(seen, s.index, k)
       end
@@ -288,7 +290,7 @@ end
 -- whether the chunk of tile (x, y) on surface `si` was seen
 function M.is_seen(si, x, y)
   local s = storage.seen_chunks and storage.seen_chunks[si]
-  return s ~= nil and s[math.floor(x / 32) .. "," .. math.floor(y / 32)] ~= nil
+  return s ~= nil and s[chunk_key(x, y)] ~= nil
 end
 
 -- The end of the straight way from `from` to `to` on surface `si` cut at the edge of the seen map:
@@ -299,8 +301,7 @@ function M.seen_end(si, from, to)
   local length = u.distance(from, to)
   local last = { x = from.x, y = from.y }
   for step = 1, math.ceil(length) do
-    local share = math.min(1, step / length)
-    local q = { x = from.x + (to.x - from.x) * share, y = from.y + (to.y - from.y) * share }
+    local q = geometry.point_on(from, to, math.min(1, step / length))
     if not M.is_seen(si, q.x, q.y) then
       return last
     end

@@ -3,10 +3,10 @@
 -- good, or gives way to a better step.
 local u = require("commands.init")
 local clearing = require("commands.clearing")
-local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 local pick = require("commands.task_pool_pick")
 local stand_spot = require("commands.stand_spot")
+local common = require("commands.task_pool_tick_common")
 
 local M = {}
 
@@ -74,6 +74,13 @@ local function clearing_text(q, c, obstacle, inv)
   )
 end
 
+-- The step fails with `why`: her walk is over, she cannot act on it.
+local function fail(cid, c, active, why)
+  clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
+  u.log_error(why, "task_pool")
+  common.fail_step(cid, active, why)
+end
+
 -- Bounded give-up (2026-07-08/09, task-pool's OWN walking phase previously had
 -- NO deadline at all -- see the dispatch site's own comment for the live
 -- symptom this caused). Mirrors queues.lua's identical "cannot reach -> fail
@@ -111,10 +118,7 @@ local function give_up(cid, c, active, walk_pos, step)
   if walk_pos and not targeting.in_reach(c.entity, step, walk_pos, pos) then
     why = why .. "; not where the step may be done from (task_pool_targeting.in_reach)"
   end
-  u.log_error(why, "task_pool")
-  clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
-  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
-  storage.active_step[cid] = nil
+  fail(cid, c, active, why)
 end
 
 -- a better step takes over (walk_preempted): the walk dropped, the task keeps its
@@ -134,14 +138,6 @@ local function may_act(c, step, walk_pos)
     return true
   end
   return targeting.in_reach(c.entity, step, walk_pos, c.entity.position) and stand_spot.may_stop(c.entity)
-end
-
--- The step fails with `why`: her walk is over, she cannot act on it.
-local function fail(cid, c, active, why)
-  clearing.release(cid, c)
-  u.log_error(why, "task_pool")
-  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
-  storage.active_step[cid] = nil
 end
 
 -- Her walk ended (arrived, ended with no spot to stop on, or ended by the walker): she acts only

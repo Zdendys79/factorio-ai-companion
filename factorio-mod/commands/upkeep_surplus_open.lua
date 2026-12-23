@@ -30,17 +30,14 @@ local function insert_ahead(t, item)
   return nil
 end
 
--- What the task's own reservation of `item` holds above `allowed` given back (the ledger's
--- reservations and the task's own), its need of it set to what `allowed` still lacks.
+-- What the task's own reservation of `item` holds above `allowed` given back, its need of it set
+-- to what `allowed` still lacks.
 local function release_above(t, item, allowed)
-  t.reserved = t.reserved or {}
   local own = R.own_unused(t, item)
   if own > allowed then
-    R.add(t.cid, item, allowed - own)
-    t.reserved[item] = (t.reserved[item] or 0) - (own - allowed)
-    storage.reservation_epoch = (storage.reservation_epoch or 0) + 1 -- (the others look again)
-    own = allowed
+    own = own - ledger.unreserve(t, item, own - allowed)
   end
+  -- (set, not added to: a capped deposit owes nothing of what was given back)
   t.needs = t.needs or {}
   t.needs[item] = allowed > own and allowed - own or nil
 end

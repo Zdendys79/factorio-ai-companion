@@ -57,6 +57,7 @@ local F = require("commands.upkeep_feeds")
 local Stores = require("commands.supply_stores")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local Need = require("commands.upkeep_need")
+local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
@@ -86,10 +87,6 @@ M.SHORT_HOLD_TICKS = 600
 local FAIL_BACKOFF_TICKS = 3600
 local BAD_STORE_TICKS = 18000
 local STORE_TYPES = { "container" } -- plain chests (logistic chests are the robots')
-
-local function key_of(e)
-  return string.format("%.1f,%.1f", e.position.x, e.position.y)
-end
 
 -- storage.upkeep.fetch = {[cid] = {task_id = id or nil, off_until = tick or nil,
 --   bad = {[store key] = tick until it is left out}, supply_short = {item, short,
@@ -127,7 +124,7 @@ local function nearest_store(c, item, least, full, fills, bad)
   do
     -- (a store in a seen nest's or a camp's danger is no source: P4, her coal comes from elsewhere)
     local key = chest.valid and not hold_refusal.place_danger(chest.surface.index, chest.position)
-      and key_of(chest)
+      and pos_key(chest.position)
     if key and chest.get_item_count(item) >= least and not fills[key] then
       if bad[key] and game.tick < bad[key] then
         -- (by its store share -- review: a drill's chest at its keep is no store either)
@@ -218,7 +215,7 @@ local function fetch_steps(c, item, amount, to_mine, least, need, have, fills, b
     table.sort(steps, function(a, b2)
       return u.distance(pos, a) < u.distance(pos, b2)
     end)
-    return steps, "take at " .. key_of(store) .. (#more > 0 and (" +" .. #more) or ""), got
+    return steps, "take at " .. pos_key(store.position) .. (#more > 0 and (" +" .. #more) or ""), got
   end
   if not mine_ok then
     return nil, left_out and "left out" or nil
@@ -288,7 +285,7 @@ local function leave_out(b, item, s, err)
   -- (a fight that held the step says nothing of the store either: tried again once it ends)
   local short = why:find("is no store", 1, true) or why:find("a fight holds the step", 1, true)
   local ticks = short and M.SHORT_HOLD_TICKS or BAD_STORE_TICKS
-  b.bad[string.format("%.1f,%.1f", s.x, s.y)] = game.tick + ticks
+  b.bad[pos_key(s)] = game.tick + ticks
   log(
     string.format(
       "[ai-companion] upkeep: taking %s at %.1f,%.1f failed (%s) -- that store is left out %d ticks",

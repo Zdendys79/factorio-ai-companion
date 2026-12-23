@@ -18,11 +18,15 @@
 -- does the controller's call of any member, guard or not (`/fac_home_call <cid> on|off`: a member
 -- named in a clearing's way refusal, src/rl/chart_bound.py recall) and the mod's own recall of a
 -- member left out of the base (commands/home_recall.lua) -- a member no guard, or a guard with no
--- rounds, answers no attack, only the call. Home is a place, not a fight, and one test for every
--- call (`at_home`, read live): at the goal itself, or off the danger that called her at the base
--- proper (arms_ready.at_base: a building of ours within her watch that is no turret, wall or
--- gate -- a clearing's backline is no base) with a way to the goal -- the spawn, or the point
--- off a danger at the base -- off every seen keep-off (nest_gather.way_back: an outlying
+-- rounds, answers no attack, only the call. Every call is one record (commands/home_recall.lua:
+-- its kind, cause, place and first tick -- one bound from it -- and its callers), each caller
+-- ending its own (the controller's off, a guard's danger gone), the home test every call but the
+-- controller's (kept, answered, until he ends it). Home is a
+-- place, not a fight, and one test for every call (`at_home`, read live): at the goal itself,
+-- or off the danger that called her at the base proper (arms_ready.at_base: a building of ours
+-- within her watch that is no turret, wall or gate -- a clearing's backline is no base) with a
+-- way to the goal -- the spawn, or the point off a danger at the base -- off every seen keep-off
+-- (nest_gather.way_back: an outlying
 -- building beyond a nest is no home; a goal itself in a keep-off or a camp's danger needs none);
 -- home, she is free for
 -- her tasks (the clearing's kit first); only a threat makes her fight, and a task that takes her
@@ -33,9 +37,7 @@
 --                         else her home ({..., home = true, why}: a camp in the base, a wave she
 --                         does not answer, her charting bound home, the controller's call or a
 --                         recall), or nil
---   called(cid)        -- whether the controller calls her home
 --   helps(cid)         -- whether a companion's call to her fight stands (combat_allies.call_of)
---   storage.combat_home_call[cid] = true while the controller calls her home
 --   camp_in_base(e)    -- whether a camp sits in the base on `e`'s surface (its spiral holds for it)
 --   at_home(cid, e, goal) -- whether she is home for the home goal `goal` (above), read live
 --   is_home(cid, e)    -- at_home for her home goal now (the spawn while no call stands)
@@ -143,27 +145,25 @@ local function charting_home(cid)
   return s ~= nil and s.on and s.bound == "home"
 end
 
-function M.called(cid)
-  return storage.combat_home_call ~= nil and storage.combat_home_call[cid] == true
-end
-
 -- Whether a companion's call to her fight stands for `cid` (combat_allies.call_of): it brings her
 -- from any work, as the controller's home call does.
 function M.helps(cid)
   return allies.call_of(cid) ~= nil
 end
 
--- Why she is called home (module header): the danger at the base `danger`, her charting bound
--- home, the controller's call or a recall -- or nil, none of them.
-local function home_why(cid, danger)
-  if danger then
-    return danger.id:find("^camp:") and "a camp in the base" or "a wave she does not answer"
-  elseif charting_home(cid) then
-    return "her charting bound home"
-  elseif M.called(cid) then
-    return "the controller's call"
+-- Why she is called home (module header), or nil: her guard's own call made (the danger at the
+-- base `danger`, her charting bound home) or ended with its cause, then the one call's cause.
+local WORDS = { recall = "recalled: %s", controller = "%s", guard = "%s" }
+local function home_why(cid, e, danger)
+  local own = danger and (danger.id:find("^camp:") and "a camp in the base" or "a wave she does not answer")
+    or (charting_home(cid) and "her charting bound home")
+  if own then
+    recall.book(cid, own, "guard", e.position)
+  else
+    recall.clear(cid, "guard")
   end
-  return recall.stands(cid) and "recalled: " .. recall.why(cid) or nil
+  local kind = recall.kind(cid)
+  return kind and string.format(WORDS[kind] or "%s", recall.why(cid)) or nil
 end
 
 -- Her home goal while a camp sits in the base, a wave she does not answer is at it, her charting
@@ -171,7 +171,7 @@ end
 local function home(cid, e, rec)
   local base = e.force.get_spawn_position(e.surface)
   local danger = home_danger(e.surface, rec)
-  local why = home_why(cid, danger)
+  local why = home_why(cid, e, danger)
   if not why then
     return nil
   end
@@ -197,7 +197,7 @@ function M.goal(cid, e, nums, guard)
   end
   if not (guard and nums) then
     -- (a member no guard, or a guard with no rounds: only a call or a recall brings her home)
-    return (M.called(cid) or recall.stands(cid)) and home(cid, e, nil) or nil
+    return recall.stands(cid) and home(cid, e, nil) or nil
   end
   local rec = attack_book.hot(e.surface.index)
   local off = storage.combat_defend_off and storage.combat_defend_off[cid]
@@ -264,9 +264,12 @@ commands.add_command("fac_home_call", nil, function(cmd)
       u.json_response({ error = "usage: /fac_home_call <cid> on|off" })
       return
     end
-    storage.combat_home_call = storage.combat_home_call or {}
-    storage.combat_home_call[cid] = w[2] == "on" or nil
-    u.json_response({ cid = cid, called = M.called(cid) })
+    if w[2] == "on" then
+      recall.book(cid, "the controller's call", "controller", known.entity and known.entity.position)
+    else
+      recall.clear(cid, "controller")
+    end
+    u.json_response({ cid = cid, called = recall.called_by(cid, "controller") })
   end)
 end)
 

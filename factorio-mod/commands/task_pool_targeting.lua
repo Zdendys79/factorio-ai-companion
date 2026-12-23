@@ -4,6 +4,7 @@
 -- serve (distance-priority scheduling in M.tick/pick_next, which stay in
 -- task_pool.lua).
 
+local command_args = require("commands.command_args")
 local ledger = require("commands.task_pool_ledger")
 local R = require("commands.reservations")
 
@@ -23,9 +24,7 @@ local HOP_MIN_REACH = 1
 -- WALK_REACH of an enclosed burner's centre never arrived (a smoke: an upkeep fuel step
 -- timed out 8 times with her 2.5 tiles from the furnace). A place step's own build
 -- queue approaches to build_distance itself (queues_build.find_approach_pos).
--- set_position (it only sets ctx.px/py) and read_drop_position (it only reads a
--- drill's drop_position) need no walk at all (independent review: with x/y they still
--- walked her to within 2 tiles of a boxed-in drill -- the same timeout).
+-- set_position (it only sets ctx.px/py) needs no walk at all.
 local REACH_KIND = {
   place = "build",
   lay = "build",
@@ -44,14 +43,13 @@ local REACH_KIND = {
   wire_chain = "own",
   walk = "own",
   set_position = "none",
-  read_drop_position = "none",
 }
 
 -- A walk step's own reach: its `reach` (WALK_REACH when not a number), at least WALK_REACH /
 -- 4 and at most her reach distance -- a walk ends within the reach she acts from.
 local function own_reach(entity, step)
   local reach = tonumber(step.reach) or M.WALK_REACH
-  return math.max(M.WALK_REACH / 4, math.min(reach, entity.reach_distance or 10))
+  return math.max(M.WALK_REACH / 4, math.min(reach, command_args.reach(entity)))
 end
 
 -- A wire step's two ends (the inserter at x, y and its target at tx, ty): she walks toward
@@ -67,7 +65,7 @@ local function hop(step)
 end
 
 -- The distance within which `step` acts without walking closer: the character's
--- build / reach distance for the steps above, no limit for the two data steps, a walk
+-- build / reach distance for the steps above, no limit for set_position, a walk
 -- step's own reach, WALK_REACH for every other step.
 -- @param entity LuaEntity the companion's character
 -- @param step table the task step
@@ -82,10 +80,10 @@ function M.step_reach(entity, step)
   end
   if kind == "hop" then
     local _, half = hop(step)
-    return math.max(HOP_MIN_REACH, (entity.reach_distance or 10) - (half or 0) - HOP_MARGIN)
+    return math.max(HOP_MIN_REACH, command_args.reach(entity) - (half or 0) - HOP_MARGIN)
   end
   if kind == "reach" then
-    return entity.reach_distance or 10
+    return command_args.reach(entity)
   end
   if kind == "none" then
     return math.huge
@@ -122,16 +120,10 @@ function M.wire_ends(step)
   return ends
 end
 
--- How near every end of a wire step her stand must lie: her reach, the bound the wiring itself
--- checks to each end's entity (inserter_circuit.out_of_reach); where her walk stops round its
--- goal is stand_spot.serves's own margin.
-local function wire_reach(entity)
-  return entity.reach_distance or 10
-end
-
 -- The one answer to where `step` may be done from: whether she acts on it from `at` without
--- walking closer -- a wire step once every end of it lies within her reach of `at`
--- (wire_ends); any other step within its step_reach of `pos`, its target (none: at once).
+-- walking closer -- a wire step once every end of it lies within her reach of `at` (wire_ends;
+-- the bound the wiring itself checks: inserter_circuit.out_of_reach); any other step within its
+-- step_reach of `pos`, its target (none: at once).
 -- Her walk's goal (stand_spot.fix_goal), her stop on the way (task_pool_walk_step), her step
 -- off a belt while acting (stand_spot.step_off) and the act's "Too far" (task_pool_act) all ask it.
 function M.in_reach(entity, step, pos, at)
@@ -139,7 +131,7 @@ function M.in_reach(entity, step, pos, at)
   if not ends then
     return not pos or math.sqrt((pos.x - at.x) ^ 2 + (pos.y - at.y) ^ 2) <= M.step_reach(entity, step)
   end
-  local reach = wire_reach(entity)
+  local reach = command_args.reach(entity)
   for _, p in ipairs(ends) do
     if math.sqrt((p.x - at.x) ^ 2 + (p.y - at.y) ^ 2) > reach then
       return false
@@ -151,7 +143,7 @@ end
 -- How far from the step's target a spot `in_reach` may lie: a wire step's her reach (from its
 -- spot among its ends), any other step's step_reach -- the radius a stand is searched in.
 function M.stand_radius(entity, step)
-  return M.wire_ends(step) and wire_reach(entity) or M.step_reach(entity, step)
+  return M.wire_ends(step) and command_args.reach(entity) or M.step_reach(entity, step)
 end
 
 -- ---- step readiness + target position (for distance-priority scheduling) ----
@@ -159,16 +151,7 @@ end
 -- A step's position by its which= ("primary" / "secondary": the task's ctx.px/py or
 -- ctx.sx/sy); nil when the step has none.
 local function which_pos(t, step)
-  -- 2026-07-07, live-caught: "read_drop_position" was missing from this type
-  -- list, so its which="primary"/"secondary" never resolved (fell straight
-  -- through to `return nil`) -- failed with "no source position resolved" on
-  -- its very first live run despite drills placing correctly just before it.
-  if
-    step.type == "place"
-    or step.type == "fuel"
-    or step.type == "remove"
-    or step.type == "read_drop_position"
-  then
+  if step.type == "place" or step.type == "fuel" or step.type == "remove" then
     if step.which == "primary" and t.ctx.px then
       return { x = t.ctx.px, y = t.ctx.py }
     end
@@ -180,13 +163,12 @@ local function which_pos(t, step)
 end
 
 -- Returns the world position a given step will act at (nil if the step doesn't
--- need a specific position -- e.g. find_patch/verify_tile run instantly wherever the
--- companion currently stands).
+-- need a specific position -- e.g. verify_tile runs instantly wherever the companion
+-- currently stands).
 --
 -- Absolute x/y (2026-07-07, coal_pair upgrade task): a step MAY specify its own
 -- explicit {x=, y=} instead of relying on ctx.px/py or ctx.sx/sy -- lets the
--- PYTHON side precompute a whole multi-entity layout itself (e.g. a drill's
--- known drop_position, queried once and reused for several later steps). Checked FIRST
+-- PYTHON side precompute a whole multi-entity layout itself. Checked FIRST
 -- so it overrides which= when both
 -- are present (they never should be, but explicit coordinates are the more
 -- specific/intentional choice if a step somehow carries both).
@@ -204,22 +186,6 @@ function M.step_target_pos(t, step)
   if step.type == "lay" then
     local p = step.pieces and step.pieces[(step.laid or 0) + 1]
     return p and { x = p.x, y = p.y } or nil
-  end
-  -- candidates (2026-07-07): use the FIRST candidate as the nominal walking/
-  -- scheduling target -- they cluster close together (fallback alternatives
-  -- for the SAME intended spot), so any one of them is a fine approximation
-  -- for "is the companion roughly there yet" even though which candidate actually
-  -- gets placed is only resolved once the "acting" state is reached.
-  if step.candidates and step.candidates[1] then
-    return { x = step.candidates[1].x, y = step.candidates[1].y }
-  end
-  -- ref (2026-07-07, coal_pair upgrade task): a step MAY target a position saved
-  -- earlier in ctx.saved by a "read_drop_position" step (e.g. a drill's engine-
-  -- computed, already-rotated drop_position -- see that step's own comment for
-  -- why this is queried live instead of reimplementing vector_to_place_result
-  -- rotation math on the Python side).
-  if step.ref and t.ctx.saved and t.ctx.saved[step.ref] then
-    return t.ctx.saved[step.ref]
   end
   return which_pos(t, step)
 end
@@ -251,7 +217,7 @@ end
 -- root-caused via live reproduction: get_diag()/task_status() polling of a
 -- deliberately-starved, UNCONTESTED single submission -- scripts/
 -- repro_starved_upgrade.py-class test -- showed a task sit at cursor=1
--- ('find_existing', which consumes nothing at all) for 60+ real seconds with
+-- (a step that consumes nothing at all) for 60+ real seconds with
 -- active_step=nil and every busy_* flag False: genuinely idle, not blocked by
 -- ANY other queue or task -- while t.needs showed {coal=10}, a requirement that
 -- belongs ONLY to the task's LAST step, 'fuel'). The PREVIOUS version of this
