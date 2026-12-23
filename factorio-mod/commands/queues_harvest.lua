@@ -7,6 +7,7 @@ local inv_watch = require("commands.inventory_watch")
 local hand_mining = require("commands.hand_mining")
 local requests = require("commands.controller_requests")
 local walks = require("commands.walk")
+local Room = require("commands.upkeep_room")
 
 local TICK_INTERVAL = core.TICK_INTERVAL
 local MINE_ADJACENT_RANGE = core.MINE_ADJACENT_RANGE
@@ -16,6 +17,15 @@ local process_queue = core.process_queue
 local M = {}
 
 local MINING_RANGE = 5
+
+-- Why her inventory takes nothing of the ore `tile` (`product`: its item, known only when one
+-- resource was asked for); nil while it takes some.
+local function no_room(c, tile, product)
+  if not (tile and tile.valid) or Room.room_for(c.entity.get_main_inventory(), tile) then
+    return nil
+  end
+  return Room.no_room_for(product or tile.name)
+end
 
 function M.start_harvest(cid, position, target_count, resource_name)
   local c = valid_companion(cid)
@@ -64,6 +74,11 @@ function M.start_harvest(cid, position, target_count, resource_name)
         "harvest_queue"
       )
     end
+  end
+
+  local full = no_room(c, entities[1], product)
+  if full then
+    return { error = full }
   end
 
   storage.harvest_queues[cid] = {
@@ -266,7 +281,7 @@ local function count_gain(q, c)
 end
 
 -- Current target depleted (engine removed it) or never set -> advance to the next tile.
--- True when no tile is left and the queue ended.
+-- True when no tile is left and the queue ended (logged when short of its target).
 local function next_tile_or_end(cid, q, c)
   local cur = q.current and q.current.entity
   if cur and cur.valid then
@@ -278,16 +293,10 @@ local function next_tile_or_end(cid, q, c)
   if M.start_mining_next(cid) then
     return false
   end
-  -- A depleted tile normally means its full amount was MINED (game inserts or, if the
-  -- inventory is full, spills the item on the ground -- either way the tile empties).
-  -- If harvested is still short of target here, every listed entity ran out while
-  -- items were spilling instead of landing in inventory -- silently reporting this as
-  -- plain "queue done" would hide a real inventory-full condition from the caller.
   if q.harvested < q.target then
     u.log_error(
       string.format(
-        "harvest queue for companion %d ended short (%d/%d %s): entities exhausted, "
-          .. "possible full inventory (mined items spilled to ground)",
+        "harvest queue for companion %d ended short (%d/%d %s): every tile in reach is mined out",
         cid,
         q.harvested,
         q.target,
@@ -296,6 +305,27 @@ local function next_tile_or_end(cid, q, c)
       "harvest_queue"
     )
   end
+  return finish(cid, q, c)
+end
+
+-- Her inventory takes nothing of the tile she mines: the harvest ends with that cause, as a gather
+-- does (the put-away that frees a slot starts only once it ended). True when it did.
+local function full_ended(cid, q, c)
+  local why = no_room(c, q.current and q.current.entity, q.product)
+  if not why then
+    return false
+  end
+  u.log_error(
+    string.format(
+      "harvest queue for companion %d ended short (%d/%d %s): %s",
+      cid,
+      q.harvested,
+      q.target,
+      q.resource_name or "?",
+      why
+    ),
+    "harvest_queue"
+  )
   return finish(cid, q, c)
 end
 
@@ -317,7 +347,10 @@ local function harvest_step(cid, q, c)
   if next_tile_or_end(cid, q, c) then
     return true
   end
-  return q.harvested >= q.target and finish(cid, q, c)
+  if q.harvested >= q.target then
+    return finish(cid, q, c)
+  end
+  return full_ended(cid, q, c)
 end
 
 function M.tick_harvest_queues()
@@ -362,19 +395,12 @@ end
 -- a job holding it is stopped. A character a player controls is never touched.
 local ORPHAN_CHECK_INTERVAL = 300 -- ~5s at 60 UPS -- a backstop, not time-critical
 
--- Whether a job holds companion `cid`'s mining: hand_mining's own mark, or the one the clearing's
--- backline sets each combat look for the pick-up it runs itself (nest_backline_place.lua).
-local function held(cid)
-  local backline = storage.clearing_mining and storage.clearing_mining[cid]
-  return hand_mining.mining(cid) or (backline ~= nil and game.tick - backline <= ORPHAN_CHECK_INTERVAL)
-end
-
 -- The unit numbers of every companion character whose mining a job holds.
 local function tracked_miners()
   local tracked = {}
   for cid in pairs(storage.companions) do
     local c = valid_companion(cid)
-    if c and held(cid) then
+    if c and hand_mining.mining(cid) then
       tracked[c.entity.unit_number] = true
     end
   end

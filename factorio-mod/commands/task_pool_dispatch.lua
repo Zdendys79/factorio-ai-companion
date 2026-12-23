@@ -4,6 +4,10 @@
 -- A step a fight held (M.hold, storage.held_step[cid] = task id) is resumed first, before any
 -- other step or command, once she is free -- while its task is still hers and active and its
 -- needs are met; a wave on its way lets the next best go meanwhile, the hold kept.
+-- A step a wave or a camp holds (wave_guard.blocks) holds only its own task (wave_guard.hold_task):
+-- the dispatch goes on with her next task whose place and way are free, by the pool's ranks and
+-- choice; the held one is left out of the pick until its next look (every wave_guard.RECHECK
+-- ticks), a start looked at along its whole way, and taken up as soon as it is free.
 -- A step refused with no way round a seen nest's keep-off fails its task (its retry lands on a
 -- partner: commands/team.lua) and recalls her (commands/home_recall.lua; never on a peaceful
 -- map nor while she is home, combat_defend.is_home: a partner goes): her walk home
@@ -26,12 +30,14 @@ local priority = require("commands.priority")
 local recall = require("commands.home_recall")
 local walks = require("commands.walk")
 local defend = require("commands.combat_defend")
+local task_book = require("commands.task_book")
 
 local M = {}
 
 local step_target_pos = targeting.step_target_pos
 
--- the steps a wave at the base holds back that one dispatch passes over for the next best
+-- the steps a wave or a camp holds back that one dispatch passes over for the next best (each left
+-- out of the pick until its next look: the next dispatch goes on past them)
 local WAVE_SKIPS = 8
 
 -- an ended gather / build entry ("done" / "failed") keeps holding the pool this long
@@ -143,14 +149,18 @@ local function start_step(cid, c, task_id)
   local step = t.steps[t.cursor]
   local pos = step_target_pos(t, step)
   local reach = pos and targeting.step_reach(c.entity, step)
-  local wave = wave_guard.blocks(cid, c.entity, pos, reach)
+  local wave = wave_guard.blocks(cid, c.entity, pos, reach, nil, task_id)
   if wave and wave.refused then
+    task_book.release(t)
     log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, wave.refused))
     ledger.step_failed(task_id, wave.refused, game.tick, activity.walked(cid))
+  elseif wave then
+    wave_guard.hold_task(t) -- (it alone waits: the next task meanwhile)
   end
   if wave then
     return false
   end
+  task_book.release(t)
   local here = c.entity.position
   if pos and (not targeting.in_reach(c.entity, step, pos, here) or not stand_spot.may_stop(c.entity)) then
     if recall.away(cid) then -- (called home or stranded: a step that walks her waits, kept: home first)
@@ -160,7 +170,7 @@ local function start_step(cid, c, task_id)
       end
       return false, true
     end
-    local ways, refused = nest_way.plan(c.entity, pos, camp_hold.round(cid))
+    local ways, refused = nest_way.plan(c.entity, pos, camp_hold.round(cid, task_id))
     if not ways then
       log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, refused))
       ledger.step_failed(task_id, refused, game.tick, activity.walked(cid))
@@ -243,7 +253,7 @@ local function resume_held(cid, c)
     return false
   end
   local t = storage.tasks[task_id]
-  if not targeting.task_ready(t) or not start_step(cid, c, task_id) then
+  if not (targeting.task_ready(t) and task_book.look_due(t)) or not start_step(cid, c, task_id) then
     return false -- (its needs, or a wave on its way: the next best meanwhile, the hold kept)
   end
   storage.held_step[cid] = nil
@@ -326,7 +336,6 @@ function M.dispatch_idle()
       and not storage.active_step[cid]
       and not walks.get(cid)
       and not busy_elsewhere(cid)
-      and not wave_guard.waiting(cid)
     then
       dispatch(cid, c)
     end
@@ -351,8 +360,10 @@ end
 -- What holds the helper of task `t` (id `task_id`) while it waits only for its turn -- active
 -- and ready, its step not the one running: another task's step ({task = its id, kind = its
 -- kind, priority = its base priority}; her upkeep's chores too), else {kind = "walk"}, a fight
--- ("fight"), a job of another queue or the controller's walk ("job") or a wave's hold ("wave");
--- nil when it does not wait for its turn. Why: factorio-ai build_queue_cancel -- such a wait is
+-- ("fight"), a job of another queue or the controller's walk ("job"); a step a wave or a camp
+-- holds is held by that alone while its last look is recent ("wave", whatever else she does:
+-- task_book.held_now); nil when it
+-- does not wait for its turn. Why: factorio-ai build_queue_cancel -- such a wait is
 -- no stuck task, and at its bound the request holding her is made to yield, or an upkeep chore
 -- ranked below it is ranked below it (/fac_task_turn), or the holder named as why it cannot.
 function M.turn_holder(task_id, t)
@@ -360,6 +371,9 @@ function M.turn_holder(task_id, t)
     return nil
   end
   local cid = t.cid
+  if task_book.held_now(t) then
+    return { kind = "wave" }
+  end
   local active = storage.active_step[cid]
   if active then
     if active.task_id == task_id then
@@ -373,8 +387,6 @@ function M.turn_holder(task_id, t)
     return { kind = "fight" }
   elseif busy_elsewhere(cid) then
     return { kind = "job" }
-  elseif wave_guard.waiting(cid) then
-    return { kind = "wave" }
   end
   return nil
 end

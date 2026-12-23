@@ -17,11 +17,12 @@
 --   belt from the side feeds the cell, so it is no side feed of hers any more;
 -- - scan(cid, c, acting, log_once): at most once per JUDGE_TICKS, the registered chests of
 --   her surface holding under LOW, the nearest to her first: the first whose item a store gives
---   (chest_roles' chests by upkeep_feeds.store_share) gets one task -- a take_out from the store
---   of it nearest the chest and an insert into the chest (never crafted, never mined: P3) -- of
---   at most FILL less what it holds, what that store gives and what fits the chest and her
---   inventory. The small pole cell's wood chest is no store's (Zdendys's answer B, P8): the wood
---   she clears while building comes into it by her put-away (surplus_target.wood_rank), and it
+--   (chest_roles' chests she may walk to and take from: item_sources) gets one task -- a
+--   take_out from the store of it nearest the chest and an insert into the chest (never
+--   crafted, never mined: P3) -- of at most FILL less what it holds, what that store gives and
+--   what fits the chest and her inventory. The small pole cell's wood chest is no store's
+--   (Zdendys's answer B, P8): the wood she clears while building comes into it by her put-away
+--   (surplus_target.wood_rank), and it
 --   is filled on purpose only while it holds under one stack -- then she fells the nearest
 --   trees (an ensure_item step with no_pull, bounded in trees by task_pool_ensure_item and in
 --   time by FELL_MAX_TICKS) for what it lacks of FELL_STACKS stacks (one trip per stack used),
@@ -31,7 +32,8 @@
 --   put-away), only one that reached its target ends the back-off; one task
 --   per companion at a time, a chest under another companion's task left to her; a failed or
 --   refused task holds its chest off (upkeep_part.hold_off), logged; why every other low
---   chest waits (no store, her inventory full, her own wood on its way) is logged and kept
+--   chest waits (no store, it or its store closed to her -- a danger, P4 --, her inventory
+--   full, her own wood on its way) is logged and kept
 --   for the upkeep status (status(cid), read by Python: B1);
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
 -- A registered chest gone is dropped at its next read (a save without the book starts empty).
@@ -42,7 +44,7 @@ local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
 local R = require("commands.reservations")
 local roles = require("commands.chest_roles")
-local F = require("commands.upkeep_feeds")
+local Sources = require("commands.item_sources")
 local FuelKeep = require("commands.upkeep_fuel_keep")
 local Book = require("commands.side_feed_book")
 
@@ -102,19 +104,23 @@ local function low_mark(item)
   return item == M.WOOD and prototypes.item[M.WOOD].stack_size or M.LOW
 end
 
--- The store of `item` nearest to `near` that gives some (chest_roles' chests of it by their
--- store share: a consumer's surplus chest -- a side feed itself -- gives nothing) and its share;
--- nil when none does.
+-- The store of `item` nearest to `near` that gives some (chest_roles' chests of it by what she may
+-- take: a consumer's surplus chest -- a side feed itself -- gives nothing) and its share; or nil,
+-- 0 and why one that gives some is closed to her (nil: none is).
 local function nearest_store(c, item, near)
-  local best, best_share, best_d = nil, 0, math.huge
+  local best, best_share, best_d, closed = nil, 0, math.huge, nil
   for _, chest in ipairs(roles.chests_of(c.entity.surface, c.entity.force, item)) do
-    local share = F.store_share(chest, item)
+    local share = Sources.share_of(chest, item)
     local d = share > 0 and u.distance(near, chest.position) or math.huge
     if d < best_d then
-      best, best_share, best_d = chest, share, d
+      local open, why = Sources.open_place(chest)
+      if open then
+        best, best_share, best_d = chest, share, d
+      end
+      closed = closed or why
     end
   end
-  return best, best_share
+  return best, best_share, closed
 end
 
 -- The chest `unit` held off after a failure told as `why` (`err`: the task's error), logged.
@@ -252,10 +258,17 @@ end
 
 -- Why the low chest `low` gets no task now, or nil with its steps.
 local function plan_for(cid, c, low)
+  local open, closed = Sources.open_place(low.entity)
+  if not open then
+    return "it is closed to her: " .. closed
+  end
   if low.item == M.WOOD then
     return fell_plan(cid, c, low)
   end
-  local store, share = nearest_store(c, low.item, low.entity.position)
+  local store, share, store_closed = nearest_store(c, low.item, low.entity.position)
+  if not store and store_closed then
+    return "its store is closed to her: " .. store_closed
+  end
   if not store then
     return "no store holds any -- it waits for its production (never crafted by hand)"
   end

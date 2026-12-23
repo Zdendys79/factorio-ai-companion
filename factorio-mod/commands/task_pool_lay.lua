@@ -22,7 +22,7 @@ local build_area = require("commands.build_area")
 local landfill_tile = require("commands.landfill_tile")
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
-local base_map = require("commands.base_map")
+local piece_place = require("commands.piece_place")
 local stand_spot = require("commands.stand_spot")
 local lane_check = require("commands.lane_check")
 local piece_adopt = require("commands.piece_adopt")
@@ -209,8 +209,6 @@ local function place(cid, c, t, p, done, total, st)
   if p.tile then
     return place_tile(c, t, p, done, total)
   end
-  local surf = c.entity.surface
-  local inv = c.entity.get_main_inventory()
   local pos = { x = p.x, y = p.y }
   local dir = u.dir_map[p.dir or 0] or defines.direction.north
   local outside = build_area.refusal(p.entity, pos, dir)
@@ -224,53 +222,19 @@ local function place(cid, c, t, p, done, total, st)
   if clearing.step(cid, c, st, p.entity, pos, dir) == "busy" then
     return CLEARING
   end
-  if inv.get_item_count(p.entity) < 1 then
+  if c.entity.get_main_inventory().get_item_count(p.entity) < 1 then
     return string.format("Out of %s mid-build (%d/%d placed)", p.entity, done, total)
   end
-  -- (create_entity's type -- the underground side -- is not a can_place_entity field)
-  if
-    not surf.can_place_entity {
-      name = p.entity,
-      position = pos,
-      direction = dir,
-      force = c.entity.force,
-    }
-  then
-    -- (what stands there travels with the failure, as a build step's: its cause is read from it)
-    local diag = u.dump_context(surf, pos, { radius = 0.7, companion = c.entity })
-    return string.format(
-      "Cannot place %s at (%s,%s) tile=%s nearby: %s",
-      p.entity,
-      p.x,
-      p.y,
-      diag.tile,
-      table.concat(diag.nearby, ","):sub(1, 200)
-    )
-  end
-  local placed = surf.create_entity {
+  local placed, why = piece_place.put(c.entity, {
     name = p.entity,
     position = pos,
     direction = dir,
-    force = c.entity.force,
     type = p.ug,
-  }
+  }, p.entity, 1)
   if not placed then
-    return "create_entity returned nil"
+    return why
   end
-  if p.ug and placed.belt_to_ground_type ~= p.ug then
-    local got = placed.belt_to_ground_type
-    placed.destroy()
-    return "underground belt stood as " .. tostring(got) .. ", not " .. p.ug
-  end
-  -- never a free build: the real item used, undone if it is gone
-  if c.entity.remove_item { name = p.entity, count = 1 } < 1 then
-    placed.destroy()
-    return "item vanished before consuming"
-  end
-  ledger.consume(t, p.entity, 1)
-  base_map.add(placed)
-  t.placed = t.placed or {}
-  t.placed[#t.placed + 1] = { entity = p.entity, x = placed.position.x, y = placed.position.y }
+  ledger.put_down(t, placed)
   return nil
 end
 

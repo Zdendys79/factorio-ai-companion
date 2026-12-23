@@ -4,7 +4,7 @@
 -- queue type's own implementation directly (2249 lines). Each queue type now lives
 -- in its own file (queues_<name>.lua), plus shared infrastructure in
 -- queues_core.lua (process_queue/valid_companion/tile_key/TICK_INTERVAL/
--- MINE_ADJACENT_RANGE/the respawn-fn registration indirection). This file only
+-- MINE_ADJACENT_RANGE). This file only
 -- requires them and re-exports their public functions under the SAME M.<name> API
 -- every external caller (control.lua, commands/building.lua,
 -- commands/resource.lua, commands/companion.lua, commands/item.lua, task_pool.lua,

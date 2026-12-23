@@ -205,14 +205,15 @@ function M.order(x, y)
     return nil, refused -- (before the judge: no kit is made for a member who cannot come)
   end
   local surface, parts, gather, base = plan.surface, plan.parts, plan.gather, plan.base
-  local busy = gathering.busy(plan.group, gathering.nest_area(parts, x, y))
+  local area = gathering.nest_area(parts, x, y)
+  local busy = gathering.busy(plan.group, area)
   if busy then
     return nil, busy -- (it waits until every member is safe)
   end
   local evo = game.forces.enemy.get_evolution_factor(surface)
   local party, seconds, technique, backline = gathering.party(plan.group, plan.ways, plan.cannot,
     plan.way_why, function(group)
-      return safety.judge(group, parts, evo, gather)
+      return safety.judge(group, parts, evo, gather, area)
     end)
   if not party then
     return nil, seconds

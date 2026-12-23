@@ -14,12 +14,13 @@
 -- - full_chests(c, off): the buffers of her force on her surface holding FILL_SHARE of what they
 --   may hold or more, that no inserter takes from (a chest emptied onto a belt or into a machine
 --   feeds that consumer -- its plates are never taken), not the controller's own and not held off
---   in `off` -- [{e, item, n, d}], nearest to her first;
+--   in `off`, open to her (item_sources) -- [{e, item, n, d}], nearest to her first;
 -- - take_bound(item): what one trip takes from such a chest at most (TAKE_STACKS stacks).
 local u = require("commands.init")
 local roles = require("commands.chest_roles")
 local F = require("commands.upkeep_feeds")
 local Regs = require("commands.upkeep_feed_regs")
+local Sources = require("commands.item_sources")
 local BackOff = require("commands.back_off")
 local pos_key = require("commands.map_keys").pos_key
 
@@ -75,7 +76,10 @@ local function emptiable(r, off)
   if BackOff.held(off, pos_key(chest.position) .. "|" .. r.item) then
     return nil
   end
-  if not buffer_kind(r) or F.picked_from(chest) or not furnace_fills(chest) then
+  if not buffer_kind(r) or not Sources.open_place(chest) then
+    return nil
+  end
+  if F.picked_from(chest) or not furnace_fills(chest) then
     return nil
   end
   return n

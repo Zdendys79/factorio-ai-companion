@@ -4,7 +4,8 @@
 -- Why: a group one companion cannot kill above her reserve may fall to two; her flight from units
 -- that outrun her cannot succeed, while the other companion, armed and near, would have turned
 -- the fight. The reckoning is the engage rule's (combat_engage_rule.killable: the group's rounds
--- at her gun's rate against the damage it does her meanwhile), with every helper's rate added.
+-- at her gun's rate against the damage it does while they fall, nest_units_judge.group_damage),
+-- with every helper's rate added.
 -- What:
 -- - together(cid, e, group, kit, nums): whether she and the companions who reach the fight in time
 --   kill `group` together, and the seconds it takes -- a helper is another companion of the clearing
@@ -13,8 +14,9 @@
 --   any other work: combat_errand), whose run to her gun's range of the group's centre ends before
 --   she alone falls to her reserve (the group's damage a second against her health above it);
 --   together: the helpers' rounds and hers cover the group's, the group's rounds at their rates
---   added, she alone takes its damage until the last helper arrives and a share of it (one of them
---   all) after, and so does each helper from her arrival, each staying above her reserve; when they
+--   added, she alone takes its whole damage a second until the last helper arrives -- never more
+--   than the fight's in all -- and a share (one of them all) of what is left after, each helper a
+--   share of what is left at her own arrival, each staying above her reserve; when they
 --   do, each helper is called to the fight (call) and true and the seconds are returned, else false;
 -- - call_of(cid): the fight companion `cid` is called to ({id, x, y, spread, deadline, help}: a
 --   defend goal of combat_defend.goal), while its caller still fights it and its deadline (its
@@ -31,11 +33,6 @@ local M = {}
 local function calls()
   storage.combat_help = storage.combat_help or {}
   return storage.combat_help
-end
-
--- Her health above her reserve.
-local function above(e)
-  return e.health - threat.RESERVE_SHARE * e.max_health
 end
 
 -- Whether member `cid` fights beside `by` now or comes when called: in the fight one of them
@@ -80,7 +77,7 @@ end
 -- The companions who reach `group`'s fight before she alone falls to her reserve ({m, arrive}),
 -- and their rates, rounds and latest arrival added to hers.
 local function helpers_of(cid, e, group, kit, nums)
-  local alone = above(e) / group.dps
+  local alone = safety.spare_health(e) / group.dps
   local helpers, rate, rounds, last = {}, nums.rate, kit.rounds, 0
   for _, m in ipairs(safety.members()) do
     local arrive = m.cid ~= cid and arrival(cid, m, e, group)
@@ -100,12 +97,14 @@ function M.together(cid, e, group, kit, nums)
   if #helpers == 0 or group.rounds > rounds then
     return false
   end
-  local seconds, share = group.rounds / rate, group.dps / (#helpers + 1)
-  if group.dps * math.min(last, seconds) + share * math.max(0, seconds - last) >= above(e) then
+  local seconds, share = group.rounds / rate, 1 / (#helpers + 1)
+  local total = safety.group_damage(group, seconds)
+  local alone = math.min(group.dps * last, total)
+  if alone + share * (total - alone) >= safety.spare_health(e) then
     return false
   end
   for _, h in ipairs(helpers) do
-    if share * math.max(0, seconds - h.arrive) >= above(h.m.e) then
+    if share * math.max(0, total - group.dps * h.arrive) >= safety.spare_health(h.m.e) then
       return false
     end
   end

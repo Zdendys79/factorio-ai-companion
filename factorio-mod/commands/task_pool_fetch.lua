@@ -16,25 +16,22 @@
 -- not tried again by that step for that item for TRIED_TICKS (t.ctx.fetch_tried,
 -- cleared with the other
 -- fetch books when the step ends -- task_pool_ledger.clear_ensure_ctx, done or a failed
--- optional step); a place whose walks ran past their deadline STORE_MISSES times is left out
--- of every step's fetch for UNREACHABLE_TICKS (storage.fetch_unreachable; a walk stopped from
--- outside counts nothing), a place in a seen nest's or a camp's danger is no source, and
+-- optional step); a place whose walks ran past their deadline is counted in the one book of places
+-- no walk reached (item_sources.note_miss: closed to every part of hers after its misses; a walk
+-- stopped from outside counts nothing), a closed place is no source (item_sources.open_place), and
 -- GIVE_UP_WALKS such walks in a row -- or fewer once every place holding the item is left out --
 -- tell the step it has no path (no_path: a raw material's
 -- fetch gives up). Never more than fits her inventory (a full one fetches nothing -- review: she
 -- walked to every holder taking 0), never from a furnace output a stock task of the
--- upkeep is about to take from (upkeep_stock.claimed). While no place holds it, the
+-- upkeep is about to take from (item_sources.share_of). While no place holds it, the
 -- places are searched again every RESCAN_TICKS only (the step's smelt wait calls this
 -- every tick).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
-local F = require("commands.upkeep_feeds")
-local Regs = require("commands.upkeep_feed_regs")
-local Stock = require("commands.upkeep_stock")
+local Sources = require("commands.item_sources")
 local inv_watch = require("commands.inventory_watch")
 local Policy = require("commands.hand_craft_policy")
 local stand_spot = require("commands.stand_spot")
-local hold_refusal = require("commands.task_pool_hold_refusal")
 local nest_way = require("commands.walk_nest_way")
 local walks = require("commands.walk")
 local pos_key = require("commands.map_keys").pos_key
@@ -42,40 +39,10 @@ local pos_key = require("commands.map_keys").pos_key
 local M = {}
 
 M.FETCH_REACH = 8 -- tiles: within her reach (10) without a walk
-M.MIN_TAKE = 10 -- a place holding less (unless the whole shortfall) is no source
 M.RESCAN_TICKS = 60 -- no place held it: searched again after this
 M.TRIED_TICKS = 3600 -- a place the step gave up on is tried again after this
 M.GIVE_UP_WALKS = 3 -- walks in a row past their deadline: the step has no path (no_path)
-M.STORE_MISSES = 2 -- a place's walks past their deadline before it is left out (UNREACHABLE_TICKS)
-M.UNREACHABLE_TICKS = 18000 -- a place left out of every step's fetch this long
 local SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
-local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
-
--- The inventory a place gives from: a machine's output, a chest's chest.
-local function source_inv(e)
-  return e.get_inventory(
-    MACHINE_TYPES[e.type] and defines.inventory.crafter_output or defines.inventory.chest
-  )
-end
-
--- How much of `item` she may take from the place `e` (it holds `n`): a chest its store
--- share (upkeep_feeds.store_share -- a coal drill's output chest less its partner's
--- keep too, Zdendys 2026-11-09: material from the drills' chests); a machine all its
--- output unless the controller loads it itself, a stock task is about to take it from
--- it, or an inserter picks from it.
-local function share_of(e, item, n)
-  if not MACHINE_TYPES[e.type] then
-    -- (a store chest the stock upkeep is about to take from is not a source for a fetch)
-    if Stock.claimed(pos_key(e.position), item) then
-      return 0
-    end
-    return F.store_share(e, item)
-  end
-  if e.type == "furnace" and (Regs.own(e) or Stock.claimed(pos_key(e.position), item)) then
-    return 0
-  end
-  return F.picked_from(e) and 0 or n
-end
 
 -- The tried-book key of a place for an item.
 local function tried_key(e, item)
@@ -91,40 +58,16 @@ local function given_up(tried, key)
   return type(v) == "number" and game.tick < v
 end
 
--- The places no walk reached lately (storage.fetch_unreachable: place -> the tick it may be
--- walked to again, kept across steps -- the next step does not walk there first again), every
--- entry past its time dropped; made on first use.
-local function unreachable_book()
-  storage.fetch_unreachable = storage.fetch_unreachable or {}
-  local book = storage.fetch_unreachable
-  for place, until_tick in pairs(book) do
-    if game.tick >= until_tick then
-      book[place] = nil
-    end
-  end
-  return book
-end
-
--- Whether the place `e` may be picked for `item`: valid, not given up by this step, not in
--- the book of places no walk reached (`out`), not in a seen nest's or a camp's danger (P4: no
--- step walks her into it -- task_pool_hold_refusal.place_danger; her mining goes elsewhere).
-local function open_place(e, item, tried, out)
-  return e.valid
-    and not given_up(tried, tried_key(e, item))
-    and not out[pos_key(e.position)]
-    and not hold_refusal.place_danger(e.surface.index, e.position)
+-- Every place of her force on her surface that may hold a material.
+local function all_places(c)
+  return c.entity.surface.find_entities_filtered { type = SOURCE_TYPES, force = c.entity.force }
 end
 
 -- Whether a place holding at least `least` of `item` stands in the book of places no walk
--- reached (`out`): the step's walks are then walled in short of GIVE_UP_WALKS (no_path).
-local function holder_left_out(c, item, least, out)
-  for _, e in
-    pairs(c.entity.surface.find_entities_filtered {
-      type = SOURCE_TYPES,
-      force = c.entity.force,
-    })
-  do
-    local inv = e.valid and out[pos_key(e.position)] and source_inv(e)
+-- reached: the step's walks are then walled in short of GIVE_UP_WALKS (no_path).
+local function holder_left_out(c, item, least)
+  for _, e in pairs(all_places(c)) do
+    local inv = e.valid and Sources.left_out(e) and Sources.source_inv(e)
     if inv and inv.get_item_count(item) >= least then
       return true
     end
@@ -132,40 +75,17 @@ local function holder_left_out(c, item, least, out)
   return false
 end
 
--- The place to take `want` of `item` from: the nearest holding the whole of it, else
--- the nearest holding MIN_TAKE (or the whole shortfall, when less); `tried`: the places
--- this step gave up on. Returns the entity or nil, and the nearest place holding
--- MIN_TAKE (or the whole shortfall) with its distance.
+-- The place to take `want` of `item` from and the nearest giving at least the least worth a walk
+-- (item_sources.pick: each {entity, count, distance} or nil); `tried`: the places this step gave
+-- up on, no candidates.
 local function pick(c, item, want, tried)
-  local out = unreachable_book()
-  local pos = c.entity.position
-  local least = math.min(M.MIN_TAKE, want)
-  local whole, whole_d, some, some_d = nil, math.huge, nil, math.huge
-  for _, e in
-    pairs(c.entity.surface.find_entities_filtered {
-      type = SOURCE_TYPES,
-      force = c.entity.force,
-    })
-  do
-    local inv = open_place(e, item, tried, out) and source_inv(e)
-    local n = inv and inv.get_item_count(item) or 0
-    if n >= least then
-      local d = u.distance(pos, e.position)
-      if (d < whole_d and n >= want) or d < some_d then
-        -- (what she may take of it -- read only for a nearer candidate: area searches)
-        local s = share_of(e, item, n)
-        if s >= least then
-          if s >= want and d < whole_d then
-            whole, whole_d = e, d
-          end
-          if d < some_d then
-            some, some_d = e, d
-          end
-        end
-      end
+  return Sources.pick(all_places(c), item, want, c.entity.position, function(e)
+    if given_up(tried, tried_key(e, item)) then
+      return 0
     end
-  end
-  return whole or some, some, some_d
+    local inv = Sources.source_inv(e)
+    return inv and inv.get_item_count(item) or 0
+  end)
 end
 
 -- Whether a place she may take `item` from holds `want` of it, or MIN_TAKE (the upkeep asks no
@@ -174,20 +94,14 @@ function M.held_by_place(c, item, want)
   return pick(c, item, want, {}) ~= nil
 end
 
--- How much of `item` she may take from all places, counting each place that holds at least
--- MIN_TAKE (several promises against the places add up against this, not against one place).
+-- How much of `item` she may take from all places, counting each open place that gives at least
+-- the least worth a walk (several promises against the places add up against this, not against
+-- one place).
 function M.held_in_places(c, item)
-  local out, total = unreachable_book(), 0
-  for _, e in
-    pairs(c.entity.surface.find_entities_filtered {
-      type = SOURCE_TYPES,
-      force = c.entity.force,
-    })
-  do
-    local inv = open_place(e, item, {}, out) and source_inv(e)
-    local n = inv and inv.get_item_count(item) or 0
-    local share = n >= M.MIN_TAKE and share_of(e, item, n) or 0
-    total = total + (share >= M.MIN_TAKE and share or 0)
+  local total = 0
+  for _, e in pairs(all_places(c)) do
+    local share = e.valid and Sources.open_place(e) and Sources.share_of(e, item) or 0
+    total = total + (share >= Sources.MIN_TAKE and share or 0)
   end
   return total
 end
@@ -196,27 +110,16 @@ end
 -- the place's own.
 local function note_take(t, place)
   t.ctx.fetch_misses, t.ctx.fetch_missed, t.ctx.fetch_walled_in = nil, nil, nil
-  if storage.fetch_place_misses then
-    storage.fetch_place_misses[place] = nil
-  end
+  Sources.note_take(place)
 end
 
 -- A walk to the fetch `f` past its deadline: counted for the step (no_path, with its item) and
--- for the place -- STORE_MISSES of them and it is left out of every step's fetch for
--- UNREACHABLE_TICKS. Returns whether it was left out now.
+-- for the place (item_sources.note_miss). Returns whether the place was closed now.
 local function note_miss(t, f)
   t.ctx.fetch_misses = (t.ctx.fetch_misses or 0) + 1
   t.ctx.fetch_missed = t.ctx.fetch_missed or {}
   t.ctx.fetch_missed[f.item] = true
-  storage.fetch_place_misses = storage.fetch_place_misses or {}
-  local n = (storage.fetch_place_misses[f.place] or 0) + 1
-  if n < M.STORE_MISSES then
-    storage.fetch_place_misses[f.place] = n
-    return false
-  end
-  storage.fetch_place_misses[f.place] = nil
-  unreachable_book()[f.place] = game.tick + M.UNREACHABLE_TICKS
-  return true
+  return Sources.note_miss(f.place)
 end
 
 -- Take up to `want` of `item` out of the place `e` into her inventory (what does not
@@ -225,8 +128,8 @@ local function take(c, e, item, want)
   if not (e and e.valid) then
     return 0
   end
-  local inv = source_inv(e)
-  local n = inv and math.min(want, share_of(e, item, inv.get_item_count(item))) or 0
+  local inv = Sources.source_inv(e)
+  local n = inv and math.min(want, Sources.share_of(e, item)) or 0
   if n <= 0 then
     return 0
   end
@@ -256,13 +159,21 @@ local function take(c, e, item, want)
   return put
 end
 
--- No place open for `item`: searched again after RESCAN_TICKS; after a walk that missed, whether
--- a place holding it is left out (no_path: walled in short of GIVE_UP_WALKS).
+-- No place open for `item`: searched again after RESCAN_TICKS, with whether a place holding it is
+-- left out (waits_left_out; after a walk that missed no_path too: walled in short of GIVE_UP_WALKS).
 local function none_open(c, t, item, want)
-  t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS }
+  local left_out = holder_left_out(c, item, math.min(Sources.MIN_TAKE, want))
+  t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS, left_out = left_out }
   if (t.ctx.fetch_misses or 0) > 0 then
-    t.ctx.fetch_walled_in = holder_left_out(c, item, math.min(M.MIN_TAKE, want), unreachable_book())
+    t.ctx.fetch_walled_in = left_out
   end
+end
+
+-- Whether the step's last search found no place open for `item`, but one holding it that is only
+-- left out for a time: it opens again by itself, so the item is not short.
+function M.waits_left_out(t, item)
+  local scan = t.ctx.fetch_next_scan
+  return type(scan) == "table" and scan.item == item and scan.left_out == true
 end
 
 -- Give up on the place `e` for `item` for TRIED_TICKS (this step), logged with why.
@@ -280,18 +191,18 @@ end
 local function reachable(c, t, item, want, far_deficit)
   local refused
   while true do
-    local e, some, some_d = pick(c, item, want, t.ctx.fetch_tried)
-    if not e then
+    local place, some = pick(c, item, want, t.ctx.fetch_tried)
+    if not place then
       return nil, nil, nil, refused
     end
-    local d = u.distance(c.entity.position, e.position)
-    if far_deficit and Policy.is_far(far_deficit, d) then
+    if far_deficit and Policy.is_far(far_deficit, place.distance) then
       -- (a nearer place holding part of it: from there rather than a craft of it all)
-      if not (some and not Policy.is_far(far_deficit, some_d)) then
+      if not (some and not Policy.is_far(far_deficit, some.distance)) then
         return "far"
       end
-      e, d = some, some_d
+      place = some
     end
+    local e, d = place.entity, place.distance
     if d <= M.FETCH_REACH then
       return e, d, {}
     end
@@ -318,15 +229,6 @@ function M.start(c, t, item, want, far_ok)
   end
   local deficit = want -- (the far rule judges the whole shortfall, not what fits)
   want = math.min(want, c.entity.get_main_inventory().get_insertable_count(item))
-  if want <= 0 then
-    t.ctx.fetch_noroom_logged = t.ctx.fetch_noroom_logged or {}
-    if not t.ctx.fetch_noroom_logged[item] then
-      t.ctx.fetch_noroom_logged[item] = true
-      log("[ai-companion] ensure_item: no room in her inventory for " .. item .. " -- nothing fetched")
-    end
-    t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS }
-    return nil
-  end
   local e, d, ways, refused = reachable(c, t, item, want, far_ok and deficit)
   if e == "far" then
     return "far"
@@ -383,7 +285,7 @@ function M.take_near(c, item, want)
     if got >= want then
       break
     end
-    local inv = e.valid and source_inv(e)
+    local inv = e.valid and Sources.source_inv(e)
     if inv and inv.get_item_count(item) > 0 then
       got = got + take(c, e, item, want - got)
     end
@@ -429,9 +331,9 @@ local function miss_text(near, timed_out, left_out, no_stand)
   if left_out then
     text = text
       .. "; "
-      .. M.STORE_MISSES
-      .. " walks to it missed: left out of every fetch for "
-      .. M.UNREACHABLE_TICKS
+      .. Sources.STORE_MISSES
+      .. " walks to it missed: closed to her for "
+      .. Sources.UNREACHABLE_TICKS
       .. " ticks"
   end
   return text
@@ -516,9 +418,9 @@ function M.no_path(t)
     .. ": "
     .. misses
     .. " walk(s) in a row missed their deadline (a place "
-    .. M.STORE_MISSES
-    .. " walks missed is left out of every fetch for "
-    .. M.UNREACHABLE_TICKS
+    .. Sources.STORE_MISSES
+    .. " walks missed is closed to her for "
+    .. Sources.UNREACHABLE_TICKS
     .. " ticks)"
 end
 

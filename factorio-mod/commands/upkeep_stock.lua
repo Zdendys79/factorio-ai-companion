@@ -6,13 +6,12 @@
 -- for a companion with upkeep on.
 --
 -- For each item of STOCK_ITEMS: below half a stack in her inventory, a stock need --
--- p = log2(the shortfall to TARGET_SHARE of a stack); its sources are her force's
--- furnaces holding it in their output that no inserter picks from (an output an
--- inserter takes feeds a line, not her) and that the controller did not mark its own --
--- the nearest holding the whole shortfall, else the nearest holding MIN_TAKE (or the
--- whole shortfall, when it is less); one task: a "take_out" there, the shortfall at
+-- p = log2(the shortfall to TARGET_SHARE of a stack); its sources are her force's furnaces and
+-- the item's store chests she may walk to and take from (item_sources), the one item_sources.pick
+-- names; one task: a "take_out" there, the shortfall at
 -- most (never above TARGET_SHARE of a stack, never more than fits her inventory -- a
--- full one takes nothing), priority p kept up to date; none: logged. A task that
+-- full one takes nothing), priority p kept up to date; none: logged, with why a place holding
+-- it is closed to her (P4: a danger). A task that
 -- failed holds its source off for that item (upkeep_part.hold_off), logged (an unreachable
 -- furnace is not walked to again every scan).
 -- The gate (Zdendys: "when she is not building"): no stock task while a build /
@@ -26,9 +25,8 @@ local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
 local targeting = require("commands.task_pool_targeting")
-local F = require("commands.upkeep_feeds")
+local Sources = require("commands.item_sources")
 local N = require("commands.upkeep_need")
-local Regs = require("commands.upkeep_feed_regs")
 local roles = require("commands.chest_roles")
 local machine_steps = require("commands.task_pool_machine_steps")
 local rail_parts = require("commands.rail_parts")
@@ -49,7 +47,6 @@ function M.is_stock_item(item)
 end
 M.LOW_SHARE = N.STOCK_LOW_SHARE -- below this share of a stack: a need
 M.TARGET_SHARE = N.STOCK_TARGET_SHARE -- what a stock task fills up to
-M.MIN_TAKE = 10 -- a source holding less (unless the whole need) is no source
 M.MAX_TASKS = 2
 local NOSOURCE_LOG_TICKS = 18000
 local BUILDING = { build = true, relocate = true, dismantle = true }
@@ -136,10 +133,8 @@ end
 -- her: Zdendys's store); 0 for anything else.
 local function source_count(e, item)
   local inv = nil
-  if e.valid and e.type == "furnace" then
-    inv = e.get_inventory(defines.inventory.crafter_output)
-  elseif e.valid and roles.store(e, item) then
-    inv = e.get_inventory(defines.inventory.chest)
+  if e.type == "furnace" or roles.store(e, item) then
+    inv = Sources.source_inv(e)
   end
   return inv and inv.get_item_count(item) or 0
 end
@@ -149,45 +144,23 @@ local function held_off(e, off, item)
   return BackOff.held(off, pos_key(e.position) .. "|" .. item) ~= nil
 end
 
--- The source for `want` of `item` nearest her among `furnaces`: (furnace, count there)
--- or nil -- one holding the whole of it, else the nearest holding MIN_TAKE at least (no
--- walk for a plate or two); never a furnace the controller marked its own (it loads
--- and empties it itself -- oil_ops' temporary smelt furnace waits for its product
--- there), nor one held off for this item (`off`).
-local function source_for(c, furnaces, off, item, want)
-  local pos = c.entity.position
-  local least = math.min(M.MIN_TAKE, want)
-  local whole, whole_d, whole_n, some, some_d, some_n = nil, math.huge, 0, nil, math.huge, 0
-  for _, e in pairs(furnaces) do
-    local n = source_count(e, item)
-    if
-      n >= least
-      and not held_off(e, off, item)
-      and not Regs.own(e)
-      and (e.type ~= "furnace" or not F.picked_from(e))
-    then
-      local d = u.distance(pos, e.position)
-      if n >= want and d < whole_d then
-        whole, whole_d, whole_n = e, d, n
-      end
-      if d < some_d then
-        some, some_d, some_n = e, d, n
-      end
-    end
-  end
-  if whole then
-    return whole, whole_n
-  end
-  return some, some_n
+-- The source for `want` of `item` among `places` (item_sources.pick; none held off for this item,
+-- `off`): {entity, count, distance} or nil, and why a place holding it is closed to her, or nil.
+local function source_for(c, places, off, item, want)
+  local source, _, closed = Sources.pick(places, item, want, c.entity.position, function(e)
+    return held_off(e, off, item) and 0 or source_count(e, item)
+  end)
+  return source, closed
 end
 
 -- The nearest belt END within BELT_SEARCH_R (and nearer than `limit`) whose full lanes of
 -- the item carry at least `least` of it, with the count -- or nil (a player's pick-up off a
 -- belt: the stock's source when it is nearer than a furnace or a store; only a backed-up
--- belt end -- task_pool_machine_steps.run_take_belt).
+-- belt end -- task_pool_machine_steps.run_take_belt -- open to her: item_sources); and why one
+-- that would do is closed to her, or nil.
 local function belt_source(c, item, least, limit)
   local pos = c.entity.position
-  local best, best_d, best_n = nil, math.min(limit, BELT_SEARCH_R), 0
+  local best, best_d, best_n, closed = nil, math.min(limit, BELT_SEARCH_R), 0, nil
   for _, b in
     pairs(base_map.find {
       surface = c.entity.surface,
@@ -207,12 +180,17 @@ local function belt_source(c, item, least, limit)
           n = n + line.get_item_count(item)
         end
       end
+      local open, why = false, nil
       if n >= least then
+        open, why = Sources.open_place(b)
+      end
+      if open then
         best, best_d, best_n = b, d, n
       end
+      closed = closed or why
     end
   end
-  return best, best_n
+  return best, best_n, closed
 end
 
 -- Forget ended tasks; one that failed holds its source off for its item, every failure
@@ -251,24 +229,27 @@ local function stock_places(c)
 end
 
 -- Where `want` of `item` is taken from (a furnace output, a store chest, or a nearer belt
--- not held off): the source, how many it gives, the step type; nil when none.
+-- not held off): {entity, count, step = its take's step type}, or nil and why a place holding it
+-- is closed to her (nil: none is).
 local function pick_source(k, item, want)
   local c, off = k.c, k.off
-  k.furnaces = k.furnaces or stock_places(c) -- (one surface search per scan, only when a task is due)
-  local src, n = source_for(c, k.furnaces, off, item, want)
-  local step_type = "take_out"
-  local limit = src and u.distance(c.entity.position, src.position) or math.huge
-  local belt, bn = belt_source(c, item, math.min(M.MIN_TAKE, want), limit)
+  k.places = k.places or stock_places(c) -- (one surface search per scan, only when a task is due)
+  local source, closed = source_for(c, k.places, off, item, want)
+  local limit = source and source.distance or math.huge
+  local belt, belt_count, belt_closed = belt_source(c, item, math.min(Sources.MIN_TAKE, want), limit)
   if belt and not held_off(belt, off, item) then
-    src, n, step_type = belt, bn, "take_belt"
+    return { entity = belt, count = belt_count, step = "take_belt" }
   end
-  return src, n, step_type
+  if source then
+    return { entity = source.entity, count = source.count, step = "take_out" }
+  end
+  return nil, closed or belt_closed
 end
 
 -- A task taking `want` of `item` for her stock, from its source (or the missing source logged).
 local function submit_take(k, item, want, have)
-  local src, n, step_type = pick_source(k, item, want)
-  if not src then
+  local source, closed = pick_source(k, item, want)
+  if not source then
     k.log_once(
       "nosource",
       k.cid,
@@ -276,25 +257,21 @@ local function submit_take(k, item, want, have)
       NOSOURCE_LOG_TICKS,
       string.format(
         "upkeep stock: %d %s on hand (under half a stack) and no furnace output, "
-          .. "store chest or belt to take it from",
+          .. "store chest or belt to take it from%s",
         have,
-        item
+        item,
+        closed and (" (one holding it is closed to her: " .. closed .. ")") or ""
       )
     )
     return
   end
+  local at = source.entity.position
   local r = ledger.submit_task(k.cid, {
-    {
-      type = step_type,
-      x = src.position.x,
-      y = src.position.y,
-      item = item,
-      count = math.min(want, n),
-    },
+    { type = source.step, x = at.x, y = at.y, item = item, count = math.min(want, source.count) },
   }, "upkeep", priority_of(want))
   if r.task_id then
     k.mine[item] = r.task_id
-    k.from[item] = pos_key(src.position)
+    k.from[item] = pos_key(at)
     k.open = k.open + 1
   else
     u.log_error("upkeep stock: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
@@ -363,21 +340,6 @@ function M.status(cid)
   return Part.open_list(s.tasks and s.tasks[cid], function(_t, item)
     return { item = item, at = from[item] }
   end)
-end
-
--- Whether an open stock task of any companion takes `item` from the furnace output at
--- `pos` ("x,y") -- the fetch of a hand craft's material leaves that one (task_pool_fetch:
--- else the stock task found it emptied and held a good source off).
-function M.claimed(pos, item)
-  local s = storage.upkeep and storage.upkeep.stock
-  for cid, from in pairs((s and s.from) or {}) do
-    local task_id = s.tasks and s.tasks[cid] and s.tasks[cid][item]
-    local t = task_id and storage.tasks[task_id]
-    if from[item] == pos and t and t.status == "active" then
-      return true
-    end
-  end
-  return false
 end
 
 -- Whether the companion has stock task records left (upkeep.tick: clean them up while off).

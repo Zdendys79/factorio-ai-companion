@@ -1,11 +1,11 @@
 -- The gather queue's APPROACH state (queues_gather.lua): she walks onto the ore tile; an
 -- obstacle beside it she clears, a tile no route reaches or a walk that stalls is
--- blacklisted (after one respawn of her body), and the next candidate is found.
+-- blacklisted and the next candidate is found; two tiles in a row no route reaches end the
+-- gather with that cause.
 local u = require("commands.init")
 local core = require("commands.queues_core")
 local nearest = require("commands.nearest")
 local obstruction = require("commands.gather_obstruction")
-local respawn = require("commands.queues_gather_respawn")
 local stand_spot = require("commands.stand_spot")
 local walks = require("commands.walk")
 
@@ -59,19 +59,18 @@ local function stands_still_near(cid, q, c)
   return false
 end
 
--- (two in a row again after the respawn: her spot still the likelier cause --
--- the gather ends with what it has and condemns no more tiles)
+-- Two tiles in a row no route reaches: where she stands is the likelier cause (a shore, a ring
+-- of trees) -- the gather ends with what it has, names it (none_why) and condemns no tile for it.
 local function give_up_no_route(cid, q, c)
-  if q.last_no_route then
-    q.blacklist[q.last_no_route] = nil
-  end
+  q.blacklist[q.last_no_route] = nil
+  q.none_why = string.format(
+    "no route to two %s tiles in a row from (%.1f,%.1f)",
+    q.resource,
+    c.entity.position.x,
+    c.entity.position.y
+  )
   u.log_error(
-    string.format(
-      "gather_queues: no route to '%s' twice in a row again after her respawn for "
-        .. "companion %d -- the gather ends, no more tiles blacklisted",
-      q.resource,
-      cid
-    ),
+    string.format("gather_queues: companion %d's gather ends -- %s", cid, q.none_why),
     "gather_no_route"
   )
   q.walk = nil
@@ -80,49 +79,15 @@ local function give_up_no_route(cid, q, c)
   q.state = "done"
 end
 
--- Two verdicts in a row: her body respawned once on a free spot, both tiles judged again.
-local function respawn_for_route(cid, q, c)
-  q._no_route_respawned = true
-  q.no_route_run = 0
-  if q.last_no_route then
-    q.blacklist[q.last_no_route] = nil
-  end
-  q.last_no_route = nil
-  if not respawn.respawn(cid, c) then
-    q.walk = nil -- (no respawn: this tile by the deadline below)
-    return
-  end
-  local walk = stand_spot.walk(q.walk.target, MINE_ADJACENT_RANGE, q.entity_pos)
-  q.walk = walks.set(cid, walk, "gather approach")
-  q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
-  u.log_error(
-    string.format(
-      "gather_queues: no route to '%s' twice in a row for companion %d -- her "
-        .. "entity respawned on a free spot, the tiles judged again",
-      q.resource,
-      cid
-    ),
-    "gather_no_route"
-  )
-end
-
 -- the pathfinder found no route to this tile even with its wide goal tolerance:
 -- this one tile is unreachable now (blacklisted at once -- the deadline below
 -- would walk the straight line toward it until it ran out), the next candidate
 -- tried. A verdict is about her start and the tile together: a second one in a
--- row may come from where she stands (a shore, a ring of trees) -- then once per
--- gather her entity is respawned on a free spot (as the deadline's stall guard
--- does) and both tiles are judged again from there; two in a row again after it
--- end the gather (no tile condemned for her spot)
+-- row ends the gather (give_up_no_route)
 local function no_route(cid, q, c)
   q.no_route_run = (q.no_route_run or 0) + 1
-  q.blacklist = q.blacklist or {}
-  if q.no_route_run >= 2 and q._no_route_respawned then
+  if q.no_route_run >= 2 then
     give_up_no_route(cid, q, c)
-    return
-  end
-  if q.no_route_run >= 2 and not q._no_route_respawned then
-    respawn_for_route(cid, q, c)
     return
   end
   u.log_error(
@@ -137,59 +102,9 @@ local function no_route(cid, q, c)
     "gather_no_route"
   )
   q.last_no_route = _tile_key(q.entity_pos)
+  q.blacklist = q.blacklist or {}
   q.blacklist[q.last_no_route] = true
   q.walk = nil
-  walks.stop(cid, c.entity)
-  q.state = "find"
-end
-
--- cannot reach this patch -> blacklist + try next
-local function stalled(cid, q, c)
-  -- APPROACH-STALL-RESPAWN (2026-07-13): mirrors the identical guard added to
-  -- process_queue's generic UNIVERSAL_STALE_TICKS backstop above (see its own much
-  -- longer comment for the full root-cause analysis -- the "667 coal tiles
-  -- blacklisted within one fresh episode" incident). In practice the generic
-  -- backstop's 600-tick threshold sits below this deadline's own >=1800-tick floor
-  -- and usually fires first, but a companion that keeps moving (resetting the
-  -- generic backstop's staleness clock) without ever actually reaching q.entity_pos
-  -- can still land here -- give it the SAME one respawn-and-retry chance before
-  -- condemning the whole neighborhood, for consistency and defense in depth.
-  if not q._approach_stall_respawned and respawn.respawn(cid, c) then
-    q._approach_stall_respawned = true
-    q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
-    u.log_error(
-      string.format(
-        "gather_queues approach_deadline: approach toward '%s' at (%.1f,%.1f) stalled "
-          .. "for companion %d -- respawned its entity and retrying the SAME target once "
-          .. "before blacklisting that tile",
-        q.resource,
-        q.entity_pos.x,
-        q.entity_pos.y,
-        cid
-      ),
-      "gather_queue"
-    )
-    return
-  end
-  q.no_route_run = 0 -- (no verdict: the run of verdicts ends)
-  q.blacklist = q.blacklist or {}
-  -- NARROWED to the single candidate tile only (2026-07-21, Zdendys's own
-  -- explicit decision after discussing the tradeoff live): the original
-  -- radius=15 "whole neighborhood" sweep (kept here in history: blacklisting
-  -- every tile of `resource` within patch range, on the theory that an
-  -- entirely unreachable patch -- e.g. coal across water -- is typically
-  -- dozens of adjacent 1-tile entities at nearly identical distance, so
-  -- sweeping saved O(patch size) repeated deadline cycles) was the
-  -- suspected root cause of the recurring "mass-coal-blacklist" bug
-  -- (mass_coal_blacklist_recurs_despite_respawn_retry_fix_2026_07_18.md):
-  -- Zdendys's own 4-state resource-tile model treats blacklisting as
-  -- something that should never happen based on an ASSUMED regional
-  -- property. Accepted tradeoff, explicit and deliberate: a genuinely
-  -- unreachable whole patch across water will now need one approach_deadline
-  -- cycle PER TILE to exhaust instead of one sweep -- slower in that
-  -- specific case, but no longer risks wrongly condemning reachable coal
-  -- alongside genuinely-unreachable coal.
-  q.blacklist[_tile_key(q.entity_pos)] = true
   walks.stop(cid, c.entity)
   q.state = "find"
 end
@@ -260,12 +175,12 @@ function M.tick(cid, q, c)
   end
   if d_to_target <= MINE_ADJACENT_RANGE and may_mine(cid, q, c) then
     walks.stop(cid, c.entity)
-    q.no_route_run = 0 -- (a tile reached: the run of verdicts ends)
+    q.no_route_run, q.stall_run = 0, 0 -- (a tile reached: the runs of verdicts and stalls end)
     q.state = "mine"
   elseif walks.is_mine(cid, q.walk) and q.walk.no_path_tick then
     no_route(cid, q, c)
   elseif game.tick >= (q.approach_deadline or 0) + u.clearing_grace(cid) then
-    stalled(cid, q, c)
+    core.leave_stalled_tile(cid, c, q, "her walk to it ran past its deadline")
   end
 end
 

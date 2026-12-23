@@ -48,10 +48,11 @@ local function task_eff(t, c)
 end
 M.task_eff = task_eff
 
--- Whether her open task `t` (id `task_id`) can go next. (`exclude`: a task id, or a set of them)
+-- Whether her open task `t` (id `task_id`) can go next. (`exclude`: a task id, or a set of them;
+-- a step a wave or a camp holds is left out until its next look: task_book.look_due)
 local function ready_for(task_id, t, exclude)
   local left_out = type(exclude) == "table" and exclude[task_id] or task_id == exclude
-  return task_ready(t) and t.cursor <= #t.steps and not left_out
+  return task_ready(t) and t.cursor <= #t.steps and not left_out and task_book.look_due(t)
 end
 
 -- Whether `eff` of task `id` beats the best so far (`best_eff` of `best_id`); a tie goes
@@ -185,10 +186,15 @@ M.pick_next = pick_next
 -- Whether the walk of `active` (task t, its step) gives way to a better step now -- only
 -- a step with a position of its own (review: a position-less step counts as distance 0,
 -- its full priority -- an ensure_item / the coal fetch's mining, whose gather walks far
--- itself, would drop every walk; it waits for her to be free, as before).
+-- itself, would drop every walk; it waits for her to be free, as before) and never a step a wave
+-- or a camp held (task_book.held: taken up when she is free, so she does not swing between
+-- the two at the edge of a camp's sight).
 function M.walk_preempted(cid, c, active, t)
   local best_id, best_eff, best_pos = pick_next(cid, c)
   if not best_id or best_id == active.task_id or not best_pos then
+    return false
+  end
+  if best_id ~= M.CONTROLLER and task_book.held(storage.tasks[best_id]) then
     return false
   end
   return best_eff > task_eff(t, c) * PREEMPT_MARGIN

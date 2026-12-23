@@ -11,12 +11,13 @@
 --   renew(cid)                      -- her mining goes on for a job that starts each entity once
 --   stop(cid, e)                    -- whatever she mines, she stops
 --   mining(cid)                     -- whether a job holds her mining now
+--   HELD_TICKS                      -- how long a hold lasts that nobody renews
 -- `cid` is the companion's id, `e` her character. Which entity, how long at most and which ones are
 -- given up is the caller's. This module requires nothing: every job that mines requires it.
 local M = {}
 
 -- ticks: a job that has not held her mining for this long mines no more (each job's cycle is 5)
-local HELD_TICKS = 60
+M.HELD_TICKS = 60
 
 function M.renew(cid)
   storage.hand_mining = storage.hand_mining or {}
@@ -50,7 +51,7 @@ end
 
 function M.mining(cid)
   local held = storage.hand_mining and storage.hand_mining[cid]
-  return held ~= nil and game.tick - held <= HELD_TICKS
+  return held ~= nil and game.tick - held <= M.HELD_TICKS
 end
 
 return M

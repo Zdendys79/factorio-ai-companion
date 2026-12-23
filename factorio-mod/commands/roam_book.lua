@@ -22,6 +22,9 @@
 --                        twice, dropped into that knot's record (its older id, marks and past
 --                        holds kept; no fought camp, never booked destroyed)
 --   at(si, p)         -- the booked group whose danger holds point `p` on surface si now, or nil
+--   groups_near(si, box), group_among(near, p) -- the booked groups whose danger may hold a point
+--                        of the box {x1, y1, x2, y2} now, in at's order; at's answer for a point
+--                        of that box from them (a band's points tested against these alone)
 --   centre(rec)       -- where the record's group is now: a group on its way (heading: its run per
 --                        tick) carried on from where it was noted, within its life; any other
 --                        where it was seen
@@ -54,6 +57,7 @@
 --                        holds_work}: `id` the record's own number, kept while the group moves
 --                        within its danger (Python keys its holds by it, not by the place)
 --   camp_at(si, p)    -- the camp whose danger holds point `p`, the nearest centre of those, or nil
+--   camps_near(si, box), camp_among(near, p) -- the same for the camps and camp_at
 --   fight(si, at, on) -- the camp `at` names (its `id`, an order's camp; else its place: camp_at)
 --                        marked fought or not: a fought one is never judged empty by a look
 --   units(surface, at) -- the units standing in that camp's danger now (none with no camp there):
@@ -153,14 +157,33 @@ local function may_be(rec, si, still)
 end
 
 
-function M.at(si, p)
-  for i = #book(), 1, -1 do -- (the newest first)
-    local rec = book()[i]
-    if rec.si == si and live(rec) and u.distance(centre(rec), p) <= rec.radius then
-      return rec
+local function point_box(p)
+  return { x1 = p.x, y1 = p.y, x2 = p.x, y2 = p.y }
+end
+
+function M.groups_near(si, box)
+  local near, list = {}, book()
+  for i = #list, 1, -1 do -- (the newest first)
+    local rec = list[i]
+    local at = rec.si == si and live(rec) and centre(rec)
+    if at and geometry.box_gap(box, at) <= rec.radius then
+      near[#near + 1] = { rec = rec, centre = at }
+    end
+  end
+  return near
+end
+
+function M.group_among(near, p)
+  for _, group in ipairs(near) do
+    if u.distance(group.centre, p) <= group.rec.radius then
+      return group.rec
     end
   end
   return nil
+end
+
+function M.at(si, p)
+  return M.group_among(M.groups_near(si, point_box(p)), p)
 end
 
 -- Whether the point (px, py) lies within `reach` of the segment (ax, ay)-(bx, by).
@@ -278,15 +301,29 @@ function M.migrate()
   end
 end
 
-function M.camp_at(si, p)
-  local best, nearest = nil, math.huge
+function M.camps_near(si, box)
+  local near = {}
   for _, rec in ipairs(book()) do
+    if rec.si == si and is_camp(rec) and live(rec) and geometry.box_gap(box, rec) <= rec.radius then
+      near[#near + 1] = rec
+    end
+  end
+  return near
+end
+
+function M.camp_among(near, p)
+  local best, nearest = nil, math.huge
+  for _, rec in ipairs(near) do
     local d = u.distance(rec, p)
-    if rec.si == si and is_camp(rec) and live(rec) and d <= rec.radius and d < nearest then
+    if d <= rec.radius and d < nearest then
       best, nearest = rec, d
     end
   end
   return best
+end
+
+function M.camp_at(si, p)
+  return M.camp_among(M.camps_near(si, point_box(p)), p)
 end
 
 function M.met_on(si, from, camp)

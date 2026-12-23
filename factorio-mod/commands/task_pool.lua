@@ -114,7 +114,8 @@
 --     no_mine="never": the same, and nobody mines it -- the furnace feed's, a clearing kit's;
 --     carried down to a crafted item's ingredients); no_wait=true
 --     (a raw material only from what the stores hold now: where it would wait for the
---     drills, the step fails "no store of NAME ..." at once -- the controller's coal rescue);
+--     drills, the step fails "no store of NAME ..." at once, and where it would wait for room,
+--     "no room in her inventory for NAME" -- the controller's coal rescue);
 --     arms=true (no wait for it or its ingredients -- a furnace, the drills, room: where it
 --     would wait, the step fails "arms: no wait for NAME (it would wait: N short)" at once --
 --     the carry upkeep's arms); keep=true (her own arms keep, bounded by it: crafted though
@@ -284,13 +285,19 @@ local function hold_for_fight(cid, c, active, t, step)
 end
 
 -- Whether her walk to the step's place runs into a wave at the base (looked at every
--- wave_guard.RECHECK ticks, the companions spread over them): the step is held as in a fight.
+-- wave_guard.RECHECK ticks, the companions spread over them): the step is held as in a fight --
+-- what it did kept, its task alone waiting (wave_guard.hold_task), the pool going on with her next.
 local function into_wave(cid, c, active, t, step)
   if active.state ~= "walking" or not wave_guard.looks_now(cid) then
     return false
   end
   local pos, q = targeting.step_target_pos(t, step), walks.get(cid)
-  return wave_guard.blocks(cid, c.entity, pos, pos and targeting.step_reach(c.entity, step), q) ~= nil
+  local reach = pos and targeting.step_reach(c.entity, step)
+  if wave_guard.blocks(cid, c.entity, pos, reach, q, active.task_id) == nil then
+    return false
+  end
+  wave_guard.hold_task(t)
+  return true
 end
 
 -- Whether her step is held now: she fights, or its walk runs into a wave.

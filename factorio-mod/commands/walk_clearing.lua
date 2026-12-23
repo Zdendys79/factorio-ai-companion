@@ -1,23 +1,20 @@
 -- Clearing the trees and rocks in her way while she walks (control.lua's walking
--- queues): which obstacle she mines (q.clearing_target), with the engine's own sustained
--- mining, how long before she leaves it, and the obstacles a path waypoint is flagged for.
+-- queues): which obstacle she mines (q.clearing_target) by the one mining act (felling.mine, its
+-- clock in q.clearing_clock), which she leaves for this walk, and the obstacles a path waypoint is
+-- flagged for.
 -- A walk marked q.no_clearing (a combat flight: standing to mine among the units she flees kills
 -- her) mines nothing: its stuck steps are the steering's bypass and re-path.
 local u = require("commands.init")
 local queues_core = require("commands.queues_core")
 local inv_watch = require("commands.inventory_watch")
+local felling = require("commands.felling")
 local obstacles = require("commands.walk_obstacles")
-local hand_mining = require("commands.hand_mining")
 
 local M = {}
 
 -- how far from the point a tile ahead of her an obstacle counts as in her way (a
 -- big rock's centre lies ~1.5 tiles from where she stops at it)
 local IN_WAY_R = 1.5
--- the longest she mines one obstacle on the way before she leaves it for this walk (a
--- tree takes ~66 ticks, a huge rock a few hundred; one that never comes down -- her
--- inventory full -- must not hold her: review)
-local CLEAR_TARGET_MAX_TICKS = 900
 
 -- Whether she stands mining the obstacle in her way, within her reach.
 function M.mining_in_reach(q, e)
@@ -28,13 +25,19 @@ function M.mining_in_reach(q, e)
     and e.can_reach_entity(q.clearing_target)
 end
 
+-- She mines no obstacle any more: none is her target.
+local function drop_target(q)
+  q.clearing_target, q.clearing_clock = nil, nil
+end
+
 -- The obstacle she mined is gone, or she walked away from it: the target is dropped.
 local function drop_finished_target(q, e)
   if q.clearing_target and not q.clearing_target.valid then
-    q.clearing_target = nil -- previous target is gone (fully mined, or otherwise removed)
-    -- (the time spent on an obstacle that came down: the pool step's walk grace)
-    q.clearing_ticks = (q.clearing_ticks or 0) + (q.clearing_pending or 0)
-    q.clearing_pending = nil
+    -- (the time she mined an obstacle that came down is progress, not a stall: a pool step's walk
+    -- deadline is moved on by it -- u.clearing_grace; one left standing gives no grace)
+    local since = q.clearing_clock and q.clearing_clock.since or game.tick
+    q.clearing_ticks = (q.clearing_ticks or 0) + game.tick - since
+    drop_target(q) -- (fully mined, or otherwise removed)
     inv_watch.gained(e) -- (its wood or stone came into her inventory)
   end
   -- Stale-but-still-valid target guard (cubic-dev-ai bot, 2026-07-05): a target only
@@ -50,8 +53,7 @@ local function drop_finished_target(q, e)
   -- (4) either scan below can acquire a target from, so this only fires once the
   -- companion has clearly moved on, not from ordinary approach jitter at the boundary.
   if q.clearing_target and u.distance(e.position, q.clearing_target.position) > 6 then
-    q.clearing_target = nil
-    q.clearing_pending = nil -- (left standing: no progress, no grace)
+    drop_target(q)
   end
 end
 
@@ -84,40 +86,30 @@ local function pick_target_ahead(q, e)
   end
 end
 
--- The time she mines her target is counted; past CLEAR_TARGET_MAX_TICKS it is left.
-local function time_target(cid, q, e)
-  if not q.clearing_target then
+-- `obstacle` is the one she mines on her way: one cycle of it (felling.mine). One that does not
+-- come down is left for this walk (logged); one her inventory does not take is dropped, and
+-- walk_obstacles.minable_ahead passes it with its reason and asks for the room.
+local function mine(cid, q, e, obstacle)
+  q.clearing_target, q.clearing_clock = obstacle, q.clearing_clock or {}
+  local answer = felling.mine(cid, e, q.clearing_clock, obstacle)
+  if answer == "mining" then
     return
   end
-  -- (the time she mines an obstacle on the way is progress, not a stall: a pool
-  -- step's walk deadline is moved on by it once the obstacle is down -- an
-  -- obstacle that never comes down gives no grace; task_pool.lua; factorio-ai
-  -- smoke_full_1119i: a 130-tile walk through forest took 2763 ticks, past its
-  -- 25 ticks a tile)
-  q.clearing_pending = (q.clearing_pending or 0) + 5
-  if q.clearing_pending > CLEAR_TARGET_MAX_TICKS then
-    -- it does not come down: left for this walk, no grace for it (logged)
+  if answer == "spent" then
     q.clear_skip = q.clear_skip or {}
-    q.clear_skip[queues_core.tile_key(q.clearing_target.position)] = true
+    q.clear_skip[queues_core.tile_key(obstacle.position)] = true
     u.log_error(
       string.format(
-        "walk: %s at (%.1f,%.1f) not down after %d ticks of " .. "mining -- left, the walk goes on",
-        q.clearing_target.name,
-        q.clearing_target.position.x,
-        q.clearing_target.position.y,
-        q.clearing_pending
+        "walk: %s at (%.1f,%.1f) not down after %d ticks of mining -- left, the walk goes on",
+        obstacle.name,
+        obstacle.position.x,
+        obstacle.position.y,
+        game.tick - q.clearing_clock.since
       ),
       "walk_clearing"
     )
-    q.clearing_target, q.clearing_pending = nil, nil
-    hand_mining.stop(cid, e)
   end
-end
-
--- `obstacle` becomes the one she mines on her way.
-local function take_target(cid, q, e, obstacle)
-  q.clearing_target = obstacle
-  hand_mining.start(cid, e, obstacle)
+  drop_target(q)
 end
 
 -- One update of a walk's clearing (Zdendys: any tree or rock she meets, within reach of her, she
@@ -129,15 +121,14 @@ function M.tick(cid, q, e)
   end
   drop_finished_target(q, e)
   pick_target_ahead(q, e)
-  time_target(cid, q, e)
   if q.clearing_target then
-    hand_mining.start(cid, e, q.clearing_target)
+    mine(cid, q, e, q.clearing_target)
   end
 end
 
 -- A flagged waypoint's blocker found: she mines it now (logged).
 local function clear_blocker(cid, q, e, goal, blocker)
-  take_target(cid, q, e, blocker)
+  mine(cid, q, e, blocker)
   -- Positive-path diagnostic (task #49, 2026-07-09): without this, a run
   -- where the flag fires AND gets successfully cleared looks IDENTICAL to a
   -- run where it never fired at all (both show 0 walk_path_* log entries) --
@@ -218,7 +209,7 @@ function M.stuck_scan(cid, q, e, moved)
     local nearby = obstacles.find_clearable_obstacles(e.surface, e.position, 4)
     local near = obstacles.minable_ahead(e, q, nearby, e.position, obstacles.walk_heading(q), nil)
     if near then
-      take_target(cid, q, e, near)
+      mine(cid, q, e, near)
     end
   end
 end

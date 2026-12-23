@@ -129,6 +129,24 @@ function M.consume(t, item, n)
   end
 end
 
+-- A standing piece is task `t`'s: it joins t.placed at its real position (what to pick up again
+-- after a task that did not finish).
+-- @param piece LuaEntity|table {name, position, direction}
+-- @param adopted boolean|nil it stood before the task: marked, so a failed task's pick-up leaves it
+function M.record_piece(t, piece, adopted)
+  local rec = rail_parts.record(piece.name, piece.position, piece.direction)
+  rec.adopted = adopted or nil
+  t.placed = t.placed or {}
+  t.placed[#t.placed + 1] = rec
+end
+
+-- A piece a step of task `t` put down (record_piece's arguments): its items leave the reservations,
+-- and it is the task's.
+function M.put_down(t, piece, adopted)
+  M.consume(t, rail_parts.item_of(piece.name))
+  M.record_piece(t, piece, adopted)
+end
+
 local function release_reservations(t)
   for item in pairs(t.reserved or {}) do
     R.add(t.cid, item, -own_unused(t, item))
@@ -399,7 +417,6 @@ local function clear_ensure_ctx(t)
   t.ctx.room_wait_deadline = nil
   t.ctx.fetch, t.ctx.fetch_tried, t.ctx.fetch_next_scan = nil, nil, nil
   t.ctx.fetch_misses, t.ctx.fetch_missed, t.ctx.fetch_walled_in = nil, nil, nil
-  t.ctx.fetch_noroom_logged = nil
 end
 
 -- The step at t.cursor's record in t.step_ticks (the run's timeline, task_journal): its

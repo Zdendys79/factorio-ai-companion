@@ -24,12 +24,15 @@
 --   of them, each on a turret's grid (whole), `gap` off every spot of `taken` and of its own, and
 --   one `fits(spot)` accepts: the first `count`, or nil when fewer stand;
 -- - whole(p): the point on a gun turret's grid (its centre a whole tile);
--- - blockers(surface, spot): the trees and rocks standing on a spot (her felling), {} when none;
+-- - blockers(surface, spot): the trees, rocks and lying items a turret on a spot collides with (hers
+--   to clear), {} when none -- or when no clearing makes it a spot (state nil);
 -- - fell_ticks(e, spot, look): the ticks she fells them in -- each one's mining time (its
 --   prototype's mineable_properties) at her mining speed (her prototype's, with the force's manual
 --   and her own modifiers), rounded up to her looks (`look` ticks: one is mined at a time);
--- - state(surface, force, spot): "free", "fell" (only trees, rocks or a character on it) or nil.
+-- - state(surface, force, spot): "free", "fell" (only what she clears or a character on it) or nil:
+--   the mod's one test of a building's place (clearable.placeable).
 local u = require("commands.init")
+local clearable = require("commands.clearable")
 local geometry = require("commands.geometry")
 local tools = require("commands.combat_tools")
 
@@ -39,21 +42,9 @@ M.SPOT_GAP = 2.5 -- tiles between two turret spots (a gun turret is 2 x 2)
 M.TRIES = 4 -- places tried for each turret
 M.SIDE_ANGLE = math.pi / 2 -- radians to either side of the gather point pick_along slides to
 local HALF = 1 -- half a gun turret's side
-local FELLED = { tree = true, ["simple-entity"] = true } -- (trees and rocks: she mines them)
-local PASSING = { character = true } -- (a member stands there only for a moment)
-
-local function box(spot)
-  return { { spot.x - HALF, spot.y - HALF }, { spot.x + HALF, spot.y + HALF } }
-end
 
 function M.blockers(surface, spot)
-  local out = {}
-  for _, entity in pairs(surface.find_entities_filtered({ area = box(spot) })) do
-    if FELLED[entity.type] then
-      out[#out + 1] = entity
-    end
-  end
-  return out
+  return clearable.in_way(surface, tools.TURRET, spot) or {}
 end
 
 function M.fell_ticks(e, spot, look)
@@ -68,19 +59,7 @@ function M.fell_ticks(e, spot, look)
 end
 
 function M.state(surface, force, spot)
-  if surface.can_place_entity({ name = tools.TURRET, position = spot, force = force }) then
-    return "free"
-  end
-  local found = surface.find_entities_filtered({ area = box(spot) })
-  if #found == 0 then
-    return nil -- (water, a cliff's ground: nothing she can clear)
-  end
-  for _, entity in pairs(found) do
-    if not (FELLED[entity.type] or PASSING[entity.type]) then
-      return nil
-    end
-  end
-  return "fell"
+  return clearable.placeable(surface, tools.TURRET, spot, nil, force)
 end
 
 function M.whole(p)

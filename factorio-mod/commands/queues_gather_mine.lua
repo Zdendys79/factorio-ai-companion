@@ -1,7 +1,8 @@
 -- The gather queue's MINE state (queues_gather.lua): she mines the ore tile natively (its
--- entity selected, mining_state held) until the target is met; a tile that cannot be
--- selected, or yields nothing for MINE_STUCK_TICKS, is blacklisted (her body respawned
--- once) and the next candidate is found.
+-- entity selected, mining_state held) until the target is met or her inventory takes no more of
+-- it; a tile that cannot be selected, or yields nothing for MINE_STUCK_TICKS, is blacklisted and
+-- the next candidate is found (a selection refused: her body is replaced before the tile is
+-- blamed, queues_gather_respawn.lua).
 local u = require("commands.init")
 local core = require("commands.queues_core")
 local inv_watch = require("commands.inventory_watch")
@@ -9,6 +10,7 @@ local obstruction = require("commands.gather_obstruction")
 local clearing_release = require("commands.clearing").release
 local respawn = require("commands.queues_gather_respawn")
 local find = require("commands.queues_gather_find")
+local Room = require("commands.upkeep_room")
 local hand_mining = require("commands.hand_mining")
 local closest_in = require("commands.nearest").closest_in
 
@@ -33,7 +35,6 @@ local function track_progress(q, gathered)
   if q.mine_gathered_at_entry == nil or gathered ~= q.mine_gathered_at_entry then
     q.mine_gathered_at_entry = gathered
     q.mine_stuck_ticks = 0
-    q.mine_stuck_streak = 0 -- real progress -- any prior stuck-escalation streak no longer matters
   else
     q.mine_stuck_ticks = (q.mine_stuck_ticks or 0) + TICK_INTERVAL
   end
@@ -45,8 +46,9 @@ local function minable(surf, e)
 end
 
 -- The ore tile she mines now and how far it is: the one of the last cycle for as long as it may be
--- mined and is in her reach, else the nearest. Of two tiles about equally near, now one and now the
--- other would be the nearest, and each change of her selection loses the mining done so far.
+-- mined and is in her reach, else the nearest this gather has not given up. Of two tiles about
+-- equally near, now one and now the other would be the nearest, and each change of her selection
+-- loses the mining done so far.
 local function pick_resource(c, q, surf)
   local kept = q.last_res
   if kept and minable(surf, kept) then
@@ -59,7 +61,7 @@ local function pick_resource(c, q, surf)
   -- may lie just out of her mining reach.
   local candidates = surf.find_entities_filtered { name = q.resource, position = q.entity_pos, radius = 2 }
   local res = closest_in(candidates, c.entity.position, function(e)
-    return minable(surf, e)
+    return minable(surf, e) and not (q.blacklist and q.blacklist[_tile_key(e.position)])
   end)
   return res, res and u.distance(c.entity.position, res.position)
 end
@@ -95,22 +97,26 @@ local function note_resource(q, res, best_d)
   return res_key
 end
 
--- The selection's retry budget ran out: an obstacle's clearing started, else the
--- tile blacklisted, the next candidate found, and her body respawned on the first such
--- episode (the tile cleared again).
+-- The tile is given up for the rest of this gather.
+local function blacklist(q, at)
+  q.blacklist = q.blacklist or {}
+  q.blacklist[_tile_key(at.res.position)] = true
+end
+
+-- The selection's retry budget ran out: an obstacle's clearing started, else her body replaced for
+-- the engine's selection fault (the tile stays allowed: the new body judges it), else the tile given
+-- up.
 local function select_gave_up(cid, c, q, at)
   -- OBSTRUCTION-CLEAR: a tree or rock on or beside the ore tile blocks its
-  -- selection for every body alike (the respawn below cannot help); she clears it
+  -- selection for every body alike (a new one cannot help); she clears it
   -- in real time (gather_obstruction.lua, driven from the top of this state) and
-  -- selects the tile again. Tried once per tile: a tile that still fails after that
-  -- falls through to the blacklist.
+  -- selects the tile again. Tried once per tile.
   if not (q.obs_tried and q.obs_tried[at.key]) and obstruction.start(c, q, at.res, at.key) then
     return
   end
   u.log_error(
     string.format(
-      "gather mine-state: %s at %s never became selectable after %d ticks "
-        .. "(best_d=%.2f) -- blacklisting, trying next patch",
+      "gather mine-state: %s at %s never became selectable after %d ticks (best_d=%.2f)",
       q.resource,
       at.key,
       q.select_fail_ticks,
@@ -118,51 +124,9 @@ local function select_gave_up(cid, c, q, at)
     ),
     "gather_queue"
   )
-  q.blacklist = q.blacklist or {}
-  -- NARROWED to the single tile that actually failed to select (2026-07-21,
-  -- Zdendys's own explicit decision, same live discussion as the
-  -- approach_deadline sweep above): the original radius=15 sweep here was
-  -- built on the theory that select-fail victims cluster regionally, but
-  -- this exact function's own comment history already flagged doubt about
-  -- that ("in roughly half of live test runs the 'didn't stick' failure
-  -- recurs on EVERY candidate tried in the session, not just one bad
-  -- tile" -- SESSION-WIDE, not regional) -- sweeping 15 perfectly good
-  -- neighboring tiles over a per-entity/per-session engine glitch is a
-  -- second, independent suspected contributor to the recurring
-  -- "mass-coal-blacklist" bug, alongside the approach_deadline sweep.
-  -- Blacklist exactly `res` (the specific entity that just failed to
-  -- select), not q.entity_pos (the original approach target, which can
-  -- differ once "mine" has re-derived a closer candidate) or a radius
-  -- sweep around it. just_blacklisted kept as a single-element list so
-  -- the respawn-undo logic below (which iterates it) needs no other
-  -- change.
-  local just_blacklisted = { _tile_key(at.res.position) }
-  q.blacklist[just_blacklisted[1]] = true
-  q.select_fail_ticks = nil
-  q.last_res = nil
-  q.last_res_key = nil
-  q.state = "find"
-  -- ENTITY RESPAWN TRIGGER (2026-07-11, see respawn.respawn's own
-  -- comment above for the full evidence chain, including the same-day
-  -- streak=3 -> streak=1 revision): count consecutive blacklist events with
-  -- NO successful select in between -- reset to 0 the instant a select
-  -- actually sticks below. Live regression testing found this failure is
-  -- strictly bimodal (a candidate either selects every time or fails every
-  -- time for the whole SELECT_FAIL_TICKS budget, never partially), so even
-  -- ONE full lockout episode (SELECT_FAIL_RESPAWN_STREAK=1) is already a
-  -- reliable signal, not noise worth waiting out.
-  q.select_fail_streak = (q.select_fail_streak or 0) + 1
-  if q.select_fail_streak >= respawn.STREAK then
-    if respawn.respawn(cid, c) then
-      -- Only undo THIS sweep's own additions (victims of the broken entity) --
-      -- leave any other pre-existing blacklist entries (approach_deadline
-      -- exclusions, caller-seeded excludes) untouched, see comment above.
-      for _, key in ipairs(just_blacklisted) do
-        q.blacklist[key] = nil
-      end
-      -- (the inventory this tick was given ended with her old body: nothing here reads it)
-    end
-    q.select_fail_streak = 0
+  leave_tile(cid, c, q)
+  if not respawn.selection_failed(cid, c) then
+    blacklist(q, at)
   end
 end
 
@@ -176,7 +140,7 @@ local function select_failed(cid, c, q, at)
 end
 
 -- A tile she has selected and mines brought nothing for MINE_STUCK_TICKS: given up, the next
--- candidate found, and her body respawned (the tile allowed again).
+-- candidate found. Her body is not to blame: its selection took.
 local function stuck(cid, c, q, at, gathered)
   u.log_error(
     string.format(
@@ -191,36 +155,36 @@ local function stuck(cid, c, q, at, gathered)
     ),
     "gather_queue"
   )
-  hand_mining.stop(cid, c.entity)
-  q.blacklist = q.blacklist or {}
-  local just_blacklisted = { _tile_key(at.res.position) }
-  q.blacklist[just_blacklisted[1]] = true
   q.mine_stuck_ticks = 0
   q.mine_gathered_at_entry = nil
-  q.last_res = nil
-  q.last_res_key = nil
-  q.state = "find"
-  -- (its own count: select_fail_streak starts anew at every selection that takes, as this one did)
-  q.mine_stuck_streak = (q.mine_stuck_streak or 0) + 1
-  if q.mine_stuck_streak >= respawn.STREAK then
-    if respawn.respawn(cid, c) then
-      for _, key in ipairs(just_blacklisted) do
-        q.blacklist[key] = nil
-      end
-    end
-    q.mine_stuck_streak = 0
-  end
+  blacklist(q, at)
+  leave_tile(cid, c, q)
 end
 
--- The target met: she stops mining (an obstacle's clearing ends too) and the gather is done.
-local function target_met(cid, c, q)
+-- The gather is done: she stops mining (an obstacle's clearing ends too). `why`: the cause of an end
+-- short of the target.
+local function finish(cid, c, q, why)
   hand_mining.stop(cid, c.entity)
   q.run_end_tick = game.tick
   if q.obs_clear then
     clearing_release(cid, c)
     q.obs_clear = nil
   end
+  q.none_why = why
   q.state = "done"
+end
+
+-- Her inventory takes nothing of the tile: neither the tile nor her body is at fault, and the
+-- put-away that frees a slot starts only once this gather ended (a running gather holds the task
+-- pool: task_pool_dispatch.busy_elsewhere). The caller asks for the room (an ensure_item step:
+-- task_pool_ensure_waits.room_wait; the controller: /fac_make_room).
+local function no_room(cid, c, q, gathered)
+  local why = Room.no_room_for(q.product)
+  u.log_error(
+    string.format("gather mine-state: %s -- the gather ends with %d of %d", why, gathered, q.target),
+    "gather_queue"
+  )
+  finish(cid, c, q, why)
 end
 
 -- (she is clearing an obstacle off the ore tile: nothing else of this state runs;
@@ -244,17 +208,20 @@ function M.tick(cid, q, c, surf, inv)
     inv_watch.gained(c.entity)
   end
   if gathered >= q.target then
-    target_met(cid, c, q)
+    finish(cid, c, q)
     return
   end
   if q.obs_clear then
     clear_obstacle(cid, c, q)
     return
   end
-  track_progress(q, gathered)
   local res, best_d = pick_resource(c, q, surf)
   if not res or best_d > MINE_ADJACENT_RANGE then
     leave_tile(cid, c, q) -- depleted -> next patch
+    return
+  end
+  if not Room.room_for(inv, res) then
+    no_room(cid, c, q, gathered)
     return
   end
   local at = { res = res, d = best_d, key = note_resource(q, res, best_d) }
@@ -263,7 +230,8 @@ function M.tick(cid, q, c, surf, inv)
     return
   end
   q.select_fail_ticks = nil
-  q.select_fail_streak = 0
+  respawn.selection_took(c)
+  track_progress(q, gathered)
   if q.mine_stuck_ticks > MINE_STUCK_TICKS then
     stuck(cid, c, q, at, gathered)
   end

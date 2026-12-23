@@ -15,11 +15,16 @@
 -- - swarm_damage(dps, seconds, count): the damage `count` units dealing `dps` together do while
 --   they are killed one by one over `seconds` (each lives until its turn: dps x seconds x
 --   (count + 1) / (2 count));
+-- - group_damage(group, seconds): the damage a read group (combat_threat.read) does in a fight of
+--   `seconds`: its units as a swarm, its worms the whole fight (no round of it is counted for them);
+-- - spare_health(e, health): one body's HP above RESERVE_SHARE of its max health -- of `health`,
+--   its health now by default; below 0 under the reserve;
 -- - above_reserve(group, health): the weakest member's HP above RESERVE_SHARE -- of her max
 --   health, or (`health`) of her health now (the units may all go for one member);
--- - near(surface, parts, radius): the units seen near the nest -- within `radius` of a part: those
---   in sight now (`live`, seen_map.seen_units) and the booked camps there out of sight now
---   (`booked`, roam_book.camps: their units counted, unseen) -- and their kinds (`names`);
+-- - near(surface, area): the units seen near the nest -- in `area` ({x, y, radius}:
+--   nest_gather.nest_area, the area the order's own limit counts them in): those in sight now
+--   (`live`, seen_map.seen_units) and the booked camps there out of sight now (`booked`,
+--   roam_book.camps: their units counted, unseen) -- and their kinds (`names`);
 -- - fought(parts, near): the units the fight meets -- the spawners' defenders (what they keep and
 --   send again) or the units seen there now, whichever is more, and the booked camps near;
 -- - defenders_why(group, parts, evo, beside, near): why every unit the fight meets (fought) at
@@ -114,11 +119,22 @@ function M.swarm_damage(dps, seconds, count)
   return count > 0 and dps * seconds * (count + 1) / (2 * count) or 0
 end
 
+function M.group_damage(group, seconds)
+  local worms = 0
+  for _, one in ipairs(group.worms or {}) do
+    worms = worms + (one.row.dps or 0)
+  end
+  return M.swarm_damage((group.dps or 0) - worms, seconds, #group.units) + worms * seconds
+end
+
+function M.spare_health(e, health)
+  return (health or e.health) - threat.RESERVE_SHARE * e.max_health
+end
+
 function M.above_reserve(group, health)
   local least = nil
   for _, m in ipairs(group) do
-    local above =
-      math.max(0, (health and m.e.health or m.e.max_health) - threat.RESERVE_SHARE * m.e.max_health)
+    local above = math.max(0, M.spare_health(m.e, health and m.e.health or m.e.max_health))
     least = math.min(least or above, above)
   end
   return least or 0
@@ -210,29 +226,14 @@ function M.defenders_why(group, parts, evo, beside, near)
   return nil, beside and turret_seconds * beside.count * beside.turret.rate or 0, on_each
 end
 
--- Whether `p` lies within `radius` of a part of the nest.
-local function near_parts(parts, p, radius)
-  for _, rec in ipairs(parts) do
-    if u.distance(rec, p) <= radius then
-      return true
-    end
-  end
-  return false
-end
-
-function M.near(surface, parts, radius)
-  local live, names, counted = {}, {}, {}
-  for _, rec in ipairs(parts) do
-    for _, unit in ipairs(seen_map.seen_units(surface, rec, radius)) do
-      if not counted[unit.unit_number] then
-        counted[unit.unit_number], live[#live + 1] = true, unit
-        names[#names + 1] = unit.name
-      end
-    end
+function M.near(surface, area)
+  local live, names = seen_map.seen_units(surface, { x = area.x, y = area.y }, area.radius), {}
+  for i, unit in ipairs(live) do
+    names[i] = unit.name
   end
   local booked = 0
   for _, camp in ipairs(roam_book.camps(surface.index)) do
-    if near_parts(parts, camp, radius) and not seen_map.in_sight(surface, camp.x, camp.y) then
+    if u.distance(area, camp) <= area.radius and not seen_map.in_sight(surface, camp.x, camp.y) then
       booked = booked + camp.units
       for name in pairs(camp.names) do -- (name -> count: roam_book's)
         names[#names + 1] = name

@@ -18,7 +18,8 @@
 --   apart, its end the last;
 -- - widen(box, x, y): `box` {x1, y1, x2, y2} (one with no corners yet: empty) grown to hold a point;
 -- - box_of(points): the box of a list of points ({} for none);
--- - box_middle(box): the middle of a box that holds a point, and half its diagonal.
+-- - box_middle(box): the middle of a box that holds a point, and half its diagonal;
+-- - box_gap(box, p): how far point p lies from the box (0 inside it): no point of the box is nearer.
 local M = {}
 
 function M.leg_share(px, py, ax, ay, bx, by)
@@ -80,6 +81,12 @@ end
 function M.box_middle(box)
   local _, _, diagonal = M.unit(box.x2 - box.x1, box.y2 - box.y1)
   return { x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2 }, diagonal / 2
+end
+
+function M.box_gap(box, p)
+  local dx = math.max(box.x1 - p.x, 0, p.x - box.x2)
+  local dy = math.max(box.y1 - p.y, 0, p.y - box.y2)
+  return math.sqrt(dx ^ 2 + dy ^ 2)
 end
 
 return M

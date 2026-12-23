@@ -16,7 +16,9 @@
 -- when she walks there). With
 -- none with room anywhere on the surface a job-end event {kind "surplus", id
 -- "<cid>:<item>"} asks Python for a surplus chest (logged once per NOSTORE_LOG_TICKS; a
--- chest is full whether in her reach or not: P8, P9). One "insert"
+-- chest is full whether in her reach or not: P8, P9); while one with room is only closed to her
+-- (item_sources.open_place: a danger, no walk reached it) the surplus waits for it, logged with
+-- why, and nothing is asked. One "insert"
 -- task per item (MAX_TASKS in all). Its priority (P8, Zdendys: the put-away's time counts
 -- from when the surplus first rose above her keep, is never reset while it stays above it
 -- and raises the priority exponentially): PRIORITY doubled every DOUBLING_TICKS since the
@@ -108,6 +110,7 @@ M.LOG_BOOKS = {
   nostore = NOSTORE_LOG_TICKS,
   noroom = NOSTORE_LOG_TICKS,
   ore_wait = NOSTORE_LOG_TICKS,
+  closed = NOSTORE_LOG_TICKS,
 }
 
 function M.init()
@@ -123,22 +126,27 @@ function M.init()
   )
 end
 
--- The chest that relieves her of `item` now (no back-offs): the nearest role chest of it
--- within RADIUS of `near` (default her), else the nearest anywhere on the surface -- she
--- walks there --, else for an ore the nearest furnace smelting it (ore_furnace); with none
--- that has room Python is asked for a surplus chest (upkeep_surplus_ask.planner; for an ore its chest with
--- its own furnace -- module header), her inventory reported when at its floor, and nil
--- returned. For commands/clearing.lua (her
--- inventory full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output or a
--- unit's full output chest, `near` it) -- the chests ranked by surplus_target.relief_rank (where
--- the builds fetch from first; a better rank anywhere before a worse one near: relief_for).
+-- The chest that relieves her of `item` now (no back-offs): the nearest role chest of it within
+-- RADIUS of `near` (default her), else the nearest anywhere on the surface -- she walks there --,
+-- else for an ore the nearest furnace smelting it (ore_furnace); with none that has room Python is
+-- asked for a surplus chest (upkeep_surplus_ask.planner; for an ore its chest with its own furnace
+-- -- module header; not while one with room is only closed to her: upkeep_surplus_ask.closed), her
+-- inventory reported when at its floor, and nil returned. For commands/clearing.lua (her inventory
+-- full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output or a unit's full
+-- output chest, `near` it) -- the chests ranked by surplus_target.relief_rank (where the builds
+-- fetch from first; a better rank anywhere before a worse one near: relief_for).
 function M.relief_chest(cid, c, item, count, near)
-  local chest = Target.relief_for(c, item, near)
-    or (M.KEEP_NONE[item] and Target.ore_furnace(c, item, near))
+  local chest, closed = Target.relief_for(c, item, near)
+  chest = chest or (M.KEEP_NONE[item] and Target.ore_furnace(c, item, near))
   if chest then
     return chest
   end
-  Ask.planner(M.init().asked, cid, item, count)
+  local asked = M.init().asked
+  if closed then
+    Ask.closed(cid, item, closed)
+  else
+    Ask.planner(asked, cid, item, count)
+  end
   -- (a character with no main inventory has none to report)
   local inv = c.entity.get_main_inventory()
   if inv then
@@ -272,16 +280,15 @@ local function book_task(k, item, task_id, at, kind)
 end
 
 -- Where her surplus of `item` goes: its store or surplus chest (store_for), else, for an
--- ore she keeps none of, the nearest furnace smelting it (ore_furnace.lua, P16) -- not
--- held off; nil when none.
+-- ore she keeps none of, the nearest furnace smelting it (ore_furnace.lua, P16), else a chest
+-- anywhere on the surface -- not held off; or nil, and why one with room is closed to her.
 local function target_for(k, item)
   local box = Target.store_for(k.c, item, k.off)
-  if box or not M.KEEP_NONE[item] then
+    or (M.KEEP_NONE[item] and Target.ore_furnace(k.c, item, nil, k.off))
+  if box then
     return box
   end
-  return OreFurnace.nearest(k.c, item, k.c.entity.position, Target.RADIUS, function(e)
-    return BackOff.held(k.off, pos_key(e.position) .. "|" .. item) ~= nil
-  end)
+  return Target.store_anywhere(k.c, item, k.off)
 end
 
 -- How many of `item` the target `box` takes now (a chest, or a furnace's input).
@@ -323,6 +330,23 @@ local function to_emergency_chest(k, item, count, kind)
   end
 end
 
+-- No target takes her `surplus` of `item` (she has `have` free): it waits for the chest closed to
+-- her (`closed`: why), or a further chest is asked of Python; at her inventory's floor the mod's
+-- own emergency chest takes it either way.
+local function no_target(k, item, surplus, have, closed)
+  if closed then
+    Ask.hold_search(k, item)
+    Ask.closed(k.cid, item, closed)
+  elseif M.KEEP_NONE[item] then
+    Ask.ore_wait(k, item, surplus, have, M.RADIUS)
+  else
+    Ask.no_store(k, item, surplus, have)
+  end
+  if InvWatch.report(k.cid, k.inv) then
+    to_emergency_chest(k, item, surplus, "surplus")
+  end
+end
+
 -- Her surplus of `item` (above its keep) is wanted out -- not while it is a part of a ready
 -- build of hers (`part`: its surplus-since tick is still noted); a deposit task submitted when
 -- none is open, a task slot is free and its chest search is not held off.
@@ -348,19 +372,12 @@ local function judge_item(k, item, part)
   if k.mine[item] or k.open >= M.MAX_TASKS or held then
     return
   end
-  local box = target_for(k, item) or Target.store_anywhere(k.c, item, k.off)
+  local box, closed = target_for(k, item)
   if box then
     submit_deposit(k, item, surplus, box, "surplus")
     return
   end
-  if M.KEEP_NONE[item] then
-    Ask.ore_wait(k, item, surplus, have, M.RADIUS)
-  else
-    Ask.no_store(k, item, surplus, have)
-  end
-  if InvWatch.report(k.cid, k.inv) then
-    to_emergency_chest(k, item, surplus, "surplus")
-  end
+  no_target(k, item, surplus, have, closed)
 end
 
 -- What a room put-away leaves of `item`: a stock item its keep (STOCK_KEEP stacks -- below
@@ -392,10 +409,13 @@ local function judge_room(k)
   end
   for i = 1, math.min(#cands, ROOM_TRIES) do
     local cand = cands[i]
-    local box = target_for(k, cand.item) or Target.store_anywhere(k.c, cand.item, k.off)
+    local box, closed = target_for(k, cand.item)
     if box then
       submit_deposit(k, cand.item, Room.amount(cand, r, k.inv), box, "room")
       return
+    end
+    if closed then
+      Ask.closed(k.cid, cand.item, closed)
     end
   end
   r.next_try = game.tick + NOSTORE_RESEARCH_TICKS

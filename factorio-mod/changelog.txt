@@ -1,4 +1,23 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.359
+  Changes:
+    - A place in a danger, or one no walk reached, is passed over by every part of the upkeep; a surplus whose only
+      chest is closed waits and says why; a coal store no walk reached is no longer reported as a coal shortage.
+    - A refused or half-taken placement never costs an item or a building, and nothing is placed unpaid.
+    - Pole lines and a backline's turrets take a place that is free once its trees and rocks are felled; what does not
+      come down gives the place up with its cause.
+    - A gather or a harvest with a full inventory ends with that cause; a step that needs the item waits for room.
+    - A companion's body is replaced only when the game refuses her mining, on her spot and with her health.
+    - One reckoning judges a fight for the companion alone, the companions together and a clearing's order: units fall
+      one by one, a worm bites the whole fight.
+    - A step a wave or a camp's sight holds holds only its own task: the companion goes on with her next task whose
+      place and way are free and takes the held one up once it is free; a start looks at its whole way.
+    - A held step not looked at for three looks no longer tells its turn as held by a wave: its turn can be made due.
+    - A base gone dark: the burner coal drills without fuel are fed by hand too, no coal or wood is put away meanwhile.
+    - The danger of a band of tiles is answered in one step, each tile against the dangers that touch the band; no limit
+      of 512 tiles past which a tile was called dangerous untested.
+    - In a hot attack no maker of a plate still made takes the plates of a waiting turret group.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.358
   Changes:
     - A boiler of a plant its belt has once fed is never fuelled by hand; the plant's fault is reported.

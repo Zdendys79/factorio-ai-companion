@@ -18,18 +18,15 @@ local rail_parts = require("commands.rail_parts")
 local body_collision = require("commands.body_collision")
 local walks = require("commands.walk")
 local hand_mining = require("commands.hand_mining")
-local closest_in = require("commands.nearest").closest_in
+local clearable = require("commands.clearable")
+local felling = require("commands.felling")
 
 local M = {}
 
--- she mines / picks an obstacle from this near (the engine's own mining reach is ~2.7: a tree
--- 3.3 off never came down)
-M.REACH = 2.5
 -- the walker stops within 2 tiles of its target (walk_tick.lua): aimed this near the
--- obstacle she ends at most 2.3 tiles from it, inside REACH
+-- obstacle she ends at most 2.3 tiles from it, inside felling.REACH
 local AIM_NEAR = 0.3
 M.STEER_FROM = 6.0 -- nearer than this she steers straight at the obstacle
-M.MINE_TICKS = 900 -- the longest she mines one obstacle before she leaves it
 M.WALK_TICKS = 1200 -- the longest she walks toward one obstacle
 M.STUCK_TICKS = 90 -- steering straight at it without moving this long: the pathfinder takes her
 -- a tree she cannot get nearer to is mined from this far (its selection box is ~0.4 round it)
@@ -41,11 +38,7 @@ M.STUCK_MINE_TICKS = 150
 -- the obstacle
 M.PATH_STUCK_TICKS = 200
 M.STUCK_MOVE = 0.3 -- (moved less than this many tiles in STUCK_TICKS = stuck)
-local OBSTACLE_TYPES = { "tree", "simple-entity" }
-
-local function key(e)
-  return e.unit_number or string.format("%.2f,%.2f", e.position.x, e.position.y)
-end
+local key = clearable.key
 
 -- The entity's collision box on the build's direction, padded by half a tile (the area
 -- queues_build.clear_build_area always used); a rail, signal or stop's by its
@@ -75,28 +68,7 @@ M.ROOM_TICKS = 3600 -- the longest she waits for a chest (the planner asked for 
 -- within upkeep_surplus.RADIUS always fits; a farther one is left to her upkeep
 M.RELIEF_WALK_TICKS = Surplus.RADIUS * u.APPROACH_TICKS_PER_TILE
 -- the longest the work on one target lasts in all: its walk, its mining, a relief
-M.TARGET_TICKS = M.WALK_TICKS + M.MINE_TICKS + M.ROOM_TICKS + M.RELIEF_WALK_TICKS
-
--- Whether her inventory takes what mining `o` yields (also the walk's clearing, walk_clearing.lua):
--- each item product's amount (its most) fits -- the room left in its part stacks first,
--- the rest in empty slots counted across all the products (a huge rock's stone and coal
--- do not both fit in one slot). can_insert would answer whether SOME fit: a stack of 99
--- wood takes 1 of a tree's 4, and the tree then never comes down.
-local function room_for(inv, o)
-  local empty, slots = inv.count_empty_stacks(), 0
-  for _, p in ipairs(o.prototype.mineable_properties.products or {}) do
-    if p.type == "item" then
-      local n = p.amount or p.amount_max or 1
-      local stack = prototypes.item[p.name].stack_size
-      local in_parts = math.max(0, inv.get_insertable_count(p.name) - empty * stack)
-      if n > in_parts then
-        slots = slots + math.ceil((n - in_parts) / stack)
-      end
-    end
-  end
-  return slots <= empty
-end
-M.room_for = room_for
+M.TARGET_TICKS = M.WALK_TICKS + felling.MINE_TICKS + M.ROOM_TICKS + M.RELIEF_WALK_TICKS
 
 -- Her walk toward a target (an obstacle, a chest) stops.
 local function stop_walk(cid, e, st)
@@ -257,33 +229,10 @@ local function prelude(cid, c, st)
   return false
 end
 
--- A target wider than this (half its box side; a tree's box is under it) is reached from its
--- edge, not from its centre (a crash-site wreck's centre lies inside its own collision box:
--- nobody can stand there).
-local BIG_HALF = 1.4
-
--- The point of `best` she reaches from: its centre for a small target; for a big one the
--- point of its box nearest to her.
-local function reach_point(best, p)
-  local bb = best.selection_box
-  if not bb then
-    return best.position
-  end
-  local hx = (bb.right_bottom.x - bb.left_top.x) / 2
-  local hy = (bb.right_bottom.y - bb.left_top.y) / 2
-  if hx <= BIG_HALF and hy <= BIG_HALF then
-    return best.position
-  end
-  return {
-    x = math.min(math.max(p.x, bb.left_top.x), bb.right_bottom.x),
-    y = math.min(math.max(p.y, bb.left_top.y), bb.right_bottom.y),
-  }
-end
-
 -- A new target: the work state of the one before is reset.
 local function take_target(st, best)
   if st.target ~= best then
-    st.target, st.mining, st.mine_started = best, nil, nil
+    st.target, st.mining = best, nil
     st.steer_pos, st.steer_tick, st.path_mode = nil, nil, nil
     st.path_pos, st.path_tick, st.reach_ext = nil, nil, nil
     st.started = game.tick
@@ -409,56 +358,53 @@ local function pick_up(e, st, best)
   end
 end
 
--- She mines `best` within reach, from `spot`; left after MINE_TICKS (STUCK_MINE_TICKS from
--- the stuck spot).
+-- The clearing's cycle of mining `best` from `spot` (from the stuck spot only a while: the task
+-- pool's no-progress backstop is 600 ticks): with her inventory full she makes room and goes on -- a
+-- build planned right does not fail for want of a slot (Zdendys); one that does not come down is
+-- left, and the build then fails its check.
 -- @return string "busy"
 local function mine(cid, c, st, best, spot)
-  local e = c.entity
-  if not room_for(e.get_main_inventory(), best) then
-    -- the inventory is full: she makes room (a relief chest) and goes on -- a build
-    -- planned right does not fail for want of a slot (Zdendys)
-    stand_down(cid, c, st)
+  st.clock = st.clock or {}
+  local most = st.reach_ext and M.STUCK_MINE_TICKS or nil
+  local answer = felling.mine(cid, c.entity, st.clock, best, spot, most)
+  if answer == "mining" then
+    st.mining = true -- (she works on it: queues_core's backstop waits for a build that does)
+    return "busy"
+  end
+  stand_down(cid, c, st)
+  if answer == "full" then
     st.relief = key(best)
     return "busy"
   end
-  st.mine_started = st.mine_started or game.tick -- (the mining time counts from here)
-  -- (from the stuck spot she tries only a while: the task pool's no-progress backstop is 600 ticks)
-  if game.tick - st.mine_started >= (st.reach_ext and M.STUCK_MINE_TICKS or M.MINE_TICKS) then
-    -- it does not come down (a full inventory): left, the build fails its check
-    st.skip[key(best)] = true
-    stand_down(cid, c, st)
-    u.log_error(
-      string.format(
-        "clearing: %s at (%.1f,%.1f) not down after %d ticks -- left",
-        best.name,
-        best.position.x,
-        best.position.y,
-        game.tick - st.mine_started
-      ),
-      "clearing"
-    )
-    return "busy"
-  end
-  st.mining = true -- (she works on it: queues_core's backstop waits for a build that does)
-  hand_mining.start(cid, e, best, spot)
+  st.skip[key(best)] = true
+  u.log_error(
+    string.format(
+      "clearing: %s at (%.1f,%.1f) not down after %d ticks -- left",
+      best.name,
+      best.position.x,
+      best.position.y,
+      game.tick - st.clock.since
+    ),
+    "clearing"
+  )
   return "busy"
 end
 
 -- One cycle of work on `best`: the walk to it, then its mining (or the pick-up of a loose
 -- item).
 -- @return string "busy"
-local function work(cid, c, st, best, kind)
+local function work(cid, c, st, best)
   local e = c.entity
   take_target(st, best)
   local waited = game.tick - (st.started or game.tick)
-  local reach = st.reach_ext and M.STUCK_REACH or M.REACH
-  local spot = reach_point(best, e.position)
+  local reach = st.reach_ext and M.STUCK_REACH or felling.REACH
+  local spot = felling.reach_point(best, e.position)
   local best_d = u.distance(e.position, spot)
   if best_d > reach then
     return walk_closer(cid, c, st, best, spot, best_d, waited)
   end
   stop_walk(cid, e, st)
-  if kind == "item" then
+  if best.type == clearable.LYING then
     pick_up(e, st, best)
     return "busy"
   end
@@ -472,35 +418,7 @@ function M.count_on(surf, entity_name, position, direction)
   if not area then
     return 0
   end
-  return surf.count_entities_filtered { area = area, type = OBSTACLE_TYPES }
-    + surf.count_entities_filtered { area = area, type = "item-entity" }
-end
-
--- What of `area` she clears next: the nearest tree, rock or (unless `leave_items`) loose item that
--- is not given up, and its kind -- nil when none is left.
-local function next_in(e, st, area, leave_items)
-  local surf = e.surface
-  local function open(o)
-    return o.valid and not st.skip[key(o)]
-  end
-  local found = surf.find_entities_filtered { area = area, type = OBSTACLE_TYPES }
-  local best = closest_in(found, e.position, open)
-  if leave_items then
-    return best, "obstacle"
-  end
-  local lying = surf.find_entities_filtered { area = area, type = "item-entity" }
-  local item = closest_in(lying, e.position, function(it)
-    return open(it) and it.stack and it.stack.valid_for_read
-  end)
-  if item and (not best or u.distance(e.position, item.position) < u.distance(e.position, best.position)) then
-    return item, "item"
-  end
-  return best, "obstacle"
-end
-
--- Whether a tree or rock stands in `area`.
-function M.blocked(surf, area)
-  return surf.count_entities_filtered { area = area, type = OBSTACLE_TYPES } > 0
+  return clearable.count(surf, area)
 end
 
 -- One cycle of the clearing of `area`: the one loop over what stands in a way.
@@ -512,12 +430,13 @@ function M.step_area(cid, c, st, area, opts)
   if prelude(cid, c, st) then
     return "busy"
   end
-  local best, kind = next_in(c.entity, st, area, opts and opts.leave_items)
+  local e = c.entity
+  local best = clearable.nearest(e.surface, e.position, area, st.skip, opts and opts.leave_items)
   if not best then
     stand_down(cid, c, st)
     return "done"
   end
-  return work(cid, c, st, best, kind)
+  return work(cid, c, st, best)
 end
 
 -- One cycle of the clearing of the footprint of `entity_name` at `position` (step_area).
@@ -543,7 +462,7 @@ function M.step_target(cid, c, st, target)
     stand_down(cid, c, st)
     return "done"
   end
-  return work(cid, c, st, target, "obstacle")
+  return work(cid, c, st, target)
 end
 
 -- Her mining stops at once, and her walk when it is the clearing's own or one the job `by` set (its

@@ -6,13 +6,15 @@
 -- What: RADIUS; store_for(c, item, off, near) the best chest of `item` by role within RADIUS
 -- (chest_roles.target_rank: its store, else a surplus chest of it at a consumer or a belt's
 -- start, else a central one; the nearest within a rank; not the controller's own, not held off
--- in `off`, never a unit's output chest), store_anywhere the same on the whole surface;
+-- in `off`, not closed to her -- item_sources.open_place --, never a unit's output chest), or nil
+-- and why one with room is closed to her: that surplus waits, no further chest is wanted for it;
+-- store_anywhere the same on the whole surface;
 -- relief_for(c, item, near) the same for what her relief takes out of a full output, by
--- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near) the nearest
--- furnace smelting the ore with room in its input. Her wood (Zdendys's answer B, P8) goes by
--- wood_rank: the small pole cell's wood chest (side_feed_book) first, then any surplus chest of
--- fuel -- wood's own, or coal's at a belt's start or at a boiler (wood burns there as coal
--- does) --, then wood's store, then a central one.
+-- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near, off) the nearest
+-- furnace smelting the ore with room in its input, open to her and not held off. Her wood
+-- (Zdendys's answer B, P8) goes by wood_rank: the small pole cell's wood chest (side_feed_book)
+-- first, then any surplus chest of fuel -- wood's own, or coal's at a belt's start or at a boiler
+-- (wood burns there as coal does) --, then wood's store, then a central one.
 local u = require("commands.init")
 local Regs = require("commands.upkeep_feed_regs")
 local roles = require("commands.chest_roles")
@@ -20,6 +22,7 @@ local OreFurnace = require("commands.ore_furnace")
 local Book = require("commands.side_feed_book")
 local UnitChests = require("commands.upkeep_relief_chests")
 local BackOff = require("commands.back_off")
+local Sources = require("commands.item_sources")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -107,33 +110,41 @@ function M.relief_rank(chest, item)
   return chest.get_item_count(item) < prototypes.item[item].stack_size and 1 or 2
 end
 
+-- Whether `chest` has room for some of `item`, is not the controller's own and not held off (`off`).
+local function takes(chest, item, off)
+  local inv = chest.get_inventory(defines.inventory.chest)
+  return inv
+    and inv.get_insertable_count(item) > 0
+    and not BackOff.held(off, pos_key(chest.position) .. "|" .. item)
+    and not Regs.own(chest)
+end
+
 -- The best of `chests` for `item`: a chest of it ranked by `rank_of(chest, item)` (nil: no
 -- target) with room for some, not the controller's own, not held off (`off`) and never a
 -- unit's output chest (upkeep_relief_chests.is_buffer: that only moves its production's stop,
--- and her relief empties it again); the best rank, the nearest to `pos` within it -- or nil.
+-- and her relief empties it again); the best rank, the nearest to `pos` within it -- or nil, and
+-- why one that would have been is closed to her (P4: she waits; nil: none is).
 local function best_chest(chests, item, off, pos, rank_of)
   -- (by role, docs/stores_and_buffers.md stage 2: the item's store, else a surplus chest
   -- of it at a consumer or a belt's start, else a central one -- a chest without a role is
   -- none of Zdendys's two kinds: no target)
-  local best, best_d, best_rank = nil, math.huge, math.huge
+  local best, best_d, best_rank, closed = nil, math.huge, math.huge, nil
   for _, e in pairs(chests) do
-    local inv = e.get_inventory(defines.inventory.chest)
-    if
-      inv
-      and inv.get_insertable_count(item) > 0
-      and not BackOff.held(off, pos_key(e.position) .. "|" .. item)
-      and not Regs.own(e)
-    then
+    if takes(e, item, off) then
       local rank = rank_of(e, item)
       local d = rank and u.distance(pos, e.position)
       -- (the buffer's test last, only for a chest that would win: it searches the area)
       local better = rank and (rank < best_rank or (rank == best_rank and d < best_d))
       if better and not UnitChests.is_buffer(e) then
-        best, best_d, best_rank = e, d, rank
+        local open, why = Sources.open_place(e)
+        if open then
+          best, best_d, best_rank = e, d, rank
+        end
+        closed = closed or why
       end
     end
   end
-  return best
+  return best, not best and closed or nil
 end
 
 -- The chest for her surplus of `item` within RADIUS (best_chest by rank_for) -- or nil. `near`:
@@ -154,7 +165,7 @@ end
 -- The chest for what her relief takes out of a full output of `item` at `near` (or what her
 -- full inventory sheds, near her): best_chest by relief_rank within RADIUS; a chest of a better
 -- rank anywhere before a nearer one of a worse rank (a store far off before a consumer's chest
--- that is not short); else anywhere -- or nil.
+-- that is not short); else anywhere -- or nil, and why one with room is closed to her.
 function M.relief_for(c, item, near)
   local pos = near or c.entity.position
   local close = best_chest(role_chests(c, item, pos, M.RADIUS), item, {}, pos, M.relief_rank)
@@ -162,18 +173,19 @@ function M.relief_for(c, item, near)
   if close_rank and close_rank <= 1 then
     return close
   end
-  local far = best_chest(role_chests(c, item, pos, nil), item, {}, pos, M.relief_rank)
+  local far, closed = best_chest(role_chests(c, item, pos, nil), item, {}, pos, M.relief_rank)
   if far and (not close or M.relief_rank(far, item) < close_rank) then
     return far
   end
-  return close
+  return close, closed
 end
 
 -- The nearest furnace within RADIUS of `near` (default her) smelting the ore `item` with
--- room in its input (ore_furnace.lua, P16) -- nil when none.
-function M.ore_furnace(c, item, near)
-  return OreFurnace.nearest(c, item, near or c.entity.position, M.RADIUS, function()
-    return false
+-- room in its input (ore_furnace.lua, P16), open to her and not held off in `off` -- nil when
+-- none.
+function M.ore_furnace(c, item, near, off)
+  return OreFurnace.nearest(c, item, near or c.entity.position, M.RADIUS, function(e)
+    return BackOff.held(off, pos_key(e.position) .. "|" .. item) ~= nil or not Sources.open_place(e)
   end)
 end
 

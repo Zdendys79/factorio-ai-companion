@@ -12,10 +12,15 @@
 --                        clearing's: commands/nest_clear.lua) left out
 --   fled_from(group)       -- the place of what a flight flees ({x, y}: a structure's, a group's
 --                             centre), or nil (task_pool_hold_refusal.flight_cause)
+--   FLIGHT_FROM       -- the one table of a flight's causes (its why -> "units" or "structure")
+--                        for every reader that asks what she flees; a why not in it (a wave, a
+--                        hit, acid) is neither
 --   units_fled(group, why) -- the centre {x, y}, count `units` and entities `members` of the
---                        units a flight for `why` flees from (a
---                        flight from units: FROM_UNITS, with units in the group), else nil (a
---                        wave, a hit, acid, a structure's keep-off, a renewal's own start)
+--                        units a flight for `why` flees from (FLIGHT_FROM "units", with units in
+--                        the group), else nil (another cause, a renewal's own start)
+--   sight_of(e, entity) -- how far the unit `entity` sees her body `e` before her next look (its
+--                        prototype's vision_distance plus look_run), or nil: no unit there
+--   sees(e, one)      -- whether the unit of threat entry `one` ({entity, distance}) sees her so
 --   joined(e, group, wide, kinds) -- both with the units that join their fight: those within
 --                        the call for help of a spawner whose call reaches a unit of her watch,
 --                        and every member of a unit group (a wave) a unit of her watch marches in
@@ -158,15 +163,21 @@ function M.read(e, kinds, radius, skip)
   return close(group), close(wide), all
 end
 
--- The flights whose cause is the units of their group (combat_loop's whys).
-local FROM_UNITS = { outnumbered = true, unarmed = true, stalemate = true }
+M.FLIGHT_FROM = {
+  outnumbered = "units",
+  unarmed = "units",
+  stalemate = "units",
+  nest = "structure",
+  ["worm hit"] = "structure",
+  still = "structure",
+}
 
 function M.fled_from(group)
   return group.x and { x = group.x, y = group.y } or nil
 end
 
 function M.units_fled(group, why)
-  if not (FROM_UNITS[why] and group.units and #group.units > 0) then
+  if not (M.FLIGHT_FROM[why] == "units" and group.units and #group.units > 0) then
     return nil
   end
   local members = {}
@@ -317,6 +328,16 @@ M.run_speed = body_speed.run_speed
 
 function M.look_run(e)
   return M.run_speed(e) * M.LOOK_TICKS
+end
+
+function M.sight_of(e, entity)
+  local proto = entity.valid and prototypes.entity[entity.name]
+  return proto and (proto.vision_distance or 0) + M.look_run(e) or nil
+end
+
+function M.sees(e, one)
+  local sight = M.sight_of(e, one.entity)
+  return sight ~= nil and one.distance <= sight
 end
 
 -- The ticks a heal of her body `e` is given: twice a heal from nothing to full at its prototype's

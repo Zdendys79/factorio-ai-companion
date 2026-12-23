@@ -3,11 +3,13 @@
 -- of it can be had -- too few drills or stocks: more are built). Shared by the fuel
 -- upkeep's getting coal (commands/upkeep_fetch.lua), a build's ensure_item
 -- (commands/task_pool_ensure_item.lua) and the furnace feed (commands/upkeep_feed.lua):
--- - can_be_had(c, item): a drill of her force within RADIUS of her, out of every seen nest's and
---   camp's danger, mining `item` now (working, at low power, or its output full) into a plain
---   chest that is a store of it (upkeep_feeds.is_store) -- read again after RECHECK_TICKS or a
---   RECHECK_MOVE walk;
--- - drill_mines(cid, c, item): the same for a drill dropping anywhere (a furnace, a belt);
+-- - can_be_had(c, item): a drill of her force within RADIUS of her, mining `item` now (working, at
+--   low power, or its output full) into a plain chest that is a store of it (upkeep_feeds.is_store)
+--   and hers to have (item_sources.usable_place: in no danger; one no walk reached lately opens
+--   again by itself, so its drill still counts) -- read again after RECHECK_TICKS or a RECHECK_MOVE
+--   walk;
+-- - drill_mines(cid, c, item): the same for a drill dropping anywhere (a furnace, a belt), itself
+--   hers to have;
 -- - report(cid, item, short, mining): a shortage for the controller (no store holds
 --   enough although such a drill stands -- nothing is mined then -- or, mining = true,
 --   mined by hand for want of one), kept KEEP_TICKS, read by shorts(cid) for
@@ -15,7 +17,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local F = require("commands.upkeep_feeds")
-local hold_refusal = require("commands.task_pool_hold_refusal")
+local Sources = require("commands.item_sources")
 local task_book = require("commands.task_book")
 
 local M = {}
@@ -42,8 +44,21 @@ local function book(name, cid)
   return storage.supply_stores[name][cid]
 end
 
--- Whether a drill of her force within RADIUS of `pos` mines `item` now; with
--- `into_store` only one dropping into a plain chest that is a store of it.
+-- Whether drill `d` drops into a plain chest that is a store of `item` and hers to have: she takes
+-- from the chest, so a drill whose chest lies in a danger gives her nothing.
+local function fills_usable_store(d, surface, force, item)
+  for _, chest in
+    pairs(surface.find_entities_filtered { position = d.drop_position, type = "container", force = force })
+  do
+    if Sources.usable_place(chest) and F.is_store(chest, item) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether a drill of her force within RADIUS of `pos` mines `item` now, hers to have; with
+-- `into_store` one filling such a store.
 local function drill_mining(surface, force, pos, item, into_store)
   for _, d in
     pairs(base_map.find {
@@ -54,20 +69,15 @@ local function drill_mining(surface, force, pos, item, into_store)
       force = force,
     })
   do
-    -- (a drill in a seen nest's or a camp's danger gives her nothing: P4, she is never sent there)
-    local safe = d.valid and not hold_refusal.place_danger(surface.index, d.position)
-    if safe and MINING[d.status] and F.mines_item(d, item) then
-      if not into_store then
-        return true
+    if d.valid and MINING[d.status] and F.mines_item(d, item) then
+      local gives
+      if into_store then
+        gives = fills_usable_store(d, surface, force, item)
+      else
+        gives = Sources.usable_place(d)
       end
-      for _, chest in
-        pairs(
-          surface.find_entities_filtered { position = d.drop_position, type = "container", force = force }
-        )
-      do
-        if chest.valid and F.is_store(chest, item) then
-          return true
-        end
+      if gives then
+        return true
       end
     end
   end

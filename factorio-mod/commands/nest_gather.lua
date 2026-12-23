@@ -36,15 +36,17 @@
 --   ended_at(cid, point), reached(cid, e, point) -- how her walk to `point` ended; whether she
 --                                        reached it (below)
 --   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
---                                        #cid flees" -- units or a wave, not a structure's
---                                        keep-off nor the target's own units -- or fights, "busy:
---                                        #cid has N units in her watch" beyond the target's own),
+--                                        #cid flees" -- units or a wave, not a structure
+--                                        (combat_threat.FLIGHT_FROM) nor the target's own
+--                                        units -- or fights, "busy: #cid has N units in her
+--                                        watch" beyond the target's own),
 --                                        or her research packs go into a lab first ("busy: #cid
 --                                        fills a lab": her lab fill her active step, within its
 --                                        walk's bound -- a clearing never holds the base's
 --                                        research), or nil: it waits
 --   nest_area(parts, x, y)             -- the nest's own units' area: its farthest structure plus
---                                        her watch ({x, y, radius})
+--                                        her watch ({x, y, radius}): the one area the order's
+--                                        judge, its limit and its fight count its units in
 --   busy(group, target)                -- unsafe bounded: "busy" for BUSY_BOUND_TICKS, past it
 --                                        "unsafe: ..." with a [HOLD FAULT] line once
 --   its_units(order, group)            -- whether `group` (a flight's threat) is units met within her
@@ -241,7 +243,7 @@ function M.ways(group, base, gather, walk)
 end
 
 -- The nest at (x, y) as the area its own units keep to: round its farthest structure of `parts`,
--- her watch beyond it ({x, y, radius}: unsafe's target).
+-- her watch beyond it ({x, y, radius}: unsafe's target, and the units the order counts).
 function M.nest_area(parts, x, y)
   local reach = 0
   for _, rec in ipairs(parts) do
@@ -269,8 +271,8 @@ end
 local FIGHTING = { flee = true, engage = true }
 
 -- Whether her loop's record `rec` holds her in a fight the order waits for: a flight or an
--- engagement -- but a step aside off a structure's keep-off ("nest": the order's ways keep off
--- them) or a flight from the target's own units (the group she fled from stood within `own` of
+-- engagement -- but a step aside off a structure (combat_threat.FLIGHT_FROM: the order's ways
+-- keep off them) or a flight from the target's own units (the group she fled from stood within `own` of
 -- the target: the units the order's judge counts -- a camp on the base is fled from at every step
 -- near it, and its clearing never waits for that).
 local function fights(rec, target, own)
@@ -278,7 +280,7 @@ local function fights(rec, target, own)
     return false
   end
   local flight = rec.state == "flee" and rec.flight
-  if flight and flight.why == "nest" then
+  if flight and threat.FLIGHT_FROM[flight.why] == "structure" then
     return false
   end
   local from = flight and flight.threat

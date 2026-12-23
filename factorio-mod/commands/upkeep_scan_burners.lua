@@ -449,7 +449,7 @@ local function judge_burner(s, e)
   if not low or fill_pending(s.fills, e) then
     return
   end
-  if s.dark and e.type == "boiler" then -- (a dark base's restart by hand: upkeep_dark_plant)
+  if (s.dark and e.type == "boiler") or s.dark_drills[e.unit_number] then -- (upkeep_dark_plant)
     return not is_off(s, e) and add(s, Dark.need(s.c, s.cid, e, s.promised), e)
   end
   local calm = own_t >= s.cfg.TARGET_S / 2
@@ -515,7 +515,7 @@ local function with_kept(s, slice, cur)
   local fresh = {}
   for _, need in ipairs(s.needs) do
     fresh[need.key] = true
-    if need.e.type ~= "boiler" then
+    if need.e.type ~= "boiler" and not need.dark_fuel then -- (a dark need: of this scan only)
       cur.needs[need.key] = need
     end
   end
@@ -557,13 +557,19 @@ function M.collect(cfg, cid, c, off)
     others = served_by_others(cid),
   }
   s.period = cfg.SCAN_TICKS
-  s.dark = Dark.judge(c, cid, plant, s.belt_fed)
+  s.dark, s.dark_drills = Dark.judge(c, cid, plant, s.belt_fed), {}
   for _, e in ipairs(plant) do
+    judge_burner(s, e)
+  end
+  for _, e in ipairs(Dark.starved_drills(c, cid, plant, s.belt_fed)) do -- (judged with the plant)
+    s.dark_drills[e.unit_number] = true
     judge_burner(s, e)
   end
   s.period = period
   for _, e in ipairs(slice) do
-    judge_burner(s, e)
+    if not s.dark_drills[e.unit_number] then
+      judge_burner(s, e)
+    end
   end
   with_kept(s, slice, cur)
   -- each fuel chest she supplies: one need for all the burners it feeds (commands/upkeep_chests.lua)

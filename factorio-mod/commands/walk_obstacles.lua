@@ -3,7 +3,6 @@
 -- of her that her inventory can take the yield of.
 local u = require("commands.init")
 local queues_core = require("commands.queues_core")
-local clearing = require("commands.clearing")
 local Room = require("commands.upkeep_room")
 local R = require("commands.reservations")
 
@@ -49,7 +48,7 @@ end
 -- way). (The first match cut trees beside and behind her: a solid forest walk took 70
 -- ticks a tree for one tile in seven, and a path along a forest's edge stopped at every
 -- tree beside it -- factorio-ai live_verify_forest_walk_2026_11_19.) `skip`: tile keys
--- of obstacles given up on for this walk (CLEAR_TARGET_MAX_TICKS). nil for none.
+-- of obstacles given up on for this walk (felling.MINE_TICKS). nil for none.
 local function obstacle_ahead(list, from, toward, within, skip)
   local p = from
   if toward then
@@ -72,14 +71,14 @@ end
 
 -- obstacle_ahead for her walk's clearing (q.clear_skip passed over), but only an obstacle
 -- whose yield her inventory takes: with it full one never comes down (the engine keeps
--- mining it, CLEAR_TARGET_MAX_TICKS lost) -- such an obstacle is skipped for this walk at
+-- mining it, felling.MINE_TICKS lost) -- such an obstacle is skipped for this walk at
 -- once (logged), the walk goes round it, and a slot is asked for (upkeep_room.lua: her
 -- surplus scan puts away what she holds most of) so the next walk clears its way.
 function M.minable_ahead(e, q, list, from, toward, within)
   local inv = e.get_main_inventory()
   for _ = 1, #list do
     local o = obstacle_ahead(list, from, toward, within, q.clear_skip)
-    if not o or clearing.room_for(inv, o) then
+    if not o or Room.room_for(inv, o) then
       return o
     end
     q.clear_skip = q.clear_skip or {}

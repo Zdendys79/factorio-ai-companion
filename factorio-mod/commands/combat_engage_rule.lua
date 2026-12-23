@@ -3,9 +3,10 @@
 --   aim(rec, group, gun_range)       -- rec.target: the nearest unit within her gun's range, or nil
 --   shoot(cid, e, rec, group, nums)  -- her shot in a flight (none once disengaged), ammo made
 --   killable(e, group, kit, nums)    -- whether she kills `group` before it takes her below
---                                       RESERVE_SHARE, and the seconds it takes
+--                                       RESERVE_SHARE (nest_units_judge.group_damage: the one
+--                                       reckoning of a fight), and the seconds it takes
 --   caught(e, flight, group)         -- whether units in her watch outrun her flight (not one
---                                       from a stalemate or a worm)
+--                                       from a stalemate or a structure)
 --   cornered(rec, e, group, kit, nums) -- whether units that outrun her, once she fled the fight,
 --                                       are fought (stands_ground; combat_loop's decide)
 --   judged(cid, rec, e, group, kit, nums) -- whether she fights `group`, its seconds and why:
@@ -86,6 +87,7 @@ local dodge = require("commands.combat_dodge")
 local spots = require("commands.nest_turret_spots")
 local rearm = require("commands.combat_rearm")
 local roam_book = require("commands.roam_book")
+local reckoning = require("commands.nest_units_judge")
 
 local M = {}
 
@@ -128,13 +130,8 @@ function M.killable(e, group, kit, nums)
     return false
   end
   local seconds = group.rounds / nums.rate
-  return seconds * group.dps < e.health - threat.RESERVE_SHARE * e.max_health, seconds
+  return reckoning.group_damage(group, seconds) < reckoning.spare_health(e), seconds
 end
-
--- The flights that never turn on their chasers: from a stalemate she fought (the same fight
--- again -- but once units of the group it fled from died: another fight), off a worm and off a
--- worm's spit (never a gun fight in its range).
-local NEVER_TURNS = { stalemate = true, nest = true, ["worm hit"] = true }
 
 -- How many of the units a flight fled from (combat_threat.units_fled: `members`) are dead.
 local function dead_of(fled)
@@ -147,13 +144,15 @@ end
 
 -- Whether units in her watch caught her flight: they outrun her (combat_flight.escapes: their
 -- speed against her run, the prototypes') -- running from what is faster cannot succeed, whatever
--- the flight began for (a group, a wave at the base, a hit) but NEVER_TURNS; a stalemate's once
--- units of it died and no more stand in her watch than live of it (units that only left her watch
--- make no other fight: no stalemate, refight and flight in a loop).
+-- the flight began for (a group, a wave at the base, a hit) but a structure (never a gun fight in
+-- a worm's range: combat_threat.FLIGHT_FROM) or a stalemate she fought (the same fight again); a
+-- stalemate's once units of it died and no more stand in her watch than live of it (units that only
+-- left her watch make no other fight: no stalemate, refight and flight in a loop).
 function M.caught(e, flight, group)
   local dead = dead_of(flight.threat)
-  local fewer = flight.why == "stalemate" and dead > 0 and #group.units <= flight.threat.units - dead
-  local never = NEVER_TURNS[flight.why] and not fewer
+  local stalemate = flight.why == "stalemate"
+  local fewer = stalemate and dead > 0 and #group.units <= flight.threat.units - dead
+  local never = threat.FLIGHT_FROM[flight.why] == "structure" or (stalemate and not fewer)
   return not never and #group.units > 0 and not flight_way.escapes(e, group)
 end
 
@@ -168,7 +167,7 @@ function M.cornered(rec, e, group, kit, nums)
 end
 
 -- Whether staying in her flight is sure death (P28: she turns on them): units in her watch outrun
--- her (whatever the flight's why: a stalemate's too -- caught's NEVER_TURNS is for a fight she
+-- her (whatever the flight's why: a stalemate's too -- caught's bar on it is for a fight she
 -- may still win by running), her health fell since the fight's first flight (its renewals keep
 -- that health: their bites land) and no armed gun turret of ours lies within its reach -- running
 -- only adds their bites; fighting at least kills some of them.
@@ -210,9 +209,10 @@ function M.stands_ground(e, group, kit, nums)
 end
 
 -- Whether she outlives `group` in a fight she cannot run from: her ammo holds its rounds and its
--- damage over her time to kill it, plus one more attack of each of its units (one cooldown: a unit
--- still bites between her last round and its death), stays below her health -- her whole health:
--- from chasers that outrun her a flight only adds their bites; the reserve is killable's bar.
+-- damage while she kills it (nest_units_judge.group_damage), plus one more attack of each of its
+-- units (one cooldown: a unit still bites between her last round and its death), stays below her
+-- health -- her whole health: from chasers that outrun her a flight only adds their bites; the
+-- reserve is killable's bar.
 function M.survives(e, group, kit, nums)
   if not (kit and nums) or group.immune or group.rounds > kit.rounds then
     return false
@@ -222,7 +222,7 @@ function M.survives(e, group, kit, nums)
     local row = unit.row or {}
     last = last + (row.hit or 0) + (row.burn or 0) * (row.per_second and 1 / row.per_second or 0)
   end
-  return group.rounds / nums.rate * group.dps + last < e.health
+  return reckoning.group_damage(group, group.rounds / nums.rate) + last < e.health
 end
 
 -- Whether a caught flight turns on the units in her watch (stands_ground, or doomed).

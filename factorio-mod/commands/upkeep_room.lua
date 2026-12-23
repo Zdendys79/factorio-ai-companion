@@ -33,6 +33,33 @@ local function book()
   return storage.upkeep.room
 end
 
+-- Whether her inventory takes what mining `o` yields (an ore tile, a tree, a rock): the one test of
+-- every job that mines -- the gather, the harvest, the walk's and a build's clearing. Each item
+-- product's amount (its most) fits -- the room left in its part stacks first, the rest in empty
+-- slots counted across all the products (a huge rock's stone and coal do not both fit in one slot).
+-- can_insert would answer whether SOME fit: a stack of 99 wood takes 1 of a tree's 4, and the tree
+-- then never comes down.
+function M.room_for(inv, o)
+  local empty, slots = inv.count_empty_stacks(), 0
+  for _, p in ipairs(o.prototype.mineable_properties.products or {}) do
+    if p.type == "item" then
+      local n = p.amount or p.amount_max or 1
+      local stack = prototypes.item[p.name].stack_size
+      local in_parts = math.max(0, inv.get_insertable_count(p.name) - empty * stack)
+      if n > in_parts then
+        slots = slots + math.ceil((n - in_parts) / stack)
+      end
+    end
+  end
+  return slots <= empty
+end
+
+-- The reason every job that ends or fails for want of room gives (its start is
+-- factorio-ai's companion_tasks.NO_ROOM_REASON).
+function M.no_room_for(item)
+  return "no room in her inventory for " .. item
+end
+
 -- Ask for `slots` empty slots in companion `cid`'s inventory within `ticks` ticks (capped
 -- at MAX_TICKS); `why`: for the log. Returns the request {slots, until}.
 function M.request(cid, slots, ticks, why)

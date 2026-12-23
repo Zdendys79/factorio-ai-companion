@@ -4,11 +4,13 @@
 -- on the upkeep's scan, from the base map (commands/base_map.lua) and the chest roles:
 -- - a furnace or an assembler whose output holds RELIEF_SHARE of a stack of its product is about
 --   to stop (a furnace's drill with it); the stock band does not help while her stock is above
---   half a stack -- not one an inserter picks from (it feeds a line), not a controller-owned one;
+--   half a stack -- not one she may not take from (item_sources.share_of: an inserter picks from
+--   it for a line, the controller loads it, a stock task is about to take from it);
 -- - a smelting unit's output chest (its plates' store, filled by an inserter from its furnace)
 --   holding upkeep_relief_chests.FILL_SHARE of what it may hold -- not one an inserter takes
 --   from (it feeds a belt or a machine: those plates are the line's), not a controller-owned
 --   one; one trip takes upkeep_relief_chests.take_bound at most.
+-- An output closed to her (item_sources.open_place) is none of them.
 -- The nearest such output is emptied: one task of two steps, "take_out" there and "insert" into
 -- the nearest chest of the item that gives what it holds -- a store, a supply chest, a central
 -- surplus chest: the builds fetch from it -- or a consumer's or a belt's surplus chest that is
@@ -24,8 +26,7 @@ local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
-local F = require("commands.upkeep_feeds")
-local Regs = require("commands.upkeep_feed_regs")
+local Sources = require("commands.item_sources")
 local Stock = require("commands.upkeep_stock")
 local base_map = require("commands.base_map")
 local Surplus = require("commands.upkeep_surplus")
@@ -66,7 +67,7 @@ local function output_to_empty(e, off)
     return nil
   end
   local item, n = full_item(inv)
-  if not item or Regs.own(e) or F.picked_from(e) then
+  if not item or not Sources.open_place(e) or Sources.share_of(e, item) == 0 then
     return nil
   end
   if BackOff.held(off, pos_key(e.position) .. "|" .. item) then

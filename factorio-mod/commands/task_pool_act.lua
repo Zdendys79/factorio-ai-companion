@@ -217,31 +217,21 @@ function M.poll_laying(cid, c, active, t, step)
   end
 end
 
--- A placed entity recorded: the task's ctx synced to its real position, its item consumed,
--- the entity added to what the task put down.
+-- A placed entity booked: the task's ctx synced to its real position, the entity the task's
+-- (ledger.put_down).
 local function record_placed(t, step, st)
   -- Sync ctx to the REAL placed position (2026-07-07, live-caught): create_entity
   -- can snap a 2x2 entity to a different grid alignment than the 1x1 ore tile
   -- position its plan names (observed: requested (46.5,-185.5), actually
   -- landed at (47,-185)). Fuel steps use step_target_pos too, so this must happen
   -- before a later step's target position is read.
-  if step.which == "primary" and st.position then
+  if step.which == "primary" then
     t.ctx.px, t.ctx.py = st.position.x, st.position.y
-  elseif step.which == "secondary" and st.position then
+  elseif step.which == "secondary" then
     t.ctx.sx, t.ctx.sy = st.position.x, st.position.y
   end
-  -- the placed entity's item is used up: out of the shared reservations (ledger;
-  -- a rail's placing item, rail_parts.item_of)
-  ledger.consume(t, rail_parts.item_of(step.entity))
-  -- what the task put down, at its REAL position (build_plan.placed: what to pick
-  -- up again after a task that did not finish)
-  -- (an adopted piece -- it stood before -- is marked: a failed task's pick-up leaves it)
-  if st.position then
-    local rec = rail_parts.record(step.entity, st.position, st.direction)
-    rec.adopted = st.adopted or nil
-    t.placed = t.placed or {}
-    t.placed[#t.placed + 1] = rec
-  end
+  local piece = { name = step.entity, position = st.position, direction = st.direction }
+  ledger.put_down(t, piece, st.adopted)
 end
 
 -- One tick of the "building" state: the build still going, placed (the cursor on), or failed.

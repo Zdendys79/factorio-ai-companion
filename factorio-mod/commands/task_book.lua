@@ -11,6 +11,12 @@
 -- ended submitted tasks past that time. A younger one stays: the run context kept beside the save
 -- may still name it (factorio-ai run_context_file: a swap under way), and its end is asked for.
 --
+-- A step a wave or a camp holds (commands/wave_guard.lua) holds only its own task: hold(t, look,
+-- told) -- held until it starts or is found free (release), looked at again from the tick `look` on
+-- (look_due), held (held) meanwhile; the pick leaves it out until its look, and no walk of hers is
+-- dropped for it (task_pool_pick). Its turn is told as held by the wave (held_now) only until the
+-- tick `told`: a hold not looked at since -- the wave may be over, her chores winning the pick --
+-- lets its submitter see whose step holds her and mark its turn due (task_pool_dispatch.turn_holder).
 -- storage.open_tasks = {[task_id] = true}; storage.ended_tasks = {first, last, ids = {[n] = task_id}},
 -- the ended submitted tasks still whole, in the order they ended. Both are made anew from
 -- storage.tasks when missing (a save of an older version).
@@ -133,6 +139,26 @@ end
 -- The book made anew at its next use: a version of the mod without it may have run this save.
 function M.reset()
   storage.open_tasks, storage.ended_tasks = nil, nil
+end
+
+function M.hold(t, look, told)
+  t.wave_held, t.wave_look, t.wave_told = true, look, told
+end
+
+function M.release(t)
+  t.wave_held, t.wave_look, t.wave_told = nil, nil, nil
+end
+
+function M.look_due(t)
+  return not (t.wave_look and game.tick < t.wave_look)
+end
+
+function M.held(t)
+  return t.wave_held == true
+end
+
+function M.held_now(t)
+  return M.held(t) and t.wave_told ~= nil and game.tick < t.wave_told
 end
 
 return M

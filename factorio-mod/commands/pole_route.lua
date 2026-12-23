@@ -11,7 +11,8 @@
 -- A* over pole spots (tile centres): the fewest poles (each tile keeps its labels of
 -- cost and pole count that no other beats in both, so max_poles never loses a route);
 -- a hop within the wire reach of both poles (prototype get_max_wire_distance, less
--- HOP_MARGIN); a spot where the pole can be placed (can_place_entity), never an
+-- HOP_MARGIN); a spot where the pole can be placed, now or once she cleared the trees and rocks on
+-- it (clearable.placeable: a chain goes straight through a wood, the lay fells them), never an
 -- avoided, reserved (commands/reserved_tiles.lua; a prepared pole place excepted), kept-off
 -- or endangered tile (a seen nest's or a camp's danger: task_pool_hold_refusal.place_danger);
 -- a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
@@ -41,6 +42,7 @@
 --   identical rectangle is added once)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local clearable = require("commands.clearable")
 local reserved = require("commands.reserved_tiles")
 local State = require("commands.pole_route_state")
 local keep_off = require("commands.keep_off")
@@ -226,7 +228,7 @@ local function placeable(surf, s, tx, ty, ctx)
     s.danger_at = s.danger_at or { x = cx, y = cy } -- (where: its danger's end frees it, P28)
   end
   if v then
-    v = surf.can_place_entity { name = s.name, position = { cx, cy }, force = "player" }
+    v = clearable.placeable(surf, s.name, { x = cx, y = cy }, nil, "player") ~= nil
   end
   if v then
     v = surf.count_entities_filtered { type = "resource", position = { cx, cy }, radius = off } > 0 and 2 or 1

@@ -22,7 +22,7 @@
 --   logged and the turret given up as lost (a stand's no longer marked short-lived: a guard of the
 --   base while it stands).
 local tools = require("commands.combat_tools")
-local turret_place = require("commands.turret_place")
+local stand_turrets = require("commands.stand_turrets")
 local flight_way = require("commands.combat_flight")
 local back_off = require("commands.back_off")
 -- (at load: the game allows require only while control.lua is parsed)
@@ -129,9 +129,9 @@ local function due(rec)
 end
 
 -- The turret of `rec` given up as lost after TRIES pick-ups (a fault); a stand's is unmarked, so
--- that, standing on, it counts as a guard of the base (turret_place.marked_near).
+-- that, standing on, it counts as a guard of the base (stand_turrets.marked_near).
 local function lost(rec)
-  turret_place.unmark(rec.turret)
+  stand_turrets.unmark(rec.turret)
   local p = rec.turret.position
   log(
     string.format(

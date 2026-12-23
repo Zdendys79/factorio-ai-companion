@@ -194,7 +194,7 @@ local function raw_without_store(c, cid, t, need, deficit, barred)
     -- controller's coal rescue: its upkeep burns the coal the drills bring meanwhile, and
     -- the controller builds more drills instead)
     if need.no_wait then
-      Stores.report(cid, need.item, deficit)
+      Waits.report_short(cid, t, need.item, deficit)
       return nil,
         Waits.DRILL_WAIT_REASON .. need.item .. " holds it now; no_wait: a pick only, the drills not awaited"
     end
@@ -218,12 +218,7 @@ end
 -- A raw material from the stores (see ensure_raw): what to return, or nil, nil when she
 -- is to mine it by hand.
 -- @return string|nil kind, string|nil err
-local function raw_from_stores(c, cid, t, need, held, inv, deficit)
-  -- (no room for it: no store search -- review: a full inventory was reported as a
-  -- supply shortage and a coal pair built for it)
-  if inv.get_insertable_count(need.item) <= 0 then
-    return nil, "no room in her inventory for " .. need.item
-  end
+local function raw_from_stores(c, cid, t, need, held, deficit)
   t.ctx.raw_wait_deadline = t.ctx.raw_wait_deadline or {}
   -- (her walks to the stores missed, no path: given up now, not by trying store after store
   -- until the task's deadline -- task_pool_fetch.no_path)
@@ -270,7 +265,7 @@ end
 -- step ends, 0.16.187), so a step needing several DIFFERENT raw resources tracks
 -- each independently.
 -- @return string|nil kind, string|nil err
-local function ensure_raw(c, cid, t, need, held, inv)
+local function ensure_raw(c, cid, t, need, held)
   local deficit = need.count - held(need.item)
   -- Zdendys 2026-11-09 (factorio-ai docs/no_hand_mining.md): from the stores first --
   -- the nearest place holding it she may take from, a drill's chest too
@@ -282,7 +277,7 @@ local function ensure_raw(c, cid, t, need, held, inv)
   -- hand (that shortage is reported too). no_pull (the step's option -- the upkeep's
   -- getting material, which chose mining after its own store search) skips both.
   if not need.no_pull then
-    local kind, err = raw_from_stores(c, cid, t, need, held, inv, deficit)
+    local kind, err = raw_from_stores(c, cid, t, need, held, deficit)
     if kind or err then
       return kind, err
     end
@@ -502,12 +497,6 @@ end
 -- no_pull: the step takes nothing from places.
 -- @return string|nil kind, string|nil err
 local function ensure_crafted(c, cid, t, need, held, inv, recipe)
-  if inv.get_insertable_count(need.item) <= 0 then
-    return Waits.room_wait(t, need)
-  end
-  if t.ctx.room_wait_deadline then
-    t.ctx.room_wait_deadline[need.item] = nil
-  end
   -- (need.quiet holds only "far-part": the rule's verdicts are judged afresh -- Python may
   -- tell new ones during a long step)
   local why = need.quiet or Policy.reason(need.item)
@@ -547,8 +536,9 @@ end
 -- "satisfied" means the top-of-stack need is ALREADY met (checked fresh here,
 -- not assumed) -- pop it and reassess without starting anything. "fetch": a walk to
 -- a place holding the item was set up (task_pool_fetch.begin_walk);
--- "wait": a furnace may still make it (the smelt wait), or a drill of a raw material
--- (no store holds it, no hand mining: the raw wait) -- reassess next pass.
+-- "wait": her inventory has no room for it (the room wait), a furnace may still make it (the
+-- smelt wait), or a drill of a raw material (no store holds it, no hand mining: the raw wait)
+-- -- reassess next pass.
 function M.start_ensure_item_action(c, cid, t)
   local stack = t.ctx.ensure_stack
   local need = stack[#stack]
@@ -580,12 +570,18 @@ function M.start_ensure_item_action(c, cid, t)
       return nil, "ensure_item: a recipe loop through " .. need.item
     end
   end
+  -- (room first, whatever the way to the item: a full inventory is no supply shortage, no dead
+  -- maker and no poor patch)
+  local waits, no_room = Waits.room_wait(t, need, inv)
+  if waits or no_room then
+    return waits, no_room
+  end
   if need.item == "wood" then
     return ensure_wood(c, t, need, held)
   end
   local recipe = resolve_recipe(need.item)
   if not recipe then
-    return ensure_raw(c, cid, t, need, held, inv)
+    return ensure_raw(c, cid, t, need, held)
   end
   if not recipe.hand_craftable then
     return ensure_smelted(c, t, need, held)

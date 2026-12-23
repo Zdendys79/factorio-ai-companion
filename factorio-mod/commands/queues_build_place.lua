@@ -11,7 +11,7 @@ local clearing = require("commands.clearing")
 local body_collision = require("commands.body_collision")
 local escape = require("commands.escape")
 local spots = require("commands.queues_build_spots")
-local base_map = require("commands.base_map")
+local piece_place = require("commands.piece_place")
 local piece_adopt = require("commands.piece_adopt")
 local walks = require("commands.walk")
 
@@ -43,28 +43,6 @@ local function drifted_off(cid, c, q, surf, reach)
   return true
 end
 
--- COLLISION CHECK (same guard the game applies to a player): create_entity does
--- NOT reject overlaps, so without this the async build could stack a building on
--- top of another (observed: output furnace overlapping the drill by one row).
--- Refuse instead of force-overlapping; the caller verifies via entity presence.
--- This check already runs IMMEDIATELY before create_entity below (same tick, same
--- function call, zero movement in between) -- the gap task #35 actually needed
--- closed was never "check happens too early", it was "check fails once -> give up
--- immediately, no retry at all" (unlike task_pool.lua's OWN candidates check,
--- which already retries for 60 ticks -- see that fix, commit 464185f -- this was
--- the one remaining unprotected collision check task #35's own investigation
--- found). 2026-07-08, Zdendys: "let the check be immediately before the build,
--- without any movement" (the check IS already right before the build with no movement -- what
--- was missing was giving a TRANSIENT collision a chance to clear before failing
--- the whole task over it). Bounded retry IN PLACE first (same 60-tick budget as
--- the task_pool.lua candidates fix) -- if STILL blocked once that expires, a
--- SELF-collision (her own body overlapping the footprint) additionally gets a
--- bounded step-away-and-retry below (2026-07-13 fix, see step_away_distance's own
--- docstring) -- superseding the older "no re-approach, no step-away, she's already
--- within reach and isn't moved here" design, which assumed the collision was
--- always something else and could never be cleared by an in-place wait alone. A
--- genuinely permanent OTHER-cause collision still correctly fails, just after a
--- few retries instead of the very first check, exactly as before.
 -- HER OWN BODY on the footprint: she steps off it first (step_off_footprint) --
 -- no collision retry, no clearing and no way-out check while she is the blocker;
 -- after MAX_SELF_COLLISION_STEP_AWAY step-aways that left her on it, the build fails
@@ -189,58 +167,28 @@ local function retry_clearing(cid, c, q, surf)
   inv_watch.gained(c.entity)
 end
 
--- The collision retries ran out: the build fails, what stands there logged with it.
-local function fail_collision(cid, c, q, surf)
+-- The collision retries ran out: the build fails, what stands there logged with it and sent with
+-- the failure (Python logs it at the task's end and reads from "body=" whether her own body lay
+-- on the footprint: factorio-ai src/rl/body_block.py).
+local function fail_collision(cid, c, q)
   clearing.release(cid, c)
   local on_her = body_collision.blocks(c.entity, q.entity, q.position, q.direction)
-  -- Diagnostic (2026-07-08, task #35): a bare "Cannot place (collision)" carried
-  -- zero forensic info in every prior occurrence -- log what's ACTUALLY at the
-  -- target once retries are exhausted, including whether the companion's own
-  -- body (collision_box {{-0.2,-0.2},{0.2,0.2}}, verified in base game prototype
-  -- data) is the culprit, same "log every retry" lesson as place_pipe()'s own
-  -- diagnostic in demonstrator.py. Tile check (2026-07-08, live-caught same
-  -- night as this fix): a first live occurrence showed NO entity/companion
-  -- overlap at all (AABB boxes computed by hand, 0.44-tile gap) --
-  -- can_place_entity also rejects unbuildable TILES (water, out-of-map), which
-  -- find_entities_filtered can never reveal since tiles aren't entities.
-  -- Logging the tile name closes that blind spot.
-  -- (the nearby-name dump and the tile check come from the shared u.dump_context())
-  -- (the search covers the whole footprint: every entity whose box overlaps it)
-  local area = spots.footprint_area(q.entity, q.position)
-  local diag = u.dump_context(surf, q.position, { area = area, companion = c.entity })
+  local spot = piece_place.spot_text(c.entity, q.entity, q.position, " body=" .. tostring(on_her))
   u.log_error(
     string.format(
-      "build queue: Cannot place %s at (%.1f,%.1f) tile=%s after %d ticks of retries "
-        .. "(her body on it=%s, step-aways made=%d) -- nearby: %s",
-      q.entity,
-      q.position.x,
-      q.position.y,
-      diag.tile,
+      "build queue: Cannot place %s -- after %d ticks of retries, step-aways made=%d",
+      spot,
       game.tick - q.tick_start - spots.BUILD_TICKS,
-      tostring(on_her),
-      q.self_collision_step_away_count or 0,
-      table.concat(diag.nearby, ",")
+      q.self_collision_step_away_count or 0
     ),
     "build_queue"
   )
-  -- (what stands there travels with the failure: Python logs it at the task's end)
-  spots.fail(
-    q,
-    "Cannot place (collision)"
-      .. string.format(
-        " %s at (%.1f,%.1f) tile=%s body=%s nearby: %s",
-        q.entity,
-        q.position.x,
-        q.position.y,
-        diag.tile,
-        tostring(on_her),
-        table.concat(diag.nearby, ","):sub(1, 200)
-      )
-  )
+  spots.fail(q, "Cannot place (collision) " .. spot)
 end
 
--- Whether the piece cannot be placed now (a collision): retried in place with its
--- footprint cleared for 60 ticks, then failed. True when the tick ends.
+-- Whether the piece cannot be placed now (a collision): retried in place with its footprint
+-- cleared for 60 ticks, then failed. True when the tick ends. Asked before the placing's own
+-- test (piece_place.put), because a passing thing on the footprint is no reason to fail a build.
 local function collides(cid, c, q, surf)
   if
     surf.can_place_entity {
@@ -257,46 +205,9 @@ local function collides(cid, c, q, surf)
   if game.tick < q.collision_retry_deadline then
     retry_clearing(cid, c, q, surf)
   else
-    fail_collision(cid, c, q, surf)
+    fail_collision(cid, c, q)
   end
   return true
-end
-
--- The piece placed for her item(s): nil and the failure, or the entity (an underground
--- belt on the wrong side, or a piece whose items could not all be taken, destroyed).
-local function create(c, q, surf, item, item_count)
-  local placed = surf.create_entity {
-    name = q.entity,
-    position = q.position,
-    direction = q.direction,
-    force = c.entity.force,
-    mirror = q.mirror,
-    type = q.ug,
-  }
-  -- an underground belt must stand on the asked side (the item not yet taken)
-  if placed and q.ug and placed.belt_to_ground_type ~= q.ug then
-    local got = placed.belt_to_ground_type
-    placed.destroy()
-    return nil, "underground belt stood as " .. tostring(got) .. ", not " .. q.ug
-  end
-  -- Only keep the building if its real items were consumed; else remove it (no free
-  -- build) and give back what was taken.
-  if not placed then
-    return nil, "create_entity returned nil"
-  end
-  local got = c.entity.remove_item { name = item, count = item_count }
-  if got < item_count then
-    if got > 0 and c.entity.insert { name = item, count = got } < got then
-      u.log_error(
-        string.format("build queue: %d %s taken for %s not all given back", got, item, q.entity),
-        "build_queue"
-      )
-    end
-    placed.destroy()
-    return nil, "item consumed before placement could complete"
-  end
-  base_map.add(placed)
-  return placed
 end
 
 -- The placed piece's settings: an inserter's filter (0.16.186; commands/inserter_filter.lua),
@@ -324,22 +235,21 @@ local function apply_settings(c, q, placed)
   return nil
 end
 
--- The piece placed (the item re-checked first), its real position kept and its settings
--- applied: done or failed.
-local function place(cid, c, q, surf)
+-- The piece placed for her item(s) (they may be gone since the build began: crafted away or
+-- dropped on her walk), its real position kept and its settings applied: done or failed.
+local function place(cid, c, q)
   -- (placeable now while the retry's clearing still works beside the box: it ends)
   if q.clear then
     clearing.release(cid, c)
     q.clear = nil
   end
-  -- Re-check the item is STILL in inventory right before placing (it may have been consumed
-  -- during the walk -- crafted away / dropped). Never create a building for free.
-  local item, item_count = q.item or q.entity, q.item_count or 1
-  if c.entity.get_main_inventory().get_item_count(item) < item_count then
-    spots.fail(q, "No " .. item .. " in inventory")
-    return
-  end
-  local placed, err = create(c, q, surf, item, item_count)
+  local placed, err = piece_place.put(c.entity, {
+    name = q.entity,
+    position = q.position,
+    direction = q.direction,
+    mirror = q.mirror,
+    type = q.ug,
+  }, q.item or q.entity, q.item_count or 1)
   if not placed then
     spots.fail(q, err)
     return
@@ -402,7 +312,7 @@ function M.tick(cid, q, c, surf, reach)
   if closes_her_in(cid, c, q, reach) or collides(cid, c, q, surf) then
     return
   end
-  place(cid, c, q, surf)
+  place(cid, c, q)
 end
 
 return M

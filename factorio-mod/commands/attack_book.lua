@@ -18,7 +18,7 @@
 --                               book no longer keeps, past RING); over: GAP passed since its
 --                               last hit; ruins: those not standing again; turrets: the players'
 --                               ammo turrets within a gun turret's range of its first hit (a stand's
---                               short-lived ones left out: turret_place.marked_near); base: the
+--                               short-lived ones left out: stand_turrets.marked_near); base: the
 --                               players' force's spawn;
 --                               polluted_nests: the seen nests' chunks of surface 1 the pollution
 --                               reaches or nears within FRONT tiles (a wave is coming); fronts:
@@ -35,7 +35,7 @@
 local u = require("commands.init")
 local geometry = require("commands.geometry")
 local base_map = require("commands.base_map")
-local turret_place = require("commands.turret_place")
+local stand_turrets = require("commands.stand_turrets")
 
 local M = {}
 
@@ -274,7 +274,7 @@ local function guards_at(surface, p)
     position = { x = p.x, y = p.y },
     radius = radius,
   })
-  return count - turret_place.marked_near(surface, p, radius)
+  return count - stand_turrets.marked_near(surface, p, radius)
 end
 
 -- The ruins of the attack `rec` not standing again, and the players' ammo turrets guarding it.

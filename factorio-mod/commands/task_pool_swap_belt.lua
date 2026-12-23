@@ -19,7 +19,7 @@ local pickup = require("commands.task_pool_remove")
 local chest_roles = require("commands.chest_roles")
 local base_map = require("commands.base_map")
 local entity_at = require("commands.entity_at")
-local rail_parts = require("commands.rail_parts")
+local piece_place = require("commands.piece_place")
 local u = require("commands.init")
 
 local M = {}
@@ -50,22 +50,17 @@ end
 -- The chest put back on `pos` from her inventory with its contents and role; true when it
 -- stands again (a part not put back is logged).
 local function put_back(c, pos, saved)
-  local surf, force, inv = c.entity.surface, c.entity.force, c.entity.get_main_inventory()
   if not saved then
     u.log_error("swap_belt: what the chest held was not kept -- nothing put back", "task_pool")
     return false
   end
-  if inv.get_item_count(saved.name) < 1 then
-    u.log_error("swap_belt: the " .. saved.name .. " to put back is not in her inventory", "task_pool")
+  local spec = { name = saved.name, position = pos }
+  local chest, why = piece_place.put_back(c.entity, spec, saved.name, 1)
+  if not chest then
+    u.log_error("swap_belt: the " .. saved.name .. " could not be put back: " .. why, "task_pool")
     return false
   end
-  local ok, chest = pcall(surf.create_entity, { name = saved.name, position = pos, force = force })
-  if not (ok and chest and chest.valid) then
-    u.log_error("swap_belt: the " .. saved.name .. " could not be put back: " .. tostring(chest), "task_pool")
-    return false
-  end
-  inv.remove { name = saved.name, count = 1 }
-  base_map.add(chest)
+  local inv = c.entity.get_main_inventory()
   for _, it in pairs(saved.contents) do
     local stack = { name = it.name, count = it.count, quality = it.quality }
     local moved = inv.remove(stack)
@@ -90,22 +85,12 @@ end
 
 -- The belt placed on `pos` once the chest is gone: ok, err.
 local function place_belt(c, t, step, pos)
-  local surf, force = c.entity.surface, c.entity.force
-  local dir = defines.direction[DIRS[step.dir + 1]]
-  local spec = { name = step.belt, position = pos, direction = dir, force = force }
-  if not surf.can_place_entity(spec) then
-    return false, "swap_belt: the " .. step.belt .. " cannot stand on the chest's spot"
+  local spec = { name = step.belt, position = pos, direction = defines.direction[DIRS[step.dir + 1]] }
+  local belt, why = piece_place.put(c.entity, spec, step.belt, 1)
+  if not belt then
+    return false, "swap_belt: " .. why
   end
-  local ok, belt = pcall(surf.create_entity, spec)
-  if not (ok and belt and belt.valid) then
-    u.log_error("swap_belt: create_entity " .. step.belt .. " failed: " .. tostring(belt), "task_pool")
-    return false, "swap_belt: the " .. step.belt .. " was not built"
-  end
-  c.entity.remove_item { name = step.belt, count = 1 }
-  base_map.add(belt)
-  ledger.consume(t, step.belt, 1)
-  t.placed = t.placed or {}
-  t.placed[#t.placed + 1] = rail_parts.record(step.belt, belt.position, dir)
+  ledger.put_down(t, belt)
   return true, nil
 end
 
@@ -136,7 +121,7 @@ function M.run(c, active, t, step)
   if not (DIRS[(step.dir or -1) + 1] and prototypes.entity[step.belt or ""]) then
     return false, "swap_belt: a belt and a dir 0-3 are needed"
   end
-  if c.entity.get_item_count(step.belt) < 1 then
+  if c.entity.get_main_inventory().get_item_count(step.belt) < 1 then
     return false, "swap_belt: no " .. step.belt .. " in her inventory"
   end
   local chest = chest_on(c.entity.surface, c.entity.force, pos)

@@ -1,7 +1,7 @@
 -- AI Companion -- GATHER queue (2026-07-19 size-refactor split out of queues.lua): the
 -- queue's start, its tick by state and its status. Its states: queues_gather_find.lua,
--- queues_gather_approach.lua, queues_gather_mine.lua; its body respawn:
--- queues_gather_respawn.lua.
+-- queues_gather_approach.lua, queues_gather_mine.lua; her body replaced for the engine's
+-- selection fault: queues_gather_respawn.lua.
 
 local core = require("commands.queues_core")
 local requests = require("commands.controller_requests")
@@ -112,20 +112,14 @@ function M.tick_gather_queues()
   end, approach.afresh)
 end
 
--- Manual/test-triggerable entry point for the SAME respawn mechanism the automatic
--- SELECT_FAIL_RESPAWN_STREAK trigger above uses (2026-07-11). Exposed as its own command
--- (commands/companion.lua's /fac_respawn_entity) both as a genuine manual escape hatch --
--- Phase 2 of the mode-a-select-fail investigation recommended exactly this ("destroying and
--- respawning the affected companion onto a fresh entity... is a verified, working recovery")
--- as an operator action for a companion that looks permanently stuck for any reason -- and so
--- this exact code path (entity destroy+recreate+inventory transfer) can be exercised directly
--- in a live test without waiting for the rare, real select-fail trigger to occur naturally.
+-- The gather's replacement of her body (queues_gather_respawn.lua) by hand: the operator's
+-- /fac_respawn_entity (commands/companion.lua), and the live check's way to a rare fault's cure.
 function M.debug_respawn_entity(cid)
   local c = valid_companion(cid)
   if not c then
     return { error = "Invalid companion" }
   end
-  local ok = respawn.respawn(cid, c)
+  local ok = respawn.respawn(cid, c, "asked for by /fac_respawn_entity")
   return { respawned = ok }
 end
 
@@ -190,7 +184,7 @@ function M.get_gather_status(cid, peek)
       mining_state_mining = mining,
       run_start_tick = q.run_start_tick,
       run_end_tick = q.run_end_tick,
-      none_why = q.none_why, -- (why the search found no usable tile, when it ended so)
+      none_why = q.none_why, -- (why it ended short of its target: no usable tile, no room, no way)
     }
   end
   return {

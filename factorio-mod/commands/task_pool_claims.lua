@@ -16,8 +16,11 @@
 -- clearing kit's, which never waits) is claimed as a need, but never from a task at or above
 -- ARMS_FLOOR (power, the first lab, the red line: P23). A task that builds a
 -- maker of `item` (its submit's "makes": a plate line) is held by no claim on it: it raises the
--- very supply the claims wait for. The claims of one helper above one rank are worked out once
--- a tick and reservation epoch (storage.claims_cache).
+-- very supply the claims wait for -- but not while an attack hits her surface and a machine of
+-- ours still makes the item (attack_book.hot, smelt_makers.working): the turret group at the
+-- wave's rank gets that plate first (P28), a dead plate's maker still goes over it. The claims
+-- of one helper above one rank are worked out once a tick and reservation epoch
+-- (storage.claims_cache).
 -- Against her upkeep (P25: the most fundamental broken production first -- a dead plate's
 -- restart before topping up burners that still burn): `short_of(cid, item)` -- what her tasks
 -- other than the upkeep's still miss of `item` in their required steps ahead (a dead line's
@@ -39,6 +42,8 @@ local targeting = require("commands.task_pool_targeting")
 local wave_guard = require("commands.wave_guard")
 local Needs = require("commands.task_pool_needs")
 local Fit = require("commands.recipe_fit")
+local attack_book = require("commands.attack_book")
+local Makers = require("commands.smelt_makers")
 
 local M = {}
 
@@ -49,11 +54,22 @@ local MAX_DEPTH = 6
 -- task at or above it, whatever its own rank (P23: power, the lab and the red line first)
 M.ARMS_FLOOR = 2.5
 
--- Whether task `t` builds a maker of `item` (its submit's "makes").
+-- Whether an attack hits the surface of `t`'s helper while a machine of ours makes `item` (module
+-- header: its maker's build is held by the claims then).
+local function attacked_while_made(t, item)
+  local c = u.get_companion(t.cid)
+  if not (c and c.entity and c.entity.valid) then
+    return false
+  end
+  local e = c.entity
+  return attack_book.hot(e.surface.index) ~= nil and Makers.working(e.force, e.surface, item)
+end
+
+-- Whether task `t` builds a maker of `item` (its submit's "makes") that counts now (module header).
 local function makes(t, item)
   for _, made in ipairs(t.makes or {}) do
     if made == item then
-      return true
+      return not attacked_while_made(t, item)
     end
   end
   return false

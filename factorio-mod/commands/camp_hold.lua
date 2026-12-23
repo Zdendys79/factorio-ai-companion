@@ -6,9 +6,10 @@
 -- camp's booking ran out, and the camp is booked again as soon as she sees it stand -- a hold
 -- with no end. A camp that holds base work is in the way: its clearing is due.
 -- What:
--- - held(cid, e, pos, reach, group, here): wave_guard's answer for her step to `pos` (work within
---   `reach` of it) whose work area or walk enters the sight of the booked group `group` (`here`:
---   the group whose sight she stands in): "hold" within BOUND_TICKS of her hold's start -- her
+-- - held(cid, e, pos, reach, group, here, task_id): wave_guard's answer for her step (of task
+--   `task_id`) to `pos` (work within `reach` of it) whose work area or walk enters the sight of the
+--   booked group `group` (`here`: the group whose sight she stands in): "hold" within BOUND_TICKS
+--   of her hold's start -- her
 --   first hold's, kept while a camp held her within the bound before (steps held by two camps in
 --   turn, a camp booked again); no camp held her for the bound: a fresh start for new camps --,
 --   the group marked as holding base work (roam_book.hold_work: its clearing orders it first);
@@ -20,9 +21,11 @@
 --   small biter runs 0.2 tiles a tick to her 0.15, once they see her no flight wins; her mark of
 --   a camp that refuses her (holds base work, no end: its clearing first) lasts until her way
 --   round is found -- that ends her fault mark too; another companion's way round ends neither;
--- - free(cid): no group holds her step now (her hold's start kept for a re-booking);
--- - round(cid): the way round found for her step this tick, or nil (her walk planned by it with
---   the nests' keep-off: walk_nest_way.plan);
+-- - free(cid, task_id): no group holds the step of task `task_id` now: her hold freed when it was
+--   that step's or no step's (another held step keeps it -- the pool goes on with her next task
+--   meanwhile: wave_guard.hold_task), its start kept for a re-booking;
+-- - round(cid, task_id): the way round found for her step of task `task_id` this tick, or nil (her
+--   walk planned by it with the nests' keep-off: walk_nest_way.plan);
 -- - refusal(cid): the cause of her step's refusal, in the words of a step a fight held (Python's
 --   build_queue_retry: its long wait, freed with the camp);
 -- - goes_on(cid, group): whether `group`'s hold of her is past its bound with a way round (it
@@ -33,8 +36,8 @@
 -- - forget(cid): her hold and what was found past it dropped (she is removed).
 -- Her hold is the bounded hold "camp:<cid>" (commands/bounded_hold.lua: its start, its registry row
 -- while it holds her step).
--- storage.camp_hold[cid] = {at, round, refused}: the tick of her last held look, the way round it
--- found, and her step's refusal
+-- storage.camp_hold[cid] = {at, task, round, refused}: the tick of her last held look, its task,
+-- the way round it found, and her step's refusal
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
@@ -126,8 +129,8 @@ local function refuse(cid, look, group, pos, text, ended)
   roam_book.hold_work(group, cid, text .. " (refused)", math.huge, ended)
 end
 
-function M.held(cid, e, pos, reach, group, here)
-  local look = { at = game.tick }
+function M.held(cid, e, pos, reach, group, here, task_id)
+  local look = { at = game.tick, task = task_id }
   looks()[cid] = look
   local text = string.format("#%d's step at (%.0f,%.0f)", cid, pos.x, pos.y)
   local why = why_of(group, text)
@@ -171,9 +174,12 @@ function M.refusal(cid)
   return looks()[cid].refused
 end
 
-function M.free(cid)
-  bounded_hold.free(key_of(cid))
+function M.free(cid, task_id)
   local look = looks()[cid]
+  if look and look.task ~= nil and look.task ~= task_id then
+    return -- (another step of hers is held: her hold stays its)
+  end
+  bounded_hold.free(key_of(cid))
   if look then
     look.round = nil
   end
@@ -184,9 +190,9 @@ function M.forget(cid)
   looks()[cid] = nil
 end
 
-function M.round(cid)
+function M.round(cid, task_id)
   local look = looks()[cid]
-  return look and look.at == game.tick and look.round or nil
+  return look and look.at == game.tick and look.task == task_id and look.round or nil
 end
 
 function M.goes_on(cid, group)

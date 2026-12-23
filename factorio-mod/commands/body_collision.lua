@@ -3,6 +3,7 @@
 -- prototypes -- nothing is moved to find out (she steps aside only when this says so).
 local M = {}
 
+-- Whether two collision masks collide: they share a layer.
 local function share_layer(a, b)
   for layer in pairs(a.layers or {}) do
     if b.layers and b.layers[layer] then
@@ -11,6 +12,8 @@ local function share_layer(a, b)
   end
   return false
 end
+
+M.share_layer = share_layer
 
 -- The entity's collision box on `position`, turned by the build direction.
 local function box_at(proto, position, direction)

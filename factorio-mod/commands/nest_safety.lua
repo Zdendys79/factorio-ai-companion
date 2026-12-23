@@ -9,8 +9,9 @@
 --   each {cid, c, e, kit, nums} (kit nil: unarmed);
 -- - too_strong(name, nums, health): why one enemy kind kills one gun's holder first (the engage
 --   rule for one of it), or nil -- the defence's rule for a single companion;
--- - judge(members, parts, evo, gather): why the nest `parts` is not safe for the group now, or nil,
---   the seconds the fight takes, its worm technique and its backline. Safe is all of: every member
+-- - judge(members, parts, evo, gather, area): why the nest `parts` is not safe for the group now, or nil,
+--   the seconds the fight takes, its worm technique and its backline; the units seen near the nest
+--   are those in `area` (nest_gather.nest_area). Safe is all of: every member
 --   armed; a nest with a worm among its parts only with a worm technique and its items in hand
 --   (commands/nest_technique.lua: circling with her gun, else grenades -- never a gun fight
 --   standing in a worm's range, never static turrets: the needs as why, "grenade: ...", "worm:
@@ -26,7 +27,8 @@
 --   top; a member short of them has her keep raised to that (arms_keep.for_clearing) and the nest
 --   waits ("ammo: ..."); the rounds she holds beyond that may fill turrets inside the nest
 --   (nest_backline_forward.forward);
--- - swarm_damage, above_reserve, defenders: nest_units_judge's (the clearing's other readers);
+-- - swarm_damage, group_damage, above_reserve, spare_health, defenders: nest_units_judge's (the
+--   clearing's and the fight's other readers);
 -- - a refusal for the group's guns, or for a worm no technique covers by her armour, asks for the
 --   first arms of arms_keep.UPGRADES a member lacks whose recipe is unlocked ("arms: #cid needs 1
 --   item (gun: ...)": SMG, light, heavy armour);
@@ -69,7 +71,8 @@ local M = {}
 
 M.NO_BACKLINE = "backline: no gun turret researched" -- (the refusal's cause: its research)
 
-M.swarm_damage, M.above_reserve, M.defenders = units.swarm_damage, units.above_reserve, units.defenders
+M.swarm_damage, M.group_damage, M.defenders = units.swarm_damage, units.group_damage, units.defenders
+M.above_reserve, M.spare_health = units.above_reserve, units.spare_health
 
 -- (P28, his answer 5 and his words on the clearing: a worm is fought on the move, circling it with
 -- her gun, or by grenades and a timely retreat -- never standing in its range, never by turrets)
@@ -112,12 +115,12 @@ end
 -- units are too strong: the backline's needs or cause, or -- with no gun turret to be had -- a
 -- refusal naming the backline's research (P28: a nest's units are fought from a backline, never by
 -- the guns alone; the guns' own cause in brackets when they would lose too).
-local function units_judged(group, parts, evo, gather)
-  local backline, why = backline_rule.judge(group, parts, evo, gather)
+local function units_judged(group, parts, evo, gather, area)
+  local backline, why = backline_rule.judge(group, parts, evo, gather, area)
   if backline or why or units.defenders(parts) == 0 then
     return backline, why
   end
-  local lose = units.defenders_why(group, parts, evo, nil, backline_rule.near(group, parts, evo))
+  local lose = units.defenders_why(group, parts, evo, nil, units.near(group[1].e.surface, area))
   return nil, string.format("%s (%s)", M.NO_BACKLINE, lose or "P28: no fight of the guns alone")
 end
 
@@ -345,7 +348,7 @@ local function repeated(group, parts, technique)
   return nil
 end
 
-function M.judge(group, parts, evo, gather)
+function M.judge(group, parts, evo, gather, area)
   local why = unarmed(group)
   if why then
     return why
@@ -358,7 +361,7 @@ function M.judge(group, parts, evo, gather)
     end, why)
   end
   if not why then
-    backline, why = units_judged(group, parts, evo, gather)
+    backline, why = units_judged(group, parts, evo, gather, area)
   end
   if why then
     return arms_short(group, why) or why

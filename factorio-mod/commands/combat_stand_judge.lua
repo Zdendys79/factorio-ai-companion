@@ -23,7 +23,6 @@
 --   outrun her (combat_flight.escapes: no flight succeeds, the stand is where she loses least) --
 --   and each turret's share leaves it standing.
 local numbers = require("commands.combat_numbers")
-local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local safety = require("commands.nest_safety")
 local backline = require("commands.nest_backline")
@@ -115,8 +114,7 @@ function M.judge(e, group, kit, nums, turret, stand)
   -- (units that outrun her: no flight succeeds, the stand is where she loses least -- her whole
   -- health its bar, not her reserve)
   local outrun = not flight_way.escapes(e, group)
-  local floor = outrun and 0 or threat.RESERVE_SHARE * e.max_health
-  local above = math.max(0, e.health - floor)
+  local above = outrun and e.health or math.max(0, safety.spare_health(e))
   if on_her >= above then
     return false,
       string.format(

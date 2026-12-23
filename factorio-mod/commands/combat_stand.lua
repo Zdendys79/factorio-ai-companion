@@ -11,9 +11,9 @@
 --   ({seconds, rounds, magazines, new}: `new` turrets still to set down), or false -- nothing set
 --   down (a flight's turn asks it: combat_engage_rule.turns); none in a clearing with a backline
 --   (nest_clear.lined: its turrets, kept for it and set beforehand off the trigger distance, are
---   her refuge once armed); none against a group whose nearest unit does not see her (farther
---   than its prototype's vision_distance and her look's run: it does not come to the turrets,
---   which she would leave behind as she walks on, P6);
+--   her refuge once armed); none against a group whose nearest unit does not see her
+--   (combat_threat.sees: it does not come to the turrets, which she would leave behind as she
+--   walks on, P6);
 -- - ready(cid, e, group, kit, nums, reach): whether she fights `group` beside her turrets now --
 --   check's plan carried out (commands/combat_loop.lua's decide, when she cannot kill the group
 --   alone). Her turrets of this
@@ -40,6 +40,7 @@ local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
 local spots = require("commands.nest_turret_spots")
+local stand_turrets = require("commands.stand_turrets")
 local turret_place = require("commands.turret_place")
 local turrets_left = require("commands.nest_turret_left")
 local judge = require("commands.combat_stand_judge")
@@ -142,7 +143,7 @@ local function set_down(cid, e, st, group, kit, plan, new, reach)
     if not turret then
       return refuse(cid, e, st, group, "ground", why) -- (the spot was free a moment ago)
     end
-    turret_place.mark(turret)
+    stand_turrets.mark(turret)
     st.turrets[#st.turrets + 1] = { turret = turret }
     combat_log.change(
       cid,
@@ -227,10 +228,9 @@ function M.check(cid, e, group, kit, nums, reach)
     return refuse(cid, e, st, group, "fires", "a gun turret does not fire " .. kit.ammo)
   end
   local nearest = group.nearest
-  local sees = nearest and (prototypes.entity[nearest.entity.name].vision_distance or 0) + threat.look_run(e)
-  if nearest and nearest.distance > sees then -- (they do not come: a turret set is left behind)
+  if nearest and not threat.sees(e, nearest) then -- (they do not come: a turret set is left behind)
     return refuse(cid, e, st, group, "far", string.format("its nearest unit %.0f tiles off does not "
-      .. "see her (%.0f)", nearest.distance, sees))
+      .. "see her (%.0f)", nearest.distance, threat.sight_of(e, nearest.entity) or 0))
   end
   local members = nest_clear.camp_members(cid)
   if members then -- (a camp's stand: the order's own reckoning, camp_plan)

@@ -10,7 +10,7 @@
 --   them (the least t / T); the task pool's scheduler then raises it by nearness to
 --   the source (p ^ (1 / (distance + 1))).
 -- - S counts her coal under her floor too. The source: a coal store within
---   SOURCE_RADIUS of her -- a plain chest by its store share (upkeep_feeds.store_share:
+--   SOURCE_RADIUS of her -- a plain chest by its store share (item_sources.share_of:
 --   a coal drill's output chest, less what its partner's inserter keeps -- a coal
 --   pair's, a coal-row unit's; any other chest no inserter picks from), never a fuel
 --   chest the upkeep fills: the nearest whose share covers max(S, the least), else the
@@ -53,9 +53,8 @@ local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
 local R = require("commands.reservations")
 local priority = require("commands.priority")
-local F = require("commands.upkeep_feeds")
+local Sources = require("commands.item_sources")
 local Stores = require("commands.supply_stores")
-local hold_refusal = require("commands.task_pool_hold_refusal")
 local Need = require("commands.upkeep_need")
 local pos_key = require("commands.map_keys").pos_key
 
@@ -67,13 +66,12 @@ M.CARRY_SHARE = 0.75
 M.FREE_SHARE = 0.25
 -- stores emptied in one fetch at most (one take step each)
 M.MAX_STORES = 4
--- coal she mines by hand in one fetch at most: ~50 s of hand
--- mining -- the burners' tasks wait while she mines (a smoke: 80-100 coal, ~200 s, the
--- tasks waiting); a next fetch follows while she is still short
+-- coal she mines by hand in one fetch at most: ~50 s, the burners' tasks wait while she
+-- mines; a next fetch follows while she is still short
 M.MINE_CHUNK = 25
 -- a store whose share is less than min(S, this) is passed over while a need is urgent
 -- (under half the target: a starving burner takes what a drill's chest has); else less
--- than min(the amount fetched, CALM_TAKE) (review: trips for 6 coal at 229 s left)
+-- than min(the amount fetched, CALM_TAKE): no trip for a few coal with time left
 M.MIN_TAKE = 5
 M.CALM_TAKE = 25
 -- (the drills' chests are her only source once a drill stands: a far one too -- a walk
@@ -91,8 +89,7 @@ local STORE_TYPES = { "container" } -- plain chests (logistic chests are the rob
 -- storage.upkeep.fetch = {[cid] = {task_id = id or nil, off_until = tick or nil,
 --   bad = {[store key] = tick until it is left out}, supply_short = {item, short,
 --   tick} or nil: the last search found no store and mined nothing, short_until = the
---   tick of the next search after it, mined = {item, short, tick}: her last mining
---   fetch} (a `drill` book of 0.16.177's first form is left unread)
+--   tick of the next search after it, mined = {item, short, tick}: her last mining fetch}
 local function book(cid)
   storage.upkeep.fetch = storage.upkeep.fetch or {}
   storage.upkeep.fetch[cid] = storage.upkeep.fetch[cid] or {}
@@ -102,17 +99,22 @@ local function book(cid)
   return b
 end
 
--- The coal store within SOURCE_RADIUS of her, out of every seen nest's and camp's danger, to fetch
--- from (`fills`: the keys of the fuel chests the upkeep fills, `bad`: stores a take failed at --
--- never a source): the
--- nearest whose store share covers `full`, else the one with the largest share of at
--- least `least` (review: the nearest with a few coal its drill had just refilled made
--- a trip every few seconds); the chest, its share and the candidates nearest first (the
--- trip's further stores), or nil and whether a chest holding enough is only left out now
--- (a failed take -- no shortage then: review).
-local function nearest_store(c, item, least, full, fills, bad)
+-- Why the store `chest` (its key `key`) is no source now, nil when it is one, and whether it is only
+-- left out for a time: a take failed there (`bad`), or no walk reached it (item_sources).
+local function closed_why(chest, key, bad)
+  local open, why, for_a_time = Sources.open_place(chest)
+  if open and bad[key] and game.tick < bad[key] then
+    return "a take from the store at " .. key .. " failed lately", true
+  end
+  return why, for_a_time
+end
+
+-- The stores within SOURCE_RADIUS of her holding `least` of `item`, nearest first ({chest, d}),
+-- without the fuel chests the upkeep fills (`fills`: their keys) and those closed_why names; and of
+-- these one that would give `least`: {why, for_a_time}, one left out for a time first, or nil.
+local function stores_near(c, item, least, fills, bad)
   local pos = c.entity.position
-  local cands, left_out = {}, false
+  local cands, closed = {}, nil
   for _, chest in
     pairs(base_map.find {
       surface = c.entity.surface,
@@ -122,36 +124,41 @@ local function nearest_store(c, item, least, full, fills, bad)
       force = c.entity.force,
     })
   do
-    -- (a store in a seen nest's or a camp's danger is no source: P4, her coal comes from elsewhere)
-    local key = chest.valid and not hold_refusal.place_danger(chest.surface.index, chest.position)
-      and pos_key(chest.position)
+    local key = chest.valid and pos_key(chest.position)
     if key and chest.get_item_count(item) >= least and not fills[key] then
-      if bad[key] and game.tick < bad[key] then
-        -- (by its store share -- review: a drill's chest at its keep is no store either)
-        left_out = left_out or F.store_share(chest, item) >= least
-      else
+      local why, for_a_time = closed_why(chest, key, bad)
+      if not why then
         cands[#cands + 1] = { chest = chest, d = u.distance(pos, chest.position) }
+      elseif not closed or (for_a_time and not closed.for_a_time) then
+        -- (by its store share: a drill's chest at its keep is no store either)
+        local gives = Sources.share_of(chest, item) >= least
+        closed = gives and { why = why, for_a_time = for_a_time } or closed
       end
     end
   end
-  -- (nearest first; the store share -- area searches -- read only until one covers it)
   table.sort(cands, function(a, b2)
     return a.d < b2.d
   end)
+  return cands, closed
+end
+
+-- The store to fetch from: the nearest whose store share covers `full`, else the one with the
+-- largest share of at least `least` (a few coal its drill has just refilled are no trip). Returns
+-- the chest, its share and stores_near's two answers.
+local function nearest_store(c, item, least, full, fills, bad)
+  local cands, closed = stores_near(c, item, least, fills, bad)
   local best, best_share = nil, least - 1
+  -- (the store share -- area searches -- read only until one covers it)
   for _, cand in ipairs(cands) do
-    local share = F.store_share(cand.chest, item)
+    local share = Sources.share_of(cand.chest, item)
     if share >= full then
-      return cand.chest, share, false, cands
+      return cand.chest, share, cands, closed
     end
     if share > best_share then
       best, best_share = cand.chest, share
     end
   end
-  if best then
-    return best, best_share, false, cands
-  end
-  return nil, nil, left_out
+  return best, best_share, cands, closed
 end
 
 -- More take steps after the first store's (`first`, whose share `got` is): the other
@@ -165,7 +172,7 @@ local function more_takes(first, cands, item, amount, got)
     if got >= amount or #steps + 1 >= M.MAX_STORES then
       break
     end
-    local share = cand.chest ~= first and F.store_share(cand.chest, item) or 0
+    local share = cand.chest ~= first and Sources.share_of(cand.chest, item) or 0
     if share >= M.CALM_TAKE then
       local n = math.min(amount - got, share)
       steps[#steps + 1] = {
@@ -189,10 +196,9 @@ end
 -- share), else -- only while no drill of it stands
 -- (`mine_ok`) -- mining to hold `have + mined`, `mined` = min(amount, to_mine); and how
 -- ("take at x,y" / "mine"), and the amount
--- fetched; nil when there is no store and no mining ("left out" second when a store
--- holding enough is only left out now).
+-- fetched; nil when there is no store and no mining, and stores_near's closed store.
 local function fetch_steps(c, item, amount, to_mine, least, need, have, fills, bad, mine_ok)
-  local store, share, left_out, cands = nearest_store(c, item, least, need, fills, bad)
+  local store, share, cands, closed = nearest_store(c, item, least, need, fills, bad)
   if store then
     local n = math.min(amount, share)
     local steps = {
@@ -218,7 +224,7 @@ local function fetch_steps(c, item, amount, to_mine, least, need, have, fills, b
     return steps, "take at " .. pos_key(store.position) .. (#more > 0 and (" +" .. #more) or ""), got
   end
   if not mine_ok then
-    return nil, left_out and "left out" or nil
+    return nil, closed
   end
   local mined = math.min(amount, to_mine)
   return { { type = "ensure_item", item = item, count = have + mined, no_pull = true, raw = true } },
@@ -375,13 +381,15 @@ local function held_off(b)
   return false
 end
 
--- No source found: the next search held off; a shortage set and logged unless a store
--- holding enough is only left out.
-local function no_source(b, cid, item, how, S, t_min, least, log_once)
+-- No source found: the next search held off; a shortage set and logged unless a store holding
+-- enough is only left out for a time (`closed`: stores_near's): coal stands there, so Python is
+-- asked for no more drills, and the log says why she waits.
+local function no_source(b, cid, item, closed, S, t_min, least, log_once)
   b.short_until = game.tick + M.SHORT_HOLD_TICKS
-  -- (a store holding enough is only left out after a failed take: no shortage --
-  -- review: Python built pairs while coal stood there)
-  if how == "left out" then
+  if closed and closed.for_a_time then
+    local text = "[WHY] upkeep: short of %d %s (%.0f s left), a store holds enough but is left out now: %s"
+    text = text:format(S, item, t_min, closed.why)
+    log_once("supply", cid, item .. " left out", SUPPLY_LOG_TICKS, text)
     return
   end
   -- (a drill of it stands, no store holds enough: no hand mining -- Zdendys
@@ -394,13 +402,14 @@ local function no_source(b, cid, item, how, S, t_min, least, log_once)
     SUPPLY_LOG_TICKS,
     string.format(
       "[SUPPLY_SHORT] upkeep: short of %d %s (%.0f s left) and no "
-        .. "store within %d holds %d -- a drill of it stands, so no "
+        .. "store within %d gives %d%s -- a drill of it stands, so no "
         .. "hand mining: more drills with supply chests are needed",
       S,
       item,
       t_min,
       M.SOURCE_RADIUS,
-      least
+      least,
+      closed and " (one is closed to her: " .. closed.why .. ")" or ""
     )
   )
 end
@@ -512,20 +521,11 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   -- mining: what the needs burn up to their targets less her free coal, a chunk at most
   local to_mine = math.min(M.MINE_CHUNK, lacks)
   local least = (t_min < target / 2) and math.min(S, M.MIN_TAKE) or math.min(amount, M.CALM_TAKE)
-  local steps, how, got = fetch_steps(
-    c,
-    item,
-    amount,
-    to_mine,
-    least,
-    math.max(S, least),
-    have,
-    fills,
-    b.bad,
-    not Stores.can_be_had(cid, c, item)
-  )
+  local mine_ok = not Stores.can_be_had(cid, c, item)
+  local need = math.max(S, least)
+  local steps, how, got = fetch_steps(c, item, amount, to_mine, least, need, have, fills, b.bad, mine_ok)
   if not steps then
-    no_source(b, cid, item, how, S, t_min, least, log_once)
+    no_source(b, cid, item, how, S, t_min, least, log_once) -- (how: the closed store)
     return
   end
   submit_fetch(b, cid, item, steps, how, got, S, t_min, p, first)

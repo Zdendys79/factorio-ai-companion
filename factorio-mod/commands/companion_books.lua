@@ -37,7 +37,6 @@ M.BOOKS = {
   "active_step",
   "activity",
   "build_queues",
-  "clearing_mining",
   "combat_counts",
   "combat_defend_off",
   "combat_defend_until",

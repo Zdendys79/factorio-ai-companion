@@ -8,7 +8,8 @@
 -- What:
 -- - scan(cid, c, acting, log_once): with no open task of hers, the science packs she holds free (less
 --   what other tasks reserved and the controller holds) go by ONE task of the upkeep's kind -- an insert
---   of one pack kind into the powered lab with room for it (energy above 0) that holds the most packs
+--   of one pack kind into the powered lab with room for it (energy above 0, open to her:
+--   item_sources; packs only a closed lab would take wait, logged with [WHY]) that holds the most packs
 --   already (a hand-made kind joins the kinds an assembler line feeds it), the nearest on a tie --, at
 --   the put-away's priority (upkeep_surplus: doubled every DOUBLING_TICKS) from PRIORITY, counted from
 --   the tick her packs first found such a lab and never reset while they do: it wins over every other
@@ -25,6 +26,7 @@ local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
 local base_map = require("commands.base_map")
+local Sources = require("commands.item_sources")
 local R = require("commands.reservations")
 local Hold = require("commands.controller_hold")
 local Surplus = require("commands.upkeep_surplus")
@@ -40,6 +42,8 @@ M.PRIORITY = Carry.ARMS_PRIORITY - 1 -- (below the arms' fill: the base is defen
 -- magazines and its walk (arms_ready.BOUND_TICKS, the same span her keep may hold an errand)
 M.DRY_BOUND_TICKS = 7200
 M.NEAR = 10 -- tiles: her reach, within which the packs go in with no walk worth yielding
+local CLOSED_LOG_TICKS = 18000
+M.LOG_BOOKS = { lab_closed = CLOSED_LOG_TICKS } -- (its log book, pruned by commands/upkeep.lua)
 
 function M.init()
   -- storage.upkeep.lab_fill = {tasks = {[cid] = task_id}, lab = {[cid] = "unit|pack"},
@@ -113,10 +117,10 @@ end
 
 -- The best {lab, pack, count} for the packs she holds free (module header), or nil. A pack is
 -- what the lab's prototype takes (lab_inputs: the science packs are plain items, no item type
--- marks them).
+-- marks them). Without one, why a lab that would take them is closed to her, or nil.
 local function best_fill(s, c, cid, mine)
   local e = c.entity
-  local best
+  local best, closed
   for _, lab in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "lab" })) do
     local inv = lab.energy > 0 and lab.get_inventory(defines.inventory.lab_input)
     for _, pack in ipairs(inv and lab.prototype.lab_inputs or {}) do
@@ -133,12 +137,14 @@ local function best_fill(s, c, cid, mine)
           distance = (lab.position.x - e.position.x) ^ 2 + (lab.position.y - e.position.y) ^ 2,
         }
         if better(cand, best) then
-          best = cand
+          local open, why = Sources.open_place(lab)
+          best = open and cand or best
+          closed = closed or why
         end
       end
     end
   end
-  return best
+  return best, closed
 end
 
 -- One fill task submitted (module header); a refused submit logged.
@@ -169,7 +175,7 @@ local function submit(s, cid, c, fill)
 end
 
 -- The fill scan of one companion (module header).
-function M.scan(cid, c, _acting, _log_once)
+function M.scan(cid, c, _acting, log_once)
   local s = M.init()
   local open = prune(s, cid, c)
   if open then
@@ -177,9 +183,16 @@ function M.scan(cid, c, _acting, _log_once)
     return
   end
   local inv = c.entity.get_main_inventory()
-  local fill = inv and best_fill(s, c, cid, inv)
+  local fill, closed
+  if inv then
+    fill, closed = best_fill(s, c, cid, inv)
+  end
   if not fill then
     s.since[cid] = nil
+    if closed then
+      local text = "[WHY] upkeep lab fill: her packs wait: the lab with room is closed to her: "
+      log_once("lab_closed", cid, "lab", CLOSED_LOG_TICKS, text .. closed)
+    end
     return
   end
   s.since[cid] = s.since[cid] or game.tick

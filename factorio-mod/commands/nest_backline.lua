@@ -13,13 +13,12 @@
 --   for the backline's home behind (x,y)"); home_at(e, centre, middle, sound): that point -- behind
 --   `middle` (M.home, then farther back and to either side along the arc by a spot's gap), her
 --   body placeable there (no water, cliff or building) and `sound(point)` true -- or nil;
--- - near(group, parts, evo): the units seen near the nest (nest_units_judge.near) within a unit's
---   sight of the arc's clearance (a unit there sees a spot);
--- - judge(group, parts, evo, gather): the backline the group places, or nil and why not; nil, nil
+-- - judge(group, parts, evo, gather, area): the backline the group places, or nil and why not; nil, nil
 --   when the nest needs none (no spawner) or the group can have none (the gun turret neither
 --   researched nor held: the guns alone are judged then, nest_safety). The turrets' count: the
 --   fewest, at least MIN_TURRETS, with which every unit the fight meets -- the nest's defenders or
---   the units seen near it, whichever more, and the camps booked there (near) -- all at once
+--   the units seen in `area` (nest_gather.nest_area), whichever more, and the camps booked there
+--   (nest_units_judge.near) -- all at once
 --   neither take the group below its reserve nor destroy a turret while the turrets and the guns
 --   kill them (nest_units_judge.defenders_why), none: "gun: ..." the last count's cause; a home farther
 --   from the lure's stand than a defender lets her run (its pursuit, or -- faster than her -- the
@@ -225,13 +224,6 @@ end
 -- a turret's range (+ ARRIVE: her placing).
 local function clearance(parts, evo, turret)
   return math.max(sight(parts, evo), turret.range + u.ARRIVE)
-end
-
-function M.near(group, parts, evo)
-  local e = group[1].e
-  local turret = tools.turret(e.force, group[1].kit.ammo)
-  local reach = turret and clearance(parts, evo, turret) or 0
-  return units.near(e.surface, parts, reach + sight(parts, evo))
 end
 
 -- Why a place of the backline (a turret's spot, a standing turret adopted, its home) is not
@@ -514,7 +506,7 @@ function M.resite(group, parts, evo, gather, backline, placed)
   return true
 end
 
-function M.judge(group, parts, evo, gather)
+function M.judge(group, parts, evo, gather, area)
   local spawners = units.defenders(parts) > 0
   if not (spawners and M.usable(group)) then
     return nil, nil
@@ -524,7 +516,7 @@ function M.judge(group, parts, evo, gather)
   if not turret then
     return nil, "turret: no gun turret fires " .. ammo
   end
-  local near = M.near(group, parts, evo)
+  local near = units.near(e.surface, area)
   local count, rounds, on_each = sized(group, parts, evo, turret, near)
   if not count then
     return nil, rounds .. tools.lifts(e.force, ammo) -- (the refusal names what lifts it, B1)

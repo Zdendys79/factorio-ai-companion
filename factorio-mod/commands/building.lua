@@ -7,7 +7,7 @@ local nearest = require("commands.nearest")
 local machine_recipe = require("commands.machine_recipe")
 local body_collision = require("commands.body_collision")
 local build_area = require("commands.build_area")
-local base_map = require("commands.base_map")
+local piece_place = require("commands.piece_place")
 -- (fuel, empty, fill)
 require("commands.building_machine")
 
@@ -64,8 +64,8 @@ commands.add_command("fac_building_can_place", nil, function(cmd)
   end)
 end)
 
--- Why the footprint at `pos` refuses `name` for her: her own body on it, outside the
--- build area, or not placeable; nil when it is free.
+-- Why the footprint at `pos` is no site for `name` of hers: her own body on it, or outside the
+-- build area; nil when it is one (piece_place.put asks whether the ground is free).
 local function site_refusal(c, name, pos, dir)
   -- A direct placement builds only where the footprint is free: trees, rocks and lying
   -- items are cleared by her own hands in real time (commands/clearing.lua, through the
@@ -78,20 +78,7 @@ local function site_refusal(c, name, pos, dir)
   -- the scout's own wooden chest may stand on her way, outside the build area too
   -- (factorio-ai game rule 118: she puts her surplus wood into it and walks on)
   local outside = not (c.role == "scout" and name == "wooden-chest") and build_area.refusal(name, pos, dir)
-  if outside then
-    return outside
-  end
-  if
-    not c.entity.surface.can_place_entity {
-      name = name,
-      position = pos,
-      direction = dir,
-      force = c.entity.force,
-    }
-  then
-    return "Cannot place"
-  end
-  return nil
+  return outside or nil
 end
 
 commands.add_command("fac_building_place", nil, function(cmd)
@@ -105,15 +92,12 @@ commands.add_command("fac_building_place", nil, function(cmd)
       u.json_response({ id = id, error = refusal })
       return
     end
-    local e =
-      c.entity.surface.create_entity { name = name, position = pos, direction = dir, force = c.entity.force }
-    if e then
-      c.entity.get_inventory(defines.inventory.character_main).remove { name = name, count = 1 }
-      base_map.add(e)
-      u.json_response({ id = id, placed = true, entity = name })
-    else
-      u.json_response({ id = id, error = "Failed" })
+    local piece, why = piece_place.put(c.entity, { name = name, position = pos, direction = dir }, name, 1)
+    if not piece then
+      u.json_response({ id = id, error = why })
+      return
     end
+    u.json_response({ id = id, placed = true, entity = name })
   end)
 end)
 

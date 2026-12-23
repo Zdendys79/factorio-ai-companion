@@ -195,6 +195,10 @@ local function clear_errand(cid, c, e, nums, loop)
     loop.stop_walk(cid, e)
     rec.walk = nil
   end
+  if move.still then
+    walks.still(e) -- (she mines: a step would end it)
+    return true
+  end
   rec.step = rec.step or fight_step(cid, e, rec, target)
   return true
 end

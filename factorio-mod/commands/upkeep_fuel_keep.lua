@@ -3,6 +3,7 @@
 -- - Coal: while any burner is fed by hand (commands/upkeep_hand.lua lists one served within
 --   its KEEP_TICKS) she carries as much as the fetch brings (upkeep_fetch.CARRY_SHARE) and
 --   none of it is put away; once every burner is fed by belt she keeps COAL_KEEP_STACKS.
+-- - Neither while her base is started again by hand (upkeep_dark_book.restarting).
 -- - Wood: WOOD_STOCK in her stock and WOOD_KEEP as the put-away's ceiling (below) -- for the
 --   small poles she crafts -- until the mall makes them -- an assembler of
 --   her force on her surface set to the small pole's recipe that has made one or stands on the
@@ -13,6 +14,7 @@
 --   (upkeep_side_feed).
 local base_map = require("commands.base_map")
 local Hand = require("commands.upkeep_hand")
+local Dark = require("commands.upkeep_dark_book")
 
 local M = {}
 
@@ -57,8 +59,13 @@ function M.coal_keep(cid)
   return M.COAL_KEEP_STACKS * prototypes.item.coal.stack_size
 end
 
--- The keep of the fuel `item` (coal or wood) in items, or nil while none of it is put away.
+-- The keep of the fuel `item` (coal or wood) in items, or nil while none of it is put away --
+-- none while her base is started again by hand (upkeep_dark_book.restarting: its boilers and coal
+-- drills need what she holds).
 function M.keep(cid, c, item)
+  if c and c.entity and c.entity.valid and Dark.restarting(c.entity.surface.index) then
+    return nil
+  end
   if item == "wood" then
     return M.wood_keep(c)
   end

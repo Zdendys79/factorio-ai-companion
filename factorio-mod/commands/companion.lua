@@ -156,14 +156,10 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
   end)
 end)
 
--- Manual escape hatch (2026-07-11, Phase 3 of the mode-a-select-fail investigation --
--- see queues.lua's SELECT_FAIL_RESPAWN_STREAK/respawn_companion_entity comment for the
--- full Phase 2 evidence chain this is built on). Destroys the companion's current
--- character entity and respawns a fresh one under the SAME id, preserving position,
--- inventory, name and color -- the exact recovery Phase 2 live-verified works when a
--- companion's entity gets stuck in the "selected never sticks" state. Also usable as a
--- generic "this companion looks wedged, give it a fresh entity" operator command,
--- independent of the automatic gather()-side trigger.
+-- The operator's own replacement of a companion's character (queues_gather_respawn.lua): the cure of
+-- the engine's selection fault, which a gather applies by itself, for a companion that shows it
+-- outside of one, and the live check's way to it. Her position, health, inventory, name and colour
+-- are kept; nothing in a run of hers calls it.
 commands.add_command("fac_respawn_entity", nil, function(cmd)
   u.safe_command(function()
     local id = u.find_companion(cmd.parameter)

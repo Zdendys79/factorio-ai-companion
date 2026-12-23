@@ -3,6 +3,7 @@
 -- mining, nearest first) before the tile is given up on. Gather's "mine" state drives this while
 -- q.obs_clear is set.
 local u = require("commands.init")
+local clearable = require("commands.clearable")
 local clearing = require("commands.clearing")
 
 local M = {}
@@ -23,7 +24,7 @@ function M.start(c, q, res, tile)
     { x = bb.left_top.x - PAD, y = bb.left_top.y - PAD },
     { x = bb.right_bottom.x + PAD, y = bb.right_bottom.y + PAD },
   }
-  if not clearing.blocked(c.entity.surface, area) then
+  if not clearable.blocked(c.entity.surface, area) then
     return false
   end
   q.obs_clear = { tile = tile, area = area, st = {}, started = game.tick }

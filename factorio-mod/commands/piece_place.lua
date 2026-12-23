@@ -1,0 +1,148 @@
+-- One piece set down from a companion's inventory (factorio-ai docs/architecture_roles.md: one
+-- problem, one owner).
+--
+-- Why: every executor that puts a building down -- the build queue, the lay, the belt swap, a
+-- fight's turret, the direct command -- owes the same things: never on a spot the game refuses a
+-- player, never a building for nothing (no cheating), never an item lost over a refusal, and the
+-- mod's own map told, because a create_entity raises no event.
+-- What:
+-- - put(char, spec, item, count): the piece stands and its items are gone, or nothing stands and
+--   she holds what she held;
+-- - put_back(char, spec, item, count): the same for a building of hers taken off that spot this very
+--   tick: the ground is not asked, because what refuses its successor there would refuse it too, and
+--   the plant would lose what it had;
+-- - take(char, item, count), hand_back(char, item, count): the two halves of that promise, for the
+--   one placement the engine does in its own way (task_pool_replace.lua: a fast replace);
+-- - spot_text(char, name, position, note): what stands where a piece is refused.
+-- The build area's bound (build_area.lua) is not asked here: the scout's chest, the rails and a
+-- fight's turrets may stand outside it, so the callers it holds for ask it.
+local u = require("commands.init")
+local base_map = require("commands.base_map")
+local give_back = require("commands.give_back")
+
+local M = {}
+
+-- the longest list of what stands round a refused spot a reason carries
+local NEARBY_CHARS = 200
+
+-- The area a build at `position` covers (its collision box, as a square of its larger half side:
+-- any direction) plus her body's half side: a neighbour whose box overlaps the footprint is found
+-- even when its centre lies farther off.
+local function footprint_area(name, position)
+  local proto = prototypes.entity[name]
+  local half = 1.5
+  if proto and proto.collision_box then
+    local bb = proto.collision_box
+    half = math.max(
+      math.abs(bb.left_top.x),
+      math.abs(bb.right_bottom.x),
+      math.abs(bb.left_top.y),
+      math.abs(bb.right_bottom.y)
+    ) + 0.2
+  end
+  return { { position.x - half, position.y - half }, { position.x + half, position.y + half } }
+end
+
+-- The refused spot in words: the piece, its place, the tile, the caller's `note` and what stands
+-- on the footprint (a tile alone may refuse it: water, the map's edge). The controller reads the
+-- failure's cause from it (factorio-ai src/rl/body_block.py: " at (x,y)", "tile=", " nearby: ").
+function M.spot_text(char, name, position, note)
+  local around = u.dump_context(char.surface, position, {
+    area = footprint_area(name, position),
+    companion = char,
+  })
+  return string.format(
+    "%s at (%.1f,%.1f) tile=%s%s nearby: %s",
+    name,
+    position.x,
+    position.y,
+    around.tile,
+    note or "",
+    table.concat(around.nearby, ","):sub(1, NEARBY_CHARS)
+  )
+end
+
+-- What was taken for a piece that does not stand, in her hands again.
+function M.hand_back(char, item, count)
+  give_back.give(char, { name = item, count = count }, char.position, "piece_place")
+end
+
+-- The items of one piece taken from her main inventory: true, or false and the reason with
+-- nothing taken.
+function M.take(char, item, count)
+  local got = char.get_main_inventory().remove { name = item, count = count }
+  if got >= count then
+    return true, nil
+  end
+  if got > 0 then
+    M.hand_back(char, item, got)
+  end
+  return false, string.format("only %d of %d %s in her inventory", got, count, item)
+end
+
+-- The entity of `spec` created, or nil and why (a logged error of the engine; an underground belt
+-- that stood as the other end of its pair is no belt of the plan: it goes).
+local function create(char, spec)
+  local ok, piece = pcall(char.surface.create_entity, {
+    name = spec.name,
+    position = spec.position,
+    direction = spec.direction,
+    mirror = spec.mirror,
+    type = spec.type,
+    force = char.force,
+  })
+  if not (ok and piece and piece.valid) then
+    u.log_error("create_entity " .. spec.name .. " failed: " .. tostring(piece), "piece_place")
+    return nil, "the " .. spec.name .. " was not built"
+  end
+  local stood_as = spec.type and piece.belt_to_ground_type
+  if stood_as ~= spec.type then
+    piece.destroy()
+    return nil, string.format("underground belt stood as %s, not %s", tostring(stood_as), spec.type)
+  end
+  return piece
+end
+
+-- The piece paid for, created and told to the map, the ground not asked: it, or nil and why.
+local function set_down(char, spec, item, count)
+  local taken, missing = M.take(char, item, count)
+  if not taken then
+    return nil, missing
+  end
+  local piece, why = create(char, spec)
+  if not piece then
+    M.hand_back(char, item, count)
+    return nil, why
+  end
+  base_map.add(piece)
+  return piece, nil
+end
+
+-- One piece set down for `count` of her `item`.
+-- @param char LuaEntity her character body
+-- @param spec table {name, position = {x, y}, direction, mirror, type} -- direction, mirror and
+--   type (an underground belt's side, "input" | "output") nil where the piece has none
+-- @param item string the item that places it
+-- @param count number how many of it one placement takes
+-- @return LuaEntity|nil, string|nil the piece standing, or nil and why
+function M.put(char, spec, item, count)
+  local free = char.surface.can_place_entity {
+    name = spec.name,
+    position = spec.position,
+    direction = spec.direction,
+    mirror = spec.mirror,
+    force = char.force,
+  }
+  if not free then
+    return nil, "Cannot place " .. M.spot_text(char, spec.name, spec.position)
+  end
+  return set_down(char, spec, item, count)
+end
+
+-- A building of hers that stood at `spec` until this tick, standing there again (put's arguments
+-- and answer).
+function M.put_back(char, spec, item, count)
+  return set_down(char, spec, item, count)
+end
+
+return M

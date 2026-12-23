@@ -21,6 +21,12 @@
 --                                bound, x, y, name of the structure barring her way home,
 --                                walking: past its bound, her least exposed way home taken})}
 -- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
+-- dangers_near(si, box)        -> the seen structures whose danger may cover a point of the box
+--                                {x1, y1, x2, y2} (danger_at's chunks round such a point, the
+--                                danger reaching the box), in danger_at's order: a band's points
+--                                are tested against these alone (danger_among)
+-- danger_among(near, p)        -> danger_at's answer for point p from dangers_near of a box that
+--                                holds p
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
 -- extent(parts)                -> the box {x1, y1, x2, y2} of a nest's structure records (at least
 --                                one), its middle -- the nest's centre in a clearing -- and half its
@@ -171,20 +177,26 @@ function M.entity_of(unit)
   return nil
 end
 
--- Every booked structure in the chunks within `radius` tiles of (x, y) on surface `si`, given to
--- `visit`.
-local function each_near(si, x, y, radius, visit)
+-- Every booked structure in the chunks within `radius` tiles of the box {x1, y1, x2, y2} on
+-- surface `si`, given to `visit(rec, cx, cy)` (its chunk), chunk by chunk: cx, then cy.
+local function each_in_box(si, box, radius, visit)
   local book = storage.nest_book and storage.nest_book[si]
   if not book then
     return
   end
-  for cx = math.floor((x - radius) / 32), math.floor((x + radius) / 32) do
-    for cy = math.floor((y - radius) / 32), math.floor((y + radius) / 32) do
+  for cx = math.floor((box.x1 - radius) / 32), math.floor((box.x2 + radius) / 32) do
+    for cy = math.floor((box.y1 - radius) / 32), math.floor((box.y2 + radius) / 32) do
       for _, rec in pairs(book[cx .. "," .. cy] or {}) do
-        visit(rec)
+        visit(rec, cx, cy)
       end
     end
   end
+end
+
+-- Every booked structure in the chunks within `radius` tiles of (x, y) on surface `si`, given to
+-- `visit`.
+local function each_near(si, x, y, radius, visit)
+  each_in_box(si, { x1 = x, y1 = y, x2 = x, y2 = y }, radius, visit)
 end
 
 M.each_near = each_near
@@ -204,12 +216,36 @@ function M.within(si, p, reach, radius, rank)
   return first
 end
 
+function M.dangers_near(si, box)
+  local near = {}
+  each_in_box(si, box, M.NEAR, function(rec, cx, cy)
+    local reach = numbers.danger(rec.name)
+    if geometry.box_gap(box, rec) <= reach then
+      near[#near + 1] = { rec = rec, cx = cx, cy = cy, reach = reach }
+    end
+  end)
+  return near
+end
+
+function M.danger_among(near, p)
+  local x1, x2 = math.floor((p.x - M.NEAR) / 32), math.floor((p.x + M.NEAR) / 32)
+  local y1, y2 = math.floor((p.y - M.NEAR) / 32), math.floor((p.y + M.NEAR) / 32)
+  local first, best = nil, math.huge
+  for _, d in ipairs(near) do
+    if d.cx >= x1 and d.cx <= x2 and d.cy >= y1 and d.cy <= y2 then
+      local distance = u.distance(p, d.rec)
+      if distance <= d.reach and distance < best then
+        first, best = d.rec, distance
+      end
+    end
+  end
+  return first
+end
+
 -- The nearest seen structure on surface `si` whose danger (combat_numbers.danger: the siting
 -- rule's) point `p` lies within, or nil.
 function M.danger_at(si, p)
-  return M.within(si, p, function(rec)
-    return numbers.danger(rec.name)
-  end)
+  return M.danger_among(M.dangers_near(si, { x1 = p.x, y1 = p.y, x2 = p.x, y2 = p.y }), p)
 end
 
 -- The nest of `first`: every structure linked to it by steps of at most NEST_GAP tiles.

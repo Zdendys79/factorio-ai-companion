@@ -1,12 +1,13 @@
 -- No step of hers goes into a wave at the base (factorio-ai docs/combat.md 3.6, 3.7): a step whose
 -- place, or her straight way to it, lies within a wave's area plus her watch (attack_book.wave_on_way:
--- a hit there within HOT_TICKS) -- or whose work area (within the step's reach of its place) or the
--- next AHEAD tiles of its walk (its known path, else straight) enter the sight of a group of units a
--- member fled from or saw stand still (roam_book.in_sight_along) -- is not started, and one she
--- walks to is held; she waits off the wave until the area rests -- HOT_TICKS after its last hit. A
--- data step (no reach limit) has no work area and no walk: nothing holds it, a wave neither. A
--- walk from within a group's sight is her way out of it: held for that group only by a work area
--- there. A group's hold is
+-- a hit there within HOT_TICKS) -- or whose work area (within the step's reach of its place) or
+-- her way (at its start the whole straight way, on her walk the next AHEAD tiles of its known
+-- path) enter the sight of a group of units a member fled from or saw stand still
+-- (roam_book.in_sight_along) -- is not started, and one she walks to is held; that step alone
+-- waits (hold_task), off the wave until the area rests -- HOT_TICKS after its last hit -- while
+-- the pool goes on with her next task whose place and way are free. A data step (no reach limit)
+-- has no work area and no walk: nothing holds it, a wave neither. A walk from within a group's
+-- sight is her way out of it: held for that group only by a work area there. A group's hold is
 -- camp_hold's (its own bound, the registry, its clearing, a way round; past it with no way round
 -- the step is refused: {refused = why}). The waves' hold is bounded
 -- (B2: the defence comes first): waves that do not rest end only when the defence and the repairs
@@ -15,11 +16,12 @@
 -- the defence and the repairs on its safe side), never a step in it or a way through it, and the
 -- wave's units she meets are her combat loop's (fought as judged, or fled); the full hold comes
 -- back only once the area rested and a new wave hits.
---   blocks(cid, e, pos, reach, q) -- the wave on her way to `pos` (`q`: the step's own walk, nil
---                          before it starts) or round her work within `reach` of it (logged with
---                          [WHY] once per wave), {refused = why} for a step camp_hold refuses, or
---                          nil; she is held from the pool RECHECK ticks
---   waiting(cid)        -- whether she is held from the pool now
+--   blocks(cid, e, pos, reach, q, task_id) -- the wave on her way to `pos` (`q`: the step's own
+--                          walk, nil before it starts) or round her work within `reach` of it
+--                          (logged with [WHY] once per wave and task `task_id`), {refused = why}
+--                          for a step camp_hold refuses, or nil
+--   hold_task(t)        -- task `t`'s step held: it alone waits, looked at again in RECHECK ticks
+--                          (task_book.hold; the pool goes on with her next task meanwhile)
 --   looks_now(cid)      -- whether companion `cid`'s walk is looked at this tick (every RECHECK
 --                          ticks, the companions spread over them)
 --   on_way(e, pos, reach, cid) -- the wave on her straight way to `pos` or round her work within
@@ -32,12 +34,15 @@ local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
 local camp_hold = require("commands.camp_hold")
 local bounded_hold = require("commands.bounded_hold")
+local task_book = require("commands.task_book")
 
 local M = {}
 
 M.RECHECK = 60 -- ticks between two looks at a held companion's next step
 -- the longest span of waves without rest that holds her steps: five of a wave's hot spans
 M.BOUND_TICKS = 5 * attack_book.HOT_TICKS
+-- the looks a held step's turn is told as held by the wave since its last look (task_book.held_now)
+M.TOLD_LOOKS = 3
 M.AHEAD = threat.SIGHT -- tiles of her walk looked at once (the rest at the walk's next looks)
 
 -- Whether the base on surface `si` has had waves without rest past BOUND_TICKS (module header);
@@ -78,12 +83,14 @@ local function add(way, x, y)
   way.x2, way.y2 = math.max(way.x2, x), math.max(way.y2, y)
 end
 
--- The next AHEAD tiles of her walk to `pos`: from her place along the walk `q` (its known path
+-- Her walk to `pos` looked at: the next AHEAD tiles of the walk `q` she is on (its known path
 -- from its next waypoint; a way round's point, where one leads the walk: walk_nest_way.routed),
--- else straight, to `pos`.
+-- else her whole straight way -- a step is not started whose way enters a sight, so she never
+-- walks toward a step only to be held on its way and turn back.
 local function walk_way(e, pos, q)
   local p = e.position
-  local way = { xs = { p.x }, ys = { p.y }, n = 1, left = M.AHEAD, x1 = p.x, y1 = p.y, x2 = p.x, y2 = p.y }
+  local left = q and M.AHEAD or math.huge
+  local way = { xs = { p.x }, ys = { p.y }, n = 1, left = left, x1 = p.x, y1 = p.y, x2 = p.x, y2 = p.y }
   local path = q and q.path or {}
   for i = q and q.path_idx or 1, #path do
     add(way, path[i].position.x, path[i].position.y)
@@ -142,42 +149,67 @@ function M.looks_now(cid)
   return (game.tick + cid) % M.RECHECK == 0
 end
 
-function M.blocks(cid, e, pos, reach, q)
+-- Her told holds: {[task id, 0 for none] = the wave it was told for} (storage.wave_wait[cid]),
+-- those of tasks no longer open dropped.
+local function told_of(cid)
+  storage.wave_wait = storage.wave_wait or {}
+  local told = storage.wave_wait[cid]
+  if type(told) ~= "table" or told.wave ~= nil then
+    told = {} -- (an older save's record of one hold)
+    storage.wave_wait[cid] = told
+  end
+  for id in pairs(told) do
+    local t = id ~= 0 and storage.tasks and storage.tasks[id]
+    if id ~= 0 and not (t and t.status == "active") then
+      told[id] = nil
+    end
+  end
+  return told
+end
+
+-- The told hold of the step of task `task_id` forgotten: it is found free or refused.
+local function untold(cid, task_id)
+  told_of(cid)[task_id or 0] = nil
+end
+
+function M.blocks(cid, e, pos, reach, q, task_id)
   if placeless(pos, reach) then
-    camp_hold.free(cid)
-    storage.wave_wait = storage.wave_wait or {}
-    storage.wave_wait[cid] = nil
+    camp_hold.free(cid, task_id)
+    untold(cid, task_id)
     return nil
   end
   local group, here = seen_on_way(e, pos, reach, q)
-  local verdict = group and camp_hold.held(cid, e, pos, reach, group, here)
-  storage.wave_wait = storage.wave_wait or {}
+  local verdict = group and camp_hold.held(cid, e, pos, reach, group, here, task_id)
   if not group then
-    camp_hold.free(cid)
+    camp_hold.free(cid, task_id)
   elseif verdict == "refuse" then
-    storage.wave_wait[cid] = nil
+    untold(cid, task_id)
     return { refused = camp_hold.refusal(cid), x = group.x, y = group.y }
   elseif not verdict then
     group = nil -- (past its hold's bound: a way round -- camp_hold)
   end
   local wave = wave_of(e, pos, group)
   if not wave then
-    storage.wave_wait[cid] = nil
+    untold(cid, task_id)
     return nil
   end
-  local told = storage.wave_wait[cid]
-  if not (told and told.wave == wave.wave) then
+  local told = told_of(cid)
+  if told[task_id or 0] ~= wave.wave then
     local what = wave.x and string.format("units seen at (%.0f,%.0f)", wave.x, wave.y)
       or string.format("a wave at the base (attack %d, its last hit at tick %d)", wave.wave, wave.last)
-    log(string.format("[ai-companion] [WHY] #%d holds her steps: %s", cid, what))
+    log(string.format("[ai-companion] [WHY] #%d holds her step of task %s: %s", cid, tostring(task_id), what))
   end
-  storage.wave_wait[cid] = { wave = wave.wave, until_tick = game.tick + M.RECHECK }
+  told[task_id or 0] = wave.wave
   return wave
 end
 
-function M.waiting(cid)
-  local held = storage.wave_wait and storage.wave_wait[cid]
-  return held ~= nil and game.tick < held.until_tick
+-- Task `t`'s step held by a wave or a camp (blocks): it alone waits, looked at again in RECHECK
+-- ticks; held until it starts or is found free -- a held step is taken up when she is free,
+-- never by dropping a walk of hers (task_pool_pick.walk_preempted), and a start is looked at
+-- along its whole way (walk_way), so she does not swing between it and her next task at the
+-- edge of a camp's sight.
+function M.hold_task(t)
+  task_book.hold(t, game.tick + M.RECHECK, game.tick + M.TOLD_LOOKS * M.RECHECK)
 end
 
 return M

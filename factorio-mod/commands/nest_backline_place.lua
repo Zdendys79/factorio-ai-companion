@@ -11,8 +11,8 @@
 -- - place_move(order, cid, e, forward): member `cid`'s next move placing her spots of the backline
 --   (`forward` false) or inside the nest (true): her walk to her reach of the spot -- a backline
 --   spot's from behind it, round the arc, never across its inside (nest_backline_way; a walk that
---   does not move her told) -- (off it to the backline's home when she stands on it), the trees
---   and rocks on it felled (P7) -- every backline
+--   does not move her told) -- (off it to the backline's home when she stands on it), what stands
+--   on it cleared (P7: nest_backline_fell; what does not come away gives the spot up) -- every backline
 --   spot's of every member before any turret is set, and none set while a seen unit is within a
 --   unit's sight of a spot -- the whole backline moved, spots and home, by the judge's own tests
 --   with the units seen then (set_hold, nest_backline.resite; the order breaks off only when no
@@ -26,9 +26,10 @@
 --   given up; at once when she holds no turret; a spot inside the nest dropped instead); nil once
 --   she has none left;
 -- - deadline(order, e): the tick the placing ends by -- WALK_SLACK x every spot not yet placed: her
---   run to it (from the gather point, spot to spot), its trees and rocks felled
---   (nest_turret_spots.fell_ticks) and a look each for its turret set and for its fill; set when
---   the backline phase begins (nest_clear) and again, never earlier, when the backline is moved;
+--   run to it (from the gather point, spot to spot), what stands on it cleared
+--   (nest_turret_spots.fell_ticks; then a second run: all are cleared before any is set) and a look
+--   each for its turret set and for its fill; set when the backline phase begins (nest_clear) and
+--   again, never earlier, when the backline is moved;
 -- - placed(order, forward): whether every spot of that kind had its turret placed; unready(order):
 --   why the backline cannot take the lure yet -- a spot not placed, or a standing backline turret
 --   short of its magazines (each member fills her own from what she carries: place_move, once her
@@ -43,9 +44,9 @@
 --   while she fights units there; nil away from it;
 -- - pickup(order, cid, e, moving): her move picking up her placed turrets once no structure of
 --   the nest stands (`moving`: only the adopted ones to be set again, in the backline phase) --
---   her own mining at her reach, a damaged one repaired first while she holds a pack
---   (commands/nest_backline_repair.lua); each pick-up checked -- the turret and its magazines back in her
---   inventory, else a fault logged; nil when none is due;
+--   her own mining at her reach (felling.mine; one that stays up: told, her others first), a damaged one
+--   repaired first while she holds a pack (commands/nest_backline_repair.lua); each pick-up checked
+--   -- the turret and its magazines back in her inventory, else a fault logged; nil when none is due;
 -- - pending(order): whether a turret a member placed still stands (another's is booked at the
 --   end: a pick-up task of hers); check(order): every member's last
 --   pick-up checked (the order's end); book(order): the turrets still standing booked for a pick-up
@@ -65,6 +66,8 @@ local spots = require("commands.nest_turret_spots")
 local turret_place = require("commands.turret_place")
 local turrets_left = require("commands.nest_turret_left")
 local dodge = require("commands.combat_dodge")
+local fell = require("commands.nest_backline_fell")
+local felling = require("commands.felling")
 local repair = require("commands.nest_backline_repair")
 local seen_map = require("commands.seen_map")
 local backline_of = require("commands.nest_backline")
@@ -72,21 +75,12 @@ local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
 local way = require("commands.nest_backline_way")
 local still_line = require("commands.combat_still_line")
+local closest_in = require("commands.nearest").closest_in
 local HOME_BACK = backline_of.HOME_BACK
 local MOVED = 0.5 -- tiles: a smaller change of her place while she walks is no move
 local STALL_TICKS = 600 -- ticks: a walk that has not moved her this long holds her (told)
 
 local M = {}
-
--- Her mining of `entity` (a tree or rock on a spot, a turret picked up), stamped as a clearing's
--- (storage.clearing_mining: the stray-mining check of queues_harvest leaves it alone).
-local function mine(cid, e, entity)
-  storage.clearing_mining = storage.clearing_mining or {}
-  storage.clearing_mining[cid] = game.tick
-  e.selected = entity
-  e.mining_state = { mining = true, position = entity.position }
-  return { stand = true }
-end
 
 -- Whether spot `i` had its turret placed in this order, or was dropped (a spot inside the nest
 -- that failed).
@@ -198,16 +192,56 @@ local function waits(order, cid, e, why)
   return { stand = true }
 end
 
+-- Her walk to `stand` round the arc (nest_backline_way.toward: never across its inside); a walk
+-- that has not moved her for STALL_TICKS is told once as her hold (waits), with the walk's own
+-- state (combat_still_line.walk_of: its path, waypoint and stuck counts name what holds it).
+local function walk_to(order, cid, e, stand)
+  order.walking = order.walking or {}
+  local last, p = order.walking[cid], e.position
+  if not last or u.distance(last, p) > MOVED then
+    order.walking[cid] = { x = p.x, y = p.y, since = game.tick }
+  elseif game.tick - last.since >= STALL_TICKS and not last.told then
+    last.told = true
+    waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her since tick %d: %s",
+      stand.x, stand.y, last.since, still_line.walk_of(cid)))
+  end
+  return { walk = way.toward(order.backline, p, stand) }
+end
+
+-- Spot `i` cannot take her turret for the cause `why`: the next one on its arc is hers and she looks
+-- on, or false and the cause that ends her placing.
+local function give_up(order, e, i, why)
+  local moved, none = next_spot(order, e, i)
+  return moved and { stand = true } or false, why or none
+end
+
+-- Her clearing of `obstacle` off spot `i` (commands/nest_backline_fell.lua): her walk to it, then her
+-- work on it; the spot given up when it does not come away.
+local function clear_spot(order, cid, e, i, obstacle)
+  local spot = order.backline.spots[i]
+  local stand = fell.stand(order.backline, e, spot, obstacle)
+  if stand then
+    return spot.forward and { walk = stand } or walk_to(order, cid, e, stand)
+  end
+  local move, why = fell.move(order, cid, e, obstacle)
+  if move then
+    return move
+  end
+  why = string.format("turret: the spot at (%.0f,%.0f) not cleared: %s", spot.x, spot.y, why)
+  log(string.format("[ai-companion] backline: #%d gives a spot up -- %s", cid, why))
+  return give_up(order, e, i, why)
+end
+
 -- Her move at spot `i` within her reach (module header); nil once its turret stands.
 local function at_spot(order, cid, e, i)
   local backline = order.backline
   local spot = backline.spots[i]
+  local obstacle = closest_in(spots.blockers(e.surface, spot), e.position)
+  if obstacle then
+    return clear_spot(order, cid, e, i, obstacle)
+  end
   if u.distance(e.position, spot) < spots.SPOT_GAP then
     return { walk = backline.home } -- (she stands on it: the gather point lies on the arc)
-  end
-  local blocking = spots.blockers(e.surface, spot)
-  if #blocking > 0 then
-    return mine(cid, e, blocking[1])
   end
   local ready = spots.state(e.surface, e.force, spot)
   if ready == "fell" then
@@ -231,30 +265,13 @@ local function at_spot(order, cid, e, i)
     turret, why = turret_place.place(e, spot, backline.ammo, backline.each, inventories)
   end
   if not turret then
-    local moved, none = next_spot(order, e, i)
-    return moved and { stand = true } or false, why or none
+    return give_up(order, e, i, why)
   end
   order.placed = order.placed or {}
   order.placed[#order.placed + 1] = { turret = turret, spot = i, placer = cid }
   local text = "[ai-companion] backline: #%d set a turret at (%.1f,%.1f) holding %d of %d magazines"
   log(string.format(text, cid, spot.x, spot.y, turret.get_item_count(backline.ammo), backline.each))
   return nil
-end
-
--- Her walk to `stand` round the arc (nest_backline_way.toward: never across its inside); a walk
--- that has not moved her for STALL_TICKS is told once as her hold (waits), with the walk's own
--- state (combat_still_line.walk_of: its path, waypoint and stuck counts name what holds it).
-local function walk_to(order, cid, e, stand)
-  order.walking = order.walking or {}
-  local last, p = order.walking[cid], e.position
-  if not last or u.distance(last, p) > MOVED then
-    order.walking[cid] = { x = p.x, y = p.y, since = game.tick }
-  elseif game.tick - last.since >= STALL_TICKS and not last.told then
-    last.told = true
-    waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her since tick %d: %s",
-      stand.x, stand.y, last.since, still_line.walk_of(cid)))
-  end
-  return { walk = way.toward(order.backline, p, stand) }
 end
 
 -- The magazines a standing backline turret (not one inside the nest, not one to be moved) lacks
@@ -293,7 +310,8 @@ function M.deadline(order, e)
   for i, spot in ipairs(order.backline.spots) do
     if not done_at(order, i) then
       local walk = u.distance(from, spot) / threat.run_speed(e)
-      run, from = run + walk + spots.fell_ticks(e, spot, look) + 2 * look, spot
+      local clears = spots.fell_ticks(e, spot, look)
+      run, from = run + (clears > 0 and 2 or 1) * walk + clears + 2 * look, spot
     end
   end
   return game.tick + math.ceil(threat.WALK_SLACK * run)
@@ -327,17 +345,17 @@ end
 -- Her spots of that kind not yet placed, by index: those still holding trees or rocks first (all
 -- felled before any is set: set_hold), then the rest in order.
 local function due_spots(order, cid, e, forward)
-  local felling, rest = {}, {}
+  local uncleared, rest = {}, {}
   for i, spot in ipairs(order.backline and order.backline.spots or {}) do
     if spot.placer == cid and (spot.forward or false) == forward and not done_at(order, i) then
-      local list = #spots.blockers(e.surface, spot) > 0 and felling or rest
+      local list = #spots.blockers(e.surface, spot) > 0 and uncleared or rest
       list[#list + 1] = i
     end
   end
   for _, i in ipairs(rest) do
-    felling[#felling + 1] = i
+    uncleared[#uncleared + 1] = i
   end
-  return felling
+  return uncleared
 end
 
 -- Her move at the next spot of hers of that kind not yet placed (place_move), nil with none.
@@ -435,11 +453,8 @@ end
 local function counts(e, ammo)
   local main = e.get_main_inventory()
   local slots = e.get_inventory(defines.inventory.character_ammo)
-  if not ammo then
-    return main.get_item_count(tools.TURRET), 0
-  end
-  return main.get_item_count(tools.TURRET),
-    main.get_item_count(ammo) + (slots and slots.get_item_count(ammo) or 0)
+  local held = ammo and main.get_item_count(ammo) + (slots and slots.get_item_count(ammo) or 0) or 0
+  return main.get_item_count(tools.TURRET), held
 end
 
 -- The ammo a placed turret holds: the backline's, else (one adopted by an order with no backline)
@@ -497,6 +512,47 @@ local function hers(order, cid, moving)
   return nil
 end
 
+-- Her pick-up of `turret` under way, else begun: what she and it hold then, the clock of her mining.
+local function picking_of(order, cid, e, turret)
+  order.picking = order.picking or {}
+  local picking = order.picking[cid]
+  if picking and picking.turret == turret and picking.clock then
+    return picking
+  end
+  local name = ammo_of(order, turret)
+  local turrets, ammo = counts(e, name)
+  local inside = name and turret.get_item_count(name) or 0
+  picking = { turret = turret, turrets = turrets, ammo = ammo, inside = inside, ammo_name = name,
+    unit = turret.unit_number, position = turret.position, clock = {} }
+  order.picking[cid] = picking
+  return picking
+end
+
+-- Her pick-up of `turret` given up for now: her other turrets come before it.
+local function put_last(order, cid, turret)
+  order.picking[cid] = nil
+  for i, rec in ipairs(order.placed) do
+    if rec.turret == turret then
+      table.insert(order.placed, table.remove(order.placed, i))
+      return
+    end
+  end
+end
+
+-- Her move taking `turret`, in her reach, back into her inventory; one that does not come down is told
+-- and waits behind her others.
+local function take_back(order, cid, e, turret)
+  local p, answer = turret.position, felling.mine(cid, e, picking_of(order, cid, e, turret).clock, turret)
+  if answer == "mining" then
+    return { still = true }
+  end
+  if answer == "spent" then
+    put_last(order, cid, turret)
+  end
+  local why = answer == "full" and "her inventory full" or "it does not come down"
+  return waits(order, cid, e, string.format("her turret at (%.0f,%.0f) is not picked up: %s", p.x, p.y, why))
+end
+
 function M.pickup(order, cid, e, moving)
   checked(order, cid, e)
   local turret = hers(order, cid, moving)
@@ -508,20 +564,8 @@ function M.pickup(order, cid, e, moving)
     return { walk = u.toward(turret.position, e.position, reach - u.ARRIVE) }
   end
   local damaged = turret.health < turret.max_health and not (order.unrepaired or {})[turret.unit_number]
-  local fix = damaged and repair.move(order, cid, e, turret)
-  if fix then
-    return fix -- (repaired before it goes back into her inventory)
-  end
-  order.picking = order.picking or {}
-  local picking = order.picking[cid]
-  if not (picking and picking.turret == turret) then
-    local name = ammo_of(order, turret)
-    local turrets, ammo = counts(e, name)
-    local inside = name and turret.get_item_count(name) or 0
-    order.picking[cid] = { turret = turret, turrets = turrets, ammo = ammo, inside = inside,
-      ammo_name = name, unit = turret.unit_number, position = turret.position }
-  end
-  return mine(cid, e, turret)
+  local fix = damaged and repair.move(order, cid, e, turret) -- (repaired before she takes it back)
+  return fix or take_back(order, cid, e, turret)
 end
 
 function M.on_died(ev)

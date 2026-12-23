@@ -13,7 +13,6 @@
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
 local queues = require("commands.queues")
-local rail_parts = require("commands.rail_parts")
 local walks = require("commands.walk")
 
 local M = {}
@@ -100,12 +99,10 @@ local BUILD_WALKS = { "build approach", "build step-away" }
 -- had already placed is recorded as the task's (t.placed: what to pick up again).
 local function end_step_build(cid, c, t)
   local st = queues.get_build_status(cid)
-  if t and st.placed and st.position then
-    local step = t.steps[t.cursor]
-    local rec = rail_parts.record(step and step.entity, st.position, st.direction)
-    rec.adopted = st.adopted or nil -- (it stood before: a pick-up leaves it)
-    t.placed = t.placed or {}
-    t.placed[#t.placed + 1] = rec
+  local step = t and t.steps[t.cursor]
+  if step and st.placed then
+    local piece = { name = step.entity, position = st.position, direction = st.direction }
+    ledger.record_piece(t, piece, st.adopted)
   end
   storage.build_queues[cid] = nil
   for _, by in ipairs(BUILD_WALKS) do

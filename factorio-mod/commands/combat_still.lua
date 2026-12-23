@@ -5,8 +5,7 @@
 -- by one line (combat_still_line) and she is sent off -- a flight from a worm goes on as the same
 -- flight, so its deadline, its first health (the doomed measure) and its stuck turns go on counting.
 -- What:
--- - seen_by(e, units): the units of a read that see her (within their prototype's vision_distance
---   plus her run until her next look): they come for her.
+-- - seen_by(e, units): the units of a read that see her (combat_threat.sees): they come for her.
 -- - check(cid, e, rec, units) every look (`units`: her watch's) -> kind, hers, from, out: `hers`
 --   the units that see her and are hers to answer -- any but a booked still camp's (roam_book:
 --   avoided, her steps kept out of its sight by wave_guard) unless it comes closer. In reach of a
@@ -91,18 +90,10 @@ local function told(st, p, run)
   return false
 end
 
--- How far the unit `entity` sees her before her next look (its vision_distance plus her `run`),
--- or nil for a unit with no prototype.
-local function sight_of(entity, run)
-  local proto = entity.valid and prototypes.entity[entity.name]
-  return proto and (proto.vision_distance or 0) + run or nil
-end
-
 function M.seen_by(e, units)
-  local run, out = threat.look_run(e), {}
+  local out = {}
   for _, one in ipairs(units) do
-    local sight = sight_of(one.entity, run)
-    if sight and one.distance <= sight then
+    if threat.sees(e, one) then
       out[#out + 1] = one
     end
   end
@@ -208,12 +199,13 @@ local function places(cid, group)
 end
 
 -- Whether the unit `one`'s run since her last look (from `was`), carried on as far as she stands,
--- brings it within its sight of her (sight_of): it comes at her -- a unit on its way past her, or
--- away from her, does not.
-local function heads_at(e, one, was, run)
+-- brings it within its sight of her (combat_threat.sight_of): it comes at her -- a unit on its way
+-- past her, or away from her, does not.
+local function heads_at(e, one, was)
   local p = one.entity.position
   local dx, dy = p.x - was.x, p.y - was.y
-  local moved, sight = math.sqrt(dx * dx + dy * dy), sight_of(one.entity, run)
+  local moved = math.sqrt(dx * dx + dy * dy)
+  local sight = threat.sight_of(e, one.entity)
   if moved <= M.MOVED or not sight then
     return false
   end
@@ -254,13 +246,12 @@ end
 
 function M.threat(cid, e, group)
   local at, was, ticks = places(cid, group)
-  local run = threat.look_run(e)
   if #M.seen_by(e, group.units) > 0 then
     return "it sees her"
   end
   for _, one in ipairs(group.units) do
     local old = was[one.entity.unit_number or 0]
-    if old and heads_at(e, one, old, run) then
+    if old and heads_at(e, one, old) then
       return "it comes at her"
     end
   end

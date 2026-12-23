@@ -79,7 +79,7 @@ local function defenders(order)
 end
 
 -- Whether the order's members within reach of the fight (her watch of `group`'s centre plus its
--- spread), as they stand now, outlast `group` while their guns kill it (nest_safety.swarm_damage
+-- spread), as they stand now, outlast `group` while their guns kill it (nest_safety.group_damage
 -- against their HP above the reserve: every unit in touch).
 local function withstood(order, group)
   local members, rate = {}, 0
@@ -92,7 +92,7 @@ local function withstood(order, group)
     end
   end
   local seconds = rate > 0 and group.rounds / rate or math.huge
-  return safety.swarm_damage(group.dps or 0, seconds, #group.units) < safety.above_reserve(members, true)
+  return safety.group_damage(group, seconds) < safety.above_reserve(members, true)
 end
 
 -- The most units the order reckoned with: a camp's, else the reckoning made at the order and
@@ -154,11 +154,10 @@ function M.flight_why(cid, why, group, own)
   return string.format(text, why, #group.units, M.reckoned(order), word)
 end
 
--- Whether no unit of `group` sees her `e` (each farther off than its prototype's vision_distance).
+-- Whether no unit of `group` sees her `e` (combat_threat.sees).
 local function unseen(e, group)
   for _, one in ipairs(group.units) do
-    local unit = one.entity
-    if u.distance(e.position, unit.position) <= (prototypes.entity[unit.name].vision_distance or 0) then
+    if threat.sees(e, one) then
       return false
     end
   end
