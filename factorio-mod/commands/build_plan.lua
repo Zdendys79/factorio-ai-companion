@@ -29,6 +29,9 @@
 --   6. one insert step per fill, optional (a fill that fails leaves the build
 --      standing; the task's step_errors say so) -- the fuel goes in only once the
 --      whole chain stands.
+-- A plan with "by_piece" (a turret group: the first turret shoots before the last is made)
+-- and no removals, resource check or water under it is split piece by piece instead: for each piece its part
+-- ensured, the piece placed, then its own fills ensured and inserted (optional, as above).
 -- The steps run one at a time, each competing in her queue by its priority; the next
 -- exists for her only once the one before it is done (task_pool.lua: the cursor).
 --
@@ -55,7 +58,7 @@
 --   ("ug": an underground belt's side -- the entrance or the exit; create_entity's
 --    type, which can_place_entity does not take)
 --   "fills": [{"entity": NAME, "x": X, "y": Y, "item": NAME, "count": N}, ...],
---   "removals": [{"entity": NAME, "x": X, "y": Y}, ...] | nil}
+--   "removals": [{"entity": NAME, "x": X, "y": Y}, ...] | nil, "by_piece": true | nil}
 
 local belt_runs = require("commands.belt_runs")
 local build_plan_check = require("commands.build_plan_check")
@@ -379,6 +382,24 @@ local function add_pieces_and_fills(steps, plan)
   end
 end
 
+-- The steps of a "by_piece" plan (this file's header): each piece's part, the piece, its fills.
+local function add_by_piece(steps, plan)
+  for _, p in ipairs(plan.pieces) do
+    local item, n = placing_item(p.entity)
+    steps[#steps + 1] = { type = "ensure_item", item = item, count = n }
+    add_group(steps, { piece = p })
+    for _, f in ipairs(plan.fills or {}) do
+      if f.x == p.x and f.y == p.y then
+        steps[#steps + 1] = { type = "ensure_item", item = f.item, count = f.count, optional = true }
+        steps[#steps + 1] = {
+          type = "insert", x = f.x, y = f.y, entity = f.entity, item = f.item, count = f.count,
+          optional = true,
+        }
+      end
+    end
+  end
+end
+
 -- The task's steps of `plan` (this file's header), or nil plus the reason it is refused
 -- ("build plan: ...", or LOCKED_PREFIX for a recipe not unlocked yet). `force`: her
 -- force (a piece's recipe checked unlocked); `surface`: where the plan is built (the
@@ -399,8 +420,12 @@ function M.expand(plan, force, surface)
   if refusal then
     return nil, refusal
   end
-  local order, counts, given = part_counts(plan, water)
   local steps = {}
+  if plan.by_piece and #(plan.removals or {}) == 0 and not plan.resource and #water == 0 then
+    add_by_piece(steps, plan)
+    return steps
+  end
+  local order, counts, given = part_counts(plan, water)
   add_short_parts(steps, plan, order, counts, given)
   add_removals_and_parts(steps, plan, order, counts)
   add_fill_items(steps, plan)

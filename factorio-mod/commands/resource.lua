@@ -198,22 +198,6 @@ commands.add_command("fac_gather_status", nil, function(cmd)
   end)
 end)
 
-commands.add_command("fac_fuel_group_status", nil, function(cmd)
-  u.safe_command(function()
-    local args = u.parse_args("^(%S+)$", cmd.parameter)
-    local id = u.find_companion(args[1])
-    if not id then
-      u.not_found()
-      return
-    end
-    -- id passed as 2nd arg (2026-07-05): free queue-status attachment, see init.lua.
-    u.json_response({
-      id = id,
-      status = requests.status(id, "fuel") or queues.get_fuel_status(id),
-    }, id)
-  end)
-end)
-
 -- DIAGNOSTIC (2026-07-11, Mode A/B gather-select-fail investigation -- see queues.lua's
 -- MINE_DIAG_CAP comment for the full mechanism/scope and current findings). Returns the
 -- per-cycle "approach" (walking) + "mine" state trace recorded since the companion last

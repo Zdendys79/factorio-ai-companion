@@ -82,7 +82,7 @@ if [ -n "$lua_files" ]; then
     fi
     # B) New tick_*_queues state-machine function with no approach_deadline ADDED in the
     #    SAME hunk -- async queues waiting on companion movement need a bounded deadline
-    #    (mirror tick_gather_queues/tick_fuel_queues) or a permanently-blocked tile hangs
+    #    (mirror tick_gather_queues) or a permanently-blocked tile hangs
     #    forever. Anchored to '^\+' (added lines only, cubic dev ai bot, 2026-07-05): without
     #    it, a commit that REMOVES old approach_deadline code while adding a new deadline-less
     #    tick_*_queues function would incorrectly pass (the removed '-' line still matches
@@ -140,8 +140,8 @@ if [ -n "$lua_files" ]; then
     if [ -n "$hits" ]; then
       echo "[pre-commit][BLOCK] $f: new tick_*_queues function added with no"
       echo "  approach_deadline ADDED in the SAME hunk. Async queues that wait on"
-      echo "  companion movement/approach need a bounded deadline (mirror tick_gather_queues"
-      echo "  / tick_fuel_queues) so a permanently-blocked tile fails instead of hanging"
+      echo "  companion movement/approach need a bounded deadline (mirror tick_gather_queues)"
+      echo "  so a permanently-blocked tile fails instead of hanging"
       echo "  get_*_status forever."
       fail=1
     fi

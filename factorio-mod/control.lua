@@ -6,8 +6,6 @@ local activity = require("commands.activity")
 local upkeep = require("commands.upkeep")
 local crash_site_start = require("commands.crash_site_start")
 local pole_route = require("commands.pole_route")
-local ground_pick = require("commands.ground_pick")
-local inv_watch = require("commands.inventory_watch")
 local chest_roles = require("commands.chest_roles")
 local base_map = require("commands.base_map")
 local carry = require("commands.inventory_carry")
@@ -24,23 +22,13 @@ local nest_clear = require("commands.nest_clear")
 local roam_book = require("commands.roam_book")
 -- (a backline turret destroyed under a pick-up: events.lua cannot require the clearing's module)
 table.insert(require("commands.events").died_hooks, require("commands.nest_backline_place").on_died)
+local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
-local walk_clearing = require("commands.walk_clearing")
-local walk_end = require("commands.walk_end")
-local walk_waypoints = require("commands.walk_waypoints")
-local walk_steer = require("commands.walk_steer")
+local walk_tick = require("commands.walk_tick")
 local stand_spot = require("commands.stand_spot")
 
 -- Get version dynamically from mod info
 local MOD_VERSION = script.active_mods["ai-companion"] or "unknown"
-
--- WALK_TARGET_WALKABLE_RADIUS (2026-07-24, Zdendys: confirmed real gap -- fac_move_to/
--- go_to() never validated or offset an unwalkable target (water, under a building) --
--- see process_walking_queues' own "TARGET-WALKABILITY FIX" comment below for the full
--- fix. A modest search radius: wide enough to rescue a target that's genuinely just a
--- tile or two into water/a building footprint, not so wide that a badly-chosen target
--- silently teleports the intended destination somewhere far away and unexpected.
-local WALK_TARGET_WALKABLE_RADIUS = 3
 
 local function init_storage()
   storage.companion_messages = storage.companion_messages or {}
@@ -50,44 +38,18 @@ local function init_storage()
   storage.dead_companions = storage.dead_companions or {}
   storage.companion_deaths = nil -- (an earlier build's second death book: the one is dead_companions)
   storage.companion_next_id = storage.companion_next_id or 1
-  storage.walking_queues = storage.walking_queues or {}
+  walks.init()
   storage.context_clear_requests = storage.context_clear_requests or {}
   storage.errors = storage.errors or {}
   storage.companion_markers = storage.companion_markers or {}
   storage.path_requests = storage.path_requests or {}
-  -- walk_last_outcome (2026-07-16, Zdendys's fast-giveup directive): one-shot,
-  -- consume-once stash of how a fac_move_to()-driven walk ended when
-  -- process_walking_queues gives up on it early (see that function's own
-  -- giveup_enabled block) -- "approx_arrived" (close enough, <4 tiles, good enough
-  -- for most construction per Zdendys) or "unreachable" (still >=4 tiles away).
-  -- Read-and-cleared by fac_companion_position's handler (commands/companion.lua)
-  -- the same way companion_queue_status already surfaces other async state, so
-  -- companion.py's wait_arrive() sees this for FREE on its own already-happening
-  -- position poll -- no new RCON round-trip.
+  -- walk_last_outcome: how a controller's walk given up ended ("approx_arrived", "unreachable";
+  -- walk_end.lua), taken once by the next reply that tells her queues (init.lua
+  -- companion_queue_status): the controller's wait sees it on its own position poll.
   storage.walk_last_outcome = storage.walk_last_outcome or {}
-  -- walk_last_arrived (2026-07-26, Zdendys's direct request to stop deferring the
-  -- narrow-gap/bootstrap-furnace stall and actually fix it -- see
-  -- rare_coal_pair_narrow_gap_stall_2026_07_25.md for the full investigation this
-  -- closes): process_walking_queues' own "dist < 2" arrival check (below) clears
-  -- storage.walking_queues[cid] the instant it's satisfied, with NO trace left
-  -- behind of what q.target actually was. companion.lua's fac_companion_position
-  -- exposes q.target as "walk_target" so companion.py's wait_arrive() can accept
-  -- arrival relative to a walkability-CORRECTED target, not just the caller's raw
-  -- (possibly-inside-a-building's-footprint) one -- but that only works while the
-  -- queue still exists. If the mod's own tighter <2 threshold is satisfied before
-  -- Python's next poll (a real race: this function runs every tick, Python polls
-  -- every 50ms = many ticks at game.speed>1), Python's poll sees walking_queues[id]
-  -- already nil, walk_target comes back nil too, and it permanently loses the
-  -- corrected point -- stuck comparing only the raw target forever, even though
-  -- the companion is already standing within 2 tiles of a DIFFERENT (corrected)
-  -- point and will never walk any closer. Confirmed live via the new mid-wait
-  -- walk_state sampling (companion.py, same session): active:false from the very
-  -- first sample of an affected wait, proving the queue was gone from the start,
-  -- not cleared partway through. This one-shot-per-arrival (but NOT consumed --
-  -- see the read side, commands/companion.lua -- deliberately left readable across
-  -- multiple polls, unlike walk_last_outcome, since it's not a failure notification
-  -- that could be misread as fresh) stash closes the race: Python can now recover
-  -- the corrected target even after the queue is gone.
+  -- walk_last_arrived: the target a controller's walk arrived at. The walker may move a target
+  -- onto ground she can stand on, and the walk is gone the tick it ends: a poll that comes after
+  -- it still reads where she was sent (fac_companion_position), as often as it asks.
   storage.walk_last_arrived = storage.walk_last_arrived or {}
   -- controller_walk_end: the game tick the controller's own walk (fac_move_to,
   -- giveup_enabled) ended -- arrived or given up. The task pool holds off its read
@@ -371,158 +333,6 @@ script.on_event(defines.events.on_tick, function()
   guard_tick("combat_renew", combat_loop.renew_all)
 end)
 
--- TARGET-WALKABILITY FIX (2026-07-24, Zdendys, live discussion: confirmed real gap --
--- fac_move_to()/go_to() pass a requested (x,y) through completely unvalidated; a
--- target genuinely on water or under a building footprint gets a flat, permanent
--- "no path" from request_walk_path below (its own radius=2 pathfinder tolerance only
--- ever rescues a target that's merely NEAR unwalkable ground, not one that IS
--- unwalkable itself) -- with no fallback to a nearby walkable tile at all. Fixed HERE
--- (once per queue entry, not every tick) rather than in each of the ~7 individual
--- writers of storage.walking_queues (fac_move_to, queues_build's approach walk,
--- task_pool.lua's step-driven movement, etc. -- see fac_move_to's own
--- giveup_enabled comment for that full list) so the fix applies uniformly to all of
--- them from one place. find_non_colliding_position is the SAME primitive
--- find_reachable_resource (queues_gather.lua) already uses for "can the companion
--- stand here" checks -- if q.target is already walkable it returns (very close to)
--- the same position unchanged, so this is a no-op for the ordinary case.
--- follow_player is deliberately EXCLUDED: its own branch just above reassigns
--- q.target to a REAL player's own live position every tick (see that branch's own
--- code) -- always already valid, and re-checking every tick would be wasted work.
--- Gated by q.target_checked so this only runs ONCE per queue entry: confirmed (see
--- this fix's own research pass) every non-follow_player writer of
--- storage.walking_queues always allocates a FRESH table for a new destination
--- (never mutates an existing entry's .target in place), so a stale flag from an
--- earlier, different target can never survive onto a new one.
-local function check_target(cid, q, e)
-  if q.follow_player or q.target_checked then
-    return
-  end
-  q.target_checked = true
-  local ok, corrected = u.guarded("walk_target", function()
-    return e.surface.find_non_colliding_position("character", q.target, WALK_TARGET_WALKABLE_RADIUS, 0.5)
-  end)
-  if ok and corrected and u.distance(corrected, q.target) > 0.1 then
-    u.log_error(
-      string.format(
-        "walk target (%.1f,%.1f) for companion %d was not walkable -- retargeting to "
-          .. "nearest walkable position (%.1f,%.1f)",
-        q.target.x,
-        q.target.y,
-        cid,
-        corrected.x,
-        corrected.y
-      ),
-      "walk_target_retargeted"
-    )
-    q.target = { x = corrected.x, y = corrected.y }
-  end
-  -- else: q.target left unchanged -- either it was already walkable, or nothing
-  -- walkable exists within WALK_TARGET_WALKABLE_RADIUS; request_walk_path below
-  -- will report a genuine no-path in that case, same as before this fix existed
-  -- (no regression -- this only ever RESCUES a previously-guaranteed failure, never
-  -- introduces a new one).
-  -- (never a goal on a belt or a rail: commands/stand_spot.lua)
-  stand_spot.fix_goal(cid, q, e, WALK_TARGET_WALKABLE_RADIUS)
-end
-
--- The walk's target this update (a follow_player walk's: the player's position); false
--- when the walk ends here (its queue removed).
-local function walk_target(cid, q)
-  if q.follow_player then
-    local p = game.players[q.follow_player]
-    if p and p.valid then
-      q.target = { x = p.position.x, y = p.position.y }
-    else
-      storage.walking_queues[cid] = nil
-      return false
-    end
-  end
-  if not q.target then
-    storage.walking_queues[cid] = nil
-    return false
-  end
-  return true
-end
-
--- A walk not yet at its target: given up, waiting for its first route, or steered toward
--- its next waypoint (commands/walk_*.lua).
-local function walk_on(cid, q, e, dist)
-  if walk_end.gave_up(cid, q, e, dist) then
-    return
-  end
-  if walk_path.waits_for_route(cid, q, e) then
-    return
-  end
-  local goal = walk_waypoints.goal(cid, q, e)
-  walk_steer.track_waypoint_stall(q)
-  local moved = walk_steer.moved(q, e)
-  walk_clearing.stuck_scan(q, e, moved)
-  walk_steer.count_stuck(q, moved)
-  walk_steer.steer(cid, q, e, walk_waypoints.direction(q, e, goal))
-end
-
--- One walking queue's update.
-local function walk_one(cid, q)
-  local c = u.get_companion(cid)
-  if not c then
-    storage.walking_queues[cid] = nil
-    return
-  end
-  if q.target and not u.finite_point(q.target) then
-    -- (a walk set to no point -- an average over none, a direction of no length -- is a fault of
-    -- its setter: named, the walk dropped, never handed to the game)
-    local text = "walk target (%s,%s) of #%d is no finite point, set by %s -- the walk dropped"
-    u.fault(string.format(text, tostring(q.target.x), tostring(q.target.y), cid, q.by or "an unnamed walk"),
-      "walk_target")
-    storage.walking_queues[cid] = nil
-    return
-  end
-  walk_end.note_taken(cid, q)
-  if not walk_target(cid, q) then
-    return
-  end
-  local e = c.entity
-  -- (items on the ground she passes are picked up, like the trees in her way --
-  -- commands/ground_pick.lua)
-  if ground_pick.pick_near(e) > 0 then
-    inv_watch.gained(e)
-  end
-  check_target(cid, q, e)
-  if q.no_stand then
-    walk_end.no_stand(cid, q, e)
-    return
-  end
-  if q.follow_player then
-    -- (near the player, never on a belt or a rail)
-    stand_spot.follow_goal(cid, q, e)
-  end
-  local dist = u.distance(e.position, q.target)
-  -- (the trees and rocks in her way: commands/walk_clearing.lua)
-  walk_clearing.tick(q, e)
-  if dist < u.ARRIVE and stand_spot.walk_on(q, e) then
-    -- (arrived but on a belt or a rail: on toward the free goal itself)
-    walk_on(cid, q, e, dist)
-  elseif q.no_stand then
-    -- (at its goal, out of the step's reach and no closer to come: stand_spot.walk_on)
-    walk_end.no_stand(cid, q, e)
-  elseif dist < u.ARRIVE then
-    walk_end.arrive(cid, q, e)
-  else
-    walk_on(cid, q, e, dist)
-  end
-end
-
--- Walking queues: follow a pathfinder route around obstacles when available, with
--- straight-line + perpendicular bypass as the fallback for small obstacles.
-local function process_walking_queues()
-  if not storage.walking_queues then
-    return
-  end
-  for cid, q in pairs(storage.walking_queues) do
-    walk_one(cid, q)
-  end
-end
-
 script.on_nth_tick(5, function(ev)
   if ev.tick % 1800 == 0 then
     cleanup_messages()
@@ -537,10 +347,9 @@ script.on_nth_tick(5, function(ev)
   -- Process all tick-based queues (each guarded so one failure can't kill the rest)
   guard_tick("harvest", queues.tick_harvest_queues)
   guard_tick("gather", queues.tick_gather_queues)
-  guard_tick("fuel", queues.tick_fuel_queues)
   guard_tick("craft", queues.tick_craft_queues)
   guard_tick("build", queues.tick_build_queues)
-  guard_tick("walking", process_walking_queues)
+  guard_tick("walking", walk_tick.tick)
   -- never standing still on a belt or a rail (commands/stand_spot.lua)
   guard_tick("stand_spot", stand_spot.tick)
   guard_tick("orphan_mining", queues.tick_orphan_mining_cleanup)

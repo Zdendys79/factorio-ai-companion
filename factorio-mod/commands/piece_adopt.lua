@@ -2,7 +2,7 @@
 -- failure must change the plan; commands/queues_build_place.lua adopt).
 --
 -- Why: what an earlier try left standing on its spot (its pick-up held by a fight) collides with
--- every new try of the same piece -- run 1222-1f's plant pump. Taken as placed, the build goes on.
+-- every new try of the same piece. Taken as placed, the build goes on.
 -- But only a piece that IS the one the step builds and that nobody else holds: an underground
 -- belt of the other side, an assembler of another recipe, a piece marked for deconstruction or
 -- upgrade or with a ghost on its spot, or one another live task put down or will pick up (two

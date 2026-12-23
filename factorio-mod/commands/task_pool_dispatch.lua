@@ -4,6 +4,12 @@
 -- A step a fight held (M.hold, storage.held_step[cid] = task id) is resumed first, before any
 -- other step or command, once she is free -- while its task is still hers and active and its
 -- needs are met; a wave on its way lets the next best go meanwhile, the hold kept.
+-- A step refused with no way round a seen nest's keep-off fails its task (its retry lands on a
+-- partner: commands/team.lua) and recalls her (commands/home_recall.lua; never on a peaceful
+-- map nor while she is home, combat_defend.is_home: a partner goes): her walk home
+-- holds the pool as any walk does; while she has none (a stranding's hold) a step refused for its
+-- way is passed over and kept (home_recall.away; told once a step; no wave's skip) and the next
+-- is tried, so a step whose way is clear starts.
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local requests = require("commands.controller_requests")
@@ -16,6 +22,9 @@ local wave_guard = require("commands.wave_guard")
 local camp_hold = require("commands.camp_hold")
 local nest_way = require("commands.walk_nest_way")
 local priority = require("commands.priority")
+local recall = require("commands.home_recall")
+local walks = require("commands.walk")
+local defend = require("commands.combat_defend")
 
 local M = {}
 
@@ -39,14 +48,14 @@ local function read_window()
   return math.max(ENDED_GRACE_TICKS, 60 * ENDED_GRACE_REAL_S * game.speed)
 end
 
--- Whether a queue entry holds the pool: running, or -- `grace` set: a queue whose
--- result a pool step could overwrite -- ended within the read window (an entry without
--- run_end_tick, an older save, holds only while running).
-local function holds_pool(q, grace)
+-- Whether a gather or build entry holds the pool: running, or ended within the read window -- a
+-- pool step could overwrite its result (an entry without run_end_tick, an older save, holds
+-- only while running).
+local function holds_pool(q)
   if activity.running(q) then
     return true
   end
-  if not grace or type(q) ~= "table" or q.run_end_tick == nil then
+  if type(q) ~= "table" or q.run_end_tick == nil then
     return false
   end
   return game.tick - q.run_end_tick < read_window()
@@ -84,14 +93,11 @@ local function note_controller_hold(cid, picked)
   end
 end
 
--- 2026-07-08, task #42: true if cid is busy in gather/fuel/build_queues (see the
--- "Extended" comment at this function's call site below for the full rationale) --
--- holds_pool: a running entry; a gather / build one also within its read window (the
--- pool starts gathers and builds itself, never fuel jobs).
+-- Whether a job outside the pool holds companion `cid`: a gather or a build (holds_pool), a
+-- fight, or the controller's walk just ended. Why: M.dispatch_idle.
 local function busy_elsewhere(cid)
-  return holds_pool(storage.gather_queues and storage.gather_queues[cid], true)
-    or holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false)
-    or holds_pool(storage.build_queues and storage.build_queues[cid], true)
+  return holds_pool(storage.gather_queues and storage.gather_queues[cid])
+    or holds_pool(storage.build_queues and storage.build_queues[cid])
     -- (a fight of hers: commands/combat_loop.lua)
     or (storage.combat_loop and storage.combat_loop[cid]) ~= nil
     or controller_walk_held(cid)
@@ -124,19 +130,28 @@ local function start_step(cid, c, task_id)
   if pos and (not targeting.in_reach(c.entity, step, pos, here) or not stand_spot.may_stop(c.entity)) then
     local ways, refused = nest_way.plan(c.entity, pos, camp_hold.round(cid))
     if not ways then
+      if recall.away(cid) then -- (recalled or stranded: passed over, kept for her walk home)
+        if t.passed_over ~= t.cursor then
+          t.passed_over = t.cursor
+          log(string.format("[ai-companion] [combat] #%d passes task %d over: %s", cid, task_id, refused))
+        end
+        return false, true
+      end
       log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, refused))
       ledger.step_failed(task_id, refused, game.tick, activity.walked(cid))
+      if not (c.entity.surface.peaceful_mode or defend.is_home(cid, c.entity)) then
+        recall.book(cid, refused) -- (not home: home first; no fight on a peaceful map)
+      end
       return false
     end
-    storage.walking_queues[cid] = nest_way.routed(ways, stand_spot.walk_step(pos, step))
+    walks.set(cid, nest_way.routed(ways, stand_spot.walk_step(pos, step)), "pool step")
     -- approach_deadline (2026-07-08/09, live-caught: run_reactive's own new
     -- async-pending stale-exemption -- added specifically to stop penalizing
     -- LEGITIMATE in-flight task-pool work -- immediately started firing its
     -- "task-pool work pending for 40 actions with no resolution" backstop
     -- repeatedly, live, meaning this "walking" state genuinely never resolves
     -- on its own sometimes). Root cause: unlike EVERY OTHER queue type in this
-    -- codebase (queues.lua's tick_gather_queues/tick_fuel_queues/
-    -- tick_build_queues), this generic
+    -- codebase (queues.lua's tick_gather_queues/tick_build_queues), this generic
     -- task-pool "walking" state (tick()'s own handler right above) had NO
     -- deadline at all -- if storage.walking_queues[cid] never clears (a
     -- persistently blocked approach, or some other queue silently claiming the
@@ -154,7 +169,7 @@ local function start_step(cid, c, task_id)
     -- just the "acting" sub-phase. Never reset by the later
     -- walking->acting transition (M.tick just flips active.state in place).
     -- route_extend: the walk's first route may extend the deadline to its length
-    -- (control.lua on_script_path_request_finished)
+    -- (walk_path.lua on_path_finished)
     storage.active_step[cid] = {
       task_id = task_id,
       state = "walking",
@@ -205,6 +220,7 @@ end
 -- controller's queued command, started; a step a wave at the base holds back gives way to the
 -- next best (WAVE_SKIPS at most), so work off the wave goes on while it lasts.
 local function dispatch(cid, c)
+  local away = recall.stands(cid) -- (a recall this dispatch books ends it: home first)
   if resume_held(cid, c) then
     note_controller_hold(cid, true)
     return
@@ -212,8 +228,10 @@ local function dispatch(cid, c)
   local blocked = {}
   -- (the pool had its turn: an unbroken hold of the controller's walks starts anew)
   note_controller_hold(cid, true)
-  for look = 1, WAVE_SKIPS do
-    local task_id = pick.pick_next(cid, c, look == 1, blocked)
+  local looks, first = 0, true
+  while looks < WAVE_SKIPS do
+    local task_id = pick.pick_next(cid, c, first, blocked)
+    first = false
     if task_id == pick.CONTROLLER then
       -- the controller's queued command starts now; its own queue holds the pool
       -- from here (busy_elsewhere / walking_queues)
@@ -223,10 +241,13 @@ local function dispatch(cid, c)
       -- (an idle helper may take another's task not started: its step on the next dispatch)
       team.hand_over(cid, c, ledger)
       return
-    elseif start_step(cid, c, task_id) then
+    end
+    local started, passed = start_step(cid, c, task_id)
+    if started or (not away and recall.stands(cid)) then
       return
     end
     blocked[task_id] = true
+    looks = looks + (passed and 0 or 1) -- (a step passed over is no wave's skip)
   end
 end
 
@@ -247,11 +268,11 @@ end
 -- task-pool build was active in the SAME window as a failed "could not reach furnace"
 -- iron_drill-upgrade go_to(), at a distance (12-18 tiles) trivially walkable otherwise.
 -- Extended (2026-07-08, task #42, same session as the walking_queues fix above):
--- walking_queues[cid] alone only protects the WALKING phase of gather/fuel/build
+-- walking_queues[cid] alone only protects the WALKING phase of gather/build
 -- -- once one of those arrives and moves on to its own "acting" phase
--- (mining, fueling, placing), walking_queues[cid] clears (arrival) while the
+-- (mining, placing), walking_queues[cid] clears (arrival) while the
 -- companion is STILL busy for that subsystem's purposes. Without also checking
--- these, the task pool could grab a companion mid-mine/mid-fuel/mid-build from a
+-- these, the task pool could grab a companion mid-mine/mid-build from a
 -- direct (non-task-pool) command and redirect her walking_queues[cid] to its own
 -- target, corrupting that other queue's in-progress state. The pool's own steps DO
 -- start some of these (a place step's start_build, ensure_item's start_gather) --
@@ -266,7 +287,7 @@ function M.dispatch_idle()
       c.entity
       and c.entity.valid
       and not storage.active_step[cid]
-      and not storage.walking_queues[cid]
+      and not walks.get(cid)
       and not busy_elsewhere(cid)
       and not wave_guard.waiting(cid)
     then
@@ -309,7 +330,7 @@ function M.turn_holder(task_id, t)
     end
     return step_holder(active.task_id)
   end
-  if (storage.walking_queues or {})[cid] ~= nil then
+  if walks.get(cid) ~= nil then
     return { kind = "walk" }
   elseif (storage.combat_loop or {})[cid] ~= nil then
     return { kind = "fight" }

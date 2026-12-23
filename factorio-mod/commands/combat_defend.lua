@@ -16,23 +16,29 @@
 -- charting bound home (commands/scout_spiral.lua bound "home", set by the controller while a nest
 -- within the base's reach stands; P28) calls her home the same way, to the spawn itself, and so
 -- does the controller's call of any member, guard or not (`/fac_home_call <cid> on|off`: a member
--- named in a clearing's way refusal, src/rl/chart_bound.py recall) -- a member no guard answers
--- no attack, only the call. Home is a
--- place, not a fight: while she stands in the base (`in_base`, read live from her place: a
--- building of ours within her watch, threat.WATCH -- or at the goal itself) and off the danger
--- that called her, she is home (`at_home`) and free for her tasks (the clearing's kit first);
--- only a threat makes her fight, and a task that takes her out of the base calls her back.
+-- named in a clearing's way refusal, src/rl/chart_bound.py recall) and the mod's own recall of a
+-- member left out of the base (commands/home_recall.lua) -- a member no guard, or a guard with no
+-- rounds, answers no attack, only the call. Home is a place, not a fight, and one test for every
+-- call (`at_home`, read live): at the goal itself, or off the danger that called her at the base
+-- proper (arms_ready.at_base: a building of ours within her watch that is no turret, wall or
+-- gate -- a clearing's backline is no base) with a way to the goal -- the spawn, or the point
+-- off a danger at the base -- off every seen keep-off (nest_gather.way_back: an outlying
+-- building beyond a nest is no home; a goal itself in a keep-off or a camp's danger needs none);
+-- home, she is free for
+-- her tasks (the clearing's kit first); only a threat makes her fight, and a task that takes her
+-- out of the base calls her back.
 --   goal(cid, e, nums, guard) -- the fight of a companion she is called to (combat_allies.call_of:
 --                         any member armed, guard or not), else the attack a guard answers now
 --                         ({x, y, spread, id, deadline}),
 --                         else her home ({..., home = true, why}: a camp in the base, a wave she
---                         does not answer, her charting bound home or the controller's call), or nil
+--                         does not answer, her charting bound home, the controller's call or a
+--                         recall), or nil
 --   called(cid)        -- whether the controller calls her home
 --   helps(cid)         -- whether a companion's call to her fight stands (combat_allies.call_of)
 --   storage.combat_home_call[cid] = true while the controller calls her home
---   in_base(e)         -- whether `e` stands in the base (above), read live
 --   camp_in_base(e)    -- whether a camp sits in the base on `e`'s surface (its spiral holds for it)
---   at_home(e, goal)   -- whether she is home for the home goal `goal` (above), read live
+--   at_home(cid, e, goal) -- whether she is home for the home goal `goal` (above), read live
+--   is_home(cid, e)    -- at_home for her home goal now (the spawn while no call stands)
 --   refuse(cid, id)    -- attack `id` not answered again by her
 --   answered(cid, wave) -- her goal reached with nothing left there: a call released, an attack refused
 --   storage.combat_defend_off[cid] = id; storage.combat_defend_until[cid] = {id, deadline}
@@ -42,6 +48,10 @@ local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
 local roam_book = require("commands.roam_book")
 local allies = require("commands.combat_allies")
+local recall = require("commands.home_recall")
+local arms_ready = require("commands.arms_ready")
+local gathering = require("commands.nest_gather")
+local ground = require("commands.combat_flight_ground")
 
 local M = {}
 
@@ -143,16 +153,28 @@ function M.helps(cid)
   return allies.call_of(cid) ~= nil
 end
 
+-- Why she is called home (module header): the danger at the base `danger`, her charting bound
+-- home, the controller's call or a recall -- or nil, none of them.
+local function home_why(cid, danger)
+  if danger then
+    return danger.id:find("^camp:") and "a camp in the base" or "a wave she does not answer"
+  elseif charting_home(cid) then
+    return "her charting bound home"
+  elseif M.called(cid) then
+    return "the controller's call"
+  end
+  return recall.stands(cid) and "recalled: " .. recall.why(cid) or nil
+end
+
 -- Her home goal while a camp sits in the base, a wave she does not answer is at it, her charting
--- is bound home or the controller calls her (module header), or nil.
+-- is bound home, the controller calls her or she is recalled (module header), or nil.
 local function home(cid, e, rec)
   local base = e.force.get_spawn_position(e.surface)
   local danger = home_danger(e.surface, rec)
-  if not danger and not charting_home(cid) and not M.called(cid) then
+  local why = home_why(cid, danger)
+  if not why then
     return nil
   end
-  local why = danger and (danger.id:find("^camp:") and "a camp in the base" or "a wave she does not answer")
-    or (charting_home(cid) and "her charting bound home" or "the controller's call")
   danger = danger or { x = base.x, y = base.y, radius = 0, id = "call:home" }
   local spawn = danger.radius > 0 and off_danger(danger, base, e.position) or base
   local run = u.distance(e.position, spawn) / threat.run_speed(e)
@@ -173,11 +195,9 @@ function M.goal(cid, e, nums, guard)
   if help then
     return help -- (a companion's fight she was called to: any member, guard or not)
   end
-  if not guard then
-    return M.called(cid) and home(cid, e, nil) or nil
-  end
-  if not nums then
-    return nil
+  if not (guard and nums) then
+    -- (a member no guard, or a guard with no rounds: only a call or a recall brings her home)
+    return (M.called(cid) or recall.stands(cid)) and home(cid, e, nil) or nil
   end
   local rec = attack_book.hot(e.surface.index)
   local off = storage.combat_defend_off and storage.combat_defend_off[cid]
@@ -203,16 +223,21 @@ function M.camp_in_base(e)
   return home_danger(e.surface, nil) ~= nil
 end
 
-function M.in_base(e)
-  return ours_within(e.surface, e.position, threat.WATCH)
-end
-
-function M.at_home(e, goal)
+function M.at_home(cid, e, goal)
   if not (goal and goal.home) then
     return false
   end
+  if u.distance(e.position, goal) <= u.ARRIVE then
+    return true
+  end
   local off = not goal.avoid or u.distance(e.position, goal.avoid) > goal.avoid.radius
-  return u.distance(e.position, goal) <= u.ARRIVE or (off and M.in_base(e))
+  local barred = ground.keep_off(e, goal) ~= nil -- (the goal in a keep-off: no way to it is clear)
+  return off and arms_ready.at_base(e) and (barred or gathering.way_back(cid, e, e.position, goal))
+end
+
+function M.is_home(cid, e)
+  local base = e.force.get_spawn_position(e.surface)
+  return M.at_home(cid, e, home(cid, e, nil) or { home = true, x = base.x, y = base.y })
 end
 
 function M.refuse(cid, id)

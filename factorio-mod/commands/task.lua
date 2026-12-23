@@ -423,6 +423,30 @@ commands.add_command("fac_task_turn", nil, function(cmd)
   end)
 end)
 
+-- Usage: /fac_task_rank <task_id> <priority> -- an active task's base priority set to its
+-- submitter's new rank (a turret group whose rank rose in a wave): what it gathered, placed and
+-- reserved stays -- a cancel and a new submit would start it from nothing. Its claims are ranked
+-- anew at the next refresh (the reservation epoch). {ranked = true, priority} or {ranked = false}
+-- for a task that is not active.
+commands.add_command("fac_task_rank", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%d+)%s+([%d%.]+)$", cmd.parameter)
+    local task_id, rank = tonumber(args[1]), tonumber(args[2])
+    if not task_id or not rank then
+      u.error_response("Usage: fac_task_rank <task_id> <priority>")
+      return
+    end
+    local t = storage.tasks[task_id]
+    if not (t and t.status == "active") then
+      u.json_response({ ranked = false })
+      return
+    end
+    t.priority = rank
+    storage.reservation_epoch = (storage.reservation_epoch or 0) + 1
+    u.json_response({ ranked = true, priority = rank })
+  end)
+end)
+
 -- Usage: /fac_task_pool_diag <cid>
 -- Read-only diagnostic (2026-07-09): dumps active_step/task/walking_queue/busy_elsewhere
 -- state for a companion, to root-cause a stuck task-pool job without guessing.

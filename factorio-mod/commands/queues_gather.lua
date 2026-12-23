@@ -94,7 +94,7 @@ local STATES = { find = find.tick, approach = approach.tick, mine = mine.tick }
 function M.tick_gather_queues()
   process_queue("gather_queues", function(cid, q, c)
     -- TERMINAL: freeze here until get_gather_status consumes+clears this entry -- same fix
-    -- already applied to build_queues/fuel_queues (see those functions' own "TERMINAL"
+    -- already applied to build_queues (see that function's own "TERMINAL"
     -- comments above). Returning true immediately on completion used to delete the queue
     -- in the SAME tick completion was detected, so a Python status poll a moment later saw
     -- plain "active:false" with NO "gathered" field at all -- gather()'s on_poll callback
@@ -167,7 +167,7 @@ function M.get_gather_status(cid, peek)
     mining = c.entity.mining_state and c.entity.mining_state.mining or false
   end
   -- Terminal state consumed HERE (not by tick_gather_queues) -- same fix as
-  -- get_build_status/get_fuel_status: the final "gathered" count (computed live above from
+  -- get_build_status: the final "gathered" count (computed live above from
   -- the still-intact q.product/q.start_count) must survive at least until a Python poll
   -- actually reads it, instead of being deleted the same tick completion was detected and
   -- forcing the caller to fall back on a stale pre-completion value (see the "TERMINAL"

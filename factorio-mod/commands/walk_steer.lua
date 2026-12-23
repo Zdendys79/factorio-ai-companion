@@ -1,14 +1,15 @@
--- How she steers on a walk not yet at its target (control.lua's walking queues): the
+-- How she steers on a walk not yet at its target (walk_tick.lua): the
 -- stall measures (on one waypoint, between two updates), then standing while she mines
 -- the obstacle in her way, a fresh route after a long stall on one waypoint, the
 -- perpendicular bypass, or a plain step toward her goal.
 local u = require("commands.init")
 local walk_clearing = require("commands.walk_clearing")
+local walks = require("commands.walk")
 
 local M = {}
 
 -- WAYPOINT_STALL_REPATH_TICKS (2026-07-25, Zdendys: 2nd of 3 confirmed walking-
--- obstacle gaps -- see process_walking_queues' own "RE-PATH AFTER PROLONGED
+-- obstacle gaps -- see repath's own "RE-PATH AFTER PROLONGED
 -- WAYPOINT STALL" comment below for the full fix/derivation). 150 ticks (~2.5
 -- real seconds at normal game speed) is comfortably longer than a single
 -- bypass round (10 bypass_ticks x 5-tick sample interval = 50 ticks) -- long
@@ -156,14 +157,14 @@ local function repath(cid, q, e)
   q.bypass_attempts = nil
   q.bypass_side = nil
   q.bypass_ticks = 0
-  e.walking_state = { walking = false }
+  walks.still(e)
 end
 
 -- Continue the bypass: walk perpendicular to unblock.
 local function continue_bypass(q, e)
   -- Continue bypass: walk perpendicular to unblock
   if q.bypass_dir then
-    e.walking_state = { walking = true, direction = q.bypass_dir }
+    walks.step(e, q.bypass_dir)
   end
   q.bypass_ticks = q.bypass_ticks - 1
   if q.bypass_ticks == 0 then
@@ -193,7 +194,7 @@ local function start_bypass(q, e, dir_to_target)
   if choices then
     q.bypass_dir = choices[(q.bypass_side % 2) + 1]
     q.bypass_ticks = 10 -- bypass for 10 calls (~0.5s)
-    e.walking_state = { walking = true, direction = q.bypass_dir }
+    walks.step(e, q.bypass_dir)
   end
 end
 
@@ -206,7 +207,7 @@ function M.steer(cid, q, e, dir_to_target)
     -- cancels the mining; the bypass walked her off sideways and the re-path led her
     -- along the forest's edge -- factorio-ai live_verify_forest_walk_2026_11_19:
     -- 37 trees cut, one tile gained in 3600 ticks); a mined obstacle is no stall
-    e.walking_state = { walking = false }
+    walks.still(e)
     q.stuck_ticks = 0
     q.waypoint_stall_ticks = 0
     -- (the cycle after it falls is no stuck one: the stuck scan would take a tree
@@ -221,7 +222,7 @@ function M.steer(cid, q, e, dir_to_target)
   else
     -- Normal movement toward target
     if dir_to_target then
-      e.walking_state = { walking = true, direction = dir_to_target }
+      walks.step(e, dir_to_target)
     end
   end
 end

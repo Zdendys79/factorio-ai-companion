@@ -1,7 +1,8 @@
 -- A member stranded out of the base (factorio-ai docs/combat.md 3.6; P28: the helpers come home
 -- to guard the base; B2: every hold is bounded, past its bound a fault).
 --
--- Why: called home (combat_defend's home goal) with every way home crossing a seen nest's reach,
+-- Why: called home (combat_defend's home goal: a home call, or the mod's own recall of a member
+-- left out of the base, commands/home_recall.lua) with every way home crossing a seen nest's reach,
 -- she stood where she was with no bound -- a member lost to the work and left for the next attack
 -- to find. A stranding is a hold: it is told once, bounded by the clearing's wait for a safe
 -- member (nest_gather.BUSY_BOUND_TICKS: the run's no-progress window), and past its bound she
@@ -13,7 +14,12 @@
 --   nil while the hold runs (told once: "[WHY] stranded: ..."), past its bound {walk = point} along
 --   the least exposed way (cheapest: straight, or round the danger it enters by up to
 --   nest_gather.DETOUR_STEPS widths of her watch either side; combat_flight.exposure summed over
---   the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks);
+--   the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks) --
+--   from an outlying building of the base too (home is the one home test, combat_defend.at_home);
+--   a waypoint counts as reached at the spot the walker moved it to (nest_gather.reached); a walk
+--   given up drops its way (its waypoint kept as a place, below: the next least exposed way), and
+--   the way walked to its end, or given up at its last point, ends the stranding and her recall:
+--   she is free (a home call of the controller's books a new one: its own bound);
 --   A way met by units she flees from is no way on: at the flight (fled) the units' place is kept
 --   (their centre, their spread plus their sight: roam_book.names_of) and her way dropped,
 --   planned again from where she stands once the flight is over (their place booked meanwhile,
@@ -21,13 +27,18 @@
 --   from again within a kept place are told once as a [HOLD FAULT] (the same units again:
 --   another way taken); with no way left she stands off their sight, told once as a [HOLD FAULT]
 --   (no way on), the blocking camp or nest the controller's clearing target -- never the same walk
---   into them again;
+--   into them again; a place is kept BOUND_TICKS (then the units' camp record, if any, is their
+--   danger), and with no way on her way is looked for again once she stands elsewhere or that
+--   bound has passed -- the pool's steps with a clear way go on meanwhile;
 -- - walking(cid): whether she walks that way now (no flight from a structure ahead on it);
+-- - stands(cid): whether she is stranded (held or walking): her flights lead towards home
+--   (commands/combat_flight.lua's homeward flight);
 -- - fled(cid, e, group): a flight of hers from `group` begins (above);
 -- - clear(cid): the stranding over (a safe way found, home reached, the home call ended, or a
 --   clearing owns her).
 -- storage.combat_stranded[cid] = {cid, since, bound (tick), x, y, name (the structure her straight
--- way home enters first, when one does), ways = {points}, fled = {points}, told = {[kind] = true}}
+-- way home enters first, when one does), ways = {points}, fled = {{x, y, radius, until_tick}},
+-- none_at = {x, y, tick}, told = {[kind] = true}}
 -- -- read by /fac_nests (nest_book.lua) for the controller ("walking" once her ways are taken):
 -- the hold on its [WHY] path until she walks, the blocking nest a clearing target (P28).
 local u = require("commands.init")
@@ -36,6 +47,7 @@ local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local ground = require("commands.combat_flight_ground")
 local roam_book = require("commands.roam_book")
+local recall = require("commands.home_recall")
 
 local M = {}
 
@@ -50,12 +62,13 @@ local function records()
   return storage.combat_stranded
 end
 
--- Whether a leg of `way` (from `p`) enters a place of `fled`.
+-- Whether a leg of `way` (from `p`) enters a place of `fled` kept now (past its BOUND_TICKS a
+-- place is the units' no more: they moved on, or the camp book holds them and their exposure).
 local function meets_fled(p, way, fled)
   local from = p
   for _, to in ipairs(way) do
     for _, at in ipairs(fled) do
-      if ground.leg_enters(from, to, at, at.radius) then
+      if game.tick < (at.until_tick or 0) and ground.leg_enters(from, to, at, at.radius) then
         return true
       end
     end
@@ -117,11 +130,39 @@ tell = function(cid, e, kind, text, why)
   )
 end
 
+-- The place `at` (radius `radius`) kept for BOUND_TICKS, off every way of hers; her way dropped
+-- (planned again from where she stands).
+local function keep(rec, at, radius)
+  rec.fled = rec.fled or {}
+  rec.fled[#rec.fled + 1] = { x = at.x, y = at.y, radius = radius, until_tick = game.tick + M.BOUND_TICKS }
+  rec.ways = nil
+end
+
+-- Her next waypoint on the way `rec.ways` (module header: reached, given up, walked to its end).
+local function follow(cid, e, rec, why)
+  while #rec.ways > 1 and gathering.reached(cid, e, rec.ways[1]) do
+    table.remove(rec.ways, 1)
+  end
+  local at = rec.ways[1]
+  local ended = gathering.ended_at(cid, at)
+  if ended and #rec.ways == 1 then
+    tell(cid, e, "WHY", "her least exposed way home " .. ended .. " at its end: free for her work", why)
+    M.clear(cid)
+    recall.clear(cid)
+    return nil
+  elseif ended then -- (given up on the way: that waypoint a kept place, the next way at her next look)
+    keep(rec, at, u.ARRIVE)
+    return nil
+  end
+  return { walk = at }
+end
+
 function M.move(cid, e, goal, why)
   local rec = records()[cid]
   if not rec then
     local blocker = flight_way.way_enters(e, { e.position, goal })
-    rec = { cid = cid, since = game.tick, bound = game.tick + M.BOUND_TICKS }
+    local since = recall.since(cid) or game.tick -- (a recall's one bound: from its first tick)
+    rec = { cid = cid, since = since, bound = since + M.BOUND_TICKS }
     if blocker then
       rec.x, rec.y, rec.name = blocker.x, blocker.y, blocker.name
     end
@@ -132,12 +173,13 @@ function M.move(cid, e, goal, why)
     return nil
   end
   if not rec.ways then
-    if rec.none_at and u.distance(rec.none_at, e.position) <= u.ARRIVE then
-      return nil -- (no way from here: looked for again once she stands elsewhere)
+    local none = rec.none_at
+    if none and u.distance(none, e.position) <= u.ARRIVE and game.tick < (none.tick or 0) + M.BOUND_TICKS then
+      return nil -- (no way from here: looked for again once she stands elsewhere or a bound on)
     end
     rec.ways = cheapest(e, goal, rec.fled or {})
     if not rec.ways then
-      rec.none_at = { x = e.position.x, y = e.position.y }
+      rec.none_at = { x = e.position.x, y = e.position.y, tick = game.tick }
       fault(rec, e, "none", "no way on: every way home meets units she fled from; she stands off their sight")
       return nil
     end
@@ -146,17 +188,25 @@ function M.move(cid, e, goal, why)
       tell(cid, e, "WHY", "past its bound: the least exposed way home taken, armed", why)
     end
   end
-  while #rec.ways > 1 and u.distance(e.position, rec.ways[1]) <= u.ARRIVE do
-    table.remove(rec.ways, 1)
-  end
-  return { walk = rec.ways[1] }
+  return follow(cid, e, rec, why)
 end
 
 -- Whether she walks her least exposed way home now (past the bound): a structure's keep-off on
 -- it is crossed on purpose -- no flight from it (combat_unseen.threat); units met stay her loop's.
+-- Whether her recall is past its one bound (home_recall.since): her way home is then this
+-- module's least exposed one, its flights' places kept, whatever safe way there is.
+function M.overdue(cid)
+  local since = recall.since(cid)
+  return since ~= nil and game.tick >= since + M.BOUND_TICKS
+end
+
 function M.walking(cid)
   local rec = storage.combat_stranded and storage.combat_stranded[cid]
   return rec ~= nil and rec.ways ~= nil
+end
+
+function M.stands(cid)
+  return storage.combat_stranded ~= nil and storage.combat_stranded[cid] ~= nil
 end
 
 function M.fled(cid, e, group)
@@ -164,15 +214,20 @@ function M.fled(cid, e, group)
   if not (rec and rec.ways and group.x and group.units and #group.units > 0) then
     return
   end
-  rec.fled = rec.fled or {}
+  local kept = {}
+  for _, at in ipairs(rec.fled or {}) do
+    if game.tick < (at.until_tick or 0) then
+      kept[#kept + 1] = at
+    end
+  end
+  rec.fled = kept
   for _, at in ipairs(rec.fled) do
     if u.distance(at, group) <= at.radius then
       fault(rec, e, "again", "fled again from the same units on her way home: another way taken")
     end
   end
   local _, sight = roam_book.names_of(group)
-  rec.fled[#rec.fled + 1] = { x = group.x, y = group.y, radius = (group.spread or 0) + sight }
-  rec.ways = nil
+  keep(rec, group, (group.spread or 0) + sight)
 end
 
 function M.clear(cid)

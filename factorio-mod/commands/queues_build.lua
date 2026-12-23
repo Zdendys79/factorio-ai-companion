@@ -12,6 +12,7 @@ local rail_parts = require("commands.rail_parts")
 local spots = require("commands.queues_build_spots")
 local place = require("commands.queues_build_place")
 local stand_spot = require("commands.stand_spot")
+local walks = require("commands.walk")
 
 local valid_companion = core.valid_companion
 local process_queue = core.process_queue
@@ -111,7 +112,7 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
   -- Find safe approach position and start walking there
   local build_reach = c.entity.build_distance or 10
   local approach = spots.find_approach_pos(c.entity.surface, c.entity.position, position, build_reach)
-  storage.walking_queues[cid] = stand_spot.walk(approach, build_reach, position)
+  walks.set(cid, stand_spot.walk(approach, build_reach, position), "build approach")
 
   storage.build_queues[cid] = {
     entity = entity_name,
@@ -158,7 +159,7 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
     -- task_pool.lua: a companion that couldn't physically reach the build target
     -- left this queue stuck in "approaching" forever -- CLAUDE.md checklist item
     -- #3, this was the ONE async queue in this file missing the deadline every
-    -- other one (tick_gather_queues/tick_fuel_queues/belt_connect) already has).
+    -- other one (tick_gather_queues/belt_connect) already has).
     -- Same distance-scaled formula as those: 25 ticks/tile, floor 1800.
     approach_deadline = u.approach_deadline(c.entity.position, approach),
   }
@@ -173,11 +174,10 @@ local function escaping(cid, q, c)
   -- (on the spot's tile: get_direction answers nil within half a tile)
   local arrived = dir == nil or u.distance(c.entity.position, q.step_away_target) <= 0.5
   if not arrived and game.tick < q.step_away_deadline then
-    c.entity.walking_state = { walking = true, direction = dir }
+    walks.step(c.entity, dir)
     return
   end
-  storage.walking_queues[cid] = nil
-  c.entity.walking_state = { walking = false }
+  walks.stop(cid, c.entity)
   q.approach = c.entity.position
   q.state = "approaching"
   q.escape_checked = nil
@@ -196,18 +196,18 @@ end
 -- large footprint still on its edge: she walks the rest herself (as escaping does) until
 -- her body is off the footprint or she stands on the spot.
 local function stepping_away(cid, q, c, surf, reach)
-  local walking = storage.walking_queues[cid] ~= nil and u.distance(c.entity.position, q.step_away_target) > 2
+  local walking = walks.get(cid) ~= nil and u.distance(c.entity.position, q.step_away_target) > 2
   local timed_out = game.tick >= q.step_away_deadline
   if walking and not timed_out then
     return
   end
-  storage.walking_queues[cid] = nil
+  walks.stop(cid)
   local dir = u.get_direction(c.entity.position, q.step_away_target)
   if dir ~= nil and not timed_out and body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
-    c.entity.walking_state = { walking = true, direction = dir }
+    walks.step(c.entity, dir)
     return
   end
-  c.entity.walking_state = { walking = false }
+  walks.still(c.entity)
   spots.reapproach(cid, c, q, surf, reach)
 end
 
@@ -219,8 +219,8 @@ local function ready_to_build(cid, q, c, reach)
     return false
   end
   local ready = stand_spot.may_stop(c.entity)
-  if not ready and storage.walking_queues[cid] == nil then
-    storage.walking_queues[cid] = stand_spot.walk(q.position, reach)
+  if not ready and walks.get(cid) == nil then
+    walks.set(cid, stand_spot.walk(q.position, reach), "build approach")
   end
   return ready
 end
@@ -228,11 +228,11 @@ end
 -- Her walk ended with no spot to stop on within reach of the build (stand_spot.no_stand_of):
 -- the build fails with that reason at once. True when it failed.
 local function no_stand_failed(cid, q, c)
-  local why = storage.walking_queues[cid] == nil and stand_spot.no_stand_of(cid)
+  local why = walks.get(cid) == nil and stand_spot.no_stand_of(cid)
   if not why then
     return false
   end
-  c.entity.walking_state = { walking = false }
+  walks.still(c.entity)
   local at = string.format("(%s,%s)", q.position.x, q.position.y)
   spots.fail(q, "cannot stand within reach of the build target " .. at .. ": " .. why)
   return true
@@ -252,12 +252,10 @@ local function approaching(cid, q, c, _surf, reach)
     return
   end
   if ready_to_build(cid, q, c, reach) then
-    storage.walking_queues[cid] = nil
-    c.entity.walking_state = { walking = false }
+    walks.stop(cid, c.entity)
     q.state = "clearing"
   elseif game.tick >= q.approach_deadline + u.clearing_grace(cid) then
-    storage.walking_queues[cid] = nil
-    c.entity.walking_state = { walking = false }
+    walks.stop(cid, c.entity)
     spots.fail(q, "cannot reach build target (" .. q.position.x .. "," .. q.position.y .. ")")
   end
 end

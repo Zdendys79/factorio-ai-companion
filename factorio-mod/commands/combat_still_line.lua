@@ -4,9 +4,12 @@
 -- Why: a stand in reach kills her and the mechanism that held her is in no other line.
 -- What: tell(cid, e, rec, since, danger, seen) logs her place, the reach (the structure `danger`,
 -- else the units of `seen` that see her and the nearest one's distance), her fight's state and
--- step, her task id, step type and status, her walking and mining state, her walk's target, who
--- set it and its path request, her crafting queue and the owners of her walk (her fight, her task,
--- her queues holding work, her charting spiral).
+-- step, her task id, step type and status, her walking and mining state, her walk (walk_of: its
+-- target, who set it, its path request, its next waypoint and the steering's stuck counts -- told
+-- by the backline's stalled walk too), her crafting queue and the owners of her walk (her fight,
+-- her task, her queues holding work, her charting spiral).
+local walks = require("commands.walk")
+
 local M = {}
 
 -- Her task now: "task <id> <step type> <status>", or "no task".
@@ -21,22 +24,36 @@ local function task_of(cid)
     tostring(task.status))
 end
 
--- Her walk now: its target and whether a path request waits, or "no walk".
-local function walk_of(cid)
-  local q = storage.walking_queues and storage.walking_queues[cid]
+-- Her path's next waypoint: "wp i/n at (x,y)" (", destroy" when the route needs something
+-- destroyed there), "" with no path.
+local function waypoint_of(q)
+  local node = q.path and q.path[q.path_idx or 1]
+  if not node then
+    return ""
+  end
+  local p = node.position
+  return string.format(" wp %d/%d at (%.1f,%.1f)%s", q.path_idx or 1, #q.path, p.x, p.y,
+    node.needs_destroy_to_reach and ", destroy" or "")
+end
+
+-- Her walk now: its target, who set it, its path request, its next waypoint and the steering's
+-- stuck counts -- or "no walk".
+function M.walk_of(cid)
+  local q = walks.get(cid)
   if not q then
     return "no walk"
   end
   local t = q.target
   local target = t and string.format("(%.1f,%.1f)", t.x or t[1] or 0, t.y or t[2] or 0) or "none"
-  return string.format("walk to %s by=%s path=%s pending=%s", target, tostring(q.by or "?"),
-    q.path and "yes" or "no", tostring(q.path_pending == true))
+  return string.format("walk to %s by=%s path=%s pending=%s%s stuck=%d bypass=%d no_path=%s", target,
+    tostring(q.by or "?"), q.path and "yes" or "no", tostring(q.path_pending == true), waypoint_of(q),
+    q.stuck_ticks or 0, q.bypass_attempts or 0, tostring(q.no_path_tick or "none"))
 end
 
 -- The mechanisms that may move her (the owners of her walk): her fight, her task, and every queue
 -- of hers that holds work, "none" when nothing does.
 local MOVERS =
-  { "build_queues", "harvest_queues", "gather_queues", "fuel_queues", "craft_queues", "scout_spiral" }
+  { "build_queues", "harvest_queues", "gather_queues", "craft_queues", "scout_spiral" }
 
 local function owners_of(cid, rec)
   local owners = {}
@@ -70,7 +87,7 @@ local function holds(cid, e, rec)
   local mining = e.mining_state or {}
   return string.format("fight=%s step=%s %s walking=%s mining=%s %s crafting=%d owner=%s",
     rec and rec.state or "idle", rec and rec.step and tostring(rec.step) or "none", task_of(cid),
-    tostring(walking.walking == true), tostring(mining.mining == true), walk_of(cid),
+    tostring(walking.walking == true), tostring(mining.mining == true), M.walk_of(cid),
     e.crafting_queue_size or 0, owners_of(cid, rec))
 end
 

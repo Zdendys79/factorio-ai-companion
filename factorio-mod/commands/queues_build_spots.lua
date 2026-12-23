@@ -4,6 +4,7 @@
 local u = require("commands.init")
 local clearing = require("commands.clearing")
 local stand_spot = require("commands.stand_spot")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -219,7 +220,7 @@ function M.step_off_footprint(cid, c, q, surf, counted)
   end
   clearing.release(cid, c) -- (a clearing's walk or mining ends here)
   q.clear = nil
-  storage.walking_queues[cid] = { target = spot }
+  walks.set(cid, { target = spot }, "build step-away")
   q.step_away_target = spot
   q.state = "stepping_away"
   q.step_away_deadline = u.approach_deadline(c.entity.position, spot)
@@ -230,7 +231,7 @@ end
 -- build goes on from "approaching".
 function M.reapproach(cid, c, q, surf, reach)
   local approach = M.find_approach_pos(surf, c.entity.position, q.position, reach)
-  storage.walking_queues[cid] = stand_spot.walk(approach, reach, q.position)
+  walks.set(cid, stand_spot.walk(approach, reach, q.position), "build approach")
   q.approach = approach
   q.state = "approaching"
   q.escape_checked = nil

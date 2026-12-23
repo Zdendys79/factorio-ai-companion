@@ -11,6 +11,7 @@ local fetch = require("commands.task_pool_fetch")
 local pick = require("commands.task_pool_pick")
 local common = require("commands.task_pool_tick_common")
 local Gathered = require("commands.task_pool_ensure_gathered")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -282,7 +283,7 @@ function M.poll(cid, c, active, t)
     fetch.poll(c, cid, active, t)
   elseif kind == "chop_walk" or kind == "chop_mine" then
     -- (a chop a save of an older mod left half done: it starts again as the timed chop)
-    storage.walking_queues[cid] = nil
+    walks.stop(cid)
     begin_chop(c, active, t)
   elseif kind == "chop" then
     chop(cid, c, active, t)

@@ -3,8 +3,8 @@
 -- moved on, the task completed), and what a dropped step leaves running -- her mining, her
 -- own walk, a hand gather it started.
 local u = require("commands.init")
-local clearing = require("commands.clearing")
 local ledger = require("commands.task_pool_ledger")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -57,13 +57,9 @@ function M.end_step_gather(cid)
   if c and c.entity.mining_state.mining then
     c.entity.mining_state = { mining = false }
   end
-  local walk = storage.walking_queues and storage.walking_queues[cid]
+  local walk = walks.get(cid)
   if walk and (g.walk == nil or walk == g.walk) then
-    if c then
-      clearing.release(cid, c)
-    else
-      storage.walking_queues[cid] = nil
-    end
+    walks.stop(cid, c and c.entity)
   end
 end
 

@@ -78,6 +78,7 @@ local dodge = require("commands.combat_dodge")
 local spots = require("commands.nest_turret_spots")
 local breakout = require("commands.combat_breakout")
 local seen_map = require("commands.seen_map")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -129,8 +130,7 @@ end
 function M.stalled(cid, e, flight)
   local p = e.position
   local still = flight.still
-  local walking = flight.queue and storage.walking_queues and storage.walking_queues[cid] == flight.queue
-  if not walking or not still or u.distance(p, still) > M.STALL_TILES then
+  if not walks.is_mine(cid, flight.queue) or not still or u.distance(p, still) > M.STALL_TILES then
     flight.still = { tick = game.tick, x = p.x, y = p.y }
     return
   end
@@ -144,9 +144,7 @@ function M.stalled(cid, e, flight)
   for key, value in pairs(flight.queue) do
     queue[key] = value
   end
-  flight.queue, flight.still = queue, nil
-  storage.walking_queues = storage.walking_queues or {}
-  storage.walking_queues[cid] = queue
+  flight.queue, flight.still = walks.set(cid, queue, "combat flight"), nil
 end
 
 -- Whether her way to `refuge` leads away from the units of `group`: it never draws nearer their
@@ -223,10 +221,7 @@ function M.at_haven(cid, e, rec, flight, group, stand_tiles, bound)
     log(string.format(text, cid, refuge.x, refuge.y, game.tick - rec.refuge_since, bound))
     return "fight"
   end
-  storage.walking_queues = storage.walking_queues or {}
-  if storage.walking_queues[cid] == flight.queue then
-    storage.walking_queues[cid] = nil
-  end
+  walks.drop(cid, flight.queue)
   rec.step = dodge.orbit(cid, e, refuge, spots.SPOT_GAP).step
   rec.deadline = math.max(rec.deadline, game.tick + threat.LOOK_TICKS)
   flight.check, flight.still = nil, nil
@@ -285,10 +280,7 @@ function M.arcs(cid, e, rec, flight, group, circling, bound)
   if arcs_spent(cid, e, rec, group, bound) then
     return false
   end
-  storage.walking_queues = storage.walking_queues or {}
-  if storage.walking_queues[cid] == flight.queue then
-    storage.walking_queues[cid] = nil
-  end
+  walks.drop(cid, flight.queue)
   -- (no walk of hers: flee_on asks the flight again at every look, her progress measured afresh)
   flight.queue, flight.check, flight.still = false, nil, nil
   rec.step = circling(cid, e, group)

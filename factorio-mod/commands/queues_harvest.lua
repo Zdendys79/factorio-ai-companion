@@ -70,7 +70,7 @@ function M.start_harvest(cid, position, target_count, resource_name)
     product = product,
     -- run_start_tick/run_end_tick (2026-07-28, action-timing instrumentation,
     -- batch 2): NOTE this queue type has NO "done"-freeze grace period (unlike
-    -- gather_queues/fuel_queues/build_queues/belt_queues below) -- process_queue
+    -- gather_queues/build_queues) -- process_queue
     -- deletes the whole entry the SAME tick its processor returns true, so
     -- run_end_tick (set right before each such return, see tick_harvest_queues)
     -- is only externally observable if a status poll happens to land in that
@@ -387,28 +387,10 @@ local function tracked_miners()
   for cid in pairs(storage.gather_queues or {}) do
     mark_tracked(tracked, cid)
   end
-  -- walking_queues[cid].clearing_target (2026-07-17, live-caught: repeated
-  -- "orphan mining stopped" for the SAME character at successive positions,
-  -- ~300-600 ticks apart -- exactly this check's own interval): control.lua's
-  -- process_walking_queues sets mining_state DIRECTLY (via q.clearing_target,
-  -- both the reach=1/reach=4 auto-clear-while-stuck paths and the
-  -- needs_destroy_to_reach waypoint path) as a THIRD legitimate mining
-  -- mechanism, entirely separate from harvest_queues/gather_queues -- this
-  -- backstop never knew about it. Consequence: ANY obstacle whose real
-  -- mining_time exceeds ORPHAN_CHECK_INTERVAL (300 ticks/5 game-seconds --
-  -- true regardless of game.speed, since game.tick counts real ticks) got
-  -- forcibly interrupted right before/at completion, every single cycle,
-  -- forever -- a tree/rock that takes longer than 5 seconds to mine could
-  -- NEVER be successfully cleared this way, permanently stalling whatever
-  -- walk was blocked on it. process_walking_queues's own `if not
-  -- e.mining_state.mining then e.mining_state = {mining=true,...}` (it only
-  -- re-asserts when mining_state.mining reads false) means this bug was
-  -- silently self-"healing" one tick later into the SAME broken cycle,
-  -- never actually completing -- exactly the repeated-interrupt pattern
-  -- observed live.
-  for cid in pairs(storage.walking_queues or {}) do
-    local q = storage.walking_queues[cid]
-    if q and q.clearing_target then
+  -- (a tree or rock the walker fells in her way, walk_clearing.lua: its mining may last longer than
+  -- ORPHAN_CHECK_INTERVAL, and stopped at every check it would never come down)
+  for cid, q in pairs(storage.walking_queues or {}) do
+    if q.clearing_target then
       mark_tracked(tracked, cid)
     end
   end

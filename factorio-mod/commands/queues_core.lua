@@ -2,14 +2,12 @@
 -- queues.lua). Owns the generic process_queue() tick-driver every tick_*_queues function
 -- calls, valid_companion(), and the 2 constants genuinely shared across more than one
 -- queue-domain file (TICK_INTERVAL: harvest/gather/combat; MINE_ADJACENT_RANGE: harvest/
--- gather). Everything section-specific (HARVEST/GATHER/FUEL GROUP/CRAFT/BUILD/BELT
--- CONNECT/COMBAT) stays in its own file; queues.lua (the thin facade) requires this
--- module and keeps a local alias (`local TICK_INTERVAL = core.TICK_INTERVAL`, etc.) for
--- each name so every existing bare-name call site in the not-yet-split sections keeps
--- working completely unchanged.
+-- gather). Everything section-specific (HARVEST/GATHER/CRAFT/BUILD) stays in its own file;
+-- queues.lua is the facade over them.
 
 local u = require("commands.init")
 local events = require("commands.events")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -24,12 +22,8 @@ M.TICK_INTERVAL = 5
 -- companion is essentially touching the resource tile.
 M.MINE_ADJACENT_RANGE = 2
 
--- Shared tile-key helper (2026-07-19 size-refactor split -- moved here from GATHER's own
--- private _tile_key, which several OTHER queue types also need for their own blacklists,
--- e.g. FUEL GROUP's find_next_burner/q.blacklist below). queues.lua keeps its own alias
--- (`local _tile_key = core.tile_key`) so GATHER's own not-yet-split call sites keep
--- working unchanged; process_queue's gather backstop below calls it too (2026-10-23 --
--- it used to inline the same expression).
+-- The key of the tile at `pos` in a gather's blacklist: one format for the gather's states, the
+-- backstop below and the walker's skipped obstacles.
 function M.tile_key(pos)
   return math.floor(pos.x) .. "," .. math.floor(pos.y)
 end
@@ -72,7 +66,7 @@ end
 -- Generic queue processor - eliminates repetition across all tick functions
 -- the queues whose job ends are job-end events (commands/events.lua), by their event
 -- kind -- id: the companion's
-local EVENT_KINDS = { gather_queues = "gather", fuel_queues = "fuel", build_queues = "build" }
+local EVENT_KINDS = { gather_queues = "gather", build_queues = "build" }
 
 -- A queue job's end as its job-end event, once (q.event_sent); `why` when the
 -- backstop ended it.
@@ -133,8 +127,8 @@ local function update_stale(queue_name, q, total, pos)
   -- displacement UNDER the 5-tile "moved" threshold above, so the round trip never
   -- resets _stale_pos/_stale_ticks even though she IS genuinely walking -- meaning this
   -- backstop always wins the race and fires before "stepping_away"'s own deadline ever
-  -- gets a chance to. Unlike gather_queues'/fuel_queues' "approach" state (which has no
-  -- graceful continuation once force-stopped elsewhere, hence THEIR fix instead runs a
+  -- gets a chance to. Unlike gather_queues' "approach" state (which has no
+  -- graceful continuation once force-stopped elsewhere, hence its fix instead runs a
   -- recovery sweep before freezing to "done"), build_queues' "stepping_away" handler
   -- already does the right thing once given the chance to keep running (arrives ->
   -- re-approach normally; own deadline expires -> ALSO re-approaches normally, see
@@ -195,7 +189,7 @@ end
 -- built -- q.state=="approach", q.entity_pos set, blacklist still empty
 -- afterward). Root cause: "approach" states compute their OWN specific
 -- reachability timeout (gather_queues' approach_deadline = max(1800,
--- distance*25); fuel_queues' APPROACH_TIMEOUT=900) -- both floors sit ABOVE
+-- distance*25)) -- its floor sits ABOVE
 -- UNIVERSAL_STALE_TICKS=600, so for any real, genuinely-motionless companion
 -- this generic backstop ALWAYS wins the race first, meaning the specific,
 -- blacklist-aware recovery below (the actual "approach" state handler for each
@@ -343,27 +337,6 @@ local function recover_gather_mine(q)
   )
 end
 
--- The fuel approach's recovery before the backstop stops it: its target blacklisted.
-local function recover_fuel_approach(q)
-  -- fuel_queues' own "approach" handler blacklists only the single target_key
-  -- (not a radius sweep): unlike a resource patch, a burner machine is one
-  -- isolated entity, not part of a cluster of identical adjacent tiles -- mirror
-  -- THAT shape exactly (gather_queues' branches are single-tile too since
-  -- 2026-10-23).
-  q.blacklist = q.blacklist or {}
-  local was_new = not q.blacklist[q.target_key]
-  q.blacklist[q.target_key] = true
-  u.log_error(
-    string.format(
-      "fuel_queues generic-backstop recovery: blacklisted target_key=%s before "
-        .. "force-stop%s -- approach_deadline never got a chance to run",
-      q.target_key,
-      was_new and "" or " (already blacklisted)"
-    ),
-    "fuel_queue"
-  )
-end
-
 -- Each queue type's own recovery before the backstop stops it; true when the gather
 -- approach was respawned and goes on (the queue is not stopped this tick).
 local function recover(queue_name, cid, c, q)
@@ -371,8 +344,6 @@ local function recover(queue_name, cid, c, q)
     return recover_gather_approach(cid, c, q)
   elseif queue_name == "gather_queues" and q.state == "mine" and q.entity_pos and q.resource then
     recover_gather_mine(q)
-  elseif queue_name == "fuel_queues" and q.state == "approach" and q.target_key then
-    recover_fuel_approach(q)
   end
   return false
 end
@@ -410,7 +381,7 @@ local function stop_build(cid, q, pos)
   local tp = q.position or {}
   local head = "build at (%s,%s) made no progress"
   if q.state == "approaching" then
-    storage.walking_queues[cid] = nil
+    walks.stop(cid)
     head = "cannot reach build target (%s,%s)"
   end
   local what = clearing_what(q, pos)
@@ -429,11 +400,11 @@ local function stop_build(cid, q, pos)
   M.emit_end("build_queues", cid, q)
 end
 
--- The backstop stops a queue that made no progress: her mining and walking end; a gather
--- or fuel queue is frozen as done, a route or build fails, any other is removed.
+-- The backstop stops a queue that made no progress: her mining and walking end; a gather is frozen
+-- as done, a route or build fails, any other is removed.
 local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
   c.entity.mining_state = { mining = false }
-  c.entity.walking_state = { walking = false }
+  walks.still(c.entity)
   -- run_end_tick (2026-07-28, action-timing instrumentation, batch 2): this
   -- generic backstop force-stops a queue WITHOUT ever calling its domain's own
   -- tick_*_queues processor (so none of THOSE functions' own run_end_tick=
@@ -441,23 +412,11 @@ local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
   -- across every queue domain, so a force-stopped run still gets an end tick
   -- instead of leaving run_end_tick nil forever.
   q.run_end_tick = game.tick
-  -- TERMINAL (2026-07-12): freeze gather_queues/fuel_queues in q.state="done" for
-  -- one more poll cycle instead of deleting the entry immediately here -- mirrors
-  -- the IDENTICAL pattern tick_gather_queues/tick_fuel_queues/tick_build_queues
-  -- already use for their OWN normal-completion/failure paths
-  -- (see each one's own "TERMINAL" comment). Closes the follow-up flagged (not
-  -- fixed) in 6d00d54: without this, get_gather_status/get_fuel_status never got
-  -- a chance to read the blacklist this SAME backstop just populated above,
-  -- since the entry was deleted in the exact same tick it was populated --
-  -- confirmed live (gather() returned blacklist:[] despite the mod's own log
-  -- showing real tiles blacklisted). Every OTHER queue type routed through this
-  -- generic backstop has no status getter that consumes a "done" state written
-  -- from HERE, so they keep the original immediate-delete behavior.
-  if queue_name == "gather_queues" or queue_name == "fuel_queues" then
+  -- (a gather waits as "done" for its status poll, get_gather_status, which reads the blacklist
+  -- the recovery above filled; the queues with no such reader are removed at once)
+  if queue_name == "gather_queues" then
     -- (a gather's own walk stops with it -- only its own: queues_gather q.walk)
-    if q.walk and storage.walking_queues[cid] == q.walk then
-      storage.walking_queues[cid] = nil
-    end
+    walks.drop(cid, q.walk)
     q.state = "done"
     M.emit_end(queue_name, cid, q, "the queues' no-progress backstop")
   elseif queue_name == "build_queues" then
@@ -480,17 +439,8 @@ local function process_one(queue_name, processor, cid, q, c, to_remove)
       or (q.state == "failed" and queue_name == "build_queues")
     )
   then
-    -- TERMINAL re-entry guard (2026-07-12, closing the follow-up flagged in
-    -- 6d00d54): gather_queues/fuel_queues can now sit HERE, frozen in q.state=
-    -- "done", waiting for get_gather_status/get_fuel_status to consume+clear them
-    -- (see the branch below that sets this). A companion that stopped moving is --
-    -- by definition -- still motionless afterward too, so _stale_ticks keeps
-    -- climbing past the threshold on every later tick; without this guard the
-    -- whole branch below would re-run FOREVER (re-logging every TICK_INTERVAL,
-    -- redundantly re-scanning for blacklist candidates) until a status poll
-    -- finally arrives. Mirrors the exact no-op every OTHER terminal state already
-    -- relies on (e.g. tick_gather_queues' own "if q.state == 'done' then return
-    -- false end" a bit further down this file) -- once frozen, sit quietly.
+    -- (an ended queue waits for the status poll that reads and clears it: she still stands, so its
+    -- clock runs on, and stopping it again each tick would only repeat the log)
     return
   end
   if q._stale_ticks > UNIVERSAL_STALE_TICKS then

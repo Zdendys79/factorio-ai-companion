@@ -2,8 +2,8 @@
 -- fights the units that outrun her, never a long flight).
 --
 -- Why: units faster than her catch her on any run; with her magazines spent she cannot shoot
--- back, and with no armed turret near nothing kills them (run 1221-0u: two small biters bit her
--- across 5000 ticks of flights, 250 to 0 health, her iron plates unused).
+-- back, and with no armed turret near nothing kills them -- her flights go on while the plates
+-- she holds would make the magazines.
 -- What:
 -- - craft(cid, e, units): while her crafting queue is empty and she holds fewer magazines of the
 --   first enabled ammo her gun fires that she can make from what she holds than the health of

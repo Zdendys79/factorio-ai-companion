@@ -23,8 +23,8 @@
 --                               off every seen nest, bringing her nearer to no unit of `units`,
 --                               off the fight's `failed` places; or nil
 --   note_trail(cid, e)       -- her trail out of a fight and on a clearing's walk (TRAIL_POINTS
---                               points TRAIL_GAP apart): an unarmed or stuck (turned) flight's
---                               ways back along her way in come first
+--                               points TRAIL_GAP apart): an unarmed, homeward or stuck (turned)
+--                               flight's ways back along her way in come first
 --   turret_refuge(e, reach)  -- the armed gun turret of hers within `reach` off every seen nest's
 --                               and wave's danger with the most of them in its fire (wave_way
 --                               .cover; the nearest of those), whatever units round it (P28: from
@@ -42,8 +42,10 @@
 --   goal(cid, e, group, may_join, reach, flight) -- the flee goal `reach` tiles away and its
 --                               cost; the flight's `turn` (one that made no progress: its count
 --                               of turns) -- straight away from the group turned by
---                               TURNS[turn + 1], no haven blended; `unarmed` -- blended towards
---                               her haven, else her base (never away into the unknown) -- no
+--                               TURNS[turn + 1], no haven blended; `unarmed` or `homeward` (she
+--                               is stranded or recalled out of the base: combat_stranded,
+--                               home_recall) -- blended towards her haven, else her base (never
+--                               away into the unknown or among the nests), her trail first -- no
 --                               base a wave is at, and never a goal deeper into a wave; never
 --                               within her sight of a place of its fight's `failed` list, never
 --                               on the group's side of her (toward_units: no goal flips back
@@ -271,8 +273,9 @@ local function heading(p, group, turn, haven_q)
   return dx, dy
 end
 
--- The ways a flight may take (module header): unarmed or stuck, her trail back first; away from
--- the group's centre blended towards her haven -- with none safe, away only (unarmed: her base) --
+-- The ways a flight may take (module header): unarmed, homeward or stuck, her trail back first; away
+-- from the group's centre blended towards her haven -- with none safe, away only (unarmed or
+-- homeward: her base) --
 -- turned by each of TURNS, then straight to her base (unless she stands there), each {dx, dy,
 -- length}. A base a wave is at is no haven and no way: never into the attack.
 local function candidates(cid, e, group, may_join, reach, flight)
@@ -281,11 +284,12 @@ local function candidates(cid, e, group, may_join, reach, flight)
   local home = home_of(cid, e)
   local home_hot = not M.wave_safe(e, home)
   local haven_q = not turn and haven(cid, e, reach, may_join, true, group.units, flight.failed) or nil
-  if not turn and flight.unarmed and not home_hot then
+  local home_first = flight.unarmed or flight.homeward
+  if not turn and home_first and not home_hot then
     haven_q = haven_q or home
   end
   local dx, dy = heading(p, group, turn, haven_q)
-  local out = (flight.unarmed or turn) and trail_ways(cid, p, reach) or {}
+  local out = (home_first or turn) and trail_ways(cid, p, reach) or {}
   for _, way in ipairs(wave_way.side_ways(e, group)) do -- (out of a wave's path: a class first)
     out[#out + 1] = { way[1], way[2], reach, side = true }
   end

@@ -6,6 +6,7 @@ local carry = require("commands.inventory_carry")
 local combat_loop = require("commands.combat_loop")
 local roam_book = require("commands.roam_book")
 local R = require("commands.reservations")
+local walks = require("commands.walk")
 
 commands.add_command("fac_companion_list", nil, function(_cmd)
   u.safe_command(function()
@@ -175,7 +176,7 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     c.entity.destroy()
     storage.context_clear_requests[id] = game.tick
     storage.companions[id] = nil
-    storage.walking_queues[id] = nil
+    walks.stop(id)
     forget_book("controller_walk_open", id)
     -- (her hand-craft count goes with her: a new companion under the id starts at 0)
     forget_book("hand_crafts", id)
@@ -189,6 +190,8 @@ commands.add_command("fac_companion_disappear", nil, function(cmd)
     forget_book("refuge_wait", id) -- (her wait at a refuge: never read by another companion)
     forget_book("combat_still", id) -- (her stand in reach: a new companion starts unwatched)
     forget_book("camp_hold", id) -- (her camp hold: a new companion starts with none)
+    forget_book("home_recall", id) -- (her recall and stranding: a new companion is not called home)
+    forget_book("combat_stranded", id)
     roam_book.forget(id) -- (her marks on the camps: no clearing first for her refused work)
     -- (her arms-only upkeep too: a new companion under the id gets her upkeep switched anew)
     if storage.upkeep and storage.upkeep.arms_only then
@@ -273,7 +276,7 @@ end
 -- live-caught while testing the target-walkability fix a few commits ago) -- this is
 -- the same "genuine test/debug entry point, require()'d module needed" pattern as
 -- fac_debug_rare_symptom_save immediately above. Dumps exactly the fields the
--- stuck/bypass/re-path state machine (process_walking_queues, control.lua) actually
+-- stuck/bypass/re-path state machine (walk_steer.lua) actually
 -- tracks, for live-diagnosing exactly this class of issue without guessing.
 commands.add_command("fac_debug_walk_state", nil, function(cmd)
   u.safe_command(function()
@@ -282,7 +285,7 @@ commands.add_command("fac_debug_walk_state", nil, function(cmd)
       u.error_response("Usage: fac_debug_walk_state <id>")
       return
     end
-    local q = storage.walking_queues and storage.walking_queues[id]
+    local q = walks.get(id)
     if not q then
       -- no queue: how her last walk ended (arrived / approx / unreachable) and when, and the
       -- tick of the last controller-walk end -- a queue another mod job cleared shows as
@@ -357,7 +360,7 @@ commands.add_command("fac_companion_position", nil, function(cmd)
     --
     -- walk_target (2026-07-25, Zdendys's own "stop server, work through everything"
     -- directive -- found live via the discard-pause investigation mechanism during a
-    -- recording run): control.lua's TARGET-WALKABILITY fix (2026-07-24,
+    -- recording run): the walker's target check (walk_tick.lua,
     -- WALK_TARGET_WALKABLE_RADIUS) silently CORRECTS an unwalkable q.target (e.g. a
     -- servicing call's own go_to(dx,dy,dist=2.2) where (dx,dy) is a drill/furnace's
     -- own exact placed position -- always "inside a building's footprint" by
@@ -377,13 +380,13 @@ commands.add_command("fac_companion_position", nil, function(cmd)
     -- walk target read as the controller's let wait_arrive accept "arrived" 60 tiles
     -- off the controller's target -- factorio-ai probe_service_walk_6; while such a walk
     -- runs, the controller's last arrival is no target of it either)
-    local wq = storage.walking_queues[id]
+    local wq = walks.get(id)
     local walk_target = (wq and wq.target and wq.giveup_enabled) and { x = wq.target.x, y = wq.target.y }
       or nil
     -- walk_last_arrived fallback (2026-07-26, see control.lua's init_storage
     -- comment on storage.walk_last_arrived for the full race this closes): the
     -- live queue can be gone (walk_target nil above) NOT because no walk ever
-    -- happened, but because process_walking_queues' own dist<2 arrival check
+    -- happened, but because the walker's own dist<2 arrival check
     -- already cleared it moments ago -- still expose that corrected point so
     -- wait_arrive() (companion.py) can accept arrival relative to it, closing
     -- the exact race a live mid-wait diagnostic (companion.py, same session)
@@ -584,14 +587,13 @@ commands.add_command("fac_companion_stop_all", nil, function(cmd)
       combat_loop.stop(id, c and c.entity)
       stopped[#stopped + 1] = "combat"
     end
-    if storage.walking_queues and storage.walking_queues[id] then
-      storage.walking_queues[id] = nil
+    if walks.get(id) then
       stopped[#stopped + 1] = "walk"
     end
     if storage.controller_walk_open then
       storage.controller_walk_open[id] = nil
     end
-    c.entity.walking_state = { walking = false }
+    walks.stop(id, c.entity)
     u.json_response({ id = id, stopped = stopped })
   end)
 end)

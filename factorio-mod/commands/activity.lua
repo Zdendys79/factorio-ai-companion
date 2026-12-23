@@ -32,7 +32,6 @@ local QUEUE_TABLES = {
   "walking_queues",
   "harvest_queues",
   "gather_queues",
-  "fuel_queues",
   "build_queues",
   "combat_loop",
 }

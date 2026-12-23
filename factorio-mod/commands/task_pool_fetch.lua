@@ -35,6 +35,7 @@ local Policy = require("commands.hand_craft_policy")
 local stand_spot = require("commands.stand_spot")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local nest_way = require("commands.walk_nest_way")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -381,7 +382,7 @@ function M.begin_walk(c, cid, active, t)
   local f = t.ctx.fetch
   local spot, from, ways = { x = f.x, y = f.y }, c.entity.position, f.ways or {}
   -- (her walk: dropped with the step if the task ends meanwhile -- task_pool.lua)
-  storage.walking_queues[cid] = nest_way.routed(ways, stand_spot.walk(spot, M.FETCH_REACH))
+  walks.set(cid, nest_way.routed(ways, stand_spot.walk(spot, M.FETCH_REACH)), "pool fetch")
   active.state = "ensuring"
   active.ensuring_kind = "fetch_walk"
   active.fetch_deadline = u.approach_deadline(from, spot, nest_way.length(from, ways, spot))
@@ -455,14 +456,13 @@ end
 function M.poll(c, cid, active, t)
   local f = t.ctx.fetch
   local near = near_fetch(c, f)
-  local no_stand = not storage.walking_queues[cid] and stand_spot.no_stand_of(cid)
+  local no_stand = not walks.get(cid) and stand_spot.no_stand_of(cid)
   local timed_out = active.fetch_deadline and game.tick >= active.fetch_deadline + u.clearing_grace(cid)
-  if storage.walking_queues[cid] and not near and not timed_out then
+  if walks.get(cid) and not near and not timed_out then
     return true
   end
-  if storage.walking_queues[cid] then
-    storage.walking_queues[cid] = nil
-    c.entity.walking_state = { walking = false }
+  if walks.get(cid) then
+    walks.stop(cid, c.entity)
   end
   active.state = "acting"
   t.ctx.fetch = nil

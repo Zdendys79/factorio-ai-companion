@@ -16,8 +16,11 @@
 --                                        round one danger, off every seen keep-off
 --                                        (every one of them named, joined by M.ALSO)
 --   move(cid, e, order)                -- a member's gather move along her way (a route the
---                                        pathfinder gives into a danger walked round), or nil and
---                                        why
+--                                        pathfinder gives into a danger walked round; a waypoint
+--                                        reached at the spot the walker moved it to), or nil and
+--                                        why (a walk to it given up: ended_at)
+--   ended_at(cid, point), reached(cid, e, point) -- how her walk to `point` ended; whether she
+--                                        reached it (below)
 --   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
 --                                        #cid flees" -- units or a wave, not a structure's
 --                                        keep-off nor the target's own units -- or fights, "busy:
@@ -378,7 +381,8 @@ end
 local function route_why(cid, e, goal)
   local q = storage.walking_queues and storage.walking_queues[cid]
   local route = q and q.path
-  local to_goal = route and q.target and u.distance(q.target, goal) < u.ARRIVE
+  local asked = q and (q.asked or q.target) -- (the goal she was sent to: her target may be moved)
+  local to_goal = route and asked and u.distance(asked, goal) < u.ARRIVE
   if not to_goal or q.checked_path == route then
     return nil
   end
@@ -417,22 +421,49 @@ end
 -- Member `cid`'s move in the gather phase of `order`: along her waypoints (order.ways, each
 -- dropped once reached) to the gather point, standing there -- a refused route walked round
 -- (rerouted); or nil and why her route is refused with no way round.
+-- How the walk her combat loop set last (storage.combat_loop[cid].walk) ended, when it led to
+-- `point` (q.ended: "arrived" at the spot the walker moved its target to, or a give-up's result);
+-- nil while it goes on or led elsewhere -- so a waypoint on water is reached, and a walk given
+-- up is not set again (commands/combat_errand.lua, combat_stranded.lua; q.ended: commands/walk_end.lua).
+function M.ended_at(cid, point)
+  local going = storage.combat_loop and storage.combat_loop[cid]
+  local q = going and going.walk
+  if not (q and q.ended and point) then
+    return nil
+  end
+  return u.distance(q.asked or q.target, point) < u.ARRIVE and q.ended or nil
+end
+
+-- Whether she reached `point`: within ARRIVE, or her walk to it arrived (ended_at).
+function M.reached(cid, e, point)
+  if u.distance(e.position, point) <= u.ARRIVE then
+    return true
+  end
+  local ended = M.ended_at(cid, point)
+  return ended == "arrived" or ended == "approx_arrived"
+end
+
+
 function M.move(cid, e, order)
   order.ways = order.ways or {}
   order.ways[cid] = order.ways[cid] or { order.gather }
   local points = order.ways[cid]
-  while #points > 1 and u.distance(e.position, points[1]) <= u.ARRIVE do
+  while #points > 1 and M.reached(cid, e, points[1]) do
     table.remove(points, 1)
   end
   local goal = #points > 1 and points[1] or order.gather
+  if goal == order.gather and M.reached(cid, e, goal) then
+    return { stand = true }
+  end
+  local ended = M.ended_at(cid, goal)
+  if ended then
+    return nil, string.format("her walk to (%.0f,%.0f) %s", goal.x, goal.y, ended)
+  end
   local refused, rec = route_why(cid, e, goal)
   if refused and not (rec and rerouted(cid, e, order, points, goal, rec)) then
     return nil, refused
   elseif refused then
     return { walk = points[1] }
-  end
-  if goal == order.gather and u.distance(e.position, goal) <= u.ARRIVE then
-    return { stand = true }
   end
   return { walk = goal }
 end

@@ -32,7 +32,8 @@
 --   left(order): its structures standing;
 -- - at_home(order, e, group): whether every unit of `group` (combat_threat.read) stands within a
 --   spawner's keep-off of the order for her body `e` (combat_threat.structure_reach: its call for
---   help, its units' gathering radius plus sight) -- the nest's own units, not roused by her;
+--   help, its units' gathering radius plus sight) -- a camp order's: within the camp's radius of
+--   its centre -- the nest's (the camp's) own units, not roused by her;
 -- - target(order, e): the stage's shared target ({entity, distance} from her), or nil.
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
@@ -81,7 +82,8 @@ function M.units_of(order)
 end
 
 function M.at_home(order, e, group)
-  local spawners = {}
+  local camp = order.camp
+  local spawners = camp and { { x = camp.x, y = camp.y, radius = camp.radius } } or {}
   for _, rec in ipairs(order.parts) do
     spawners[#spawners + 1] = rec.type == "unit-spawner" and rec or nil
   end
@@ -89,7 +91,7 @@ function M.at_home(order, e, group)
     local p = one.entity.position
     local home = false
     for _, rec in ipairs(spawners) do
-      home = home or u.distance(p, rec) <= threat.structure_reach(rec.name, e)
+      home = home or u.distance(p, rec) <= (rec.radius or threat.structure_reach(rec.name, e))
     end
     if not home then
       return false

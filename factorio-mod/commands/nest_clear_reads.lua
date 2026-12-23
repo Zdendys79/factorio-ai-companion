@@ -10,10 +10,14 @@
 -- unroused(cid, e, group) (also in the lure at the backline's home: units that stayed home), backed(cid),
 -- lined(cid), luring(cid),
 -- round(cid, e, reach), expects(cid, e, group, kit), expected(cid, group) -- each nil or false with
--- no current order; camp_members(cid): the armed members of her camp order in its fight (the camp's
--- one reckoning at her stand: combat_stand), else nil; reckoned(order): the most units the order
--- reckoned with; overrun(order): why
--- its backline meets more in the nest's area, or nil.
+-- no current order; refused(cid, group): why the order's own judge refuses the fight with `group`
+-- as she sees it (a camp's: nest_safety.judge_camp again, the units seen by name and every armed
+-- member of the order -- one unit more than it counted is no reason by itself; a nest's: more
+-- units than it reckoned with), or nil; flight_why(cid, why, group, own): a flight's reason with
+-- both numbers and that judge's word (on its own units only: nest_gather.its_units);
+-- camp_members(cid): the armed members of her camp order in its fight (the camp's one reckoning
+-- at her stand: combat_stand), else nil; reckoned(order): the most units the order reckoned with;
+-- overrun(order): why its backline meets more in the nest's area, or nil.
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
@@ -21,6 +25,7 @@ local threat = require("commands.combat_threat")
 local safety = require("commands.nest_safety")
 local place = require("commands.nest_backline_place")
 local fight = require("commands.nest_fight")
+local roam_book = require("commands.roam_book")
 
 local M = {}
 
@@ -108,11 +113,8 @@ function M.overrun(order)
   return seen > holds and string.format("units: %d in the nest, it reckoned %d", seen, holds) or nil
 end
 
-function M.camp_members(cid)
-  local order = order_of(cid)
-  if not (order and order.camp and order.phase == "fight") then
-    return nil
-  end
+-- The armed members of `order` (nest_safety.members: kit and rounds read now).
+local function armed(order)
   local out = {}
   for _, m in ipairs(safety.members()) do
     if order.members[m.cid] and m.kit and m.nums then
@@ -122,9 +124,34 @@ function M.camp_members(cid)
   return out
 end
 
-function M.expected(cid, group)
+function M.camp_members(cid)
   local order = order_of(cid)
-  return order ~= nil and #group.units <= M.reckoned(order)
+  return order and order.camp and order.phase == "fight" and armed(order) or nil
+end
+
+function M.refused(cid, group)
+  local order = order_of(cid)
+  if not order then
+    return "no order"
+  elseif order.camp then
+    return safety.judge_camp(armed(order), (roam_book.names_of(group)))
+  end
+  local reckoned = M.reckoned(order)
+  return #group.units > reckoned and string.format("%d units, it reckoned %d", #group.units, reckoned) or nil
+end
+
+function M.expected(cid, group)
+  return order_of(cid) ~= nil and M.refused(cid, group) == nil
+end
+
+function M.flight_why(cid, why, group, own)
+  local order = order_of(cid)
+  if not (order and group and group.units) then
+    return why
+  end
+  local word = own and (M.refused(cid, group) or "a fight") or "not its units -- met on its way"
+  local text = "%s: %d units seen, the order counted %d; its judge: %s"
+  return string.format(text, why, #group.units, M.reckoned(order), word)
 end
 
 -- Whether no unit of `group` sees her `e` (each farther off than its prototype's vision_distance).
@@ -181,10 +208,9 @@ function M.expects(cid, e, group, kit)
     and not (order.backline and not place.at_backline(order, e))
     and kit ~= nil
     and not group.immune
-    and group.rounds <= kit.rounds
     and e.health >= threat.RESERVE_SHARE * e.max_health
     and M.expected(cid, group)
-    and withstood(order, group)
+    and (order.camp ~= nil or (group.rounds <= kit.rounds and withstood(order, group)))
 end
 
 return M

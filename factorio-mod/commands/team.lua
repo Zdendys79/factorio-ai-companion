@@ -9,6 +9,9 @@
 --      reserved tiles in one spot are what makes them pluck at each other;
 --   2. else the helper with the fewest open tasks (an active step counts), the nearest to the
 --      anchor on a tie, the lowest id after that.
+-- A recalled helper (commands/home_recall.lua: out of the base, on her way home) is picked last,
+-- only with no other helper standing, and an idle partner takes her tasks not started whatever
+-- her load and their distance (hand_over) -- her work does not wait for her walk home.
 -- The helpers are INTERCHANGEABLE (Zdendys): any of them can do any task, so nothing is bound to
 -- a named one -- a helper that is gone (dead, unavailable) is simply not picked, a task of it
 -- that failed is submitted again and lands on another. Only two things tie a task to a helper:
@@ -17,6 +20,7 @@
 -- helper standing on that surface (none: an error, never a helper on another planet).
 -- With one companion it is that one: nothing changes for a single helper.
 local u = require("commands.init")
+local recall = require("commands.home_recall")
 
 local M = {}
 
@@ -104,11 +108,12 @@ local function scan(anchor, surface)
       local n = load_of(cid, open)
       local d = anchor and u.distance(c.entity.position, anchor) or 0
       -- 1. already working in that area (with something open): it keeps the area
-      if anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
+      local away = recall.stands(cid)
+      if not away and anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
         near_id, near_c, near_d = cid, c, d
       end
-      -- 2. the fewest open tasks, then the nearest, then the lowest id
-      local key = n * 1e9 + d * 1e3 + cid
+      -- 2. the fewest open tasks, then the nearest, then the lowest id (a recalled helper last)
+      local key = (away and 1e15 or 0) + n * 1e9 + d * 1e3 + cid
       if best_key == nil or key < best_key then
         best, best_id, best_key = c, cid, key
       end
@@ -147,10 +152,10 @@ function M.pick(anchor, surface, primary)
 end
 
 -- Whether task `t` (id `task_id`) of another helper may pass to idle companion `cid` on
--- `surface`: its helper has more to do (load 2 or more) and ledger.movable holds.
+-- `surface`: its helper has more to do (load 2 or more) or is recalled, and ledger.movable holds.
 local function may_take(cid, surface, task_id, t, open, ledger)
   return t.cid ~= cid
-    and load_of(t.cid, open) >= 2
+    and (load_of(t.cid, open) >= 2 or recall.away(t.cid))
     and (not t.surface or t.surface == surface)
     and ledger.movable(task_id, t)
 end
@@ -180,12 +185,14 @@ end
 
 -- An idle helper gets the next build (P2, P25: a helper standing idle is a bug): companion
 -- `cid` (record `c`, no ready task of her own) takes the nearest task not started of another
--- helper who has more to do (her load at least 2) -- a team task on her surface with nothing of
--- it in that helper's hands (ledger.movable), anchored within HAND_OVER_R tiles of her; among
--- equally near ones the highest priority, then the oldest. A scout takes none. Returns the task
+-- helper who has more to do (her load at least 2) or is recalled -- a team task on her surface with
+-- nothing of it in that helper's hands (ledger.movable), anchored within HAND_OVER_R tiles of her
+-- (a recalled helper's at any distance); among
+-- equally near ones the highest priority, then the oldest. A scout, or a helper recalled or
+-- stranded out there (home_recall.away), takes none. Returns the task
 -- id moved, or nil.
 function M.hand_over(cid, c, ledger)
-  if game.tick % M.HAND_OVER_EVERY ~= 0 or not eligible(c) then
+  if game.tick % M.HAND_OVER_EVERY ~= 0 or not eligible(c) or recall.away(cid) then
     return nil
   end
   local open = open_tasks()
@@ -193,7 +200,8 @@ function M.hand_over(cid, c, ledger)
   local best_id, best, best_d = nil, nil, nil
   for task_id, t in pairs(storage.tasks or {}) do
     local d = may_take(cid, surface, task_id, t, open, ledger) and task_distance(c, t)
-    if d and d <= M.HAND_OVER_R and better(task_id, d, t, best_id, best_d, best) then
+    local near = d and (d <= M.HAND_OVER_R or recall.away(t.cid))
+    if near and better(task_id, d, t, best_id, best_d, best) then
       best_id, best, best_d = task_id, t, d
     end
   end

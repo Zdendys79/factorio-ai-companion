@@ -205,6 +205,7 @@ local targeting = require("commands.task_pool_targeting")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local nest_clear = require("commands.nest_clear")
 local gathered = require("commands.task_pool_ensure_gathered")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -279,7 +280,7 @@ function M.cancel_task(task_id)
       if c then
         clearing.release(t.cid, c)
       else
-        storage.walking_queues[t.cid] = nil
+        walks.stop(t.cid)
       end
     end
   end
@@ -371,7 +372,7 @@ local function into_wave(cid, c, active, t, step)
   if active.state ~= "walking" or not wave_guard.looks_now(cid) then
     return false
   end
-  local pos, q = targeting.step_target_pos(t, step), storage.walking_queues[cid]
+  local pos, q = targeting.step_target_pos(t, step), walks.get(cid)
   return wave_guard.blocks(cid, c.entity, pos, pos and targeting.step_reach(c.entity, step), q) ~= nil
 end
 

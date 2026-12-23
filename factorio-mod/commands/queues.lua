@@ -13,7 +13,6 @@
 -- full batch-by-batch history.
 local gather = require("commands.queues_gather")
 local build = require("commands.queues_build")
-local fuel = require("commands.queues_fuel")
 local harvest = require("commands.queues_harvest")
 local craft = require("commands.queues_craft")
 
@@ -31,10 +30,6 @@ M.start_build = build.start_build
 M.tick_build_queues = build.tick_build_queues
 M.get_build_status = build.get_build_status
 
--- FUEL GROUP (see queues_fuel.lua)
-M.tick_fuel_queues = fuel.tick_fuel_queues
-M.get_fuel_status = fuel.get_fuel_status
-
 -- HARVEST + ORPHANED MINING SAFETY NET (see queues_harvest.lua)
 M.start_harvest = harvest.start_harvest
 M.tick_harvest_queues = harvest.tick_harvest_queues
@@ -51,9 +46,9 @@ M.stop_craft = craft.stop_craft
 function M.init()
   storage.harvest_queues = storage.harvest_queues or {}
   storage.gather_queues = storage.gather_queues or {}
-  storage.fuel_queues = storage.fuel_queues or {}
   storage.craft_queues = storage.craft_queues or {}
   storage.build_queues = storage.build_queues or {}
+  storage.fuel_queues = nil -- (the fuel round is gone: her upkeep refuels, commands/upkeep.lua)
   storage.combat_queues = nil -- (the old attack queue is gone: commands/combat_loop.lua)
   storage.belt_queues = nil -- (the pipe route queue is gone: Python plans and lays pipes)
   storage.mine_diag = storage.mine_diag or {} -- diagnostic, see queues_gather.lua's own MINE_DIAG_CAP comment

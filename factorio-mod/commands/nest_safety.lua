@@ -36,8 +36,10 @@
 --   the fight of all its units at once (one to STAND_TURRETS a member, each member's stand beside
 --   them: combat_stand; nest_units_judge.defenders_why), those in the members' hands ("turret:
 --   ..."), the rounds of her gun and of her stand's turrets (camp_stand: her share, whole
---   magazines); a fight lost only for a hurt member's health now (won at her max health) is
---   "busy: #cid heals first (...)" -- her healing, no arms and no research; camp_at(group, names,
+--   magazines); a fight lost only for a hurt member's health now (won at her max health), or one
+--   whose turrets the group lacks but holds those it takes at her max health, is "busy: #cid
+--   heals first (...)" -- her healing, no arms, no research and no more turrets asked (short of
+--   even those: the kit of the fewer); camp_at(group, names,
 --   turrets, healed) and camp_fight(group, names, healed): that fight's one reckoning, the
 --   order's and each member's stand's at the camp (combat_stand);
 -- - note_stalemate(order, left): a fight that ended in a stalemate booked for the next judge of
@@ -434,6 +436,35 @@ local function most_hurt(group)
   return out
 end
 
+-- The camp's reckoning (camp_fight) with its turrets in the members' hands (nest_backline.
+-- camp_kit): nil, the turrets, the fight's seconds, the rounds they fire and the turret's numbers;
+-- or why not -- a fight lost, or short of turrets, only for a hurt member's health now: she heals
+-- first (short of even the turrets it takes at her max health: their kit).
+local function camp_in_hand(group, names)
+  local turrets, seconds, rounds, turret = M.camp_fight(group, names)
+  local function healed() -- (the turrets it takes at their max health: asked only when it counts)
+    return M.camp_fight(group, names, true)
+  end
+  local function heals(why)
+    return string.format("busy: #%d heals first (%s)", most_hurt(group).cid, why)
+  end
+  if not turrets then
+    if seconds:sub(1, 4) == "gun:" and healed() then
+      return heals(seconds)
+    end
+    return arms_short(group, seconds) or seconds
+  end
+  local why = backline_rule.camp_kit(group, turrets) -- (her stand's turrets, in hand)
+  local fewer = why and healed()
+  if fewer and fewer < turrets then -- (fewer once she heals: no turret asked for more)
+    return backline_rule.camp_kit(group, fewer) or heals(why)
+  end
+  if why then
+    return why
+  end
+  return nil, turrets, seconds, rounds, turret
+end
+
 -- Why the group does not clear a camp of `names` (unit counts by name) safely together, or nil
 -- and the fight's seconds -- armed, its units known, the units' swarm against the guns and the
 -- turrets of the members' stands together (camp_fight; a fight lost only for a hurt
@@ -453,15 +484,8 @@ function M.judge_camp(group, names)
   if next(names or {}) == nil then
     return "the camp's units are not known by name: no fight is judged on none"
   end
-  local turrets, seconds, rounds, turret = M.camp_fight(group, names)
-  if not turrets then
-    why = seconds
-    if why:sub(1, 4) == "gun:" and M.camp_fight(group, names, true) then
-      return string.format("busy: #%d heals first (%s)", most_hurt(group).cid, why)
-    end
-    return arms_short(group, why) or why
-  end
-  why = backline_rule.camp_kit(group, turrets) -- (her stand's turrets, in hand)
+  local turrets, seconds, rounds, turret
+  why, turrets, seconds, rounds, turret = camp_in_hand(group, names)
   if why then
     return why
   end

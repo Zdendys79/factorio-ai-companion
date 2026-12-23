@@ -261,7 +261,7 @@ local function refuge_wait(cid, e, group, near)
     return "wait"
   end
   storage.refuge_wait[cid] = nil
-  roam_book.note(e.surface.index, group, true)
+  roam_book.note(e.surface.index, group, true, e.position)
   return "leave"
 end
 

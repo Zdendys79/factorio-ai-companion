@@ -26,6 +26,7 @@ local base_map = require("commands.base_map")
 local stand_spot = require("commands.stand_spot")
 local lane_check = require("commands.lane_check")
 local piece_adopt = require("commands.piece_adopt")
+local walks = require("commands.walk")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
 local CLEARING = {}
@@ -43,19 +44,16 @@ function M.stop_walk(cid, c, active)
     clearing.release(cid, c)
   end -- (mid-clearing)
   if active.walking then
-    storage.walking_queues[cid] = nil
-    if c then
-      c.entity.walking_state = { walking = false }
-    end
+    walks.stop(cid, c and c.entity)
     active.walking = false
   end
 end
 
 -- Start a walk of the lay's own toward `aim` (a free spot for her near it).
 local function start_walk(cid, c, active, aim)
-  storage.walking_queues[cid] = {
+  walks.set(cid, {
     target = c.entity.surface.find_non_colliding_position("character", aim, 3, 0.5) or aim,
-  }
+  }, "pool lay")
   active.walking = true
 end
 
@@ -302,7 +300,7 @@ end
 -- A walk the walker ended (arrived or given up) is no walk of hers any more; the reason it
 -- ended with no spot to stop on near its goal, or nil.
 local function walk_ended(cid, active)
-  if not (active.walking and not storage.walking_queues[cid]) then
+  if not active.walking or walks.get(cid) then
     return nil
   end
   active.walking = false

@@ -2,6 +2,7 @@
 -- stuck, in one read-only reply.
 local queues = require("commands.queues")
 local dispatch = require("commands.task_pool_dispatch")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -35,9 +36,8 @@ end
 -- true for any entry, also a long-finished one
 local function holds_part(cid)
   return {
-    gather = dispatch.holds_pool(storage.gather_queues and storage.gather_queues[cid], true),
-    fuel = dispatch.holds_pool(storage.fuel_queues and storage.fuel_queues[cid], false),
-    build = dispatch.holds_pool(storage.build_queues and storage.build_queues[cid], true),
+    gather = dispatch.holds_pool(storage.gather_queues and storage.gather_queues[cid]),
+    build = dispatch.holds_pool(storage.build_queues and storage.build_queues[cid]),
     -- the controller's walk just ended (controller_walk_held)
     controller_walk = dispatch.controller_walk_held(cid),
   }
@@ -101,13 +101,12 @@ end
 -- Read-only, no side effects.
 function M.get_diag(cid)
   local active = storage.active_step and storage.active_step[cid]
-  local walk = storage.walking_queues and storage.walking_queues[cid]
+  local walk = walks.get(cid)
   local out = {
     active_step = active_part(active),
     walk_preempts = storage.walk_preempts and storage.walk_preempts[cid] or 0,
     walking_queue = walk and { target = walk.target } or nil,
     busy_gather = has_entry("gather_queues", cid),
-    busy_fuel = has_entry("fuel_queues", cid),
     busy_build = has_entry("build_queues", cid),
     -- 3 queue types added 2026-07-09 (task #46, "faster error diagnosis"): get_diag
     -- otherwise silently omitted these 3 of the 7 async queue types that

@@ -16,6 +16,7 @@ local mine_diag = require("commands.queues_gather_diag")
 local base_map = require("commands.base_map")
 local stand_spot = require("commands.stand_spot")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local walks = require("commands.walk")
 
 local _tile_key = core.tile_key
 
@@ -200,9 +201,7 @@ local function none_found(cid, q, why)
   u.log_error(why, "gather_queue")
   q.none_why = why -- (the step that asked for it names it in its failure)
   q.run_end_tick = game.tick
-  if q.walk and storage.walking_queues[cid] == q.walk then
-    storage.walking_queues[cid] = nil -- (its own walk ends with it)
-  end
+  walks.drop(cid, q.walk) -- (its own walk ends with it)
   q.state = "done" -- no reachable patch left after retrying -> done, return what we have
 end
 
@@ -252,8 +251,8 @@ function M.tick(cid, q, c, surf, inv)
   -- adjacency, confirmed live 2026-07-03).
   local stand = surf.find_non_colliding_position("character", e.position, 1, 0.5) or e.position
   -- (her stop within mining reach of the tile, never on a belt or a rail: stand_spot)
-  storage.walking_queues[cid] = stand_spot.walk(stand, core.MINE_ADJACENT_RANGE, q.entity_pos)
-  q.walk = storage.walking_queues[cid] -- (its walk: the pathfinder's verdict on it)
+  -- (kept as its own walk: the pathfinder's verdict on it)
+  q.walk = walks.set(cid, stand_spot.walk(stand, core.MINE_ADJACENT_RANGE, q.entity_pos), "gather approach")
   q.state = "approach"
   -- DIAGNOSTIC (2026-07-11 extension -- see MINE_DIAG_CAP/STATUS comment above):
   -- the fresh per-attempt mine_diag buffer now starts HERE, at the very beginning

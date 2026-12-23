@@ -1,10 +1,11 @@
 -- AI Companion v0.7.0 - Move commands
 local u = require("commands.init")
 local requests = require("commands.controller_requests")
+local walks = require("commands.walk")
 
 -- Start the controller's walk to (x, y) (fac_move_to now, or its queued request later).
 -- giveup_enabled (2026-07-16, Zdendys's fast-giveup directive): ONLY fac_move_to's OWN
--- walks opt into process_walking_queues' fast-giveup check (control.lua) -- every OTHER
+-- walks opt into the walker's fast-giveup check (walk_end.lua) -- every OTHER
 -- walking_queues[cid] writer in this mod (queues.start_build's approach walk,
 -- task_pool.lua's step-driven movement) omits this field entirely.
 --
@@ -25,9 +26,9 @@ local function start_move(id, x, y)
   if storage.walk_last_arrived then
     storage.walk_last_arrived[id] = nil
   end
-  storage.walking_queues[id] = { target = { x = x, y = y }, giveup_enabled = true }
+  walks.set(id, { target = { x = x, y = y }, giveup_enabled = true }, "controller move")
   -- (open until it ends: a walk of the mod's own that replaces it sends its end event,
-  -- status "taken" -- control.lua process_walking_queues)
+  -- status "taken" -- walk_end.lua)
   storage.controller_walk_open = storage.controller_walk_open or {}
   storage.controller_walk_open[id] = true
   return { id = id, walking_to = { x = x, y = y } }
@@ -91,7 +92,7 @@ commands.add_command("fac_move_follow", nil, function(cmd)
       u.error_response("Player not found")
       return
     end
-    storage.walking_queues[id] = { follow_player = pname }
+    walks.set(id, { follow_player = pname }, "controller follow")
     u.json_response({ id = id, following = pname })
   end)
 end)
@@ -127,12 +128,11 @@ commands.add_command("fac_move_stop", nil, function(cmd)
     if requests.pending(id, "move") then
       requests.cancel(id)
     end
-    storage.walking_queues[id] = nil
+    walks.stop(id, c.entity)
     -- (her walk stopped, not taken: no later walk of the mod's may read as its end)
     if storage.controller_walk_open then
       storage.controller_walk_open[id] = nil
     end
-    c.entity.walking_state = { walking = false }
     u.json_response({ id = id, stopped = true })
   end)
 end)

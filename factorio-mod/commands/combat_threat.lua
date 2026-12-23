@@ -253,6 +253,7 @@ function M.read(e, kinds, radius, skip)
       add(group, enemy, row, distance)
     end
   end
+  group.reach, wide.reach = radius or M.SIGHT, math.max(radius or M.SIGHT, M.WATCH) -- (what was read)
   return close(group), close(wide), all
 end
 
@@ -357,7 +358,7 @@ local function with(e, group, found, kinds)
       add(out, unit, kinds and kinds[unit.name] or {}, u.distance(e.position, unit.position))
     end
   end
-  out.spawners = group.spawners
+  out.spawners, out.reach = group.spawners, group.reach
   return close(out)
 end
 

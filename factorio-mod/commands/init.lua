@@ -63,12 +63,11 @@ function M.companion_queue_status(cid)
   mark("walking", storage.walking_queues)
   mark("harvest", storage.harvest_queues)
   mark("gather", storage.gather_queues)
-  mark("fuel", storage.fuel_queues)
   mark("craft", storage.craft_queues)
   mark("build", storage.build_queues)
   mark("combat", storage.combat_loop)
   -- walk_result (2026-07-16, Zdendys's fast-giveup directive): read-AND-CLEAR --
-  -- control.lua's process_walking_queues stashes "approx_arrived"/"unreachable"
+  -- walk_end.lua stashes "approx_arrived"/"unreachable"
   -- here the moment it gives up early on a fac_move_to()-driven walk (see that
   -- function's own giveup_enabled block). Consumed exactly ONCE, by whichever
   -- companion_queue_status(cid) call happens first after the stash is set --
@@ -401,7 +400,7 @@ end
 -- step_away_deadline) instead of repeating the math.max/math.floor expression. `length`: the
 -- planned walk's length where it is no straight line (a way round: walk_nest_way.length).
 M.APPROACH_TICKS_PER_TILE = 25
--- Tiles from a walking queue's goal within which she has arrived (control.lua's walking queues).
+-- Tiles from a walking queue's goal within which she has arrived (walk_tick.lua).
 M.ARRIVE = 2
 function M.approach_deadline(from_pos, to_pos, length)
   local walk = math.floor((length or M.distance(from_pos, to_pos)) * M.APPROACH_TICKS_PER_TILE)
@@ -409,7 +408,7 @@ function M.approach_deadline(from_pos, to_pos, length)
 end
 
 -- The ticks a walk's approach deadline moves on by: the time she spent mining obstacles
--- on the way that came down (control.lua's walker, walking_queues[cid].clearing_ticks --
+-- on the way that came down (walk_clearing.lua, walking_queues[cid].clearing_ticks --
 -- progress, not a stall; one that never comes down counts nothing). For every approach
 -- whose walk is her walking queue (factorio-ai live_verify_forest_walk_2026_11_19).
 function M.clearing_grace(cid)
@@ -475,8 +474,8 @@ M.WALK_UPDATE_TICKS = 5
 
 -- The 8-way walking direction from `from` toward `to`, or nil when `to` lies within
 -- `dead` (default WALK_DEAD) on both axes. A walker steering onto a precise spot passes a
--- smaller `dead` (control.lua: the shifted walk start, which can lie under 0.5 away).
--- With `lateral` (control.lua: a tight waypoint) an axis counts only when `to` lies more
+-- smaller `dead` (walk_waypoints.lua: the shifted walk start, which can lie under 0.5 away).
+-- With `lateral` (walk_waypoints.lua: a tight waypoint) an axis counts only when `to` lies more
 -- than `lateral` off on it: a goal 0.4 aside and 2 ahead is a diagonal (she squares up
 -- before a gap), one 0.2 aside is straight on.
 function M.get_direction(from, to, dead, lateral)

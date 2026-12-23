@@ -47,6 +47,7 @@ local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local wave_guard = require("commands.wave_guard")
 local arms_ready = require("commands.arms_ready")
+local walks = require("commands.walk")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -138,8 +139,7 @@ local function start_walk(cid, s, e, p, clipped)
     storage.walk_last_arrived[cid] = nil
   end
   -- (her queue kept: only a walk of the spiral's own is judged, timed or stopped by it)
-  s.queue = { target = { x = p.x, y = p.y }, giveup_enabled = true, by = "scout spiral" }
-  storage.walking_queues[cid] = s.queue
+  s.queue = walks.set(cid, { target = { x = p.x, y = p.y }, giveup_enabled = true }, "scout spiral")
   s.target = { x = p.x, y = p.y }
   s.deadline = game.tick + math.max(M.MIN_TICKS, M.SLACK * u.distance(e.position, p) / M.SPEED)
   s.started = game.tick
@@ -177,8 +177,7 @@ local function judge_walk(cid, e, s, q)
       s.detours = (s.detours or 0) + 1
       return
     end
-    storage.walking_queues[cid] = nil
-    e.walking_state = { walking = false }
+    walks.stop(cid, e)
     skip(s, "late")
     push_out(s)
   end
@@ -268,7 +267,7 @@ local function step(cid, c, s)
   if storage.active_step and storage.active_step[cid] then
     return
   end -- (a task of hers runs)
-  local q = storage.walking_queues[cid]
+  local q = walks.get(cid)
   if q then
     judge_walk(cid, e, s, q)
     return
@@ -303,10 +302,7 @@ end
 
 -- A walker with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
 local function yield_walk(cid, c, s)
-  if s.queue and storage.walking_queues[cid] == s.queue then
-    storage.walking_queues[cid] = nil
-    c.entity.walking_state = { walking = false }
-  end
+  walks.drop(cid, s.queue, c.entity)
   s.target, s.queue = nil, nil
 end
 
@@ -387,7 +383,7 @@ local function spiral_on(id, c, s, w)
   end
   s.on, s.hold = true, true
   -- (a walk of the spiral's own still running, from a saved game, goes on as hers)
-  if not (s.queue and storage.walking_queues[id] == s.queue) then
+  if not walks.is_mine(id, s.queue) then
     s.target, s.queue = nil, nil
   end
   u.json_response(status(id, s))
@@ -403,7 +399,7 @@ local function spiral_bound(id, c, s, mode)
     return
   end
   s.bound = mode ~= "none" and mode or nil
-  if s.bound and s.queue and storage.walking_queues[id] == s.queue then
+  if s.bound and walks.is_mine(id, s.queue) then
     yield_walk(id, c, s)
   end
   u.json_response(status(id, s))
@@ -413,13 +409,7 @@ end
 local function spiral_off(id, c, s)
   s.on = false
   -- (her spiral's own walk stopped; any other owner's walk is not hers to stop)
-  if s.queue and storage.walking_queues[id] == s.queue then
-    storage.walking_queues[id] = nil
-    if c.entity and c.entity.valid then
-      c.entity.walking_state = { walking = false }
-    end
-  end
-  s.target, s.queue = nil, nil
+  yield_walk(id, c, s)
   u.json_response(status(id, s))
 end
 

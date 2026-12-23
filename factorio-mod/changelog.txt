@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.356
+  Changes:
+    - Every walk of a companion is set, changed and ended by one service; the old fuel round is gone.
+    - Units are booked as one camp only while each is within sight of the next; a camp keeps its own record.
+    - A companion refused with no way round a danger is called home, with one bound; her tasks go to her partner.
+    - On her way home or to a clearing a group that does not see her starts no flight.
+    - A clearing's members ask the order's own judge before they flee.
+    - A task running in the mod takes a new rank and keeps what it has gathered.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.355
   Changes:
     - Each companion keeps one gun turret and 10 magazines once the turret is unlocked; against units that outrun

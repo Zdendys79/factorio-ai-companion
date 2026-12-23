@@ -10,6 +10,7 @@ local u = require("commands.init")
 local build_area = require("commands.build_area")
 local targeting = require("commands.task_pool_targeting")
 local body_speed = require("commands.body_speed")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -235,7 +236,7 @@ end
 
 -- Why the walk's goal is no end for it: on what she may not stop on, or -- a pool step's walk
 -- (walk_step) -- the step may not be done from wherever round it she stops (serves; Python's
--- spot or a goal moved off a building by control.lua's walkable check); nil when it is one.
+-- spot or a goal moved off a building by walk_tick.lua's walkable check); nil when it is one.
 local function goal_unfit(q, e)
   local why = M.why_not(e.surface, q.target)
   if why then
@@ -247,7 +248,7 @@ local function goal_unfit(q, e)
   return nil
 end
 
--- A walk's goal (control.lua's check_target, once per walk) moved off what she may not stop
+-- A walk's goal (walk_tick.lua, once per walk) moved off what she may not stop
 -- on: to the nearest free spot within q.stand_within of q.stand_origin (her work's reach of its
 -- spot), a pool step's walk (walk_step) -- its goal also when the step may not be done from all
 -- round it -- to step_goal's; a walk with no such bound searches from `radius` round its goal,
@@ -309,7 +310,7 @@ function M.fix_goal(cid, q, e, radius)
   q.target, q.stand_ok = spot, true
 end
 
--- A follow walk's goal (control.lua, each update): the player's position, or -- when the player
+-- A follow walk's goal (walk_tick.lua, each update): the player's position, or -- when the player
 -- stands on what she may not stop on -- the nearest free spot round it (searched again only
 -- once the player moved); none: where she stands, if she may stop there (logged once a hold).
 function M.follow_goal(cid, q, e)
@@ -358,7 +359,7 @@ function M.walk_on(q, e)
   if q.stand_step then
     beyond = not targeting.in_reach(e, q.stand_step, q.stand_origin, e.position)
     if beyond and not u.get_direction(e.position, q.target) then
-      e.walking_state = { walking = false }
+      walks.still(e)
       q.no_stand = string.format(
         "stopped at (%.1f,%.1f), within the walker's dead zone of its goal (%.1f,%.1f), still out "
           .. "of the step's reach: not where the step may be done from (task_pool_targeting.in_reach)",
@@ -438,12 +439,12 @@ function M.step_off(cid, c, anchor, within, what, step)
     return false
   end
   e.mining_state = { mining = false }
-  storage.walking_queues[cid] = {
+  walks.set(cid, {
     target = spot,
     target_checked = true,
     stand_ok = true,
     step_off_until = u.approach_deadline(e.position, spot),
-  }
+  }, "step off")
   u.log_error(
     string.format(
       "companion %d stood on %s during %s -- she steps off to (%.1f,%.1f)",
@@ -484,12 +485,11 @@ end
 -- A step-off walk past its deadline ends (a try of its hold): nothing else bounds it. True
 -- when it ended.
 local function step_off_expired(cid, c)
-  local q = storage.walking_queues and storage.walking_queues[cid]
+  local q = walks.get(cid)
   if not (q and q.step_off_until and game.tick > q.step_off_until) then
     return false
   end
-  storage.walking_queues[cid] = nil
-  c.entity.walking_state = { walking = false }
+  walks.stop(cid, c.entity)
   hold(cid, "her step off a belt or rail did not end by its deadline")
   return true
 end
@@ -506,7 +506,7 @@ function M.tick()
     local c = u.get_companion(cid)
     local still = c
       and not step_off_expired(cid, c)
-      and not (storage.walking_queues and storage.walking_queues[cid])
+      and not walks.get(cid)
       and not c.entity.walking_state.walking
       and not (storage.combat_loop and storage.combat_loop[cid])
     if still then

@@ -7,6 +7,7 @@ local obstruction = require("commands.gather_obstruction")
 local mine_diag = require("commands.queues_gather_diag")
 local respawn = require("commands.queues_gather_respawn")
 local stand_spot = require("commands.stand_spot")
+local walks = require("commands.walk")
 
 local _tile_key = core.tile_key
 local MINE_ADJACENT_RANGE = core.MINE_ADJACENT_RANGE
@@ -15,12 +16,6 @@ local APPROACH_CLEAR_RANGE = 6
 local APPROACH_STILL_TICKS = 90
 
 local M = {}
-
--- She stops walking.
-local function halt(cid, c)
-  storage.walking_queues[cid] = nil
-  c.entity.walking_state = { walking = false }
-end
 
 -- DIAGNOSTIC (2026-07-11 extension, see comment at the "find"->"approach"
 -- transition above): per-cycle sample of the WALKING phase, same cadence
@@ -53,8 +48,7 @@ local function clear_obstacle(cid, q, c)
     return
   end
   -- (cleared or nothing came down: the walk to the tile goes on from where she stands)
-  storage.walking_queues[cid] = stand_spot.walk(q.entity_pos, MINE_ADJACENT_RANGE)
-  q.walk = storage.walking_queues[cid]
+  q.walk = walks.set(cid, stand_spot.walk(q.entity_pos, MINE_ADJACENT_RANGE), "gather approach")
   q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
 end
 
@@ -91,7 +85,7 @@ local function stands_still_near(cid, q, c)
   local res = ore_on_tile(c, q)
   q._appr_pos = nil
   if res and res.valid and not (q.obs_tried and q.obs_tried[tile]) and obstruction.start(c, q, res, tile) then
-    halt(cid, c)
+    walks.stop(cid, c.entity)
     return true
   end
   q.obs_tried = q.obs_tried or {}
@@ -115,7 +109,7 @@ local function give_up_no_route(cid, q, c)
     "gather_no_route"
   )
   q.walk = nil
-  halt(cid, c)
+  walks.stop(cid, c.entity)
   q.run_end_tick = game.tick
   q.state = "done"
 end
@@ -132,8 +126,8 @@ local function respawn_for_route(cid, q, c)
     q.walk = nil -- (no respawn: this tile by the deadline below)
     return
   end
-  storage.walking_queues[cid] = stand_spot.walk(q.walk.target, MINE_ADJACENT_RANGE, q.entity_pos)
-  q.walk = storage.walking_queues[cid]
+  local walk = stand_spot.walk(q.walk.target, MINE_ADJACENT_RANGE, q.entity_pos)
+  q.walk = walks.set(cid, walk, "gather approach")
   q.approach_deadline = u.approach_deadline(c.entity.position, q.entity_pos)
   u.log_error(
     string.format(
@@ -179,7 +173,7 @@ local function no_route(cid, q, c)
   q.last_no_route = _tile_key(q.entity_pos)
   q.blacklist[q.last_no_route] = true
   q.walk = nil
-  halt(cid, c)
+  walks.stop(cid, c.entity)
   q.state = "find"
 end
 
@@ -230,14 +224,14 @@ local function stalled(cid, q, c)
   -- specific case, but no longer risks wrongly condemning reachable coal
   -- alongside genuinely-unreachable coal.
   q.blacklist[_tile_key(q.entity_pos)] = true
-  halt(cid, c)
+  walks.stop(cid, c.entity)
   q.state = "find"
 end
 
 -- Her walk to the tile ended with no spot to stop on within mining reach of it (stand_spot): the
 -- tile is blacklisted at once, logged, the next candidate found. True when it was.
 local function no_stand(cid, q, c)
-  local why = storage.walking_queues[cid] == nil and stand_spot.no_stand_of(cid)
+  local why = walks.get(cid) == nil and stand_spot.no_stand_of(cid)
   if not why then
     return false
   end
@@ -254,7 +248,7 @@ local function no_stand(cid, q, c)
   q.blacklist = q.blacklist or {}
   q.blacklist[_tile_key(q.entity_pos)] = true
   q.walk = nil
-  halt(cid, c)
+  walks.stop(cid, c.entity)
   q.state = "find"
   return true
 end
@@ -265,9 +259,8 @@ local function may_mine(cid, q, c)
   if stand_spot.may_stop(c.entity) then
     return true
   end
-  if storage.walking_queues[cid] == nil then
-    storage.walking_queues[cid] = stand_spot.walk(q.entity_pos, MINE_ADJACENT_RANGE)
-    q.walk = storage.walking_queues[cid]
+  if walks.get(cid) == nil then
+    q.walk = walks.set(cid, stand_spot.walk(q.entity_pos, MINE_ADJACENT_RANGE), "gather approach")
   end
   return false
 end
@@ -293,14 +286,14 @@ function M.tick(cid, q, c, _, inv)
     return
   end
   if d_to_target <= MINE_ADJACENT_RANGE and may_mine(cid, q, c) then
-    halt(cid, c)
+    walks.stop(cid, c.entity)
     q.no_route_run = 0 -- (a tile reached: the run of verdicts ends)
     q.state = "mine"
   -- (mine_diag buffer already started at the "find"->"approach" transition
   -- above -- 2026-07-11 extension -- so it is deliberately NOT reset again here;
   -- this keeps the walking-phase trace attached to the mine-phase trace that
   -- follows, for the SAME candidate, in one continuous buffer.)
-  elseif q.walk and q.walk == storage.walking_queues[cid] and q.walk.no_path_tick then
+  elseif walks.is_mine(cid, q.walk) and q.walk.no_path_tick then
     no_route(cid, q, c)
   elseif game.tick >= (q.approach_deadline or 0) + u.clearing_grace(cid) then
     stalled(cid, q, c)

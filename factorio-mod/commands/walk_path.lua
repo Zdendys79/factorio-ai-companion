@@ -1,7 +1,8 @@
--- The game pathfinder's route for her walk (control.lua's walking queues): the request
+-- The game pathfinder's route for her walk (walk_tick.lua): the request
 -- (from a dry start), its result taken into the queue (q.path), and the wait for the
 -- walk's first route.
 local u = require("commands.init")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -132,7 +133,7 @@ local function extend_step_deadline(cid, path)
 end
 
 -- DIAGNOSTIC (task #49, 2026-07-09): needs_destroy_to_reach is stored above but was
--- NEVER consulted anywhere in process_walking_queues -- if the pathfinder's route
+-- NEVER consulted anywhere by the walker -- if the pathfinder's route
 -- requires destroying something (a rock too big for the generic radius=2/4
 -- tree/rock scan, or a cliff, which needs explosives rather than mining_state) at a
 -- waypoint, the mod would just aim at that waypoint's position forever with no code
@@ -204,7 +205,7 @@ function M.on_path_finished(ev)
     return
   end
   storage.path_requests[ev.id] = nil
-  local q = storage.walking_queues and storage.walking_queues[cid]
+  local q = walks.get(cid)
   if not q then
     return
   end
@@ -268,7 +269,7 @@ function M.waits_for_route(cid, q, e)
   -- (a flight's leg moves at once, straight on its checked way while its route is found: standing
   -- in the reach of what she flees from kills her -- combat_loop's leg)
   if q.path_pending and not q.path and not q.moves_at_once then
-    e.walking_state = { walking = false }
+    walks.still(e)
     return true
   end
   return false

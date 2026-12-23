@@ -70,6 +70,7 @@ local backline_of = require("commands.nest_backline")
 local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
 local way = require("commands.nest_backline_way")
+local still_line = require("commands.combat_still_line")
 local HOME_BACK = backline_of.HOME_BACK
 local MOVED = 0.5 -- tiles: a smaller change of her place while she walks is no move
 local STALL_TICKS = 600 -- ticks: a walk that has not moved her this long holds her (told)
@@ -240,15 +241,17 @@ local function at_spot(order, cid, e, i)
 end
 
 -- Her walk to `stand` round the arc (nest_backline_way.toward: never across its inside); a walk
--- that has not moved her for STALL_TICKS is told as her hold (waits).
+-- that has not moved her for STALL_TICKS is told once as her hold (waits), with the walk's own
+-- state (combat_still_line.walk_of: its path, waypoint and stuck counts name what holds it).
 local function walk_to(order, cid, e, stand)
   order.walking = order.walking or {}
   local last, p = order.walking[cid], e.position
   if not last or u.distance(last, p) > MOVED then
     order.walking[cid] = { x = p.x, y = p.y, since = game.tick }
-  elseif game.tick - last.since >= STALL_TICKS then
-    waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her for %d ticks",
-      stand.x, stand.y, game.tick - last.since))
+  elseif game.tick - last.since >= STALL_TICKS and not last.told then
+    last.told = true
+    waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her since tick %d: %s",
+      stand.x, stand.y, last.since, still_line.walk_of(cid)))
   end
   return { walk = way.toward(order.backline, p, stand) }
 end

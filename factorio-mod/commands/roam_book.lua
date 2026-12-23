@@ -18,9 +18,20 @@
 -- it. A wave and a camp are two records: a group on its way noted in a camp's danger is booked
 -- apart, never moving the camp (note). A camp fought (fight) is never judged
 -- so: it ends when no unit is left in its danger (cleared).
---   note(si, group, still) -- the group's place booked (a group with units; the newest RING kept,
---                        a danger no more dropped first); `still`: a camp from now on (it did not
---                        come on in its pursuit time: combat_engage_rule.stays, combat_still)
+--   note(si, group, still, from) -- the group's place booked (a group with units; the newest
+--                        RING kept, a danger no more dropped first); `still`: a camp from now on
+--                        (it did not come on in its pursuit time: combat_engage_rule.stays,
+--                        combat_still); a group is units that stand together -- each within the
+--                        sight (vision_distance) of the next: units apart, knots far apart or one
+--                        that wandered off, are booked each as a group of its own, with its own
+--                        spread, so no scattered set makes one danger round its centre; each knot
+--                        is the record whose danger holds its centre, the nearest pair first,
+--                        each knot and record once (one camp, one identity); `from`: the look's
+--                        place, `group.reach` how far it read every unit -- a camp it saw whole
+--                        (within that reach) that no knot
+--                        took but a knot reaches (its spread plus sight) is the same units booked
+--                        twice, dropped into that knot's record (its older id, marks and past
+--                        holds kept; no fought camp, never booked destroyed)
 --   at(si, p)         -- the booked group whose danger holds point `p` on surface si now, or nil
 --   look(si, p, units) -- a look from `p` that sees the enemy units `units` (threat entries) in
 --                        her watch: each camp's ground chunks it sees whole counted empty or not
@@ -47,11 +58,18 @@
 --                        holds_work}: `id`
 --                        the record's own number, kept while the group moves within its danger
 --                        (Python keys its holds by it, not by the place)
---   camp_at(si, p)    -- the camp whose danger holds point `p`, or nil
---   fight(si, p, on)  -- that camp marked fought or not
---   units(surface, p) -- the units standing in that camp's danger now (none with no camp there):
+--   camp_at(si, p)    -- the camp whose danger holds point `p`, the nearest centre of those, or nil
+--   fight(si, at, on) -- the camp `at` names (its `id`, an order's camp; else its place: camp_at)
+--                        marked fought or not
+--   units(surface, at) -- the units standing in that camp's danger now (none with no camp there):
 --                        a camp fight tracks them, its progress their deaths
---   cleared(surface, p) -- whether that camp has no unit left in its danger (then dropped)
+--   cleared(surface, at) -- whether that camp has no unit left in its danger (then dropped)
+--   met_on(si, from, camp) -- the unit counts by name and their total of every camp whose ground
+--                        (centre and spread) comes within her watch of the leg from `from` to
+--                        `camp`'s centre, `camp` among them, each once: what her look will count
+--                        on that walk and in that fight -- a camp's order is judged and reckoned
+--                        on it (nest_clear.order_camp)
+--   id_of(rec)        -- the record's id (given on first ask)
 --   names_of(group)   -- the unit counts of `group` by name and the reach its units see her at
 --                        before her next look (below)
 --   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
@@ -65,6 +83,7 @@
 -- (newest last)
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
+local knots_of = require("commands.roam_knots")
 
 local M = {}
 
@@ -121,13 +140,18 @@ function M.names_of(group)
   return out, sight
 end
 
--- The record a group noted at `p` is the same group as: one seen standing (`still`) any booked
--- group whose danger holds it; one on its way only a roaming record (never a camp: a wave is not
--- the camp it passes).
+-- Whether the record `rec` may be a group noted on surface si: for one seen standing (`still`)
+-- any booked group, for one on its way only a roaming record (never a camp: a wave is not the
+-- camp it passes).
+local function may_be(rec, si, still)
+  return rec.si == si and live(rec) and (still or not is_camp(rec))
+end
+
+-- The newest record (may_be) whose danger holds `p`, or nil.
 local function booked_as(si, p, still)
   for i = #book(), 1, -1 do
     local rec = book()[i]
-    if rec.si == si and live(rec) and (still or not is_camp(rec)) and u.distance(rec, p) <= rec.radius then
+    if may_be(rec, si, still) and u.distance(rec, p) <= rec.radius then
       return rec
     end
   end
@@ -238,8 +262,39 @@ function M.fled_on_sight(si, group)
 end
 
 function M.camp_at(si, p)
+  local best, nearest = nil, math.huge
   for _, rec in ipairs(book()) do
-    if rec.si == si and is_camp(rec) and live(rec) and u.distance(rec, p) <= rec.radius then
+    local d = u.distance(rec, p)
+    if rec.si == si and is_camp(rec) and live(rec) and d <= rec.radius and d < nearest then
+      best, nearest = rec, d
+    end
+  end
+  return best
+end
+
+function M.met_on(si, from, camp)
+  local names, units = {}, 0
+  for _, rec in ipairs(book()) do
+    local reach = threat.WATCH + (rec.spread or 0)
+    local near = near_leg(rec.x, rec.y, from.x, from.y, camp.x, camp.y, reach)
+    if near and rec.si == si and is_camp(rec) and live(rec) then
+      for name, n in pairs(rec.names or {}) do
+        names[name] = (names[name] or 0) + n
+      end
+      units = units + (rec.units or 0)
+    end
+  end
+  return names, units
+end
+
+-- The camp `at` names on surface si: by its record's id (an order's camp), else the camp whose
+-- danger holds the place (camp_at); nil when none stands.
+local function camp_of(si, at)
+  if not at.id then
+    return M.camp_at(si, at)
+  end
+  for _, rec in ipairs(book()) do
+    if rec.id == at.id and rec.si == si and is_camp(rec) and live(rec) then
       return rec
     end
   end
@@ -260,12 +315,35 @@ local function trim(list)
   end
 end
 
-function M.note(si, group, still)
-  if not (group and group.x and group.units and #group.units > 0) then
-    return
+-- The records the knots `groups` of one look are: of every pair of a knot and a record (may_be)
+-- whose danger holds the knot's centre, the nearest first, each knot and each record once --
+-- {[knot index] = record}; a knot no record takes is a new group.
+local function matched(si, groups, still)
+  local found = {}
+  for k, group in ipairs(groups) do
+    for _, rec in ipairs(book()) do
+      local d = may_be(rec, si, still) and u.distance(rec, group)
+      if d and d <= rec.radius then
+        found[#found + 1] = { k = k, rec = rec, d = d }
+      end
+    end
   end
+  table.sort(found, function(a, b)
+    return a.d < b.d
+  end)
+  local of, used = {}, {}
+  for _, pair in ipairs(found) do
+    if not of[pair.k] and not used[pair.rec] then
+      of[pair.k], used[pair.rec] = pair.rec, true
+    end
+  end
+  return of
+end
+
+-- One standing group's place booked (M.note) in the record `same` (none: a new one), its place,
+-- spread and units the newest; the record.
+local function note_one(si, group, still, same)
   local list = book()
-  local same = booked_as(si, group, still)
   local rec = same or { si = si, looks = 0 }
   rec.x, rec.y, rec.spread = group.x, group.y, group.spread or 0
   rec.looks, rec.empty_since, rec.seen = (rec.looks or 1) + 1, nil, nil
@@ -279,7 +357,58 @@ function M.note(si, group, still)
   if not same then
     list[#list + 1] = rec
   end
-  trim(list)
+  return rec
+end
+
+-- The camp of the knots' records `recs` whose knot (of `groups`) reaches the record `old`: its
+-- centre within the knot's spread plus its units' sight; or nil.
+local function knot_near(old, groups, recs)
+  for k, group in ipairs(groups) do
+    local rec = recs[k]
+    if is_camp(rec) and u.distance(old, group) <= (group.spread or 0) + (rec.sight or 0) then
+      return rec
+    end
+  end
+  return nil
+end
+
+-- The camps a look from `from` that read every unit within `reach` saw whole (centre and spread
+-- within that reach) that none of its knots took and a knot reaches (knot_near): the same units,
+-- booked twice -- each dropped into that knot's record (roam_knots.absorb), never booked
+-- destroyed; a fought camp is never dropped.
+local function drop_stale(si, from, reach, groups, recs)
+  local taken, list = {}, book()
+  for _, rec in ipairs(recs) do
+    taken[rec] = true
+  end
+  for i = #list, 1, -1 do
+    local old = list[i]
+    local seen = old.si == si and is_camp(old) and not old.fought and not taken[old]
+      and u.distance(old, from) + (old.spread or 0) <= reach
+    local into = seen and knot_near(old, groups, recs)
+    if into then
+      knots_of.absorb(into, old)
+      table.remove(list, i)
+    end
+  end
+end
+
+function M.note(si, group, still, from)
+  if not (group and group.x and group.units and #group.units > 0) then
+    return
+  end
+  local parts, groups = knots_of.knots(group), {}
+  for k, part in ipairs(parts) do -- (units apart are groups apart: each its own record and danger)
+    groups[k] = #parts == 1 and group or threat.group_of(part, 0)
+  end
+  local of, recs = matched(si, groups, still), {}
+  for k, one in ipairs(groups) do
+    recs[k] = note_one(si, one, still, of[k])
+  end
+  if still and from and group.reach then -- (group.reach: how far her read saw every unit)
+    drop_stale(si, from, group.reach, groups, recs)
+  end
+  trim(book())
 end
 
 -- The keys and corners of the chunks the camp `rec`'s ground touches (its spread round its
@@ -367,7 +496,7 @@ end
 -- The camp on surface si whose danger holds `p`, marked fought (`on`) or not: a fought camp is
 -- never judged empty by a look.
 function M.fight(si, p, on)
-  local rec = M.camp_at(si, p)
+  local rec = camp_of(si, p)
   if rec then
     rec.fought = on or nil
   end
@@ -384,7 +513,7 @@ local function units_in(surface, rec)
 end
 
 function M.units(surface, p)
-  local rec = M.camp_at(surface.index, p)
+  local rec = camp_of(surface.index, p)
   return rec and surface.find_entities_filtered(in_danger(rec)) or {}
 end
 
@@ -392,22 +521,22 @@ end
 -- its danger any more (a fight's live read where she fights) -- then it is dropped. A camp gone
 -- already counts as cleared.
 function M.cleared(surface, p)
+  local rec = camp_of(surface.index, p)
+  if rec and units_in(surface, rec) > 0 then
+    return false
+  end
   local list = book()
-  for i, rec in ipairs(list) do
-    if rec.si == surface.index and is_camp(rec) and live(rec) and u.distance(rec, p) <= rec.radius then
-      if units_in(surface, rec) > 0 then
-        return false
-      end
+  for i = #list, 1, -1 do
+    if list[i] == rec then
       table.remove(list, i)
       destroyed(rec)
-      return true
     end
   end
   return true
 end
 
 -- The record's id, given on first ask (a record from before ids existed gets one then too).
-local function id_of(rec)
+function M.id_of(rec)
   if not rec.id then
     storage.roam_book_ids = (storage.roam_book_ids or 0) + 1
     rec.id = storage.roam_book_ids
@@ -430,7 +559,7 @@ function M.camps(si)
   for _, rec in ipairs(book()) do
     if rec.si == si and is_camp(rec) and live(rec) then
       out[#out + 1] = {
-        id = id_of(rec),
+        id = M.id_of(rec),
         x = rec.x,
         y = rec.y,
         radius = rec.radius,

@@ -13,6 +13,7 @@ local escape = require("commands.escape")
 local spots = require("commands.queues_build_spots")
 local base_map = require("commands.base_map")
 local piece_adopt = require("commands.piece_adopt")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -26,7 +27,7 @@ local function drifted_off(cid, c, q, surf, reach)
   -- bounded, so something that keeps pushing her out of reach ends the build
   q.reapproach_count = (q.reapproach_count or 0) + 1
   if q.reapproach_count > spots.MAX_REAPPROACH then
-    storage.walking_queues[cid] = nil
+    walks.stop(cid)
     spots.fail(
       q,
       "cannot stay within reach of the build target (" .. q.position.x .. "," .. q.position.y .. ")"
@@ -124,7 +125,7 @@ local function closes_her_in(cid, c, q, reach)
   if spot then
     -- (she walks there step by step herself: the walker stops up to 2 tiles short, and
     -- the spot may be one tile across the closing gap)
-    storage.walking_queues[cid] = nil
+    walks.stop(cid)
     q.step_away_target = spot
     q.state = "escaping"
     q.step_away_deadline = u.approach_deadline(c.entity.position, spot)

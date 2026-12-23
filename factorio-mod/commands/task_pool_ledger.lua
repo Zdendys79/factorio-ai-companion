@@ -15,6 +15,7 @@ local events = require("commands.events")
 local activity = require("commands.activity")
 local journal = require("commands.task_journal")
 local Hold = require("commands.controller_hold")
+local recall = require("commands.home_recall")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local ArmsKept = require("commands.arms_kept")
 
@@ -266,12 +267,18 @@ end
 
 -- Whether task `t` may pass to another helper (P2, P25: an idle helper gets the next build):
 -- a team task given to no body in particular (t.shared), not started (its first step never
--- ran, nothing placed) and holding no reservation -- nothing of it lies in its helper's hands.
+-- ran, nothing placed) and holding no reservation -- nothing of it lies in its helper's hands --
+-- or, its helper called home or stranded (home_recall.away), nothing of it placed.
 function M.movable(task_id, t)
   if not (t.status == "active" and t.shared and t.cursor == 1) then
     return false
   end
-  if next(t.reserved or {}) or next(t.placed or {}) or next(t.step_ticks or {}) then
+  if next(t.placed or {}) then
+    return false
+  end
+  -- (her helper called home or stranded: what she holds of it, and a step begun and held by her
+  -- fight, go with the task -- reserved anew from the partner, M.move_task)
+  if not recall.away(t.cid) and (next(t.reserved or {}) or next(t.step_ticks or {})) then
     return false
   end
   local active = storage.active_step and storage.active_step[t.cid]
@@ -287,6 +294,9 @@ function M.move_task(task_id, cid)
     return false
   end
   release_reservations(t)
+  if storage.held_step and storage.held_step[t.cid] == task_id then
+    storage.held_step[t.cid] = nil -- (the fight's hold of her step stays hers, not the task's)
+  end
   Hold.move_owners(t.cid, cid, sole_owners(task_id, t))
   t.cid = cid
   t.reserved, t.needs = reserve_needs(cid, c, derive_needs(t.steps), t.steps)

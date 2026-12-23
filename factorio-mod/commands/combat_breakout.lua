@@ -16,6 +16,7 @@ local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local dodge = require("commands.combat_dodge")
 local combat_log = require("commands.combat_log")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -102,10 +103,7 @@ function M.move(cid, e, rec, flight, group)
   local goal = flight.queue and flight.queue.target or flight.refuge
   local run = threat.look_run(e)
   local way = opening(e, ring, p, goal, run)
-  storage.walking_queues = storage.walking_queues or {}
-  if flight.queue and storage.walking_queues[cid] == flight.queue then
-    storage.walking_queues[cid] = nil
-  end
+  walks.drop(cid, flight.queue)
   flight.queue, flight.check, flight.still = false, nil, nil -- (her leg asked again next look)
   local function safe(q)
     return threat.off_worms(e, q, way.worms)

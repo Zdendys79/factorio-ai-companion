@@ -15,13 +15,14 @@ local inv_watch = require("commands.inventory_watch")
 local Surplus = require("commands.upkeep_surplus")
 local Room = require("commands.upkeep_room")
 local rail_parts = require("commands.rail_parts")
+local walks = require("commands.walk")
 
 local M = {}
 
 -- she mines / picks an obstacle from this near (the engine's own mining reach is ~2.7: a tree
 -- 3.3 off never came down)
 M.REACH = 2.5
--- the walker stops within 2 tiles of its target (control.lua): aimed this near the
+-- the walker stops within 2 tiles of its target (walk_tick.lua): aimed this near the
 -- obstacle she ends at most 2.3 tiles from it, inside REACH
 local AIM_NEAR = 0.3
 M.STEER_FROM = 6.0 -- nearer than this she steers straight at the obstacle
@@ -77,7 +78,7 @@ M.RELIEF_WALK_TICKS = Surplus.RADIUS * u.APPROACH_TICKS_PER_TILE
 -- the longest the work on one target lasts in all: its walk, its mining, a relief
 M.TARGET_TICKS = M.WALK_TICKS + M.MINE_TICKS + M.ROOM_TICKS + M.RELIEF_WALK_TICKS
 
--- Whether her inventory takes what mining `o` yields (also the walk's clearing, control.lua):
+-- Whether her inventory takes what mining `o` yields (also the walk's clearing, walk_clearing.lua):
 -- each item product's amount (its most) fits -- the room left in its part stacks first,
 -- the rest in empty slots counted across all the products (a huge rock's stone and coal
 -- do not both fit in one slot). can_insert would answer whether SOME fit: a stack of 99
@@ -101,8 +102,7 @@ M.room_for = room_for
 -- Her walk toward a target (an obstacle, a chest) stops.
 local function stop_walk(cid, e, st)
   if st.walking then
-    storage.walking_queues[cid] = nil
-    e.walking_state = { walking = false }
+    walks.stop(cid, e)
     st.walking = false
   end
 end
@@ -130,7 +130,7 @@ local function walk_to_chest(cid, e, st, chest)
       )
       return "none"
     end
-    storage.walking_queues[cid] = { target = { x = at.x, y = at.y + 1.5 } }
+    walks.set(cid, { target = { x = at.x, y = at.y + 1.5 } }, "clearing")
     st.walking, st.room_walk_until = true, deadline
     return "busy"
   end
@@ -295,13 +295,13 @@ end
 -- The walker's pathfinding takes her toward `spot` (`d` tiles from `p`, her position): to a
 -- point AIM_NEAR from it, on her side -- unless a walk is queued already.
 local function path_to(cid, p, spot, d)
-  if not storage.walking_queues[cid] then
-    storage.walking_queues[cid] = {
+  if not walks.get(cid) then
+    walks.set(cid, {
       target = {
         x = spot.x + (p.x - spot.x) / d * AIM_NEAR,
         y = spot.y + (p.y - spot.y) / d * AIM_NEAR,
       },
-    }
+    }, "clearing")
   end
 end
 
@@ -364,8 +364,8 @@ local function steer_near(cid, c, st, best, spot, best_d)
   if not st.steer_pos or u.distance(st.steer_pos, p) >= M.STUCK_MOVE then
     st.steer_pos, st.steer_tick = { x = p.x, y = p.y }, game.tick
   end
-  storage.walking_queues[cid] = nil
-  e.walking_state = { walking = true, direction = u.get_direction(p, best.position) }
+  walks.stop(cid)
+  walks.step(e, u.get_direction(p, best.position))
   return nil
 end
 
@@ -549,8 +549,7 @@ function M.release(cid, c)
   if c.entity.mining_state.mining then
     c.entity.mining_state = { mining = false }
   end
-  c.entity.walking_state = { walking = false }
-  storage.walking_queues[cid] = nil
+  walks.stop(cid, c.entity)
 end
 
 return M

@@ -13,7 +13,7 @@
 -- storage.controller_request_results[cid] = {kind, result}: a started request whose
 --   start failed, until its status poll reads it (the queue's own status reports
 --   everything after a successful start).
--- Kinds: "place", "gather", "fuel", "move" -- each module registers
+-- Kinds: "place", "gather", "move" -- each module registers
 -- its starter (M.register) so this file requires none of them. The starter runs when
 -- no step holds her, so its own guards pass.
 -- /fac_controller_cancel <cid> drops a pending request (the controller gave up on it).

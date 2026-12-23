@@ -1,10 +1,11 @@
--- How a walk ends (control.lua's walking queues): arrived, given up as stalled (the
+-- How a walk ends (the walker's, walk_tick.lua): arrived, given up as stalled (the
 -- controller's fast give-up), or the controller's walk taken over by one of the mod's
 -- own -- each stashed for the controller's position poll and emitted as a job-end event.
 local u = require("commands.init")
 local events = require("commands.events")
 local walk_clearing = require("commands.walk_clearing")
 local stand_spot = require("commands.stand_spot")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -23,11 +24,12 @@ end
 -- nest's keep-off: walk_nest_way.routed -- hands it over).
 function M.arrive(cid, q, e)
   if q.then_walk then
-    storage.walking_queues[cid] = q.then_walk -- (a way round: on to the walk it led)
+    walks.set(cid, q.then_walk) -- (a way round: on to the walk it led)
     return
   end
-  e.walking_state = { walking = false }
+  walks.still(e)
   if not q.follow_player then
+    q.ended = "arrived"
     -- Stash BEFORE nilling (2026-07-26, see init_storage's own comment on
     -- storage.walk_last_arrived for the full race this closes) -- q.target
     -- here is already the walkability-CORRECTED point (target_checked ran
@@ -47,7 +49,7 @@ function M.arrive(cid, q, e)
       storage.controller_walk_end = storage.controller_walk_end or {}
       storage.controller_walk_end[cid] = game.tick
     end
-    storage.walking_queues[cid] = nil
+    walks.stop(cid)
   end
   q.stuck_ticks = 0
   q.bypass_ticks = 0
@@ -55,7 +57,8 @@ end
 
 -- The controller's walk given up: its outcome (`result`; `why` when known) stashed and
 -- emitted, the walk ended.
-local function give_up(cid, e, result, why)
+local function give_up(cid, q, e, result, why)
+  q.ended = result
   storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why }
   events.emit({
     kind = "walk",
@@ -68,8 +71,7 @@ local function give_up(cid, e, result, why)
   end
   storage.controller_walk_end = storage.controller_walk_end or {}
   storage.controller_walk_end[cid] = game.tick
-  storage.walking_queues[cid] = nil
-  e.walking_state = { walking = false }
+  walks.stop(cid, e)
 end
 
 -- One window of 60 active ticks closed: whether it ended the 10th stalled window in a row.
@@ -146,7 +148,7 @@ function M.gave_up(cid, q, e, dist)
     q.checkpoint_pos = { x = e.position.x, y = e.position.y }
   elseif (q.active_ticks or 0) - q.checkpoint_active_ticks >= 60 then
     if window_stalled(q, e) then
-      give_up(cid, e, (dist < 4) and "approx_arrived" or "unreachable")
+      give_up(cid, q, e, (dist < 4) and "approx_arrived" or "unreachable")
       return true
     end
   end
@@ -159,11 +161,11 @@ end
 function M.no_stand(cid, q, e)
   stand_spot.note_no_stand(cid, q.no_stand)
   if q.giveup_enabled then
-    give_up(cid, e, "unreachable", q.no_stand)
+    give_up(cid, q, e, "unreachable", q.no_stand)
     return
   end
-  storage.walking_queues[cid] = nil
-  e.walking_state = { walking = false }
+  q.ended = "unreachable"
+  walks.stop(cid, e)
 end
 
 return M
