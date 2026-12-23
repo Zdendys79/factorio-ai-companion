@@ -65,9 +65,10 @@ function M.companion_queue_status(cid)
     mark(job.name, storage[job.book])
   end
   mark("craft", storage.craft_queues) -- (she crafts beside any job: no job book)
-  -- walk_result: how the controller's own walk was given up ("approx_arrived" / "unreachable":
-  -- walk_end.lua), read once -- the poll that comes first takes it, so no later poll reads the end of
-  -- a walk already over.
+  -- walk_result: how the controller's own walk was given up ("approx_arrived" / "unreachable", or
+  -- "taken" by a walk of the mod's own: walk_end.lua; "moved": a queued walk's goal moved off a
+  -- danger when it started, move.lua), read once -- the poll that comes first takes
+  -- it, so no later poll reads the end of a walk already over.
   local outcome = storage.walk_last_outcome and storage.walk_last_outcome[cid]
   if outcome then
     storage.walk_last_outcome[cid] = nil

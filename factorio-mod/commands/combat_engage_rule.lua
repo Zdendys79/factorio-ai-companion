@@ -41,7 +41,7 @@
 --                                       unit is in her reach (in_reach) or at her clearing's armed
 --                                       backline (she runs round its home: round), "wait" there
 --                                       before (she never walks out to it; past the group's
---                                       pursuit time a still camp: "leave", refuge_wait); beside the
+--                                       pursuit time no pursuer: "leave", refuge_wait); beside the
 --                                       turrets she carries (combat_stand.ready, set down before
 --                                       the units come): "fight" -- once one stands beside her,
 --                                       whatever a new judge says while she is above her reserve;
@@ -60,6 +60,10 @@
 --   skipped(cid, rec) / fought_worm(cid, rec) -- the clearing's structures her look skips / the
 --                       worm whose spit is her technique's fire
 --   mill_here(cid, e) -- her step milling where she stands (a fixed centre: storage.mill_at)
+--   safe_orbit(cid, e, centre, radius, skip) -- her step round `centre` at `radius` off every seen
+--                                       nest's danger but the `skip` ones: one way round, else the
+--                                       other, else milling -- round a threat (circling) and round
+--                                       a clearing's target (combat_errand)
 --   circling(cid, e, group, skip) / mill(cid, e, centre) -- her step on an arc round the nearest threat /
 --                                       round `centre` within ARRIVE (P28: never standing)
 --   round(cid, e, group, stand_tiles) -- her step round the turrets she fights beside: a clearing's
@@ -84,7 +88,6 @@ local attack_book = require("commands.attack_book")
 local nest_clear = require("commands.nest_clear")
 local stand = require("commands.combat_stand")
 local dodge = require("commands.combat_dodge")
-local spots = require("commands.nest_turret_spots")
 local rearm = require("commands.combat_rearm")
 local roam_book = require("commands.roam_book")
 local reckoning = require("commands.nest_units_judge")
@@ -242,9 +245,10 @@ function M.turns(cid, e, flight, group, kit, nums, stand_tiles)
 end
 
 -- Her wait at her refuge for `group` ("wait"; "fight" once it is `near`): past the group's pursuit
--- time (the prototypes' min_pursue_time) with no unit come into her reach it is no pursuer -- its
--- place booked as a still camp (roam_book.note: fled only once in her sight) and "leave": she goes
--- back to work. The wait's start (storage.refuge_wait[cid] = {tick, x, y}) counts on over her
+-- time (the prototypes' min_pursue_time) with no unit come into her reach it is no pursuer --
+-- "leave": she goes back to work, its place booked (roam_book.note_seen: a camp only by the book's
+-- own test, else a group on the move), whatever that test says: a group drifting out there never
+-- holds her for good. The wait's start (storage.refuge_wait[cid] = {tick, x, y}) counts on over her
 -- cycles of wait, heal and work for the same group -- its centre within her SIGHT of the wait's
 -- -- and starts afresh for any other group or once it came near (companion.lua drops it with her).
 local function refuge_wait(cid, e, group, near)
@@ -262,7 +266,7 @@ local function refuge_wait(cid, e, group, near)
     return "wait"
   end
   storage.refuge_wait[cid] = nil
-  roam_book.note(e.surface.index, group, true, e.position)
+  roam_book.note_seen(cid, e.surface.index, group, e.position)
   return "leave"
 end
 
@@ -324,21 +328,29 @@ function M.round(cid, e, group, stand_tiles)
     return backline
   end
   local turret = flight_way.turret_refuge(e, stand_tiles)
-  return turret and dodge.orbit(cid, e, turret, spots.SPOT_GAP).step
+  return turret and dodge.round_refuge(cid, e, turret)
+end
+
+function M.safe_orbit(cid, e, centre, radius, skip)
+  local function safe(q)
+    return flight_way.nest_danger(e, q, skip) == nil
+  end
+  local step = dodge.orbit(cid, e, centre, radius, safe).step
+  if step then
+    return step
+  end
+  dodge.reverse(cid)
+  return dodge.orbit(cid, e, centre, radius, safe).step or M.mill_here(cid, e)
 end
 
 -- Her step on an arc round the nearest threat of `group` at her distance from it -- never inside
--- its attack's reach (its prototype's range plus ARRIVE: she steps out of it between its bites) --,
--- off every seen nest's danger but the `skip` ones (the other way round, else milling; standing in
--- one: straight out of it first), or nil
--- with no threat (P28, his word: she keeps moving in a fight, never holds a position).
+-- its attack's reach (its prototype's range plus ARRIVE: she steps out of it between its bites) --
+-- by safe_orbit (standing in a seen nest's danger but the `skip` ones: straight out of it first),
+-- or nil with no threat (P28, his word: she keeps moving in a fight, never holds a position).
 function M.circling(cid, e, group, skip)
   local nearest = group.nearest or (group.worms and group.worms[1])
   if not nearest then
     return nil
-  end
-  local function safe(q)
-    return flight_way.nest_danger(e, q, skip) == nil
   end
   local inside = flight_way.nest_danger(e, e.position, skip)
   if inside then -- (in a seen structure's keep-off: straight out of it before any arc)
@@ -346,13 +358,7 @@ function M.circling(cid, e, group, skip)
   end
   local attack = prototypes.entity[nearest.entity.name].attack_parameters
   local reach = (attack and attack.range or 0) + u.ARRIVE
-  local centre, radius = nearest.entity.position, math.max(nearest.distance, reach)
-  local step = dodge.orbit(cid, e, centre, radius, safe).step
-  if not step then -- (her way round it enters a nest's danger: the other way round, else she mills)
-    storage.orbit_sense[cid] = -storage.orbit_sense[cid]
-    step = dodge.orbit(cid, e, centre, radius, safe).step or M.mill_here(cid, e)
-  end
-  return step
+  return M.safe_orbit(cid, e, nearest.entity.position, math.max(nearest.distance, reach), skip)
 end
 
 -- The order's structures her look skips (nest_clear.fighting): its worms only on her technique's

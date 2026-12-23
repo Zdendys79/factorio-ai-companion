@@ -19,6 +19,7 @@
 -- Every failure of either answers its own reason.
 local u = require("commands.init")
 local command_args = require("commands.command_args")
+local nearest = require("commands.nearest")
 
 local M = {}
 
@@ -46,19 +47,14 @@ local NOT_TARGET = {
 -- Targets that take a wire but send no contents.
 local NO_CONTENTS = { splitter = true, loader = true, ["loader-1x1"] = true }
 
-local function nearest(surface, x, y, filter, skip)
+-- The entity `filter` (find_entities_filtered keys) finds nearest (x, y) within a tile that a wire
+-- may go to, `skip` left out, or nil.
+local function wire_end(surface, x, y, filter, skip)
   filter.position = { x = x, y = y }
   filter.radius = 1
-  local best, bd = nil, 1e18
-  for _, e in ipairs(surface.find_entities_filtered(filter)) do
-    if e.valid and e ~= skip and not NOT_TARGET[e.type] then
-      local d = (e.position.x - x) ^ 2 + (e.position.y - y) ^ 2
-      if d < bd then
-        bd, best = d, e
-      end
-    end
-  end
-  return best
+  return nearest.closest_in(surface.find_entities_filtered(filter), filter.position, function(e)
+    return e ~= skip and not NOT_TARGET[e.type]
+  end)
 end
 
 -- The signal id of `name`: a wildcard (virtual), else an item.
@@ -208,11 +204,11 @@ function M.wire(c, ix, iy, tx, ty, signal, comparator, constant, target_type)
     return { error = bad }
   end
   local surface = c.entity.surface
-  local ins = nearest(surface, ix, iy, { type = "inserter" })
+  local ins = wire_end(surface, ix, iy, { type = "inserter" })
   if not ins then
     return { error = string.format("no inserter stands within 1 tile of (%.1f,%.1f)", ix, iy) }
   end
-  local target = nearest(surface, tx, ty, {}, ins)
+  local target = wire_end(surface, tx, ty, {}, ins)
   if not target then
     return { error = string.format("no wire target stands within 1 tile of (%.1f,%.1f)", tx, ty) }
   end
@@ -271,11 +267,11 @@ end
 -- start and the inserter it joins; or nil, nil and why one is missing.
 local function link_ends(surface, i, link)
   local kind = link.from_belt and "transport-belt" or "inserter"
-  local from = nearest(surface, link.fx, link.fy, { type = kind })
+  local from = wire_end(surface, link.fx, link.fy, { type = kind })
   if not from then
     return nil, nil, string.format("link %d: no %s within 1 tile of (%.1f,%.1f)", i, kind, link.fx, link.fy)
   end
-  local ins = nearest(surface, link.x, link.y, { type = "inserter" }, from)
+  local ins = wire_end(surface, link.x, link.y, { type = "inserter" }, from)
   if not ins then
     return nil, nil, string.format("link %d: no inserter within 1 tile of (%.1f,%.1f)", i, link.x, link.y)
   end

@@ -138,7 +138,14 @@ local function submit_relief(cid, c, s, full)
     return false
   end
   local r = ledger.submit_task(cid, {
-    { type = "take_out", x = src.position.x, y = src.position.y, item = item, count = count },
+    {
+      type = "take_out",
+      x = src.position.x,
+      y = src.position.y,
+      entity = src.name,
+      item = item,
+      count = count,
+    },
     {
       type = "insert",
       x = box.position.x,

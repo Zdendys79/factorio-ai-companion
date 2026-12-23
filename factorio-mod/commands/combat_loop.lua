@@ -48,6 +48,7 @@ local still = require("commands.combat_still")
 local guards = require("commands.combat_guards")
 local renew = require("commands.combat_flight_renew")
 local walks = require("commands.walk")
+local course = require("commands.threat_course")
 local aim, engage_ticks = rule.aim, rule.engage_ticks
 
 local M = {}
@@ -111,6 +112,7 @@ local function enter(cid, e, state, deadline, about, why)
       failed = old.failed,
       arcs_since = old.arcs_since, disengaged = old.disengaged, refuge_since = old.refuge_since,
       low = old.low, -- (her lowest health in this fight: a heal's end tells "healed" only after a wound)
+      came = old.came, -- (a unit saw her in this fight: no calm resume, heal)
     }
     records()[cid] = rec
     if not WALKS[state] then
@@ -242,11 +244,24 @@ local function healed_why(rec, e)
   return low < e.max_health and "healed" or "unhurt"
 end
 
--- Healed, or out of time: idle; else she stands (`group`: the threat read, logged).
+-- Whether her fight `rec` ends calm: no unit saw her in it (rec.came), she is unhurt, and no
+-- unit is in her read (`group`) nor a threat to her (`group.threat`).
+local function calm_end(rec, e, group)
+  return rec ~= nil and not rec.came and group ~= nil and not group.threat and #group.units == 0
+    and healed_why(rec, e) == "unhurt"
+end
+
+-- Healed, or out of time: idle; else she stands (`group`: the threat read, logged). A calm end
+-- goes on at once, and what she watches is no reason again until it is nearer
+-- (threat_course.passed).
 local function heal(cid, e, group)
   local rec = records()[cid]
   local quiet_until = rec and rec.outnumbered and (rec.seen or 0) + M.QUIET_TICKS or 0
-  if e.health >= M.HEAL_SHARE * e.max_health and game.tick >= quiet_until then
+  local calm_now = calm_end(rec, e, group)
+  if calm_now then
+    course.passed(cid, e)
+  end
+  if calm_now or (e.health >= M.HEAL_SHARE * e.max_health and game.tick >= quiet_until) then
     leave(cid, e, healed_why(rec, e))
     return
   end
@@ -257,6 +272,16 @@ local function heal(cid, e, group)
   if game.tick > rec.deadline then
     count(cid, "late")
     leave(cid, e, "heal past its deadline")
+  end
+end
+
+-- Her wait at her refuge `refuge` for `group`, which she cannot kill: she heals, circling the refuge
+-- (P28: in a fight she never stands; never out of its STAND) till it comes into her reach.
+local function wait_at_refuge(cid, e, group, refuge)
+  heal(cid, e, group)
+  local rec = records()[cid]
+  if rec then
+    rec.step = dodge.round_refuge(cid, e, refuge)
   end
 end
 
@@ -375,9 +400,9 @@ decide = function(cid, e, group, kit, nums)
   if stays == "fight" then
     return engage(cid, e, group, nums, group.rounds / nums.rate, "refuge")
   elseif stays == "leave" then
-    return leave(cid, e, "a still camp, no pursuer") -- (back to work)
+    return leave(cid, e, "no pursuer") -- (back to work)
   elseif stays then
-    return heal(cid, e, group) -- (still at her refuge till they come into her reach)
+    return wait_at_refuge(cid, e, group, refuge)
   end
   local helped, ticks = allies.together(cid, e, group, kit, nums)
   if helped then
@@ -411,18 +436,22 @@ end
 
 -- No unit in her read: in any state a threat the read does not hold
 -- (commands/combat_unseen.lua: a structure her way enters, a hit -- then her trail back) is fled;
--- else she gets off the worms in reach, never engaging them (a worm does not move, so the loop
--- has nothing to kite and her gun does not outreach it: worms are nest_clear.lua's techniques);
--- else quiet.
+-- (a worm never engaged: it does not move, so the loop has nothing to kite and her gun does not
+-- outreach it: worms are nest_clear.lua's techniques); else quiet.
 local function no_units(cid, c, e, rec, nums, group, hit, found)
   local hidden = unseen.threat(cid, e, rule.skipped(cid, rec), hit, found) -- (every state: a step)
-  local worm = group.worms[1] and group.worms[1].entity.position
   if hidden then
     flee(cid, e, hidden, hidden.why, hidden.why == "hit" and 1 or nil)
-  elseif worm then
-    flee(cid, e, { x = worm.x, y = worm.y, pursue_distance = 0, pursue_ticks = 0, spread = 0 }, "nest")
   else
     quiet(cid, c, e, rec, nums, group)
+  end
+end
+
+-- A unit saw her at this look (`why`: the look's threat): her fight is no calm one (heal).
+local function came(cid, why)
+  local rec = records()[cid]
+  if rec and why == "it sees her" then
+    rec.came = true
   end
 end
 
@@ -449,13 +478,20 @@ local function look(cid, c)
   if rec then
     rec.low = math.min(rec.low or e.health, e.health)
   end
+  if stranded.resumes(cid, e, rec, group) then
+    leave(cid, e, "her way home goes on")
+    rec = nil
+  end
   check.books(cid, e, rec, M.HOLD_BOUND)
   check.outlives(cid, rule.survives(e, group, kit, nums)) -- (arcs only round units she outlives)
   local hit = unseen.hit(cid, e, #wide.units)
-  if worm_hit.answer(cid, e, rec, rule.fought_worm(cid, rec), flee) then
+  local way = stranded.way_point(cid)
+  if way then
+    worm_hit.take(cid) -- (her least exposed way home crosses a worm's range on purpose: walked on)
+  elseif worm_hit.answer(cid, e, rec, rule.fought_worm(cid, rec), flee) then
     return -- (a worm's spit on her: out of its range by the shortest way, whatever she did)
   end
-  local stood, hers, from, out = still.check(cid, e, rec, wide.units)
+  local stood, hers, from, out = still.check(cid, e, rec, wide.units, way)
   if from then
     return flee(cid, e, from, "still", nil, out) -- (standing in a worm's keep-off: out of it)
   end
@@ -465,15 +501,20 @@ local function look(cid, c)
   group = still.read_of(stood, rec, group, hers, refuge) -- (units that come for her: her fight's)
   group.threat = wide.threat -- (the look's one answer: combat_look_read)
   if rec and rec.state == "flee" then
+    came(cid, wide.threat)
     flee_on(cid, e, rec, group, nums, kit)
-    still.break_out(cid, e, records()[cid]) -- (her steps out failed: another side)
+    still.break_out(cid, e, records()[cid], group) -- (her steps out failed: another side)
     return
   end
   if #group.units == 0 then
     no_units(cid, c, e, rec, nums, group, hit, found)
-    return
+  else
+    decide(cid, e, group, kit, nums)
   end
-  decide(cid, e, group, kit, nums)
+  came(cid, wide.threat)
+  if stranded.walking(cid) then
+    still.break_out(cid, e, records()[cid], group) -- (held in a worm's reach on it: another side)
+  end
 end
 
 function M.tick()

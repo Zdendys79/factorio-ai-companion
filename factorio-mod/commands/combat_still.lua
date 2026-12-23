@@ -6,7 +6,7 @@
 -- flight, so its deadline, its first health (the doomed measure) and its stuck turns go on counting.
 -- What:
 -- - seen_by(e, units): the units of a read that see her (combat_threat.sees): they come for her.
--- - check(cid, e, rec, units) every look (`units`: her watch's) -> kind, hers, from, out: `hers`
+-- - check(cid, e, rec, units, way) every look (`units`: her watch's) -> kind, hers, from, out: `hers`
 --   the units that see her and are hers to answer -- any but a booked still camp's (roam_book:
 --   avoided, her steps kept out of its sight by wave_guard) unless it comes closer. In reach of a
 --   seen enemy (every seen structure whose keep-off holds her, a worm before a spawner, or units
@@ -14,41 +14,43 @@
 --   (within one look's run of a told one) while she stays in reach. `kind` "worm" in a worm's
 --   keep-off, with, when she has no flight, the flight's `from` (the worm) and kept goal `out`
 --   straight out of it (as from its spit: combat_worm_hit.way_out) -- in a flight its goal set
---   there, her leg asked anew; "units" when a unit of hers comes closer (by more than MOVED since
---   the last look) while she stands with no fight of hers; else nil. Units that see her and keep
---   their place for their pursuit time, booked nowhere yet, are booked a still camp (roam_book).
---   Out of reach: forgotten.
+--   there, her leg asked anew; on her stranded way home (`way`, its waypoint:
+--   combat_stranded.way_point) no flight, her steps led to that waypoint; "units" when a unit of
+--   hers comes closer (by more than MOVED since the last look) while she stands with no fight of
+--   hers; else nil. Out of reach: forgotten.
 -- - threat(cid, e, group): why the group of her wide read is a threat to her now -- "it sees her"
---   (seen_by) or "it comes at her" (a unit's run since her last look, more than MOVED, carried on
---   as far as she stands, brings it within its sight of her -- a wave passing farther does not)
---   -- or nil: no threat, then each knot of it booked by itself (roam_knots, roam_book.note) -- a
---   camp only once every unit of the knot kept its place (within MOVED) for its pursuit time
---   (min_pursue_time: a wave that pauses is none), else a group on its way with its heading, never
---   a camp's record --, her ways and steps planned round its sight (a way that enters it: no
---   flight). Asked once a look, in every state (commands/combat_look_read.lua); every flight from
---   units goes by it (commands/combat_loop.lua's decide). storage.threat_near[cid] = {tick, at =
---   {[unit_number] = {x, y, since}}}: where each unit has kept its place since tick `since`.
+--   (seen_by) or "it comes at her" (a knot of it, roam_knots, judged by its own centre and course:
+--   threat_course.comes -- one unit of a crowd running her way, or a wave passing farther, does not)
+--   -- or nil: no threat, then booked (roam_book.note_seen), her ways and steps planned round its
+--   sight (a way that enters it: no flight); of the units that see her only those that did not
+--   come on are booked, as camps (roam_book.note_standing). Her look's units are noted for that
+--   test here (roam_motion.watch): asked once a look, in every state
+--   (commands/combat_look_read.lua); every flight from units goes by its answer
+--   (commands/combat_loop.lua's decide).
 -- - read_of(kind, rec, group, hers, at_refuge): the read her look decides on -- `hers` alone (a
 --   read of its own: combat_threat.group_of) on "units", or when she heals in their sight off a
 --   refuge (at_refuge(): her turrets, an armed guard, her backline; a heal is out of every enemy's
 --   sight, else it is a flight); else `group`.
--- - break_out(cid, e, rec) after the flight's look: a step that did not move her is counted; from
---   FAILED_STEPS on, her step (rec.step) goes to another side each look -- the eight sides ranked
---   off every keep-off first, then nearest the way out; the way out itself was tried.
+-- - break_out(cid, e, rec, group) after the look of a flight or of that way: a step that did not
+--   move her is counted; from FAILED_STEPS on, her step (rec.step) goes to another side each look,
+--   in the order of combat_breakout.sides (`group`'s units next to her counted); the way out
+--   itself (to the waypoint, on that way) was tried.
 -- storage.combat_still[cid] = {x, y, since, worm, goal, stepped, failed, told = {{x, y}},
---   near = {[unit_number] = distance at the last look}, calm = {[unit_number] = {x, y, since}}}
+--   near = {[unit_number] = distance at the last look}}
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
-local flight_way = require("commands.combat_flight")
+local breakout = require("commands.combat_breakout")
 local worm_hit = require("commands.combat_worm_hit")
 local roam_book = require("commands.roam_book")
+local motion = require("commands.roam_motion")
 local line = require("commands.combat_still_line")
-local ground = require("commands.combat_flight_ground")
+local course = require("commands.threat_course")
+local knots = require("commands.roam_knots")
 
 local M = {}
 
-M.MOVED = 0.5 -- tiles: a smaller change of her place is standing
+M.MOVED = motion.MOVED -- tiles: a smaller change of her place is standing
 M.STILL_TICKS = 60 -- ticks standing in reach before the line and the step out
 M.FAILED_STEPS = 2 -- steps out that left her standing before another side is tried
 
@@ -68,9 +70,9 @@ local function stand_of(cid, p, inside)
     storage.combat_still[cid] = nil
     return nil
   end
-  local shaped = st and type(st.told) == "table" and type(st.near) == "table" and type(st.calm) == "table"
+  local shaped = st and type(st.told) == "table" and type(st.near) == "table"
   if not shaped then
-    st = { told = {}, near = {}, calm = {} } -- (a record of an older shape is started afresh)
+    st = { told = {}, near = {} } -- (a record of an older shape is started afresh)
     storage.combat_still[cid] = st
   end
   if not st.since or u.distance(st, p) > M.MOVED then
@@ -100,28 +102,6 @@ function M.seen_by(e, units)
   return out
 end
 
--- The units of `seen` that kept their place (within MOVED tiles) for their pursuit time (prototype
--- min_pursue_time) and are not booked yet, booked a still camp (roam_book.note, still: it did not
--- come on): her later steps kept out of its sight (wave_guard). `st.calm[unit]`: {x, y, since}.
-local function book_still(st, si, seen)
-  local calm, still = {}, {}
-  for _, one in ipairs(seen) do
-    local unit, at = one.entity.unit_number, one.entity.position
-    local was = st.calm[unit]
-    if not roam_book.at(si, at) then
-      local kept = was and u.distance(was, at) <= M.MOVED
-      calm[unit] = kept and was or { x = at.x, y = at.y, since = game.tick }
-      if game.tick - calm[unit].since >= (prototypes.entity[one.entity.name].min_pursue_time or 0) then
-        still[#still + 1] = one
-      end
-    end
-  end
-  st.calm = calm
-  if #still > 0 then
-    roam_book.note(si, threat.group_of(still, 0), true)
-  end
-end
-
 -- The units of `seen` hers to answer (any but a booked still camp's that keeps its distance) and
 -- whether one of them comes closer; each one's distance noted for the next look.
 local function hers_of(st, si, seen)
@@ -136,14 +116,18 @@ local function hers_of(st, si, seen)
     end
   end
   st.near = near
-  book_still(st, si, seen)
   return hers, coming
 end
 
--- Her step out of the worm `danger`'s keep-off: check's "worm" answer.
-local function worm_step(st, e, rec, danger, hers)
+-- Her step out of the worm `danger`'s keep-off, or on along her stranded way `way`: check's "worm"
+-- answer.
+local function worm_step(st, e, rec, danger, hers, way)
   st.failed = st.stepped and (st.failed or 0) + 1 or 0
   st.stepped = true
+  if way then
+    st.worm, st.goal = danger, way
+    return "worm", hers
+  end
   local from, goal = worm_hit.way_out(e, danger)
   st.worm, st.goal = danger, goal
   local flight = rec and rec.state == "flee" and rec.flight
@@ -157,7 +141,7 @@ local function worm_step(st, e, rec, danger, hers)
   return "worm", hers
 end
 
-function M.check(cid, e, rec, units)
+function M.check(cid, e, rec, units, way)
   storage.combat_still = storage.combat_still or {}
   local danger, p, seen = danger_of(e), e.position, M.seen_by(e, units)
   local st = stand_of(cid, p, danger ~= nil or #seen > 0)
@@ -176,91 +160,24 @@ function M.check(cid, e, rec, units)
     local fighting = rec and rec.state ~= "heal" -- (a flight or an engagement: its own rules)
     return coming and not fighting and "units" or nil, hers
   end
-  return worm_step(st, e, rec, danger, hers)
-end
-
--- The places of `group`'s units: `at` now and `was` at her last look, by unit number -- each
--- {x, y, since}: where it has kept its place (within MOVED) since tick `since` (a unit that moved:
--- where it stands, since now) --, and the ticks since that look; `at` kept for the next look.
-local function places(cid, group)
-  storage.threat_near = storage.threat_near or {}
-  local last = storage.threat_near[cid]
-  local was = last and game.tick - last.tick <= 2 * threat.LOOK_TICKS and last.at or {}
-  local at = {}
-  for _, one in ipairs(group.units) do
-    local id, p = one.entity.unit_number, one.entity.position
-    if id then
-      local old = was[id]
-      at[id] = old and u.distance(old, p) <= M.MOVED and old or { x = p.x, y = p.y, since = game.tick }
-    end
-  end
-  storage.threat_near[cid] = { tick = game.tick, at = at }
-  return at, was, last and game.tick - last.tick or 0
-end
-
--- Whether the unit `one`'s run since her last look (from `was`), carried on as far as she stands,
--- brings it within its sight of her (combat_threat.sight_of): it comes at her -- a unit on its way
--- past her, or away from her, does not.
-local function heads_at(e, one, was)
-  local p = one.entity.position
-  local dx, dy = p.x - was.x, p.y - was.y
-  local moved = math.sqrt(dx * dx + dy * dy)
-  local sight = threat.sight_of(e, one.entity)
-  if moved <= M.MOVED or not sight then
-    return false
-  end
-  local k = (u.distance(p, e.position) + sight) / moved
-  return ground.leg_enters(p, { x = p.x + dx * k, y = p.y + dy * k }, e.position, sight)
-end
-
--- Whether every unit of the knot `part` (threat entries) has kept its place (`at`) for its
--- pursuit time (the prototype's min_pursue_time): it does not come on -- a camp; and, for a knot
--- on its way (most of its units ran more than MOVED since her last look, `was`, `ticks` ago, the
--- way the knot ran: a single runner is not the group), its mean run per tick {x, y} (nil when it
--- stands).
--- How many of the runs `runs` ({x, y} each) exceed MOVED the way of their sum (dx, dy).
-local function runners(runs, dx, dy)
-  local along = 0
-  for _, run in ipairs(runs) do
-    local ran = u.distance(run, { x = 0, y = 0 }) > M.MOVED and run.x * dx + run.y * dy > 0
-    along = along + (ran and 1 or 0)
-  end
-  return along
-end
-
-local function knot_motion(part, at, was, ticks)
-  local still, dx, dy, runs = true, 0, 0, {}
-  for _, one in ipairs(part) do
-    local id = one.entity.unit_number or 0
-    local proto = prototypes.entity[one.entity.name]
-    still = still and at[id] ~= nil and game.tick - at[id].since >= (proto and proto.min_pursue_time or 0)
-    if was[id] then
-      local p = one.entity.position
-      runs[#runs + 1] = { x = p.x - was[id].x, y = p.y - was[id].y }
-      dx, dy = dx + runs[#runs].x, dy + runs[#runs].y
-    end
-  end
-  local on_way = not still and ticks > 0 and runners(runs, dx, dy) * 2 > #part
-  return still, on_way and { x = dx / #runs / ticks, y = dy / #runs / ticks } or nil
+  return worm_step(st, e, rec, danger, hers, way)
 end
 
 function M.threat(cid, e, group)
-  local at, was, ticks = places(cid, group)
-  if #M.seen_by(e, group.units) > 0 then
+  local si = e.surface.index
+  motion.watch(cid, group.units)
+  course.note(cid, group.units)
+  local seen = M.seen_by(e, group.units)
+  if #seen > 0 then
+    roam_book.note_standing(cid, si, threat.group_of(seen, 0))
     return "it sees her"
   end
-  for _, one in ipairs(group.units) do
-    local old = was[one.entity.unit_number or 0]
-    if old and heads_at(e, one, old) then
+  for _, part in ipairs(knots.knots(group)) do
+    if course.comes(cid, e, part) then
       return "it comes at her"
     end
   end
-  -- (no threat: each knot booked by itself -- a camp once it kept its place for its pursuit time,
-  -- else a group on its way with its heading --, her ways and steps planned round its sight:
-  -- nest_gather.move, wave_guard)
-  roam_book.note(e.surface.index, group, function(part)
-    return knot_motion(part, at, was, ticks)
-  end, e.position)
+  roam_book.note_seen(cid, si, group, e.position)
   return nil
 end
 
@@ -272,30 +189,20 @@ function M.read_of(kind, rec, group, hers, at_refuge)
   return threat.group_of(hers, group.spawners)
 end
 
--- The side of the `rank`th place: off every keep-off first, then nearest the way out `goal`.
-local function side(e, p, goal, rank)
-  local run, sides = threat.look_run(e), {}
-  for _, s in ipairs(u.SIDES) do
-    local q = { x = p.x + s[1] * run, y = p.y + s[2] * run }
-    local lean = ((goal.x - p.x) * s[1] + (goal.y - p.y) * s[2]) / math.sqrt(s[1] * s[1] + s[2] * s[2])
-    sides[#sides + 1] = { q = q, off = flight_way.nest_danger(e, q) and 1 or 0, lean = lean }
-  end
-  table.sort(sides, function(a, b)
-    if a.off ~= b.off then
-      return a.off < b.off
-    end
-    return a.lean > b.lean
-  end)
-  return sides[rank].q
-end
-
-function M.break_out(cid, e, rec)
+function M.break_out(cid, e, rec, group)
   local st = storage.combat_still and storage.combat_still[cid]
-  if not (st and st.worm and rec and rec.state == "flee") or st.failed < M.FAILED_STEPS then
+  local moving = rec and (rec.state == "flee" or rec.state == "defend")
+  if not (st and st.worm and moving) or st.failed < M.FAILED_STEPS then
     return
   end
-  local rank = 2 + (st.failed - M.FAILED_STEPS) % (#u.SIDES - 1) -- (the first, the way out, failed)
-  rec.step = u.get_direction(e.position, side(e, e.position, st.goal, rank))
+  local out, others = u.get_direction(e.position, st.goal), {}
+  for _, side in ipairs(breakout.sides(e, breakout.adjacent(group), st.goal)) do
+    local step = u.get_direction(e.position, side)
+    if step ~= out then -- (the way out itself failed)
+      others[#others + 1] = step
+    end
+  end
+  rec.step = others[1 + (st.failed - M.FAILED_STEPS) % #others]
 end
 
 return M

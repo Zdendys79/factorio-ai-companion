@@ -22,6 +22,7 @@ local rail_parts = require("commands.rail_parts")
 local entity_at = require("commands.entity_at")
 local chest_roles = require("commands.chest_roles")
 local base_map = require("commands.base_map")
+local nearest = require("commands.nearest")
 local piece_place = require("commands.piece_place")
 
 local M = {}
@@ -35,17 +36,11 @@ local SAME_SPOT = 0.1
 -- two machines may stand within reach.
 -- @return LuaEntity|nil
 local function nearest_own(surf, force, name, pos)
-  local old, best = nil, math.huge
-  for _, e in
-    pairs(surf.find_entities_filtered { name = name, position = pos, radius = REPLACE_RADIUS, force = force })
-  do
-    local d = u.distance(e.position, pos)
-    -- (a player's build is never replaced for its tier: P6)
-    if e.valid and d < best and not entity_at.player_built(e) then
-      old, best = e, d
-    end
-  end
-  return old
+  local around = { name = name, position = pos, radius = REPLACE_RADIUS, force = force }
+  -- (a player's build is never replaced for its tier: P6)
+  return nearest.closest_in(surf.find_entities_filtered(around), pos, function(e)
+    return not entity_at.player_built(e)
+  end)
 end
 
 -- Whether the building `name` of her force stands exactly at `pos`: its box holds `pos` and its

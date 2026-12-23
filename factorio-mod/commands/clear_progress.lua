@@ -21,12 +21,30 @@
 -- - away(order, members): one member at a time is enough for the base's upkeep and research --
 --   an order holding every companion (`members`: its bodies) past one no-progress window
 --   (nest_gather.BUSY_BOUND_TICKS) from its start (order.started) holds them: a [HOLD FAULT] once
---   (order.told; Python books the order itself as a hold, so no row of the watch).
+--   (order.told; Python books the order itself as a hold, so no row of the watch); a window of
+--   it in which nothing fell -- no structure, no unit (on_died), no act of its technique -- ends
+--   the order as a stalemate (its why returned, "stalemate: ...": booked for the next judge,
+--   nest_safety.note_stalemate, which asks for more rounds, other arms or research) -- a camp's,
+--   or one whose fight had not begun, books nothing: its plain why, a cause with nothing to
+--   remedy (the controller sets the target aside); never the same order again (B2: only real
+--   progress keeps a hold);
+-- - on_died(ev): a unit the players' force killed near a member of an open order counted
+--   (order.unit_kills; events.lua's died hooks);
+-- - base_hit(order): an attack on the base proper (a building of ours that is no turret, wall or
+--   gate within her watch of its first hit: arms_ready.at_base -- her backline's turrets are no
+--   base) hit after the order began: the order ends at once, its members called home (P28: the
+--   defence of the base first, always); its why, or nil -- but a hit in the danger of the order's
+--   own target (a camp's fight area: its danger and her watch; a nest structure's danger,
+--   combat_numbers.danger) is no reason: that fight is the defence.
 local u = require("commands.init")
 local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
 local gathering = require("commands.nest_gather")
 local bounded_hold = require("commands.bounded_hold")
+local attack_book = require("commands.attack_book")
+local arms_ready = require("commands.arms_ready")
+local numbers = require("commands.combat_numbers")
+local safety = require("commands.nest_safety")
 
 local M = {}
 
@@ -64,19 +82,84 @@ function M.renewed(order, left, killed)
   return moved
 end
 
+-- What fell for `order` so far: its structures, its technique's acts, the units its members killed.
+local function fallen(order)
+  return (order.done or 0) + (order.unit_kills or 0)
+end
+
 function M.away(order, members)
-  local held = game.tick - order.started
-  if order.told or held <= gathering.BUSY_BOUND_TICKS then
-    return
-  end
   for cid, c in pairs(storage.companions or {}) do
     if c.entity and c.entity.valid and not order.members[cid] then
-      return
+      return nil
     end
   end
-  local text = "every companion (%d) away on the order at (%.0f,%.0f)"
-  bounded_hold.fault_once(order, "clearing", string.format(text, #members, order.x, order.y), held,
-    gathering.BUSY_BOUND_TICKS, "the base's research and upkeep held")
+  local mark = order.away_mark or { tick = order.started, fallen = 0 }
+  order.away_mark = mark
+  local held = game.tick - mark.tick
+  if held <= gathering.BUSY_BOUND_TICKS then
+    return nil
+  end
+  local text =
+    string.format("every companion (%d) away on the order at (%.0f,%.0f)", #members, order.x, order.y)
+  if fallen(order) <= mark.fallen then
+    -- (a fight booked for its next judge is a stalemate; a camp's, or one not begun, books
+    -- nothing to change: an end with nothing to remedy -- set aside, never the same order again)
+    local booked = safety.note_stalemate(order, order.left)
+    local head = booked and "stalemate: " or ""
+    return string.format("%s%s for %d ticks and nothing fell meanwhile", head, text, held)
+  end
+  bounded_hold.fault_once(order, "clearing", text, game.tick - order.started, gathering.BUSY_BOUND_TICKS,
+    "the base's research and upkeep held")
+  order.away_mark = { tick = game.tick, fallen = fallen(order) }
+  return nil
+end
+
+-- Whether point `p` lies within her watch of a member of `order`.
+local function near_member(order, p)
+  for cid in pairs(order.members) do
+    local c = storage.companions and storage.companions[cid]
+    if c and c.entity and c.entity.valid and u.distance(c.entity.position, p) <= threat.WATCH then
+      return true
+    end
+  end
+  return false
+end
+
+function M.on_died(ev)
+  local e = ev.entity
+  if not (e and e.valid and e.type == "unit" and ev.force and ev.force.name == "player") then
+    return
+  end
+  local seen = {}
+  for _, order in pairs(storage.nest_clear or {}) do
+    if not seen[order] and near_member(order, e.position) then
+      order.unit_kills = (order.unit_kills or 0) + 1
+    end
+    seen[order] = true
+  end
+end
+
+-- Whether the place `p` lies in the danger of the order's own target (base_hit).
+local function own_target(order, p)
+  if order.camp then
+    return u.distance(p, order.camp) <= order.camp.radius + threat.WATCH
+  end
+  for _, rec in ipairs(order.parts or {}) do
+    if u.distance(p, rec) <= numbers.danger(rec.name) then
+      return true
+    end
+  end
+  return false
+end
+
+function M.base_hit(order)
+  local surface = game.surfaces[order.si]
+  local hit = surface and attack_book.hot(order.si, function(rec)
+    local first = { surface = surface, position = { x = rec.hx, y = rec.hy } }
+    return rec.last > order.started and arms_ready.at_base(first) and not own_target(order, first.position)
+  end)
+  local text = "the base is attacked at (%.0f,%.0f): its defence first (P28)"
+  return hit and string.format(text, hit.hx, hit.hy) or nil
 end
 
 return M

@@ -35,26 +35,8 @@ local seen_map = require("commands.seen_map")
 
 local M = {}
 
-M.SAMPLE_STEP = 16 -- tiles between two points of a way checked against the seen nests (under
--- the smallest reach: a small worm's 25 + 2)
-
--- The enemy structures she sees now (a live read within her watch, booked or not), read once a
--- tick: a flight's goals and ways keep off them as off the booked ones.
-local sighted = { tick = -1 }
-local function in_sight(e)
-  local key = e.unit_number or 0
-  if sighted.tick ~= game.tick then
-    sighted = { tick = game.tick }
-  end
-  sighted[key] = sighted[key]
-    or e.surface.find_entities_filtered({
-      position = e.position,
-      radius = threat.WATCH, -- (what the game shows round her: past the largest worm reach)
-      force = "enemy",
-      type = { "turret", "unit-spawner" },
-    })
-  return sighted[key]
-end
+M.SAMPLE_STEP = 16 -- tiles between two points of a way looked at for its threat (under the
+-- smallest reach of a structure: a small worm's 25 + 2)
 
 -- The enemy structure -- booked on her surface, or in her sight now -- whose keep-off for her body
 -- `e` (combat_threat.structure_reach) point `q` lies within, or nil.
@@ -65,7 +47,7 @@ function M.nest_at(e, q)
   if booked then
     return booked
   end
-  for _, s in pairs(in_sight(e)) do
+  for _, s in pairs(threat.structures(e)) do
     if s.valid and u.distance(s.position, q) <= threat.structure_reach(s.name, e) then
       return { x = s.position.x, y = s.position.y, name = s.name }
     end
@@ -158,27 +140,37 @@ local function towards_roam(si, from, q)
   return roam ~= nil and u.distance(q, roam) < u.distance(from, roam)
 end
 
+-- How many of `units` lie within her watch of point `q` that a way from `from` brings her nearer to.
+local function nearer_units(units, from, q)
+  local count = 0
+  for _, one in ipairs(units) do
+    local at = one.entity.valid and one.entity.position
+    if at and u.distance(at, q) <= threat.WATCH and u.distance(at, q) < u.distance(at, from) then
+      count = count + 1
+    end
+  end
+  return count
+end
+
 -- The threat on the straight way from `from` to `to`: at each of its points one for ground never
 -- seen (M.known), two for a seen nest's reach or -- `waves` -- nearer a group fled from (roam_book)
 -- or in a wave's area, and one for each unit of `units` within her watch of it that the way brings
--- her nearer to; 0: a safe way.
+-- her nearer to; a keep-off it enters between two of its points (nest_on_leg) counts as one of
+-- them; 0: a safe way.
 local function way_threat(e, from, to, units, waves)
-  local si, total = e.surface.index, 0
+  local si, total, in_nest = e.surface.index, 0, false
   for _, q in ipairs(M.samples(from, to)) do
     total = total + (M.known(e, q) and 0 or 1)
     -- (a turret -- no `waves` -- is a refuge from such a group)
     local moving = waves and (towards_roam(si, from, q) or attack_book.wave_at(si, q, threat.WATCH))
-    if M.nest_at(e, q) or moving or M.camp_danger(e, q) then
+    local nest = M.nest_at(e, q) ~= nil
+    in_nest = in_nest or nest
+    if nest or moving or M.camp_danger(e, q) then
       total = total + 2
     end
-    for _, one in ipairs(units or {}) do
-      local at = one.entity.valid and one.entity.position
-      if at and u.distance(at, q) <= threat.WATCH and u.distance(at, q) < u.distance(at, from) then
-        total = total + 1
-      end
-    end
+    total = total + nearer_units(units or {}, from, q)
   end
-  return total
+  return total + (not in_nest and M.nest_on_leg(e, from, to) and 2 or 0)
 end
 
 -- The threat on her straight way from where she stands -- or `from` -- to `q` (way_threat's
@@ -226,7 +218,7 @@ function M.nest_on_leg(e, from, to, skip, sight_only)
       weigh(rec.x, rec.y, rec.name, rec.unit)
     end)
   end
-  for _, s in pairs(in_sight(e)) do
+  for _, s in pairs(threat.structures(e)) do
     if s.valid then
       weigh(s.position.x, s.position.y, s.name, s.unit_number)
     end

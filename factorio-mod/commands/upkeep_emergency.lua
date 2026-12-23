@@ -3,17 +3,16 @@
 -- takes while her inventory is at its floor (inventory_watch.FLOOR empty slots or fewer) goes
 -- into a chest the mod places itself, so her inventory never fills and stalls her work:
 -- the nearest tile round her within SEARCH_RADIUS (at least MIN_DIST off her) where a chest
--- can stand as it is, by the building rules -- no ore under it (P11), no keep-off rectangle and
--- no reserved tile (the ground later builds wait for), no belt moving its items onto it (its
--- way out). One task of the surplus scan's own slot: the chest fetched or crafted when she holds
--- none (ensure_item), placed with the role surplus of the item at "central" (it gives what it
--- holds; factorio-ai's layout audit moves its contents to the item's chain start and removes it,
--- P9), the items put in. Bounded: a companion's next try waits RETRY_TICKS after a try that
--- found no tile or could not be submitted (logged); a failed task holds its tile off by the
--- scan's back-off. Nothing is discarded.
+-- can stand as it is, by the building rules -- no ore under it (P11), no ground kept for a
+-- later build (kept_ground.lua), no belt moving its items onto it (its way out). One task of
+-- the surplus scan's own slot: the chest fetched or crafted when she holds none (ensure_item),
+-- placed with the role surplus of the item at "central" (it gives what it holds; factorio-ai's
+-- layout audit moves its contents to the item's chain start and removes it, P9), the items put
+-- in. Bounded: a companion's next try waits RETRY_TICKS after a try that found no tile or could
+-- not be submitted (logged); a failed task holds its tile off by the scan's back-off. Nothing is
+-- discarded.
 local base_map = require("commands.base_map")
-local keep_off = require("commands.keep_off")
-local reserved_tiles = require("commands.reserved_tiles")
+local kept_ground = require("commands.kept_ground")
 local ledger = require("commands.task_pool_ledger")
 local BackOff = require("commands.back_off")
 local pos_key = require("commands.map_keys").pos_key
@@ -49,20 +48,6 @@ local function candidates(pos)
   return out
 end
 
--- Whether the tile centre `p` lies in a keep-off rectangle (tile centres, inclusive) or on a
--- reserved tile.
-local function kept_off(p, rects)
-  if reserved_tiles.reserved_at(p.x, p.y) then
-    return true
-  end
-  for _, r in ipairs(rects) do
-    if p.x >= r[1] - 0.5 and p.x <= r[3] + 0.5 and p.y >= r[2] - 0.5 and p.y <= r[4] + 0.5 then
-      return true
-    end
-  end
-  return false
-end
-
 -- Whether a belt of the map moves its items onto the tile centre `p` (a belt's or a splitter's
 -- front, an underground belt's exit).
 local function way_out(surface, p)
@@ -87,10 +72,10 @@ end
 -- (module header), or nil.
 function M.spot(entity)
   local surface = entity.surface
-  local rects = keep_off.rects()
+  local ground = kept_ground.look()
   for _, p in ipairs(candidates(entity.position)) do
     if
-      not kept_off(p, rects)
+      not kept_ground.owner_at(ground, p.x, p.y)
       and surface.can_place_entity { name = M.CHEST, position = { p.x, p.y }, force = entity.force }
       and surface.count_entities_filtered {
           area = { { p.x - 0.4, p.y - 0.4 }, { p.x + 0.4, p.y + 0.4 } },

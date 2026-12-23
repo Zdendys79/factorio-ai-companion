@@ -7,10 +7,11 @@
 -- place closed to one of them is closed to all.
 -- What:
 -- - source_inv(e): the inventory a place gives from (a machine's output, a chest's chest);
--- - share_of(e, item): how many of `item` she may take from the place `e`: nothing of one the
---   controller loads itself (upkeep_feed_regs "own" / "loading") or an open stock task is about to
---   take the item from; a chest its store share (upkeep_feeds.store_share: a coal drill's chest less
---   its partner's keep); a machine all its output, unless an inserter picks from it;
+-- - share_of(e, item, task_id): how many of `item` she may take from the place `e`: nothing of one
+--   the controller loads itself (upkeep_feed_regs "own" / "loading") or an open stock task (another
+--   than `task_id`, the asking step's own) is about to take the item from; a chest its store share
+--   (upkeep_feeds.store_share: a coal drill's chest less its partner's keep); a machine all its
+--   output, unless an inserter picks from it;
 -- - open_place(e): whether she may walk to `e`: valid, not in a seen nest's or a camp's danger
 --   (task_pool_hold_refusal.place_danger), not in the book of places no walk reached -- or false,
 --   why it is closed, as words, and whether that book alone closes it (true: it opens again by
@@ -47,20 +48,21 @@ end
 
 -- Whether an open stock task of any companion (storage.upkeep.stock, upkeep_stock.lua) takes `item`
 -- from the place `place` ("x,y"): emptied by another part it would fail and hold a good source off.
-local function claimed(place, item)
+-- The task `own` asks for itself.
+local function claimed(place, item, own)
   local stock = storage.upkeep and storage.upkeep.stock
   for cid, from in pairs((stock and stock.from) or {}) do
     local task_id = stock.tasks and stock.tasks[cid] and stock.tasks[cid][item]
     local t = task_id and storage.tasks[task_id]
-    if from[item] == place and t and t.status == "active" then
+    if from[item] == place and task_id ~= own and t and t.status == "active" then
       return true
     end
   end
   return false
 end
 
-function M.share_of(e, item)
-  if Regs.own(e) or claimed(pos_key(e.position), item) then
+function M.share_of(e, item, task_id)
+  if Regs.own(e) or claimed(pos_key(e.position), item, task_id) then
     return 0
   end
   if not MACHINE_TYPES[e.type] then

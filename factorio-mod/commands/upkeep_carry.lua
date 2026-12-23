@@ -123,7 +123,7 @@ end
 -- ammo and her arms once she is armed, arms_keep).
 function M.keep_of(c, item)
   if item == "wood" then
-    return math.min(FuelKeep.WOOD_STOCK, FuelKeep.wood_keep(c))
+    return FuelKeep.wood_keep(c)
   end
   if ArmsKeep.is_gear(item) then
     return ArmsKeep.gear(c, item)

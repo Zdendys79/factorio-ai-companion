@@ -445,7 +445,7 @@ function M.round(order, cid, e, reach)
   if not (M.armed(order) and u.distance(e.position, order.backline.home) <= math.max(reach, HOME_BACK)) then
     return nil
   end
-  return dodge.orbit(cid, e, order.backline.home, spots.SPOT_GAP)
+  return { step = dodge.round_refuge(cid, e, order.backline.home) }
 end
 
 -- What she holds of the turret and its ammo (her main inventory and her ammo slots: a picked-up

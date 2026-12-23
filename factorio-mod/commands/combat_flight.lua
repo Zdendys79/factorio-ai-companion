@@ -49,10 +49,10 @@
 --                               holds it (her backline no longer armed, `backed`; its turret
 --                               emptied or destroyed), or -- she not yet at it -- it lies toward
 --                               the units (combat_loop: a flight away instead, never on into them)
---   at_refuge(cid, e, home, stand, may_arm) -- whether she stands within `stand` tiles of a
---                               refuge: her backline's home (`home`), an armed guard she may join
---                               or a gun turret -- there she fights, whatever the units' speed
---                               (P28: the turrets kill them)
+--   at_refuge(cid, e, home, stand, may_arm) -- the place of the refuge she stands within `stand`
+--                               tiles of -- her backline's home (`home`), a gun turret or an
+--                               armed guard she may join --, or nil: there she fights,
+--                               whatever the units' speed (P28: the turrets kill them)
 --   hold_goal(cid, e, rec, group, may_join, backed) -- where a held flight goes: its refuge
 --                               (farther than ARRIVE) or nil, and its way off or nil (function)
 --   faster(e, group)         -- whether units of `group` run faster than her (the prototypes'
@@ -130,11 +130,10 @@ M.TRAIL_POINTS = 4 -- points of her trail kept: her last 128 tiles (TRAIL_GAP x 
 M.SIDE_EPSILON = 1e-6 -- the cosine a way at right angles to the group's side counts as (no float noise)
 M.SPOT_PRECISION = 0.5 -- tiles: the step of the search for a free goal (a character's body: 0.4)
 -- (the ground reads: commands/combat_flight_ground.lua)
-M.SAMPLE_STEP = ground.SAMPLE_STEP
 M.nest_danger, M.keep_off, M.in_danger = ground.nest_danger, ground.keep_off, ground.in_danger
 M.known_margin, M.known, M.way_clear = ground.known_margin, ground.known, ground.way_clear
 M.exposure, M.way_enters, M.nest_on_leg = ground.exposure, ground.way_enters, ground.nest_on_leg
-local nest_at, samples, threat_to = ground.nest_at, ground.samples, ground.threat_to
+local nest_at, threat_to = ground.nest_at, ground.threat_to
 
 function M.escapes(e, group)
   local gain = (group.speed or 0) - threat.run_speed(e)
@@ -397,15 +396,10 @@ function M.goal(cid, e, group, may_join, reach, flight)
 end
 
 -- Whether her straight way to `q` crosses a seen nest's reach (a nest seen since the goal was
--- picked drops it, whatever the way's summed threat).
+-- picked drops it, whatever the way's summed threat) -- the goal's own place too: the leg test
+-- calls it no entry when she stands in that reach already.
 local function crosses_nest(e, q)
-  local p = e.position
-  for _, point in ipairs(samples(p, q)) do
-    if nest_at(e, point) then
-      return true
-    end
-  end
-  return false
+  return nest_at(e, q) ~= nil or M.nest_on_leg(e, e.position, q) ~= nil
 end
 
 -- Whether the flight's goal `goal` is kept (module header).
@@ -527,8 +521,10 @@ function M.refuge_lost(e, flight, group, backed, stand_tiles)
 end
 
 function M.at_refuge(cid, e, home, stand, may_arm)
-  return (home and u.distance(e.position, home) <= stand)
-    or (M.turret_refuge(e, stand) or guard_refuge(cid, e, stand, may_arm)) ~= nil
+  if home and u.distance(e.position, home) <= stand then
+    return home
+  end
+  return M.turret_refuge(e, stand) or guard_refuge(cid, e, stand, may_arm)
 end
 
 -- Where a held flight goes (combat_flight_renew's hold): its armed refuge (armed_refuge; P28:

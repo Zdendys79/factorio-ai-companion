@@ -29,7 +29,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local Sources = require("commands.item_sources")
-local inv_watch = require("commands.inventory_watch")
+local machine_empty = require("commands.machine_empty")
 local Policy = require("commands.hand_craft_policy")
 local stand_spot = require("commands.stand_spot")
 local nest_way = require("commands.walk_nest_way")
@@ -122,8 +122,8 @@ local function note_miss(t, f)
   return Sources.note_miss(f.place)
 end
 
--- Take up to `want` of `item` out of the place `e` into her inventory (what does not
--- fit goes back); judged again first (an inserter set up meanwhile). Returns the count.
+-- Take up to `want` of `item` out of the place `e` into her inventory (machine_empty.move);
+-- judged again first (an inserter set up meanwhile). Returns the count.
 local function take(c, e, item, want)
   if not (e and e.valid) then
     return 0
@@ -133,30 +133,7 @@ local function take(c, e, item, want)
   if n <= 0 then
     return 0
   end
-  local removed = inv.remove { name = item, count = n }
-  if removed <= 0 then
-    return 0
-  end
-  local put = c.entity.insert { name = item, count = removed }
-  if put < removed then
-    inv.insert { name = item, count = removed - put }
-  end
-  if put > 0 then
-    inv_watch.gained(c.entity)
-  end
-  if item == "coal" and put > 0 then -- (the early coal wait's trace: who takes what)
-    log(
-      string.format(
-        "[ai-companion] [COALTAKE] fetch: %d coal from %s at (%.1f,%.1f) (%d left)",
-        put,
-        e.name,
-        e.position.x,
-        e.position.y,
-        inv.get_item_count(item)
-      )
-    )
-  end
-  return put
+  return (machine_empty.move(c, inv, e, item, n))
 end
 
 -- No place open for `item`: searched again after RESCAN_TICKS, with whether a place holding it is

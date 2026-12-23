@@ -30,7 +30,15 @@
 --   into them again; a place is kept BOUND_TICKS (then the units' camp record, if any, is their
 --   danger), and with no way on her way is looked for again once she stands elsewhere or that
 --   bound has passed -- the pool's steps with a clear way go on meanwhile;
--- - walking(cid): whether she walks that way now (no flight from a structure ahead on it);
+-- - way_point(cid): the waypoint of that way she walks to now, nil in any fight of hers (its rules
+--   answer a worm as ever); walking(cid): whether there is one: no flight from a structure ahead
+--   on it (combat_unseen.threat), and neither a worm's spit nor a stop in its reach turns her
+--   round (combat_loop's look);
+-- - resumes(cid, e, rec, group): whether her fight `rec` on that way is won (no unit in `group`)
+--   inside a keep-off the way crosses: she walks on, no flight back out of it;
+-- - off_way(cid): she answers something else (an attack on the base): her way dropped, planned
+--   again from where she then stands -- the stranding and its bound stay, and past the bound the
+--   hold is over: what she answers moves her, not the stranding;
 -- - stands(cid): whether she is stranded (held or walking): her flights lead towards home
 --   (commands/combat_flight.lua's homeward flight);
 -- - fled(cid, e, group): a flight of hers from `group` begins (above);
@@ -38,8 +46,8 @@
 --   clearing owns her).
 -- storage.combat_stranded[cid] = {cid, since, bound (tick), x, y, name (the structure her straight
 -- way home enters first, when one does), ways = {points}, fled = {{x, y, radius, until_tick}},
--- none_at = {x, y, tick}, told = {[kind] = true}}
--- -- read by /fac_nests (nest_book.lua) for the controller ("walking" once her ways are taken):
+-- none_at = {x, y, tick}, told = {[kind] = true}, over = whether the hold ended at its bound (false
+-- again with no way on)} -- read by /fac_nests (nest_book.lua) for the controller (`over`: "walking"):
 -- the hold on its [WHY] path until she walks, the blocking nest a clearing target (P28).
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
@@ -170,6 +178,7 @@ function M.move(cid, e, goal, why)
     return nil
   end
   if not rec.ways then
+    rec.over = false -- (she stands until a way is found)
     local none = rec.none_at
     if none and u.distance(none, e.position) <= u.ARRIVE and game.tick < (none.tick or 0) + M.BOUND_TICKS then
       return nil -- (no way from here: looked for again once she stands elsewhere or a bound on)
@@ -180,6 +189,7 @@ function M.move(cid, e, goal, why)
       fault(rec, e, "none", "no way on: every way home meets units she fled from; she stands off their sight")
       return nil
     end
+    rec.over = true
     if not rec.walked then
       rec.walked = true
       tell(cid, e, "WHY", "past its bound: the least exposed way home taken, armed", why)
@@ -188,8 +198,6 @@ function M.move(cid, e, goal, why)
   return follow(cid, e, rec)
 end
 
--- Whether she walks her least exposed way home now (past the bound): a structure's keep-off on
--- it is crossed on purpose -- no flight from it (combat_unseen.threat); units met stay her loop's.
 -- Whether her recall is past its one bound (home_recall.since): her way home is then this
 -- module's least exposed one, its flights' places kept, whatever safe way there is.
 function M.overdue(cid)
@@ -197,9 +205,33 @@ function M.overdue(cid)
   return since ~= nil and game.tick >= since + M.BOUND_TICKS
 end
 
-function M.walking(cid)
+-- The first waypoint of her least exposed way home, nil with no such way planned.
+local function waypoint(cid)
   local rec = storage.combat_stranded and storage.combat_stranded[cid]
-  return rec ~= nil and rec.ways ~= nil
+  return rec and rec.ways and rec.ways[1]
+end
+
+function M.way_point(cid)
+  local fight = storage.combat_loop and storage.combat_loop[cid]
+  local on_way = not fight or fight.state == "defend" -- (the walk home is the errand's)
+  return on_way and waypoint(cid) or nil
+end
+
+function M.walking(cid)
+  return M.way_point(cid) ~= nil
+end
+
+function M.resumes(cid, e, rec, group)
+  local won = rec ~= nil and rec.state == "engage" and #group.units == 0
+  return won and waypoint(cid) ~= nil and flight_way.nest_danger(e, e.position) ~= nil
+end
+
+function M.off_way(cid)
+  local rec = storage.combat_stranded and storage.combat_stranded[cid]
+  if rec then
+    rec.ways = nil
+    rec.over = game.tick >= rec.bound
+  end
 end
 
 function M.stands(cid)

@@ -19,7 +19,8 @@
 -- goal (way_to), or why her walk home was given up -- the walker's verdict on the ground (kept
 -- while she is stranded) -- or her route home refused (`route` its points, `walk` its walk: held
 -- while it enters a keep-off).
---   migrate() -- a way kept by an older version dropped (looked for again at the next look)
+--   migrate() -- a way kept by an older version dropped, a stranded member's too (looked for again
+--                at the next look)
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
 local nest_clear = require("commands.nest_clear")
@@ -27,7 +28,6 @@ local defend = require("commands.combat_defend")
 local gathering = require("commands.nest_gather")
 local stranded = require("commands.combat_stranded")
 local recall = require("commands.home_recall")
-local dodge = require("commands.combat_dodge")
 local rule = require("commands.combat_engage_rule")
 local arms_ready = require("commands.arms_ready")
 local walks = require("commands.walk")
@@ -95,7 +95,7 @@ end
 -- (no way now: asked again at the next look; its route: held while it enters a keep-off) or its
 -- walk given up (kept while she is stranded), or her recall past its one bound
 -- (stranded.overdue), the bounded stranding's (commands/combat_stranded.lua); an attack answered
--- keeps her stranding and its bound.
+-- keeps her stranding and its bound, not its way (stranded.off_way).
 local function way_move(cid, e, wave)
   local order, refused = way_to(cid, e, wave)
   local move, rests
@@ -103,6 +103,7 @@ local function way_move(cid, e, wave)
     move, refused, rests = gathering.move(cid, e, order)
   end
   if not wave.home then
+    stranded.off_way(cid)
     return move
   elseif move and not stranded.overdue(cid) then
     stranded.clear(cid)
@@ -146,27 +147,29 @@ local function defend_errand(cid, e, nums, loop, guard)
 end
 
 -- A way kept by an older version may lack a field nest_gather.move reads (its order's base): every
--- kept way dropped on a mod change, found again by way_to at her next look.
+-- kept way dropped on a mod change, found again by way_to at her next look; a stranded member's
+-- way too, whose record may lack whether its hold is over (combat_stranded).
 function M.migrate()
   storage.combat_defend_way = {}
+  for cid in pairs(storage.combat_stranded or {}) do
+    stranded.off_way(cid)
+  end
 end
 
 -- Her step in the clearing's fight where its move holds her place (a structure shot from range, a
--- wait at the backline's home): on an arc round the target at her distance from it, else milling
--- round where she stopped (rec.mill_at, within ARRIVE) -- P28, his word: she keeps moving in a
--- fight, never holds a position. Out of the fight phase (gathering, placing) nil.
-local function fight_step(cid, e, rec, target)
+-- wait at the backline's home): round the target at her distance from it, off every other nest's
+-- danger (combat_engage_rule.safe_orbit), else milling where she stopped (mill_here) -- P28, his
+-- word: she keeps moving in a fight, never holds a position. Out of the fight phase (gathering,
+-- placing) nil.
+local function fight_step(cid, e, target)
   if not nest_clear.fighting(cid, false) then
     return nil
   end
-  if target and target.valid then
-    local distance = math.max(u.distance(e.position, target.position), u.ARRIVE)
-    return dodge.orbit(cid, e, target.position, distance).step
+  if not (target and target.valid) then
+    return rule.mill_here(cid, e)
   end
-  if not rec.mill_at or u.distance(e.position, rec.mill_at) > 2 * u.ARRIVE then
-    rec.mill_at = { x = e.position.x, y = e.position.y }
-  end
-  return rule.mill(cid, e, rec.mill_at)
+  local distance = math.max(u.distance(e.position, target.position), u.ARRIVE)
+  return rule.safe_orbit(cid, e, target.position, distance, nest_clear.fighting(cid, true))
 end
 
 -- A nest clearing's next move (nest_clear.step). Whether she has one.
@@ -188,7 +191,6 @@ local function clear_errand(cid, c, e, nums, loop)
   rec.target, rec.step = target, move.step
   if move.walk then
     walk_to(cid, rec, move.walk)
-    rec.mill_at = nil
     return true
   end
   if rec.walk then
@@ -199,7 +201,7 @@ local function clear_errand(cid, c, e, nums, loop)
     walks.still(e) -- (she mines: a step would end it)
     return true
   end
-  rec.step = rec.step or fight_step(cid, e, rec, target)
+  rec.step = rec.step or fight_step(cid, e, target)
   return true
 end
 

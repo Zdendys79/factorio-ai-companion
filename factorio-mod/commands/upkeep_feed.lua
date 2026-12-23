@@ -220,7 +220,7 @@ end
 local function steps_of(cid, c, n)
   local x, y = n.e.position.x, n.e.position.y
   if n.clear then
-    return { { type = "take_out", x = x, y = y, item = n.item, count = n.want } }, n.want
+    return { { type = "take_out", x = x, y = y, entity = n.e.name, item = n.item, count = n.want } }, n.want
   end
   local steps, count = {}, n.want
   local free = math.max(0, Need.free_of(c, n.item))

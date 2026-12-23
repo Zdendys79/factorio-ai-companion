@@ -160,6 +160,7 @@ function M.init()
   --   fuel is not urgent ("other" / "chest" -- its nearest fuel chest -- / "none"), kept
   --   FEEDS_RECHECK_TICKS (a "chest" record without a valid chest -- 0.16.177's first
   --   form -- is dropped),
+  --   hand_served (commands/upkeep_hand.lua),
   --   belt_fed = {["surface|place"] = {si, x, y}}: the boiler places a belt has fed (made by
   --   the scan)}
   storage.upkeep = storage.upkeep or {}
@@ -174,6 +175,7 @@ function M.init()
   storage.upkeep.chests = storage.upkeep.chests or {}
   -- (the books of 0.16.154 and before, at the top level: dropped)
   storage.upkeep.underfed, storage.upkeep.short, storage.upkeep.blocked = nil, nil, nil
+  Hand.init()
   -- (the parts' records set up -- and migrated -- with it, before any status read)
   for _, part in ipairs(PARTS) do
     part[2].init()
@@ -188,11 +190,9 @@ function M.burner_need(e, filling)
 end
 
 -- Whether a task of the controller's stands at an ensure_item step for the fuel itself
--- (Python's coal rescue, a build's coal): the ledger counts that step as a SUPPLY, never a
--- need, so coal_wanted_elsewhere misses it -- yet she is short of coal. Without this the
--- upkeep put the coal she had just fetched into a fuel chest (up to 4 stacks) and her
--- rescue waited 12-17 game minutes at the start of a run (smoke 40: [COALTAKE] rounds of
--- ~36 coal, the deficit unchanged; [COALPUT] insert steps of the upkeep into one chest).
+-- (a build's coal): the ledger counts that step as a SUPPLY, never a
+-- need, so coal_wanted_elsewhere misses it -- yet she is short of coal, and the upkeep would
+-- put the coal she just fetched for it into a fuel chest.
 -- A SOFT block: a need that is not urgent (more than URGENT_FUEL_S of fuel left) gets no
 -- coal from her meanwhile; an urgent one (a boiler about to die) still does
 -- (URGENT_FUEL_S: commands/upkeep_need.lua).
@@ -263,12 +263,19 @@ local function hold_off(cid, off, key, t)
   )
 end
 
+-- Whether companion `cid` serves the base's upkeep now: hers is on, or she stands in for it
+-- (upkeep_stand_in).
+local function serving(cid)
+  return storage.upkeep.enabled[cid] or StandIn.on(cid)
+end
+
 -- Forget the ended tasks: their keys freed, removed from the pool (nothing polls them); one
 -- that failed because she could not reach its burner, or a fight refused its step (a camp or a
 -- nest bars it), holds that burner off (hold_off) so the next scan does not send her straight back to
 -- it; any other failure -- her coal taken meanwhile, the slot filled by someone else -- holds
 -- nothing off: the next scan judges it afresh.
 local function prune(cid, mine)
+  local serves = serving(cid)
   storage.upkeep.backoff = storage.upkeep.backoff or {}
   local off = Part.per(storage.upkeep.backoff, cid)
   Part.ended_all(mine, function(key, t)
@@ -276,7 +283,7 @@ local function prune(cid, mine)
       hold_off(cid, off, key, t)
     elseif t.status == "done" then
       off[key] = nil -- served again: the back-off ends
-      Hand.note(cid, key, t) -- (the list for the controller)
+      Hand.note(cid, key, t, serves) -- (what the base's hand feeds)
     end
   end)
 end
@@ -347,12 +354,6 @@ local function scan(cid, c)
   for _, part in ipairs(PARTS) do
     guarded(part[1], part[2].scan, cid, c, acting, log_once)
   end
-end
-
--- Whether companion `cid` serves the base's upkeep now: hers is on, or she stands in for it
--- (upkeep_stand_in).
-local function serving(cid)
-  return storage.upkeep.enabled[cid] or StandIn.on(cid)
 end
 
 -- The tasks of the part `name` stopped for every companion whose upkeep is off -- her arms'

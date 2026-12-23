@@ -11,6 +11,8 @@
 --                                it leads to (then_walk: a way round); returns the table, which
 --                                its setter keeps to know its own walk. A walk set again goes
 --                                without `by`: it keeps its name
+--   goal(walk)                -- the target of the last walk `walk` leads to (itself when it leads
+--                                none): where a way round really takes her
 --   is_mine(cid, walk)        -- whether `walk` is the one that runs (none kept: no)
 --   stop(cid, e)              -- whatever walk runs ends
 --   drop(cid, walk, e)        -- the walk that runs ends only when it is `walk`
@@ -44,6 +46,13 @@ function M.set(cid, walk, by)
   M.init()
   storage.walking_queues[cid] = walk
   return walk
+end
+
+function M.goal(walk)
+  while walk.then_walk do
+    walk = walk.then_walk
+  end
+  return walk.target
 end
 
 function M.is_mine(cid, walk)

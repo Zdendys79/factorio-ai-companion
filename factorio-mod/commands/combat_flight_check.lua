@@ -52,7 +52,6 @@ local flight_way = require("commands.combat_flight")
 local threat = require("commands.combat_threat")
 local way_walk = require("commands.combat_way_walk")
 local dodge = require("commands.combat_dodge")
-local spots = require("commands.nest_turret_spots")
 local breakout = require("commands.combat_breakout")
 local seen_map = require("commands.seen_map")
 local walks = require("commands.walk")
@@ -150,7 +149,7 @@ function M.at_haven(cid, e, rec, flight, group, stand_tiles, bound)
     return "fight"
   end
   walks.drop(cid, flight.queue)
-  rec.step = dodge.orbit(cid, e, refuge, spots.SPOT_GAP).step
+  rec.step = dodge.round_refuge(cid, e, refuge)
   rec.deadline = math.max(rec.deadline, game.tick + threat.LOOK_TICKS)
   flight.check, flight.still = nil, nil
   return "circle"

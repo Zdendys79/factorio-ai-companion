@@ -114,8 +114,9 @@ local function ground(e, p)
   return "free"
 end
 
--- Whether her straight way from `from` to `p` crosses a seen enemy base or its danger (nest_at),
--- looked at every combat_flight.SAMPLE_STEP tiles; from within one (she is leaving it): no.
+-- Whether her straight way from `from` to `p` crosses a seen enemy base's danger -- by the leg test
+-- her look flees by (combat_flight.nest_on_leg), so a leg she starts never makes her flee --, or a
+-- wave; from within a danger (she is leaving it): no.
 local function crosses_nest(e, from, p)
   if wave_guard.on_way(e, p) then
     return true -- (a wave at the base, or its units, on her way: wave_guard)
@@ -123,15 +124,7 @@ local function crosses_nest(e, from, p)
   if nest_at(e, from) then
     return false
   end
-  local length = u.distance(from, p)
-  local count = math.max(1, math.ceil(length / flight_way.SAMPLE_STEP))
-  for k = 1, count do
-    local q = { x = from.x + (p.x - from.x) * k / count, y = from.y + (p.y - from.y) * k / count }
-    if nest_at(e, q) then
-      return true
-    end
-  end
-  return false
+  return flight_way.nest_on_leg(e, from, p) ~= nil
 end
 
 local function start_walk(cid, s, e, p, clipped)

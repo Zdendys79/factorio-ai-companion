@@ -36,8 +36,6 @@ local base_map = require("commands.base_map")
 
 local M = {}
 
-local CHEST_TYPES = { "container", "logistic-container" }
-
 local ROLES = { store = true, surplus = true }
 -- the roles whose chest gives what it holds and is barred to its slots (store_slots)
 local GIVING = { store = true }
@@ -369,18 +367,13 @@ function M.target_rank(chest, item)
   return r.at == "central" and 3 or 2
 end
 
--- The chest nearest to (x, y) within half a tile, or nil (the base map's).
-local function nearest_chest(x, y)
-  return base_map.nearest(game.surfaces[1], { x = x, y = y }, 0.5, CHEST_TYPES)
-end
-
 commands.add_command("fac_chest_role", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s+(%S+)%s*(%S*)%s*(%S*)$", cmd.parameter)
     local x, y, role = tonumber(args[1]), tonumber(args[2]), args[3]
     local item = args[4] ~= "" and args[4] or nil
     local at = args[5] ~= "" and args[5] or nil
-    local chest = nearest_chest(x, y)
+    local chest = base_map.chest_at(game.surfaces[1], { x = x, y = y })
     if not chest then
       u.json_response({ error = "no chest at " .. x .. "," .. y })
       return

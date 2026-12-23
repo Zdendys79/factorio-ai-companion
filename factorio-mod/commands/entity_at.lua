@@ -1,5 +1,6 @@
 -- The entity a task step means at a position (the task pool's "remove" step; its
 -- pick-up itself: task_pool_remove.lua).
+local nearest = require("commands.nearest")
 local rail_parts = require("commands.rail_parts")
 
 local M = {}
@@ -31,17 +32,10 @@ local function on_box(e, pos)
 end
 
 -- The nearest of `es` to `pos` facing `direction` (nil: any; rail_parts.same_direction), or nil.
-local function nearest(es, name, pos, direction)
-  local t, td = nil, nil
-  for _, e in ipairs(es) do
-    local d = (e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2
-    if
-      (not td or d < td) and (direction == nil or rail_parts.same_direction(name, e.direction, direction))
-    then
-      t, td = e, d
-    end
-  end
-  return t
+local function nearest_facing(es, name, pos, direction)
+  return nearest.closest_in(es, pos, function(e)
+    return direction == nil or rail_parts.same_direction(name, e.direction, direction)
+  end)
 end
 
 -- The names that may stand where a `name` was built: its own, and every kind of its
@@ -77,10 +71,10 @@ end
 function M.find(surface, name, pos, force, direction)
   local forces = step_forces(name, force)
   local query = { name = name, position = pos, radius = 1, force = forces }
-  local t = nearest(surface.find_entities_filtered(query), name, pos, direction)
+  local t = nearest_facing(surface.find_entities_filtered(query), name, pos, direction)
   if not (t and on_box(t, pos)) then
     query.name = kinds_of(name)
-    t = nearest(surface.find_entities_filtered(query), name, pos, direction)
+    t = nearest_facing(surface.find_entities_filtered(query), name, pos, direction)
   end
   if not t or not on_box(t, pos) then
     return nil

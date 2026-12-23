@@ -19,7 +19,8 @@
 --                                camps destroyed lately (roam_book.gone), stranded = the members
 --                                stranded out of the base (combat_stranded.lua: {cid, since,
 --                                bound, x, y, name of the structure barring her way home,
---                                walking: past its bound, her least exposed way home taken})}
+--                                walking: past its bound the hold is over, her least exposed way
+--                                home taken})}
 -- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
 -- dangers_near(si, box)        -> the seen structures whose danger may cover a point of the box
 --                                {x1, y1, x2, y2} (danger_at's chunks round such a point, the
@@ -349,14 +350,15 @@ function M.nests(si)
 end
 
 -- The members stranded out of the base (storage.combat_stranded, owned by
--- commands/combat_stranded.lua), each living one's record without her way points ("walking":
--- past its bound she walks her least exposed way home -- the hold over).
+-- commands/combat_stranded.lua), each living one's record without her way points ("walking": the
+-- hold over -- past its bound she walks her least exposed way home, a flight or an attack she
+-- answers on the way included).
 local function stranded()
   local list = {}
   for cid, rec in pairs(storage.combat_stranded or {}) do
     local c = storage.companions and storage.companions[cid]
     if c and c.entity and c.entity.valid then
-      local at = { cid = cid, since = rec.since, bound = rec.bound, walking = rec.ways ~= nil }
+      local at = { cid = cid, since = rec.since, bound = rec.bound, walking = rec.over == true }
       at.x, at.y, at.name = rec.x, rec.y, rec.name
       list[#list + 1] = at
     end

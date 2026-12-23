@@ -156,12 +156,12 @@ function M.protected(cid)
   return out
 end
 
--- The used slots of the chest nearest (x, y) within half a tile on `surface` -- what its
--- lift puts into her inventory -- and whether a chest stands there.
+-- The used slots of the chest at (x, y) on `surface` -- what its lift puts into her inventory --
+-- and whether a chest stands there.
 function M.chest_slots(surface, x, y)
-  local best = base_map.nearest(surface, { x = x, y = y }, 0.5, { "container", "logistic-container" })
-  local inv = best and best.get_inventory(defines.inventory.chest)
-  return inv and (#inv - inv.count_empty_stacks()) or 0, best ~= nil
+  local chest = base_map.chest_at(surface, { x = x, y = y })
+  local inv = chest and chest.get_inventory(defines.inventory.chest)
+  return inv and (#inv - inv.count_empty_stacks()) or 0, chest ~= nil
 end
 
 -- What may go for a room request: [{item, free, stacks}] most stacks first (then by name)

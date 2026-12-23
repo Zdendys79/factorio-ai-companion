@@ -16,6 +16,8 @@
 --   orbit(cid, e, centre, radius, safe) -- her step round `centre` at `radius` (the arcs and circles of
 --                            every movement in an attack, P28): towards the point one look's run
 --                            ahead on that circle, in her own sense of turning, by circle's turns
+--   round_refuge(cid, e, place) -- her step round a refuge (a turret, a guard, her backline's home)
+--                            at a turret spot's gap: the one circle she keeps to at any refuge
 --   orbit_goal(cid, e, centre, radius) -- that point one look's run ahead on the circle
 --   reverse(cid)          -- her orbit's sense of turning turned round (an arc's end)
 --   hit_share(e, stream, distance, interval) -- the share of a worm's spits (`stream`:
@@ -41,6 +43,7 @@ local geometry = require("commands.geometry")
 local nearest = require("commands.nearest")
 local flight_way = require("commands.combat_flight")
 local threat = require("commands.combat_threat")
+local spots = require("commands.nest_turret_spots")
 
 local M = {}
 
@@ -104,6 +107,10 @@ end
 
 function M.orbit(cid, e, centre, radius, safe)
   return M.circle(cid, e, M.orbit_goal(cid, e, centre, radius), safe)
+end
+
+function M.round_refuge(cid, e, place)
+  return M.orbit(cid, e, place, spots.SPOT_GAP).step
 end
 
 -- Her place `t` ticks into her turns at `speed` tiles a tick (her line along x, each look's

@@ -18,6 +18,7 @@
 local u = require("commands.init")
 local give_back = require("commands.give_back")
 local ledger = require("commands.task_pool_ledger")
+local nearest = require("commands.nearest")
 local targeting = require("commands.task_pool_targeting")
 
 local M = {}
@@ -30,21 +31,16 @@ local MODULE_TYPES = { "mining-drill", "assembling-machine", "furnace", "lab", "
 -- The machine with a module inventory nearest `pos` within SWAP_RADIUS, and that inventory.
 -- @return LuaEntity|nil, LuaInventory|nil
 local function nearest_machine(c, pos)
-  local best, best_inv, best_d = nil, nil, math.huge
   local found = c.entity.surface.find_entities_filtered {
     position = pos,
     radius = SWAP_RADIUS,
     type = MODULE_TYPES,
     force = c.entity.force,
   }
-  for _, e in ipairs(found) do
-    local inv = e.valid and e.get_module_inventory() or nil
-    local d = inv and ((e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2) or math.huge
-    if d < best_d then
-      best, best_inv, best_d = e, inv, d
-    end
-  end
-  return best, best_inv
+  local machine = nearest.closest_in(found, pos, function(e)
+    return e.get_module_inventory() ~= nil
+  end)
+  return machine, machine and machine.get_module_inventory()
 end
 
 -- A lookup set of the step's `replace` names (only real item names; none for an upgrade of

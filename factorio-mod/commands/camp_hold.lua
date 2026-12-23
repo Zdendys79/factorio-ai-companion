@@ -28,6 +28,10 @@
 --   walk planned by it with the nests' keep-off: walk_nest_way.plan);
 -- - refusal(cid): the cause of her step's refusal, in the words of a step a fight held (Python's
 --   build_queue_retry: its long wait, freed with the camp);
+-- - beside(e, pos, reach, group, here): the point beside `group` from which her legs from where she
+--   stands and on to `pos` (work within `reach` of it) keep out of every booked group's sight but
+--   `here`'s, or nil and why not (the way round of her step past its bound, and of the controller's
+--   walk: walk_nest_way.clear_way);
 -- - goes_on(cid, group): whether `group`'s hold of her is past its bound with a way round (it
 --   holds no step of hers);
 -- - refusals(): the registry's rows of the camps that refuse a step now, one a camp from its first
@@ -115,6 +119,7 @@ local function way_round(e, pos, reach, group, here)
   end
   return nil, "no way beside its sight keeps out of every group's"
 end
+M.beside = way_round
 
 -- Her step at `pos` refused by `group` (module header): the refusal's words in Python's terms --
 -- the failure of a step a fight held (build_queue_retry.FIGHT_HELD), its place, the camp's place

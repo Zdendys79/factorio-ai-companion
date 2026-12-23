@@ -8,6 +8,7 @@
 -- Fluids are not returned.
 local u = require("commands.init")
 local give_back = require("commands.give_back")
+local nearest = require("commands.nearest")
 
 local M = {}
 
@@ -15,20 +16,11 @@ M.RADIUS = 1 -- how far from the target the machine may stand (its centre)
 
 -- The assembling machine nearest pos within M.RADIUS (of `name` when given), or nil.
 local function nearest_machine(c, pos, name)
-  local filter = { position = pos, radius = M.RADIUS, force = c.entity.force }
+  local filter = { type = "assembling-machine", position = pos, radius = M.RADIUS, force = c.entity.force }
   if name then
     filter.name = name
   end
-  local target, best = nil, math.huge
-  for _, e in pairs(c.entity.surface.find_entities_filtered(filter)) do
-    if e.valid and e.type == "assembling-machine" then
-      local d = u.distance(e.position, pos)
-      if d < best then
-        target, best = e, d
-      end
-    end
-  end
-  return target
+  return nearest.closest_in(c.entity.surface.find_entities_filtered(filter), pos)
 end
 
 -- The free slots of `main` (her inventory) the machine's switch to another recipe needs

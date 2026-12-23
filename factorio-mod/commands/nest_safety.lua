@@ -45,8 +45,9 @@
 --   turrets, healed) and camp_fight(group, names, healed): that fight's one reckoning, the
 --   order's and each member's stand's at the camp (combat_stand);
 -- - note_stalemate(order, left): a fight that ended in a stalemate booked for the next judge of
---   its parts (P28: re-judged with the fight it measured): the ticks it fought over the ticks the
---   judge counted for it (order.span / ENGAGE_SLACK), scaled to the whole nest by the share of its
+--   its parts (P28: re-judged with the fight it measured; whether it was booked returned: a
+--   camp's, or one not fought yet, books nothing): the ticks it fought over the ticks the judge
+--   counted for it (order.span / ENGAGE_SLACK), scaled to the whole nest by the share of its
 --   parts killed (at least one: the least that was about to fall) -- compounded onto the ratio
 --   the span already held (storage.nest_measured[unit]); the judge's fight seconds are multiplied
 --   by the largest ratio of its parts, so the rounds it asks for grow ("ammo: ..."). The
@@ -306,7 +307,7 @@ function M.note_stalemate(order, left)
   local planned = (order.span or 0) / threat.ENGAGE_SLACK
   local fought = order.fought and game.tick - order.fought or 0
   if not order.parts or #order.parts == 0 or planned <= 0 or fought <= 0 then
-    return
+    return false
   end
   local killed = math.max(#order.parts - (left or #order.parts), 1)
   -- (measured against the span the stored ratio already lengthened: compounded)
@@ -319,6 +320,7 @@ function M.note_stalemate(order, left)
     local count = (storage.nest_stalemates[rec.unit] or {}).count or 0
     storage.nest_stalemates[rec.unit] = { count = count + 1, arms = arms }
   end
+  return true
 end
 
 -- Whether member `m`'s arms differ from `was` (her arms at the stalemate): another gun, ammo or

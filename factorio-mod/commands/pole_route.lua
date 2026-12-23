@@ -13,8 +13,9 @@
 -- a hop within the wire reach of both poles (prototype get_max_wire_distance, less
 -- HOP_MARGIN); a spot where the pole can be placed, now or once she cleared the trees and rocks on
 -- it (clearable.placeable: a chain goes straight through a wood, the lay fells them), never an
--- avoided, reserved (commands/reserved_tiles.lua; a prepared pole place excepted), kept-off
--- or endangered tile (a seen nest's or a camp's danger: task_pool_hold_refusal.place_danger);
+-- avoided tile, none kept for a later build (commands/kept_ground.lua; a prepared pole place
+-- excepted) and no endangered one (a seen nest's or a camp's danger:
+-- task_pool_hold_refusal.place_danger);
 -- a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
 -- generator's network with room for a wire (fewer than the prototype's
 -- auto_connect_up_to_n_wires copper connections; a full one may still cover a supply
@@ -37,15 +38,12 @@
 --   "deadline"|"no_start" (the named pole missing or full, no plant pole with room)|
 --   "error" (the mod failed, logged)|"cancelled"} or {error = "unknown id"}
 -- /fac_pole_route_cancel <id>|all -- ends a search ("cancelled") or drops every one
--- /fac_keep_off <owner> add x1 y1 x2 y2 | remove | list; /fac_keep_off clear
---   rectangles no pole route may take (planned expansions), by owner (not "clear"; an
---   identical rectangle is added once)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local clearable = require("commands.clearable")
-local reserved = require("commands.reserved_tiles")
+local reserved_tiles = require("commands.reserved_tiles")
 local State = require("commands.pole_route_state")
-local keep_off = require("commands.keep_off")
+local kept_ground = require("commands.kept_ground")
 local build_area = require("commands.build_area")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 
@@ -190,18 +188,18 @@ local function in_rects(rects, cx, cy)
   return false
 end
 
--- Whether a tile of the pole's footprint at (tx, ty) is avoided, reserved (but as a prepared
--- pole place: reserved_tiles.bars_pole) or kept off (the shared register's boxes or the
--- search's own).
+-- Whether a tile of the pole's footprint at (tx, ty) is avoided, kept for a later build
+-- (ctx.kept: kept_ground.look) or in one of the search's own boxes.
 local function footprint_barred(s, tx, ty, ctx)
   local size = s.size or 1
   for ix = 0, size - 1 do
     for iy = 0, size - 1 do
-      if s.avoid[key(tx + ix, ty + iy)] or reserved.bars_pole(tx + ix, ty + iy) then
-        return true
-      end
       local cx, cy = tx + ix + 0.5, ty + iy + 0.5
-      if in_rects(ctx.keep_off, cx, cy) or in_rects(s.keep_off, cx, cy) then
+      if
+        s.avoid[key(tx + ix, ty + iy)]
+        or in_rects(s.keep_off, cx, cy)
+        or kept_ground.owner_at(ctx.kept, cx, cy)
+      then
         return true
       end
     end
@@ -495,7 +493,8 @@ function M.tick()
   storage.pole_route_passes = (storage.pole_route_passes or 0) + 1
   local prof = storage.pole_route_passes % PROFILE_EVERY == 0 and helpers.create_profiler()
   local surf = game.surfaces[1]
-  local ctx = { keep_off = keep_off.rects() }
+  -- (a pole may take a place prepared for one)
+  local ctx = { kept = kept_ground.look(reserved_tiles.is_pole_site) }
   for j = 0, n - 1 do
     work_guarded(surf, book, running[(first + j) % #running + 1], share, ctx)
   end

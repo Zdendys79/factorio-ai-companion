@@ -332,6 +332,15 @@ function M.nearest(surface, position, radius, types, force, accept)
   return nearest.closest_in(found, position, accept)
 end
 
+local CHEST_TYPES = { "container", "logistic-container" }
+-- how far from a chest's spot its centre may lie: half a tile, never the next tile's chest
+local CHEST_RADIUS = 0.5
+
+-- The chest standing at `spot` ({x, y}), or nil: the one answer to "which chest is meant there".
+function M.chest_at(surface, spot)
+  return M.nearest(surface, spot, CHEST_RADIUS, CHEST_TYPES)
+end
+
 -- How far from a tile the centre of a building covering it may lie: a rocket silo's (9x9)
 -- corner reaches a tile 4.5 x sqrt(2) + 0.5 tiles from its centre.
 local COVER_REACH = 7

@@ -1,4 +1,5 @@
--- AI Companion - nearest-entity / nearest-tile search shared by fac_world_nearest and
+-- AI Companion - the nearest entity or tile: closest_in picks it from a list, hand_target the one
+-- a hand-over means; nearest_entity / nearest_tile are the search shared by fac_world_nearest and
 -- fac_resource_nearest. WHY: a single capped find_entities_filtered returns an arbitrary
 -- subset, so "nearest of the first N found" is not the nearest; here the search grows
 -- ring by ring and the answer is the true minimum distance within the first ring that
@@ -33,6 +34,23 @@ function M.closest_in(list, pos, accept)
     end
   end
   return best
+end
+
+-- how far from the position of a hand-over the centre of the machine or chest meant may lie
+local HAND_RADIUS = 1
+
+-- Why: a take or a load names its machine by the position of its centre; a neighbour must never be
+-- served for one that is gone. What: the entity a hand-over of the companion `c` at `pos` means --
+-- the nearest within HAND_RADIUS of the kind `name` (nil: any) that `accept(e)` takes (nil: each) --,
+-- or nil; never herself, never an ore tile (it may lie as close as a chest standing on its patch).
+function M.hand_target(c, pos, name, accept)
+  local near = c.entity.surface.find_entities_filtered { position = pos, radius = HAND_RADIUS }
+  return M.closest_in(near, pos, function(e)
+    return e ~= c.entity
+      and e.type ~= "resource"
+      and (name == nil or e.name == name)
+      and (accept == nil or accept(e))
+  end)
 end
 
 -- Circle radii tried in order; past the last one the whole MAX_HALF square is searched.

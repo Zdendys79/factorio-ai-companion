@@ -333,7 +333,7 @@ end
 function M.fled(cid, c, why, group)
   local order = orders()[cid]
   local woke = roused(order, cid, c, why, group)
-  if not woke and order and current(order) and order.backline and order.phase ~= "gather" then
+  if not woke and reads.paused(cid, group) then
     -- (the backline's method: a flight to its turrets is a pause, its bound the order's deadline)
     local about = string.format("nest=(%.0f,%.0f)", order.x, order.y)
     combat_log.change(cid, c.entity, "clear", about, why .. ": a pause, the order goes on")
@@ -464,7 +464,11 @@ local function settle(order)
     finish(order, "interrupted", "a member is gone")
     return nil
   end
-  clear_progress.away(order, members)
+  local called = clear_progress.base_hit(order) or clear_progress.away(order, members)
+  if called then
+    finish(order, "interrupted", called)
+    return nil
+  end
   if order.phase == "gather" then
     if gathered(order) then
       to_backline(order, members)

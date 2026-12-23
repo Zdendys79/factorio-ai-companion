@@ -13,11 +13,20 @@
 -- no current order; refused(cid, group): why the order's own judge refuses the fight with `group`
 -- as she sees it (a camp's: nest_safety.judge_camp again, the units seen by name and every armed
 -- member of the order -- one unit more than it counted is no reason by itself; a nest's: more
--- units than it reckoned with), or nil; flight_why(cid, why, group, own): a flight's reason with
--- both numbers and that judge's word (on its own units only: nest_gather.its_units);
+-- units than it reckoned with and not won when judged anew: beyond), or nil; beyond(order, seen,
+-- names): why the order no longer wins once `seen` units (kinds `names`) pass its reckoning --
+-- judged anew by the judge that gave it (nest_units_judge.defenders_why: its armed members beside
+-- its backline as it stands -- the planned turrets and magazines before the fight, the armed
+-- placed ones and the rounds they hold in it, at least nest_backline.MIN_TURRETS), nil when
+-- still won (the reckoning raised to `seen`: no pause and no new judge for it); one judge per
+-- seen count (order.judged[seen] = why or false: a nest spawns all the time); flight_why(cid, why,
+-- group, own): a flight's reason with both numbers and that judge's word (on its own units only:
+-- nest_gather.its_units);
 -- camp_members(cid): the armed members of her camp order in its fight (the camp's one reckoning
 -- at her stand: combat_stand), else nil; reckoned(order): the most units the order reckoned with;
--- overrun(order): why its backline meets more in the nest's area, or nil.
+-- overrun(order): why its backline meets more in the nest's area than it wins (beyond), or nil;
+-- paused(cid, group): whether her flight from `group` is a pause of her order's backline method
+-- (past its gather) -- never one from units it does not win (refused).
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
@@ -26,6 +35,9 @@ local safety = require("commands.nest_safety")
 local place = require("commands.nest_backline_place")
 local fight = require("commands.nest_fight")
 local roam_book = require("commands.roam_book")
+local units_judge = require("commands.nest_units_judge")
+local tools = require("commands.combat_tools")
+local backline_rule = require("commands.nest_backline")
 
 local M = {}
 
@@ -66,8 +78,8 @@ function M.fighting(cid, stepping)
   return out
 end
 
--- The defenders the judge counts at the order's spawners still standing (nest_safety.defenders).
-local function defenders(order)
+-- The order's parts still standing, as the judge reads them ({type, name}).
+local function live_parts(order)
   local parts = {}
   for unit in pairs(order.units) do
     local part = nest_book.entity_of(unit)
@@ -75,7 +87,7 @@ local function defenders(order)
       parts[#parts + 1] = { type = part.type, name = part.name }
     end
   end
-  return safety.defenders(parts)
+  return parts
 end
 
 -- Whether the order's members within reach of the fight (her watch of `group`'s centre plus its
@@ -103,14 +115,8 @@ function M.reckoned(order)
   if order.camp then
     return order.camp.units
   end
-  return order.reckoned or defenders(order) + (order.backline and order.backline.beyond or 0)
-end
-
--- Why an order with a backline meets more units in the nest's area than it reckoned with
--- ("units: ..."), or nil.
-function M.overrun(order)
-  local seen, holds = order.backline and #fight.units_of(order) or 0, M.reckoned(order)
-  return seen > holds and string.format("units: %d in the nest, it reckoned %d", seen, holds) or nil
+  local beyond = order.backline and order.backline.beyond or 0
+  return order.reckoned or safety.defenders(live_parts(order)) + beyond
 end
 
 -- The armed members of `order` (nest_safety.members: kit and rounds read now).
@@ -122,6 +128,76 @@ local function armed(order)
     end
   end
   return out
+end
+
+-- The turrets of the order's backline beside its guns now and the rounds they hold (beyond).
+local function backline_now(order, turret)
+  local backline = order.backline
+  if order.phase ~= "fight" then
+    return backline.count, backline.count * backline.each * turret.magazine
+  end
+  local count, rounds = 0, 0
+  for _, rec in ipairs(order.placed or {}) do
+    if not (rec.left or rec.move) and tools.armed(rec.turret) then
+      count = count + 1
+      rounds = rounds + rec.turret.get_item_count(backline.ammo) * turret.magazine
+    end
+  end
+  return count, rounds
+end
+
+-- Why the order's fight of `seen` units of kinds `names` is not won now (beyond), or nil.
+local function judged_anew(order, seen, names)
+  local group = armed(order)
+  local turret = #group > 0 and order.backline and tools.turret(group[1].e.force, order.backline.ammo)
+  if not turret then
+    return #group > 0 and "no backline to fight them beside (P28)" or "no armed member"
+  end
+  local count, loaded = backline_now(order, turret)
+  if count < backline_rule.MIN_TURRETS then
+    return string.format("%d armed turret(s) of its backline, at least %d", count, backline_rule.MIN_TURRETS)
+  end
+  local beside = { count = count, turret = turret, on_turret = units_judge.on_turret(turret) }
+  local evo = game.forces.enemy.get_evolution_factor(game.surfaces[order.si])
+  local near = { live = seen, booked = 0, names = names }
+  local why, rounds = units_judge.defenders_why(group, live_parts(order), evo, beside, near)
+  if why or rounds <= loaded then
+    return why
+  end
+  return string.format("ammo: its %d turrets fire %d rounds, hold %d", count, math.ceil(rounds), loaded)
+end
+
+function M.beyond(order, seen, names)
+  if seen <= M.reckoned(order) then
+    return nil
+  end
+  order.judged = order.judged or {}
+  local why = order.judged[seen]
+  if why == nil then
+    why = judged_anew(order, seen, names) or false
+    order.judged[seen] = why
+    order.reckoned = not why and seen or order.reckoned
+  end
+  return why or nil
+end
+
+-- The kinds of a list of units (each with its name), once each.
+local function kinds(list)
+  local out, had = {}, {}
+  for _, one in ipairs(list) do
+    if not had[one.name] then
+      had[one.name], out[#out + 1] = true, one.name
+    end
+  end
+  return out
+end
+
+function M.overrun(order)
+  local seen = order.backline and fight.units_of(order) or {}
+  local holds = M.reckoned(order)
+  local why = M.beyond(order, #seen, kinds(seen))
+  local text = "units: %d in the nest, it reckoned %d; judged anew: %s"
+  return why and string.format(text, #seen, holds, why) or nil
 end
 
 function M.camp_members(cid)
@@ -136,12 +212,23 @@ function M.refused(cid, group)
   elseif order.camp then
     return safety.judge_camp(armed(order), (roam_book.names_of(group)))
   end
-  local reckoned = M.reckoned(order)
-  return #group.units > reckoned and string.format("%d units, it reckoned %d", #group.units, reckoned) or nil
+  local reckoned, names = M.reckoned(order), {}
+  for name in pairs((roam_book.names_of(group))) do
+    names[#names + 1] = name
+  end
+  local seen = #group.units
+  local why = M.beyond(order, seen, names)
+  return why and string.format("%d units, it reckoned %d; judged anew: %s", seen, reckoned, why) or nil
 end
 
 function M.expected(cid, group)
   return order_of(cid) ~= nil and M.refused(cid, group) == nil
+end
+
+function M.paused(cid, group)
+  local order = order_of(cid)
+  local more = group and group.units and M.refused(cid, group)
+  return order ~= nil and order.backline ~= nil and order.phase ~= "gather" and not more
 end
 
 function M.flight_why(cid, why, group, own)

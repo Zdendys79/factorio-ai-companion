@@ -1,4 +1,23 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.360
+  Changes:
+    - A take or a load serves only the entity meant: its centre within 1 tile, of the kind the step names.
+    - A stock or side-feed take is judged again on arrival; a store that became a feeding chest is refused.
+    - /fac_companion_inventory no longer takes a position; the coal trace names its task.
+    - No companion puts coal away while the base is fed by hand, whoever feeds it; a coal round takes every store it
+      needs in one route and gives way to a burner about to go dry or a plant about to go dark.
+    - Wood above 100 (before: 200) is put away while no production makes the small poles.
+    - A companion circles her refuge while she waits there for a group she cannot kill; on a stranded companion's last
+      way home a worm in reach no longer turns her round; one order decides the side of every step out of a danger.
+    - A camp is booked only when every unit of a group kept its place; a leg that cuts a keep-off is always seen.
+    - The ground kept for later builds is read by one command, /fac_kept_ground.
+    - A group of units is fled as an approach only after two looks nearer; attackers leaving a still crowd count as a group
+      of their own.
+    - A clearing's order ends when the base is hit or nothing falls within its window; more units seen are judged again.
+    - A belt swap places its whole first stage or nothing.
+    - /fac_move_to goes round seen nests and camps; a goal in a nest's danger is moved to the nearest ground off it and
+      the reply says so; with no clear way the walk is refused with its cause.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.359
   Changes:
     - A place in a danger, or one no walk reached, is passed over by every part of the upkeep; a surplus whose only

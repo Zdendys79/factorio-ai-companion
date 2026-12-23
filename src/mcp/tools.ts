@@ -284,7 +284,7 @@ export const TOOLS: Record<string, {
     }
   },
   building_empty: {
-    desc: "Extract items from nearby entity into companion inventory (radius 5)",
+    desc: "Extract items from the machine or chest whose centre is within 1 tile of x, y into companion inventory",
     rcon: "/fac_building_empty {companionId} {itemName} {count} {x} {y}",
     params: {
       companionId: { type: "number", required: true },
@@ -295,7 +295,7 @@ export const TOOLS: Record<string, {
     }
   },
   building_fill: {
-    desc: "Fill nearby entity with items from companion inventory (radius 3)",
+    desc: "Fill the machine or chest whose centre is within 1 tile of x, y with items from companion inventory",
     rcon: "/fac_building_fill {companionId} {itemName} {count} {x} {y}",
     params: {
       companionId: { type: "number", required: true },

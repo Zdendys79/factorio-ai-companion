@@ -44,8 +44,8 @@ local function resolve(t, step)
   return pos, step.item, count, nil
 end
 
--- {type="fill", x=, y=, item=NAME, count=N}: up to N of the item from her inventory
--- into the entity closest to (x, y) -- fac_building_fill's load (machine_fill.fill).
+-- {type="fill", x=, y=, entity=NAME|nil, item=NAME, count=N}: up to N of the item from her
+-- inventory into the entity (of that name) at (x, y) -- fac_building_fill's load (machine_fill.fill).
 -- Not a need of the task (derive_needs): it loads what she holds FREE, up to N -- what
 -- she holds less what other tasks reserved (ledger.free_count, as the fuel and insert
 -- steps since 0.16.173 -- factorio-ai STATUS item 8h: a fill took another task's
@@ -67,24 +67,30 @@ function M.run_fill(c, t, step)
         others
       )
   end
-  local r = machine_fill.fill(c, pos, item, math.min(count, math.max(have, 0)))
+  local r = machine_fill.fill(c, pos, item, math.min(count, math.max(have, 0)), step.entity)
   if r.error then
     return false, r.error
   end
   return true, nil, r
 end
 
--- {type="take_out", x=, y=, item=NAME, count=N}: up to N of the item out of the entity
--- closest to (x, y) -- its chest, crafter output or fuel inventory -- into her inventory:
--- fac_building_empty's take (machine_empty.empty). Taking none is no failure (as the
--- command: the caller reads extracted). Result {extracted, item}.
+-- {type="take_out", x=, y=, entity=NAME|nil, item=NAME, count=N, store=true|nil}: up to N of the
+-- item out of the entity (of that name) at (x, y) -- its chest, crafter output or fuel
+-- inventory -- into her inventory: fac_building_empty's take (machine_empty.empty). Taking none is
+-- no failure (as the command: the caller reads extracted); a named entity that is gone is one, and
+-- with `store` a source she may not take from now. Result {extracted, item}.
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_take_out(c, t, step)
   local pos, item, count, err = resolve(t, step)
   if err then
     return false, err
   end
-  return true, nil, machine_empty.empty(c, pos, item, count)
+  local from = { entity = step.entity, store = step.store, task = t.id }
+  local r = machine_empty.empty(c, pos, item, count, from)
+  if r.error then
+    return false, r.error
+  end
+  return true, nil, r
 end
 
 -- The belts a take_belt step takes from: with `purge` every one covering `pos`, else the last

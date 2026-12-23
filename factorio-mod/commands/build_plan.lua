@@ -5,7 +5,9 @@
 -- fills (fuel, material), and what it takes down first (removals: an upgrade's old
 -- buildings, their items reused) -- and the mod splits it into its own steps itself:
 --   1. every part ensured (gathered, fetched or crafted) -- as many as the removals
---      will not give back, so the old buildings stand until the rest is in hand;
+--      will not give back, so the old buildings stand until the rest is in hand (a plan
+--      "whole_first": every part, none counted from the removals -- a base swap cuts a
+--      working belt only once its whole new belt is in her hand);
 --      with a resource, the new primary piece's tile checked too (set_position,
 --      verify_tile) -- both before anything old is taken down;
 --   2. the removals, optional (one already gone is only noted; the next pass makes
@@ -63,7 +65,7 @@
 --   "removals": [{"entity": NAME, "x": X, "y": Y}, ...] | nil,
 --   "turns": [{"entity": NAME, "x": X, "y": Y, "dir": 0-3, "from": 0-3}, ...] | nil,
 --     ("from": the way it faced when the plan was made)
---   "by_piece": true | nil}
+--   "by_piece": true | nil, "whole_first": true | nil}
 
 local belt_runs = require("commands.belt_runs")
 local build_plan_check = require("commands.build_plan_check")
@@ -232,7 +234,8 @@ local function expand_refusal(plan, force, water, bad, unseen)
   return nil
 end
 
--- The plan's parts: their items in order, the count of each, and what the removals give.
+-- The plan's parts: their items in order, the count of each, and what the removals give
+-- (nothing counted for a plan "whole_first": stage 1 gathers every part).
 local function part_counts(plan, water)
   local LANDFILL = landfill_tile.ITEM
   local order, counts = {}, {}
@@ -252,7 +255,7 @@ local function part_counts(plan, water)
     local item, n = rail_parts.item_of(r.entity)
     given[item] = (given[item] or 0) + n
   end
-  return order, counts, given
+  return order, counts, plan.whole_first and {} or given
 end
 
 -- Stage 1 and the resource check: the parts the removals will not give back, the new site.

@@ -73,6 +73,7 @@ M.BOOKS = {
   "scout_spiral",
   "stand_holds",
   "stock_surplus",
+  "threat_course",
   "threat_near",
   "wait_yields",
   "walk_last_arrived",

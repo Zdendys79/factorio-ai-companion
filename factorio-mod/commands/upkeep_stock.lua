@@ -89,6 +89,9 @@ function M.building(cid)
   return false
 end
 
+-- the steps whose entity only tells the machine a hand-over goes to: it is no item of hers
+local HANDED_TO = { take_out = true, fill = true }
+
 -- The items one step names: what it places, takes up, lays, fills or gathers.
 local function step_items(s)
   local out = {}
@@ -97,7 +100,7 @@ local function step_items(s)
       out[#out + 1] = item
     end
   end
-  if s.entity then
+  if s.entity and not HANDED_TO[s.type] then
     out[#out + 1] = (rail_parts.item_of(s.entity))
   end
   for _, piece in ipairs(s.pieces or {}) do
@@ -266,9 +269,12 @@ local function submit_take(k, item, want, have)
     return
   end
   local at = source.entity.position
-  local r = ledger.submit_task(k.cid, {
-    { type = source.step, x = at.x, y = at.y, item = item, count = math.min(want, source.count) },
-  }, "upkeep", priority_of(want))
+  local step = { type = source.step, x = at.x, y = at.y, item = item, count = math.min(want, source.count) }
+  if source.step == "take_out" then
+    -- (she takes from that machine or store alone, and only while it still is a source of hers)
+    step.entity, step.store = source.entity.name, true
+  end
+  local r = ledger.submit_task(k.cid, { step }, "upkeep", priority_of(want))
   if r.task_id then
     k.mine[item] = r.task_id
     k.from[item] = pos_key(at)

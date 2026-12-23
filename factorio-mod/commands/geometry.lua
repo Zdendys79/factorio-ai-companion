@@ -19,6 +19,8 @@
 -- - widen(box, x, y): `box` {x1, y1, x2, y2} (one with no corners yet: empty) grown to hold a point;
 -- - box_of(points): the box of a list of points ({} for none);
 -- - box_middle(box): the middle of a box that holds a point, and half its diagonal;
+-- - route(stops, from): the stops of one trip from the point `from` in walking order, each the
+--   nearest to the one before it.
 -- - box_gap(box, p): how far point p lies from the box (0 inside it): no point of the box is nearer.
 local M = {}
 
@@ -81,6 +83,27 @@ end
 function M.box_middle(box)
   local _, _, diagonal = M.unit(box.x2 - box.x1, box.y2 - box.y1)
   return { x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2 }, diagonal / 2
+end
+
+-- The index of the point of `points` nearest to `from` (the first of equals).
+local function nearest_index(points, from)
+  local best, best_length = nil, math.huge
+  for i, p in ipairs(points) do
+    local _, _, length = M.unit(p.x - from.x, p.y - from.y)
+    if length < best_length then
+      best, best_length = i, length
+    end
+  end
+  return best
+end
+
+function M.route(stops, from)
+  local left, walked = { table.unpack(stops) }, {}
+  while #left > 0 do
+    from = table.remove(left, nearest_index(left, from))
+    walked[#walked + 1] = from
+  end
+  return walked
 end
 
 function M.box_gap(box, p)

@@ -77,6 +77,17 @@ function M.dry_tick(n)
   return game.tick + math.floor(t * 60)
 end
 
+-- Why: a hand-fed boiler's full slot lasts less than URGENT_FUEL_S, so its task always comes first; a
+-- coal round that gave way to each would go back to the plant after every store.
+-- What: whether the open fuel task `t` cannot wait for the round's next store: a burner about to go
+-- dry, or the plant dark or about to be (PLANT_DARK_S).
+function M.cannot_wait(t)
+  if t.comes_first == priority.FIRST_PLANT then
+    return t.dry_tick ~= nil and t.dry_tick <= game.tick + M.PLANT_DARK_S * 60
+  end
+  return t.comes_first == priority.FIRST_DRY
+end
+
 -- The comes_first of a fetch serving the needs `short` (upkeep_batch.short_entry): FIRST_DRY
 -- when any of them is a burner about to go dry (it is never held), else FIRST_PLANT when any
 -- is the plant's, else nil.

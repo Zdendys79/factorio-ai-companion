@@ -1,6 +1,8 @@
--- The keep-off register (/fac_keep_off): rectangles of tile centres, by owner, that no
--- pole route (pole_route.lua) and no pipeline (pathfind.lua) may take -- the tiles Python
--- plans for later parts.
+-- The keep-off register (/fac_keep_off): rectangles of tile centres, by owner -- the ground
+-- Python plans for later parts. A search asks for them together with the reserved tiles, less its
+-- own (kept_ground.lua: the pole routes, the emergency chest, Python's route and site searches);
+-- the builds one owner's ground refuses: queues_build.STRICT_KEEP_OFF. This file owns the
+-- register; a run's start clears it.
 -- /fac_keep_off <owner> add x1 y1 x2 y2 | remove | list; /fac_keep_off clear
 --   (owner not "clear"; an identical rectangle is added once) -> {owner, rects} or
 --   {cleared} or {error}
@@ -8,12 +10,13 @@ local u = require("commands.init")
 
 local M = {}
 
--- Every rectangle of the register, of all owners.
-function M.rects()
+-- Every rectangle of the register with its owner {{owner = name, rect = {x1, y1, x2, y2}}, ...},
+-- those of the owners `passes(owner)` accepts left out.
+function M.rects(passes)
   local out = {}
-  for _, rects in pairs(storage.keep_off or {}) do
-    for _, r in ipairs(rects) do
-      out[#out + 1] = r
+  for owner, rects in pairs(storage.keep_off or {}) do
+    for _, rect in ipairs(passes(owner) and {} or rects) do
+      out[#out + 1] = { owner = owner, rect = rect }
     end
   end
   return out

@@ -152,12 +152,12 @@ function M.wave_at(si, p, margin)
 end
 
 -- The attack hitting surface `si` now whose last hit is the newest (an attack with damage within
--- HOT_TICKS), or nil.
-function M.hot(si)
+-- HOT_TICKS) -- of those `keep(rec)` takes, when given --, or nil.
+function M.hot(si, keep)
   local best
   for _, id in pairs((storage.attack_book or {}).open or {}) do
     local rec = storage.attack_book.attacks[id]
-    if hot_on(rec, si) and (not best or rec.last > best.last) then
+    if hot_on(rec, si) and (not keep or keep(rec)) and (not best or rec.last > best.last) then
       best = rec
     end
   end

@@ -60,7 +60,6 @@ M.JUDGE_TICKS = 3600 -- a game minute between two judgements of her side feeds
 M.PRIORITY = 1.01 -- an upkeep task's lowest need (upkeep_need.MIN_P)
 local WAIT_LOG_TICKS = 18000
 M.LOG_BOOKS = { side_wait = WAIT_LOG_TICKS }
-local CHEST_TYPES = { "container", "logistic-container" }
 M.WOOD = Book.WOOD
 
 function M.init()
@@ -201,9 +200,18 @@ end
 -- The top-up steps of `low`: `count` taken out of the store `store` (never crafted, never
 -- mined: P3) and put into the chest.
 local function store_steps(low, store, count)
-  local e = low.entity
+  local e, at = low.entity, store.position
   return {
-    { type = "take_out", x = store.position.x, y = store.position.y, item = low.item, count = count },
+    -- (store: the chest must still be one on her arrival)
+    {
+      type = "take_out",
+      x = at.x,
+      y = at.y,
+      entity = store.name,
+      store = true,
+      item = low.item,
+      count = count,
+    },
     { type = "insert", x = e.position.x, y = e.position.y, entity = e.name, item = low.item, count = count },
   }
 end
@@ -343,16 +351,11 @@ function M.stop(cid, acting)
   end
 end
 
--- The chest nearest to (x, y) within half a tile, or nil (the base map's).
-local function chest_at(x, y)
-  return base_map.nearest(game.surfaces[1], { x = x, y = y }, 0.5, CHEST_TYPES)
-end
-
 commands.add_command("fac_side_feed", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s+(%S+)$", cmd.parameter)
     local x, y = tonumber(args[1]), tonumber(args[2])
-    local chest = chest_at(x, y)
+    local chest = base_map.chest_at(game.surfaces[1], { x = x, y = y })
     if not chest then
       u.json_response({ error = "no chest at " .. x .. "," .. y })
       return

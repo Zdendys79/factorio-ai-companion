@@ -41,8 +41,7 @@ if [ -n "$lua_files" ]; then
     [ -z "$f" ] && continue
     # A) Tie-break first-vs-nearest: find_entities_filtered{...}[1] added -- picks the
     #    FIRST match, not the nearest to target. Real bug 2x tonight (fac_inserter_set_filter,
-    #    fac_building_rotate) before fac_building_empty/_fill's nearest-by-distance pattern
-    #    was copied over.
+    #    fac_building_rotate) before the nearest one was taken (commands/nearest.lua, closest_in).
     # Joined per-hunk, not per-line (independent Workflow review, 2026-07-05): a single-line
     # grep misses the multi-line table-constructor style already used at control.lua:291 /
     # commands/queues.lua:974 / commands/combat.lua:13, e.g.:
@@ -75,8 +74,8 @@ if [ -n "$lua_files" ]; then
     if [ -n "$hits" ]; then
       echo "[pre-commit][BLOCK] $f: find_entities_filtered{...}[1] added -- this takes the"
       echo "  FIRST match, NOT the nearest to target. If >1 candidate could ever be in range,"
-      echo "  select nearest by distance instead (pattern: fac_building_empty/_fill in"
-      echo "  building.lua). If genuinely only ever one candidate, add a comment saying so."
+      echo "  select nearest by distance instead (pattern: closest_in in"
+      echo "  commands/nearest.lua). If genuinely only ever one candidate, add a comment saying so."
       echo "$hits"
       fail=1
     fi

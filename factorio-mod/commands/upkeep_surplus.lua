@@ -217,7 +217,7 @@ end
 
 -- A fuel's keep (in stacks; nil: none of it put away now) and its target (in items).
 local function fuel_keep_of(k, item, stack)
-  local keep = FuelKeep.keep(k.cid, k.c, item)
+  local keep = FuelKeep.keep(k.c, item)
   local below = (M.KEEP_SHARE - M.TARGET_SHARE) * stack
   return keep and keep / stack, keep and math.max(0, math.floor(keep - below))
 end

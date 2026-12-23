@@ -326,6 +326,7 @@ function M.submit_task(cid, steps, kind, p)
   local task_id = storage.next_task_id
   storage.next_task_id = task_id + 1
   storage.tasks[task_id] = {
+    id = task_id, -- (its steps know their own task by it; nil: a task of an older save)
     cid = cid,
     steps = steps,
     cursor = 1,

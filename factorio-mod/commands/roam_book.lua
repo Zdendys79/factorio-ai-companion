@@ -7,9 +7,8 @@
 -- records. Whether her looks saw a camp's ground empty is judged by commands/roam_look.lua.
 --   note(si, group, still, from) -- the group's place booked (a group with units; the newest
 --                        RING kept, a danger no more dropped first); `still`: a camp from now on
---                        (it did not come on in its pursuit time: combat_engage_rule.stays,
---                        combat_still), or a function of a knot's units giving that and its
---                        heading, each knot judged by itself (combat_still.threat); a group is
+--                        (it did not come on in its pursuit time), or a function of a knot's units
+--                        giving that and its heading, each knot judged by itself; a group is
 --                        units that stand together -- each within the sight (vision_distance) of
 --                        the next: units apart, knots far apart or one
 --                        that wandered off, are booked each as a group of its own, with its own
@@ -21,6 +20,13 @@
 --                        took but a knot reaches (its spread plus sight) is the same units booked
 --                        twice, dropped into that knot's record (its older id, marks and past
 --                        holds kept; no fought camp, never booked destroyed)
+--   note_seen(cid, si, group, from) -- the group of companion `cid`'s look that is no threat to her
+--                        (or no pursuer past her wait) booked, each knot by the one test of
+--                        whether it came on (commands/roam_motion.lua): a camp, else a group on
+--                        its way with its heading
+--   note_standing(cid, si, group) -- of the units of her look that are a threat to her only the
+--                        knots that did not come on booked, as camps, where no danger is booked yet
+--                        (the others are her fight's or her flight's to book)
 --   at(si, p)         -- the booked group whose danger holds point `p` on surface si now, or nil
 --   groups_near(si, box), group_among(near, p) -- the booked groups whose danger may hold a point
 --                        of the box {x1, y1, x2, y2} now, in at's order; at's answer for a point
@@ -85,6 +91,7 @@ local geometry = require("commands.geometry")
 local threat = require("commands.combat_threat")
 local knots_of = require("commands.roam_knots")
 local roam_look = require("commands.roam_look")
+local motion = require("commands.roam_motion")
 
 local M = {}
 
@@ -155,7 +162,6 @@ end
 local function may_be(rec, si, still)
   return rec.si == si and live(rec) and (still or not is_camp(rec))
 end
-
 
 local function point_box(p)
   return { x1 = p.x, y1 = p.y, x2 = p.x, y2 = p.y }
@@ -471,6 +477,35 @@ function M.note(si, group, still, from)
     drop_stale(si, from, group.reach, groups, recs)
   end
   trim(book())
+end
+
+function M.note_seen(cid, si, group, from)
+  M.note(si, group, function(part)
+    local still = motion.stood(cid, part)
+    return still, not still and motion.heading(cid, part) or nil
+  end, from)
+end
+
+-- Whether any unit of `units` stood its pursuit time: with none (a wave at her) no knot did.
+local function any_stood(cid, units)
+  for _, one in ipairs(units) do
+    if motion.stood(cid, { one }) then
+      return true
+    end
+  end
+  return false
+end
+
+function M.note_standing(cid, si, group)
+  if not any_stood(cid, group.units) then
+    return
+  end
+  for _, part in ipairs(knots_of.knots(group)) do
+    local knot = motion.stood(cid, part) and threat.group_of(part, 0)
+    if knot and not M.at(si, knot) then
+      M.note(si, knot, true)
+    end
+  end
 end
 
 function M.look(si, p, units)

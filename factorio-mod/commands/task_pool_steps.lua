@@ -6,17 +6,15 @@
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
-local feeds = require("commands.upkeep_feeds")
-local inv_watch = require("commands.inventory_watch")
+local give_back = require("commands.give_back")
+local machine_empty = require("commands.machine_empty")
+local machine_fill = require("commands.machine_fill")
 local machine_recipe = require("commands.machine_recipe")
+local nearest = require("commands.nearest")
 
 local step_target_pos = targeting.step_target_pos
 
 local M = {}
-
--- an "insert" step's target: the entity of its name nearest its position within this
--- radius
-local INSERT_RADIUS = 1
 
 -- An insert / take step's item and count checked (`kind` names the step in the error).
 -- @return number|nil count, string|nil err
@@ -29,26 +27,6 @@ local function item_count(step, kind)
     return nil, kind .. ": count must be a whole number >= 1, got " .. tostring(step.count)
   end
   return count, nil
-end
-
--- An insert step's target: the entity (of the step's name, if given) nearest `pos`
--- within INSERT_RADIUS -- never herself, never a resource.
--- @return LuaEntity|nil
-local function nearest_insert_target(c, step, pos)
-  local filter = { position = pos, radius = INSERT_RADIUS }
-  if step.entity then
-    filter.name = step.entity
-  end
-  local target, best = nil, math.huge
-  for _, e in pairs(c.entity.surface.find_entities_filtered(filter)) do
-    if e.valid and e ~= c.entity and e.type ~= "resource" then
-      local d = u.distance(e.position, pos)
-      if d < best then
-        target, best = e, d
-      end
-    end
-  end
-  return target
 end
 
 -- What an inventory holds, as "N name, ..." (nil inventory: nothing).
@@ -109,7 +87,7 @@ local function log_coal_put(removed, target, t)
 end
 
 -- {type="insert", x=, y=, entity=NAME, item=NAME, count=N}: N of the item from her
--- inventory into the entity of that name nearest (x, y) within INSERT_RADIUS -- e.g.
+-- inventory into the entity of that name at (x, y) (nearest.hand_target) -- e.g.
 -- the fuel chest an inserter feeds a burner from (commands/upkeep.lua: Zdendys -- she
 -- supplies a production or a chest no belt with that material reaches yet). What went
 -- in leaves the task's reservations (ledger.consume); what could not be taken from her
@@ -142,35 +120,23 @@ function M.run_insert(c, t, step)
         others
       )
   end
-  local target = nearest_insert_target(c, step, pos)
+  local target = nearest.hand_target(c, pos, step.entity)
   if not target then
     return false, "insert: no " .. tostring(step.entity or "entity") .. " at the target"
   end
-  local ok, n = pcall(target.insert, { name = step.item, count = math.min(count, have) })
-  if not ok then
-    u.log_error("insert: " .. target.name .. ".insert failed: " .. tostring(n), "task_pool")
+  local put, taken = machine_fill.put(c, target, step.item, math.min(count, have))
+  if not put then
     return false, "insert: the " .. target.name .. " refused " .. step.item
   end
-  if n <= 0 then
+  if taken <= 0 then
     return took_none(target, step.item)
   end
-  local removed = inv.remove { name = step.item, count = n }
-  if removed < n then
-    -- (her inventory held less than it said: what is missing goes back out of the target)
-    target.remove_item { name = step.item, count = n - removed }
-    u.log_error(
-      string.format("insert: %d %s put in, only %d taken from her inventory", n, step.item, removed),
-      "task_pool"
-    )
-  end
-  if removed > 0 then
-    ledger.consume(t, step.item, removed)
-  end
-  if removed <= 0 then
+  if put <= 0 then
     return false, "insert: no " .. step.item .. " left in inventory"
   end
+  ledger.consume(t, step.item, put)
   if step.item == "coal" then -- (the early coal wait's trace: where her coal goes)
-    log_coal_put(removed, target, t)
+    log_coal_put(put, target, t)
   end
   return true, nil
 end
@@ -191,27 +157,19 @@ local function no_room_for_other_fuel(inv, fi, item)
 end
 
 -- The swap's move: every stack of the fuel inventory `fi` other than `item` into her
--- inventory.
+-- inventory; one she has no room for stays, and the step ends there.
 -- @return nil (done) or the error
-local function move_out_other_fuel(c, fi, item)
+local function move_out_other_fuel(c, inv, fi, item)
   for i = 1, #fi do
     local stack = fi[i]
     if stack.valid_for_read and stack.name ~= item then
-      local name, n = stack.name, stack.count
-      local got = c.entity.insert(stack)
-      if got > 0 then
-        inv_watch.gained(c.entity)
-      end
-      if got >= n then
-        stack.clear()
-      else
-        -- (room was checked: logged, what came out stays with her)
-        if got > 0 then
-          stack.count = n - got
-        end
-        u.log_error(string.format("fuel: swap -- %d of %d %s fit her inventory", got, n, name), "task_pool")
+      local name, count = stack.name, stack.count
+      if inv.get_insertable_count({ name = name, quality = stack.quality.name }) < count then
+        u.log_error(string.format("fuel: swap -- %d %s do not fit her inventory", count, name), "task_pool")
         return "fuel: swap -- no room in her inventory for the " .. name
       end
+      give_back.give(c.entity, stack, c.entity.position, "task_pool")
+      stack.clear()
     end
   end
   return nil
@@ -255,7 +213,7 @@ function M.swap_at_target(c, step, target, pos, have)
   if no_room then
     return no_room
   end
-  return move_out_other_fuel(c, fi, step.item)
+  return move_out_other_fuel(c, inv, fi, step.item)
 end
 
 -- {type="set_recipe", x=, y=, entity=NAME, recipe=NAME} (0.16.174): the recipe of her
@@ -272,41 +230,14 @@ function M.run_set_recipe(c, t, step)
   return machine_recipe.set(c, pos, step.recipe, step.entity, "task_pool")
 end
 
--- A take step's chest: her force's chest (of the step's name, if given) nearest `pos`
--- within INSERT_RADIUS.
--- @return LuaEntity|nil
-local function nearest_chest(c, step, pos)
-  local filter = { position = pos, radius = INSERT_RADIUS, force = c.entity.force }
-  if step.entity then
-    filter.name = step.entity
-  end
-  local chest, best = nil, math.huge
-  for _, e in pairs(c.entity.surface.find_entities_filtered(filter)) do
-    if e.valid and e.get_inventory(defines.inventory.chest) then
-      local d = u.distance(e.position, pos)
-      if d < best then
-        chest, best = e, d
-      end
-    end
-  end
-  return chest
-end
-
--- How many of the take step's item the chest gives (a store: its store share).
+-- How many of the take step's item the chest gives (a store: its share, machine_empty.share).
 -- @return number|nil avail (> 0), string|nil err
-local function take_avail(chest, inv, step)
-  local avail = inv.get_item_count(step.item)
+local function take_avail(t, step, chest, inv)
   if step.store then
-    avail = feeds.store_share(chest, step.item)
-    if avail <= 0 then
-      return nil,
-        "take: the "
-          .. chest.name
-          .. " is no store of "
-          .. step.item
-          .. " now (an inserter picks from it, or only its keep is left)"
-    end
+    local share, why = machine_empty.share(chest, step.item, t.id)
+    return share, why and "take: " .. why
   end
+  local avail = inv.get_item_count(step.item)
   if avail <= 0 then
     return nil, "take: the " .. chest.name .. " holds no " .. step.item
   end
@@ -314,13 +245,12 @@ local function take_avail(chest, inv, step)
 end
 
 -- {type="take", x=, y=, entity=NAME, item=NAME, count=N, store=true|nil}: up to N of
--- the item from her force's chest of that name nearest (x, y) within INSERT_RADIUS into
+-- the item from her force's chest of that name at (x, y) (nearest.hand_target) into
 -- her inventory -- the upkeep's getting material (commands/upkeep_fetch.lua: a coal
--- store). Takes what the chest has (at least 1, else the step fails); what does not fit
--- into her inventory goes back into the chest. store: the chest must still be a store
--- on her arrival, she takes only its store share (upkeep_feeds.store_share: a drill's
--- output chest less what its partner's inserter keeps; none from a chest an inserter
--- picks from otherwise -- review: one built since the plan would have been robbed).
+-- store). Takes what the chest has (at least 1, else the step fails) and she has room for.
+-- store: the chest must still be a store on her arrival, she takes only its share
+-- (machine_empty.share: a drill's output chest less what its partner's inserter keeps; none from a
+-- chest an inserter picks from otherwise).
 -- @return boolean ok, string|nil err
 function M.run_take(c, t, step)
   local pos = step_target_pos(t, step)
@@ -331,38 +261,20 @@ function M.run_take(c, t, step)
   if not count then
     return false, bad
   end
-  local chest = nearest_chest(c, step, pos)
+  local chest = nearest.hand_target(c, pos, step.entity, function(e)
+    return e.force == c.entity.force and e.get_inventory(defines.inventory.chest) ~= nil
+  end)
   if not chest then
     return false, "take: no " .. tostring(step.entity or "chest") .. " at the target"
   end
   local inv = chest.get_inventory(defines.inventory.chest)
-  local avail, none = take_avail(chest, inv, step)
+  local avail, none = take_avail(t, step, chest, inv)
   if not avail then
     return false, none
   end
-  local n = inv.remove { name = step.item, count = math.min(count, avail) }
-  if n <= 0 then
-    return false, "take: the " .. chest.name .. " gave no " .. step.item
-  end
-  local got = c.entity.insert { name = step.item, count = n }
-  if got < n then
-    inv.insert { name = step.item, count = n - got }
-  end
+  local got, why = machine_empty.move(c, inv, chest, step.item, math.min(count, avail))
   if got <= 0 then
-    return false, "take: no room in her inventory for " .. step.item
-  end
-  inv_watch.gained(c.entity)
-  if step.item == "coal" then -- (the early coal wait's trace: who takes what)
-    log(
-      string.format(
-        "[ai-companion] [COALTAKE] take step: %d coal from %s at (%.1f,%.1f) " .. "(%d left)",
-        got,
-        chest.name,
-        chest.position.x,
-        chest.position.y,
-        inv.get_item_count(step.item)
-      )
-    )
+    return false, "take: " .. tostring(why)
   end
   return true, nil
 end

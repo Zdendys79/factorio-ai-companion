@@ -41,7 +41,6 @@ local CRAFTER = {
   { "out", defines.inventory.crafter_output },
 }
 local CHEST = { { "chest", defines.inventory.chest } }
-local CHEST_TYPES = { "container", "logistic-container" }
 local BURNER = { { "fuel", defines.inventory.fuel } }
 -- the buildings that feed or empty another one (/fac_map_served)
 local LINK_TYPES = { "inserter", "mining-drill" }
@@ -343,7 +342,7 @@ end
 function M.rooms(item, spots)
   local surface, rooms = query_surface(), {}
   for i, spot in ipairs(spots) do
-    local chest = base_map.nearest(surface, spot, 0.5, CHEST_TYPES)
+    local chest = base_map.chest_at(surface, spot)
     local inv = chest and chest.get_inventory(defines.inventory.chest)
     rooms[i] = inv and inv.get_insertable_count(item) or -1
   end
@@ -356,9 +355,9 @@ local function inside(box, p)
   return p.x >= lt.x and p.x <= rb.x and p.y >= lt.y and p.y <= rb.y
 end
 
--- The chest nearest `spot` within half a tile as {u, n, x, y}, or nil.
-local function chest_at(surface, spot)
-  local chest = base_map.nearest(surface, spot, 0.5, CHEST_TYPES)
+-- The chest at `spot` as {u, n, x, y}, or nil.
+local function chest_row(surface, spot)
+  local chest = base_map.chest_at(surface, spot)
   return chest and { u = chest.unit_number, n = chest.name, x = chest.position.x, y = chest.position.y }
 end
 
@@ -378,7 +377,7 @@ local function link_of(surface, e, box)
   local row = { e = side, u = e.unit_number, n = e.name, t = e.type, x = p.x, y = p.y, dir = e.direction }
   if other then
     row.other = xy(other)
-    row.chest = chest_at(surface, other)
+    row.chest = chest_row(surface, other)
   end
   return row
 end

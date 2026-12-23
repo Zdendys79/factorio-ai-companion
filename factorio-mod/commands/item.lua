@@ -145,6 +145,8 @@ commands.add_command("fac_item_pick", nil, function(cmd)
           end
         end
       end
+    end
+    if #picked > 0 then
       inv_watch.gained(c.entity)
     end
     u.json_response({ id = id, picked = picked })

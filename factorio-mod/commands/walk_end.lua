@@ -25,11 +25,14 @@ local WINDOW_TICKS = 60
 local WINDOW_MOVE = 0.3
 
 -- the controller's walk replaced by one of the mod's own (a task-pool step, a flight, a build's
--- approach): its end as a job-end event, status "taken" -- its waiter otherwise saw it only by its
--- next position poll
+-- approach): its end as a job-end event, status "taken", and as the walk_result of the next reply
+-- naming her, with the walk that took it -- its waiter otherwise saw it only by its next position
+-- poll, and a waiter that reads no events (the scout's look) waited on a walk that no longer runs
 function M.note_taken(cid, q)
   if storage.controller_walk_open and storage.controller_walk_open[cid] and not q.controller then
     storage.controller_walk_open[cid] = nil
+    storage.walk_last_outcome = storage.walk_last_outcome or {}
+    storage.walk_last_outcome[cid] = { result = "taken", tick = game.tick, why = q.by }
     events.emit({ kind = "walk", id = cid, cid = cid, status = "taken" })
   end
 end
@@ -96,7 +99,8 @@ end
 
 -- The quick stall verdict of a walk that asked for it (q.giveup_enabled: the controller's, a
 -- fight's, the scout's spiral; whoever set any other walk bounds it itself): she covered no ground
--- through the stall windows, so the target is out of her reach. Why here: the walker alone sees a
+-- through the stall windows, so the target is out of her reach (a way round's point near enough
+-- is passed: on to the walk it leads). Why here: the walker alone sees a
 -- walk that steps left and right for ever, and game ticks judge it the same at every game speed.
 -- Waiting for a route and mining an obstacle are no stall.
 -- Returns true when the walk was given up (it ended).
@@ -110,13 +114,18 @@ function M.gave_up(cid, q, e, dist)
   if not q.checkpoint_active_ticks then
     q.checkpoint_active_ticks = q.active_ticks or 0
     q.checkpoint_pos = { x = e.position.x, y = e.position.y }
-  elseif (q.active_ticks or 0) - q.checkpoint_active_ticks >= WINDOW_TICKS then
-    if window_stalled(q, e) then
-      give_up(cid, q, e, (dist < APPROX_TILES) and "approx_arrived" or "unreachable")
-      return true
-    end
+    return false
   end
-  return false
+  if (q.active_ticks or 0) - q.checkpoint_active_ticks < WINDOW_TICKS or not window_stalled(q, e) then
+    return false
+  end
+  local near = dist < APPROX_TILES
+  if near and q.then_walk then
+    M.arrive(cid, q, e) -- (a way round's point near enough: on to the walk it leads)
+  else
+    give_up(cid, q, e, near and "approx_arrived" or "unreachable")
+  end
+  return true
 end
 
 -- A walk with no spot to stop on near its goal (q.no_stand, stand_spot.fix_goal) ends at once as

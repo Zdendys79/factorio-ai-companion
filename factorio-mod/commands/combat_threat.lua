@@ -2,9 +2,12 @@
 -- commands/combat_loop.lua). Every enemy number comes from the prototypes: the combat numbers
 -- (commands/combat_numbers.lua) against her kit (commands/combat_arms.lua), the units' pursuit
 -- bounds.
+--   watched(e)        -- every enemy unit and structure in her watch (WATCH) now: the one search
+--                        of it, kept for the tick, so whoever reads it tests an entry's `valid`
+--   structures(e)     -- the structures of that read
 --   read(e, kinds, r, skip) -- the group round her and her whole watch's (group, wide), and the
---                        enemies of her watch as read (`skip`'s too: combat_unseen), from one
---                        read of her watch (WATCH): the units
+--                        enemies of her watch as read (`skip`'s too: combat_unseen), from
+--                        that one read (watched): the units
 --                        within r (SIGHT by default), the worms she stands within the
 --                        structure_reach of, and the spawners within r with their defenders -- the
 --                        units of her watch within a spawner's call for help, which join a
@@ -116,33 +119,58 @@ local function close(group)
   return group
 end
 
--- `found` less the entities `skip` holds by unit number (none: `found` itself).
-local function without(found, skip)
-  if not skip then
-    return found
-  end
+-- The enemies of `found` standing now, less those `skip` holds by unit number.
+local function standing(found, skip)
   local kept = {}
   for _, enemy in pairs(found) do
-    if not skip[enemy.unit_number] then
+    if enemy.valid and not (skip and skip[enemy.unit_number]) then
       kept[#kept + 1] = enemy
     end
   end
   return kept
 end
 
--- The group round her within `radius` and the group of her whole watch (`kinds`: the combat
+-- The one read of a companion's watch a tick (module header), by her unit number.
+local watches = { tick = -1 }
+local function watch_of(e)
+  if watches.tick ~= game.tick then
+    watches = { tick = game.tick }
+  end
+  local key = e.unit_number or 0
+  if watches[key] then
+    return watches[key]
+  end
+  local all = e.surface.find_entities_filtered({
+    position = e.position,
+    radius = M.WATCH,
+    force = "enemy",
+    type = THREAT_TYPES,
+  })
+  local structures = {}
+  for _, enemy in pairs(all) do
+    if enemy.type ~= "unit" then
+      structures[#structures + 1] = enemy
+    end
+  end
+  watches[key] = { all = all, structures = structures }
+  return watches[key]
+end
+
+function M.watched(e)
+  return watch_of(e).all
+end
+
+function M.structures(e)
+  return watch_of(e).structures
+end
+
+-- The group round her within `radius` (at most WATCH) and the group of her whole watch (`kinds`: the combat
 -- numbers by name for her loadout, nil when she has none -- then a unit counts as one her ammo
 -- cannot hurt).
 function M.read(e, kinds, radius, skip)
   local group, wide = empty(), empty()
-  local found = e.surface.find_entities_filtered({
-    position = e.position,
-    radius = math.max(radius or M.SIGHT, M.WATCH),
-    force = "enemy",
-    type = THREAT_TYPES,
-  })
-  local all = found
-  found = without(found, skip)
+  local all = M.watched(e)
+  local found = standing(all, skip)
   local near = M.near(e, found, radius or M.SIGHT)
   for _, enemy in pairs(found) do
     local distance = u.distance(e.position, enemy.position)
@@ -159,7 +187,7 @@ function M.read(e, kinds, radius, skip)
       add(group, enemy, row, distance)
     end
   end
-  group.reach, wide.reach = radius or M.SIGHT, math.max(radius or M.SIGHT, M.WATCH) -- (what was read)
+  group.reach, wide.reach = radius or M.SIGHT, M.WATCH -- (what was read)
   return close(group), close(wide), all
 end
 

@@ -60,9 +60,10 @@
 --                                                       -> up to N out of the chest of
 --                                                          that name (the upkeep's
 --                                                          coal store; run_take)
---   {type="fill", x=, y=, item=NAME, count=N}            -> up to N of what she holds into
---                                                          the entity closest to (x, y)
---                                                          (fac_building_fill's load;
+--   {type="fill", x=, y=, entity=NAME|nil, item=NAME, count=N}
+--                                                       -> up to N of what she holds into
+--                                                          the entity (of that name) at
+--                                                          (x, y) (fac_building_fill's load;
 --                                                          run_fill) -- its result
 --                                                          {inserted, item, into} in the
 --                                                          task's step_results
@@ -77,9 +78,11 @@
 --                                                          (x, y) exchanged for `item` she
 --                                                          holds (module_swap.run) --
 --                                                          {swapped, item, into, out}
---   {type="take_out", x=, y=, item=NAME, count=N}        -> up to N out of the entity
---                                                          closest to (x, y): chest,
---                                                          crafter output, fuel
+--   {type="take_out", x=, y=, entity=NAME|nil, item=NAME, count=N, store=true|nil}
+--                                                       -> up to N out of the entity (of
+--                                                          that name) at (x, y): chest,
+--                                                          crafter output, fuel; store: only
+--                                                          while it is a store of the item
 --                                                          (fac_building_empty's take;
 --                                                          run_take_out) -- {extracted,
 --                                                          item} in step_results
@@ -115,7 +118,7 @@
 --     carried down to a crafted item's ingredients); no_wait=true
 --     (a raw material only from what the stores hold now: where it would wait for the
 --     drills, the step fails "no store of NAME ..." at once, and where it would wait for room,
---     "no room in her inventory for NAME" -- the controller's coal rescue);
+--     "no room in her inventory for NAME" -- the controller's pick from the stores);
 --     arms=true (no wait for it or its ingredients -- a furnace, the drills, room: where it
 --     would wait, the step fails "arms: no wait for NAME (it would wait: N short)" at once --
 --     the carry upkeep's arms); keep=true (her own arms keep, bounded by it: crafted though
