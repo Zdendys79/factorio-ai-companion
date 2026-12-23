@@ -30,8 +30,7 @@
 --   ended short holds the chest off like any failure (the wood it brought goes in by the
 --   put-away), only one that reached its target ends the back-off; one task
 --   per companion at a time, a chest under another companion's task left to her; a failed or
---   refused task holds its chest off FAIL_BACKOFF_TICKS, doubled while it repeats (at most
---   x16), logged; why every other low
+--   refused task holds its chest off (upkeep_part.hold_off), logged; why every other low
 --   chest waits (no store, her inventory full, her own wood on its way) is logged and kept
 --   for the upkeep status (status(cid), read by Python: B1);
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
@@ -39,6 +38,8 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local R = require("commands.reservations")
 local roles = require("commands.chest_roles")
 local F = require("commands.upkeep_feeds")
@@ -55,8 +56,6 @@ M.FELL_STACKS = 2
 M.FELL_MAX_TICKS = 18000
 M.JUDGE_TICKS = 3600 -- a game minute between two judgements of her side feeds
 M.PRIORITY = 1.01 -- an upkeep task's lowest need (upkeep_need.MIN_P)
-local FAIL_BACKOFF_TICKS = 3600
-local MAX_BACKOFF_DOUBLINGS = 4 -- x16
 local WAIT_LOG_TICKS = 18000
 M.LOG_BOOKS = { side_wait = WAIT_LOG_TICKS }
 local CHEST_TYPES = { "container", "logistic-container" }
@@ -65,15 +64,12 @@ M.WOOD = Book.WOOD
 function M.init()
   -- storage.upkeep.side_feed = {chests = {[unit] = {entity, item}}, felled_from = {[cid] = her
   --   wood when her felling was submitted}, tasks = {[cid] =
-  --   task_id}, into = {[cid] = unit}, backoff = {[unit] = {until_tick, n}}, judged =
-  --   {[cid] = the tick of her last judgement}, waits = {[cid] = {[item] = why}}}
-  storage.upkeep = storage.upkeep or {}
-  local s = storage.upkeep.side_feed or {}
-  for _, k in ipairs({ "chests", "tasks", "into", "backoff", "judged", "waits", "felled_from" }) do
-    s[k] = s[k] or {}
-  end
-  storage.upkeep.side_feed = s
-  return s
+  --   task_id}, into = {[cid] = unit}, backoff = {[unit] = its hold (upkeep_part.hold_off)},
+  --   judged = {[cid] = the tick of her last judgement}, waits = {[cid] = {[item] = why}}}
+  return Part.record(
+    "side_feed",
+    { "chests", "tasks", "into", "backoff", "judged", "waits", "felled_from" }
+  )
 end
 
 -- Register `chest` as the side feed of `item`. Returns the reply table or nil, error.
@@ -121,18 +117,15 @@ local function nearest_store(c, item, near)
   return best, best_share
 end
 
--- The chest `unit` held off after a failure (doubled while it repeats, logged with `why`).
-local function hold_off(s, unit, why)
-  local off = s.backoff[unit] or { n = 0 }
-  off.n = math.min(off.n + 1, MAX_BACKOFF_DOUBLINGS)
-  off.until_tick = game.tick + FAIL_BACKOFF_TICKS * 2 ^ (off.n - 1)
-  s.backoff[unit] = off
+-- The chest `unit` held off after a failure told as `why` (`err`: the task's error), logged.
+local function hold_off(s, unit, c, why, err)
+  local ticks = Part.hold_off(s.backoff, unit, err, c.entity)
   log(
     string.format(
       "[ai-companion] upkeep side feed: the top-up of chest %d failed (%s) -- held off %d ticks",
       unit,
       tostring(why),
-      off.until_tick - game.tick
+      ticks
     )
   )
 end
@@ -149,23 +142,20 @@ end
 -- it): only a task that reached its target ends the back-off; the record forgotten. Returns the
 -- open task or nil.
 local function prune(s, cid, c)
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" then
-    return t
-  end
   local unit = s.into[cid]
-  if t and t.status == "failed" and unit then
-    local got = felled_some(s, cid, c)
-    hold_off(s, unit, got > 0 and (tostring(t.error) .. "; short, " .. got .. " wood brought") or t.error)
-  elseif t and t.status == "done" and unit then
-    s.backoff[unit] = nil
+  local open = Part.ended(s.tasks, cid, function(t)
+    if unit and t.status == "failed" then
+      local got = felled_some(s, cid, c)
+      local why = got > 0 and (tostring(t.error) .. "; short, " .. got .. " wood brought") or t.error
+      hold_off(s, unit, c, why, t.error)
+    elseif unit and t.status == "done" then
+      s.backoff[unit] = nil
+    end
+  end)
+  if not open then
+    s.into[cid], s.felled_from[cid] = nil, nil
   end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.into[cid], s.felled_from[cid] = nil, nil, nil
-  return nil
+  return open
 end
 
 -- The registered chests of her surface under LOW, not held off and not under another
@@ -182,8 +172,7 @@ local function low_chests(s, c)
       s.chests[unit], s.backoff[unit] = nil, nil
     elseif e.surface == c.entity.surface and not taken[unit] then
       local count = e.get_item_count(r.item)
-      local off = s.backoff[unit]
-      if count < low_mark(r.item) and not (off and game.tick < off.until_tick) then
+      if count < low_mark(r.item) and not BackOff.held(s.backoff, unit) then
         local d = u.distance(pos, e.position)
         out[#out + 1] = { unit = unit, entity = e, item = r.item, count = count, d = d }
       end
@@ -218,7 +207,7 @@ end
 local function submit(s, cid, c, low, steps)
   local r = ledger.submit_task(cid, steps, "upkeep", M.PRIORITY)
   if not r.task_id then
-    hold_off(s, low.unit, "submit refused: " .. tostring(r.error))
+    hold_off(s, low.unit, c, "submit refused: " .. tostring(r.error))
     return
   end
   s.tasks[cid], s.into[cid] = r.task_id, low.unit
@@ -307,10 +296,9 @@ function M.scan(cid, c, acting, log_once)
   if open then
     -- (a chest gone under an open task: the task cancelled unless being acted on)
     local r = s.chests[s.into[cid]]
-    if not (r and r.entity and r.entity.valid) and not acting(s.tasks[cid]) then
-      ledger.cancel_task(s.tasks[cid], "upkeep side feed: its chest is gone")
-      storage.tasks[s.tasks[cid]] = nil
-      s.tasks[cid], s.into[cid], s.felled_from[cid] = nil, nil, nil
+    local gone = not (r and r.entity and r.entity.valid)
+    if gone and Part.cancel_or_forget(s.tasks, cid, acting, "upkeep side feed: its chest is gone") then
+      s.into[cid], s.felled_from[cid] = nil, nil
     end
     return
   end
@@ -330,27 +318,16 @@ end
 
 -- Whether the companion has a side-feed task record (upkeep.tick: cleaned up while off).
 function M.has_tasks(cid)
-  local s = storage.upkeep and storage.upkeep.side_feed
-  return s ~= nil and s.tasks[cid] ~= nil
+  return Part.has_tasks("side_feed", cid)
 end
 
 -- Upkeep switched off: her open task cancelled unless being acted on (its record then kept
 -- until it ended); her judgement time dropped.
 function M.stop(cid, acting)
   local s = M.init()
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" and acting(task_id) then
-    return
+  if Part.cancel_or_forget(s.tasks, cid, acting, Part.SWITCHED_OFF) then
+    s.into[cid], s.judged[cid], s.waits[cid], s.felled_from[cid] = nil, nil, nil, nil
   end
-  if t and t.status == "active" then
-    ledger.cancel_task(task_id, "upkeep switched off")
-  end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.into[cid], s.judged[cid], s.waits[cid] = nil, nil, nil, nil
-  s.felled_from[cid] = nil
 end
 
 -- The chest nearest to (x, y) within half a tile, or nil (the base map's).

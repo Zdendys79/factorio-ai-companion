@@ -10,8 +10,7 @@
 --   companion's task nor held off gets ONE task of the upkeep's kind: an ensure_item of the
 --   magazines it lacks (a need: crafted from any plates, its ingredients gathered as any need's)
 --   and an insert of them, at upkeep_carry.ARMS_PRIORITY (above every build: armed first);
--- - a task that failed holds its turret off FAIL_BACKOFF_TICKS, doubled while it repeats up to
---   x16, logged with [WHY];
+-- - a task that failed holds its turret off (upkeep_part.hold_off), logged with [WHY];
 -- - a turret whose belt runs (an inserter dropping into it holds a magazine or picks from a belt
 --   carrying one: a guard ring's ammo belt, factorio-ai docs/combat.md 3.8) is belt-fed and not
 --   filled by hand (P28: fed from the magazines' production); read at every scan from the
@@ -28,6 +27,8 @@
 --   fills yield to the arms then);
 -- - status(cid), stop(cid, acting), has_tasks(cid): the upkeep's part interface.
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local base_map = require("commands.base_map")
 local Carry = require("commands.upkeep_carry")
 local ArmsKeep = require("commands.arms_keep")
@@ -39,8 +40,6 @@ local M = {}
 
 M.KEEP = 20 -- magazines a turret is filled to (docs/combat.md 3.6)
 M.LOW_SHARE = 0.5 -- under this share of KEEP: a fill
-local FAIL_BACKOFF_TICKS = 3600
-local MAX_BACKOFF_DOUBLINGS = 4 -- x16
 local DRY_SCANS = 3 -- scan intervals with no magazine at its inserter: a belt-fed turret is dry
 local dry_ticks -- DRY_SCANS of the upkeep's scan intervals (configure)
 local FEEDER_SEARCH_TICKS = 3600 -- a turret with no inserter dropping into it searched again after
@@ -52,16 +51,10 @@ end
 
 function M.init()
   -- storage.upkeep.turret = {tasks = {[cid] = task_id}, turret = {[cid] = unit_number},
-  --   backoff = {[unit_number] = {until_tick, n}}, belted = {[unit_number] = true},
+  --   backoff = {[unit_number] = its hold (upkeep_part.hold_off)}, belted = {[unit_number] = true},
   --   feeder = {[unit_number] = {entity = inserter} | {searched = tick}},
   --   dry = {[unit_number] = tick of the first dry reading}}
-  storage.upkeep = storage.upkeep or {}
-  local s = storage.upkeep.turret or {}
-  for _, k in ipairs({ "tasks", "turret", "backoff", "belted", "feeder", "dry" }) do
-    s[k] = s[k] or {}
-  end
-  storage.upkeep.turret = s
-  return s
+  return Part.record("turret", { "tasks", "turret", "backoff", "belted", "feeder", "dry" })
 end
 
 -- The magazines in `turret`'s ammo slots.
@@ -139,41 +132,24 @@ local function belted(s, turret)
   return fed
 end
 
--- `turret` (its unit number) held off after a fill that failed (`why`), logged.
-local function hold_off(s, unit, why)
-  local off = s.backoff[unit] or { n = 0 }
-  off.n = math.min(off.n + 1, MAX_BACKOFF_DOUBLINGS)
-  off.until_tick = game.tick + FAIL_BACKOFF_TICKS * 2 ^ (off.n - 1)
-  s.backoff[unit] = off
-  log(
-    string.format(
-      "[ai-companion] [WHY] upkeep turret: the fill of turret %d %s -- held off %d ticks",
-      unit,
-      why,
-      off.until_tick - game.tick
-    )
-  )
-end
-
--- Her own task's end: a failure holds its turret off, a success ends the back-off; the record
--- forgotten. Returns the open task or nil.
-local function prune(s, cid)
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" then
-    return t
-  end
+-- Her own task's end: a failure holds its turret off (logged), a success ends the back-off; the
+-- record forgotten. Returns the open task or nil.
+local function prune(s, cid, c)
   local unit = s.turret[cid]
-  if t and unit and t.status == "failed" then
-    hold_off(s, unit, "failed (" .. tostring(t.error) .. ")")
-  elseif t and unit and t.status == "done" then
-    s.backoff[unit] = nil
+  local open = Part.ended(s.tasks, cid, function(t)
+    if unit and t.status == "failed" then
+      local ticks = Part.hold_off(s.backoff, unit, t.error, c.entity)
+      local text = "[ai-companion] [WHY] upkeep turret: the fill of turret %d failed (%s) -- "
+        .. "held off %d ticks"
+      log(string.format(text, unit, tostring(t.error), ticks))
+    elseif unit and t.status == "done" then
+      s.backoff[unit] = nil
+    end
+  end)
+  if not open then
+    s.turret[cid] = nil
   end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.turret[cid] = nil, nil
-  return nil
+  return open
 end
 
 -- The turrets another companion's open task fills.
@@ -210,9 +186,8 @@ local function wanting(s, cid, c)
   local fights = ClearingTurrets.units()
   local best, best_d
   for _, turret in ipairs(turrets) do
-    local off = s.backoff[turret.unit_number]
-    local free = not busy[turret.unit_number] and not fights[turret.unit_number]
-      and not (off and game.tick < off.until_tick)
+    local unit = turret.unit_number
+    local free = not busy[unit] and not fights[unit] and not BackOff.held(s.backoff, unit)
     local fed = belted(s, turret) -- (every turret: kept_magazines counts the unfed ones)
     if free and not fed and held(turret) < M.LOW_SHARE * M.KEEP then
       local d = (turret.position.x - e.position.x) ^ 2 + (turret.position.y - e.position.y) ^ 2
@@ -227,7 +202,7 @@ end
 -- The fill scan of one companion (module header).
 function M.scan(cid, c, _acting, _log_once)
   local s = M.init()
-  if prune(s, cid) or not (c.entity.force.recipes[ArmsKept.AMMO] or {}).enabled then
+  if prune(s, cid, c) or not (c.entity.force.recipes[ArmsKept.AMMO] or {}).enabled then
     return
   end
   local turret = wanting(s, cid, c)
@@ -272,8 +247,7 @@ function M.any_dry(e)
   local fights = ClearingTurrets.units()
   for _, turret in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })) do
     local unit = turret.unit_number
-    local held_off = off[unit] and game.tick < off[unit].until_tick
-    if not (fed[unit] or fights[unit] or held_off) and held(turret) < M.LOW_SHARE * M.KEEP then
+    if not (fed[unit] or fights[unit] or BackOff.held(off, unit)) and held(turret) < M.LOW_SHARE * M.KEEP then
       return true
     end
   end
@@ -315,26 +289,16 @@ end
 
 -- Whether the companion has a turret task record (upkeep.tick: cleaned up while off).
 function M.has_tasks(cid)
-  local s = storage.upkeep and storage.upkeep.turret
-  return s ~= nil and s.tasks[cid] ~= nil
+  return Part.has_tasks("turret", cid)
 end
 
 -- Upkeep switched off: her open task cancelled unless being acted on (its record then kept until
 -- it ended).
 function M.stop(cid, acting)
   local s = M.init()
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" and acting(task_id) then
-    return
+  if Part.cancel_or_forget(s.tasks, cid, acting, Part.SWITCHED_OFF) then
+    s.turret[cid] = nil
   end
-  if t and t.status == "active" then
-    ledger.cancel_task(task_id, "upkeep switched off")
-  end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.turret[cid] = nil, nil
 end
 
 return M

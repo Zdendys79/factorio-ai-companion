@@ -11,6 +11,7 @@ local build_area = require("commands.build_area")
 local targeting = require("commands.task_pool_targeting")
 local body_speed = require("commands.body_speed")
 local walks = require("commands.walk")
+local back_off = require("commands.back_off")
 
 local M = {}
 
@@ -62,6 +63,7 @@ M.CHECK_TICKS = 30
 -- stop on (storage.stand_holds; one fault, logged once)
 M.HOLD_TICKS = 600
 M.HOLD_TRIES = 3
+local STEP_OFF = { base = M.HOLD_TICKS, doublings = M.HOLD_TRIES - 1, tries = M.HOLD_TRIES }
 -- the gather's own reach of its ore tile (queues_core.MINE_ADJACENT_RANGE)
 local GATHER_REACH = 2
 
@@ -378,11 +380,7 @@ end
 -- doubling back-off, at most HOLD_TRIES times while she stays on what she may not stop on.
 local function hold(cid, text)
   storage.stand_holds = storage.stand_holds or {}
-  local h = storage.stand_holds[cid] or { tries = 0 }
-  h.tries = h.tries + 1
-  h.next_tick = game.tick + M.HOLD_TICKS * 2 ^ (h.tries - 1)
-  storage.stand_holds[cid] = h
-  if h.tries == 1 then
+  if back_off.hold_off(storage.stand_holds, cid, STEP_OFF).n == 1 then
     u.log_error(
       string.format(
         "companion %d: %s -- tried again at most %d times, each after a longer wait",
@@ -397,8 +395,8 @@ end
 
 -- Whether her step off waits (a hold not yet due, or its tries spent).
 local function held(cid)
-  local h = storage.stand_holds and storage.stand_holds[cid]
-  return h ~= nil and (h.tries >= M.HOLD_TRIES or game.tick < h.next_tick)
+  local holds = storage.stand_holds
+  return back_off.held(holds, cid) ~= nil or back_off.spent(holds, cid, STEP_OFF)
 end
 
 -- Her stand checked while she is not walking (her work, a craft's wait, a step acted on from

@@ -3,7 +3,8 @@
 -- its units' pursuit time times ROAM_PURSUITS, round its centre by its spread plus her watch; one on
 -- its way (`heading`) for one pursuit time, carried on along its heading. One seen standing (`still`)
 -- is a camp: a danger round its centre by its spread plus its units' sight until every map chunk its
--- spread touches was seen empty for EMPTY_PURSUITS pursuit times. A wave and a camp are two records.
+-- spread touches was seen empty for EMPTY_PURSUITS pursuit times. A wave and a camp are two
+-- records. Whether her looks saw a camp's ground empty is judged by commands/roam_look.lua.
 --   note(si, group, still, from) -- the group's place booked (a group with units; the newest
 --                        RING kept, a danger no more dropped first); `still`: a camp from now on
 --                        (it did not come on in its pursuit time: combat_engage_rule.stays,
@@ -25,7 +26,8 @@
 --                        tick) carried on from where it was noted, within its life; any other
 --                        where it was seen
 --   look(si, p, units) -- a look from `p` that sees the enemy units `units` (threat entries) in
---                        her watch: each camp's ground chunks it sees whole counted empty or not
+--                        her watch: each camp whose ground it completes as seen empty is gone
+--                        (commands/roam_look.lua)
 --   in_sight_along(si, way, margin, except) -- the booked group (but `except`, a record or a test
 --                        of one) whose units' sight,
 --                        widened by `margin` tiles, a leg of `way` enters at any point, or nil: a
@@ -78,13 +80,12 @@ local u = require("commands.init")
 local geometry = require("commands.geometry")
 local threat = require("commands.combat_threat")
 local knots_of = require("commands.roam_knots")
+local roam_look = require("commands.roam_look")
 
 local M = {}
 
 M.ROAM_PURSUITS = 3 -- pursuit times a fled group's place stays a danger
 M.RING = 32 -- groups kept
-M.CHUNK = 32 -- the game's map chunk, in tiles: the parts of a camp's ground a look sees
-M.EMPTY_PURSUITS = 1 -- pursuit times a camp's place is seen empty before it is gone
 M.GONE_KEPT = 32 -- destroyed camps' ids kept for Python's read (it reads them every 600 ticks)
 
 local function book()
@@ -435,82 +436,12 @@ function M.note(si, group, still, from)
   trim(book())
 end
 
--- The keys and corners of the chunks the camp `rec`'s ground touches (its spread round its
--- centre), as {key, x1, y1} -- the chunk's top-left corner.
-local function ground(rec)
-  local out, r = {}, rec.spread or 0
-  for cx = math.floor((rec.x - r) / M.CHUNK), math.floor((rec.x + r) / M.CHUNK) do
-    for cy = math.floor((rec.y - r) / M.CHUNK), math.floor((rec.y + r) / M.CHUNK) do
-      local x1, y1 = cx * M.CHUNK, cy * M.CHUNK
-      local nx = math.max(x1, math.min(rec.x, x1 + M.CHUNK))
-      local ny = math.max(y1, math.min(rec.y, y1 + M.CHUNK))
-      if u.distance({ x = nx, y = ny }, rec) <= r then
-        out[#out + 1] = { key = cx .. "," .. cy, x1 = x1, y1 = y1 }
-      end
-    end
-  end
-  return out
-end
-
--- Whether the chunk {x1, y1} lies whole within her watch from `p`.
-local function seen_whole(chunk, p)
-  for _, dx in ipairs({ 0, M.CHUNK }) do
-    for _, dy in ipairs({ 0, M.CHUNK }) do
-      if u.distance({ x = chunk.x1 + dx, y = chunk.y1 + dy }, p) > threat.WATCH then
-        return false
-      end
-    end
-  end
-  return true
-end
-
--- Whether one of `units` (threat entries) stands in the camp `rec`'s danger: its own, drifted
--- off its ground's chunks or not.
-local function occupied(rec, units)
-  for _, one in ipairs(units) do
-    local e = one.entity
-    if e and e.valid and u.distance(e.position, rec) <= rec.radius then
-      return true
-    end
-  end
-  return false
-end
-
--- The camp `rec` judged by a look from `p` seeing `units` (module header); true when it is gone.
-local function judged(rec, p, units)
-  local chunks, keys, seen_now = ground(rec), {}, {}
-  for _, chunk in ipairs(chunks) do
-    keys[chunk.key] = true
-    if seen_whole(chunk, p) then
-      seen_now[#seen_now + 1] = chunk.key
-    end
-  end
-  if #seen_now == 0 then
-    return false
-  end
-  if occupied(rec, units) then
-    rec.empty_since, rec.seen = nil, nil
-    return false
-  end
-  rec.seen = rec.seen or {}
-  for _, key in ipairs(seen_now) do
-    rec.seen[key] = true
-  end
-  rec.empty_since = rec.empty_since or game.tick
-  for key in pairs(keys) do
-    if not rec.seen[key] then
-      return false
-    end
-  end
-  return game.tick - rec.empty_since >= M.EMPTY_PURSUITS * (rec.pursue or 1)
-end
-
 function M.look(si, p, units)
   local list = book()
   for i = #list, 1, -1 do
     local rec = list[i]
     -- (a camp fought is never judged: it ends with its units, cleared)
-    if rec.si == si and is_camp(rec) and not rec.fought and judged(rec, p, units) then
+    if rec.si == si and is_camp(rec) and not rec.fought and roam_look.seen_empty(rec, p, units) then
       table.remove(list, i)
       destroyed(rec)
     end

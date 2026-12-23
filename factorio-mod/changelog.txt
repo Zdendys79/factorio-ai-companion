@@ -1,4 +1,22 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.358
+  Changes:
+    - A boiler of a plant its belt has once fed is never fuelled by hand; the plant's fault is reported.
+    - Stores of landfill, belts and other bulk items filled by a machine have no bar; /fac_chest_role takes store or
+      surplus only, a store takes no place; the roles of an older save are converted once, on the update.
+    - A stop ends all a companion does, also the task a fight holds; a removed companion leaves nothing behind.
+    - Commands given in a fight, a mine and a follow wait for their turn; a walk that is not the controller's sends
+      it no event and holds no task.
+    - Items handed back keep their quality; what does not fit is spilled and logged by one function.
+    - A flight's refuge has one chooser: the armed backline, then the best covered armed turret with a safe way.
+    - A standing building is turned and a standing splitter set by a task step ("rotate", "splitter_set") where she
+      arrives; a build plan takes "turns", done once its pieces stand. /fac_splitter_set is removed.
+    - A turn may name the way the building faced ("from"): one another build turned meanwhile is left to it.
+    - fac_building_rotate turns only a building of the companion's force, never a ruin.
+    - A failed upkeep task of any part waits by one rule, doubled while it repeats; a wait for a danger ends with it.
+    - A base gone dark (no engine with steam, no coal at the boilers) is started again by hand: wood first, then coal.
+    - A task's crafts are released once its last craft is queued; a fight does not double them.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.357
   Changes:
     - A group of units is a danger to a companion when it sees her, comes at her or bars her way; other groups are

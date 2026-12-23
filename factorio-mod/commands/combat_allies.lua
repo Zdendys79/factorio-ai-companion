@@ -8,7 +8,7 @@
 -- What:
 -- - together(cid, e, group, kit, nums): whether she and the companions who reach the fight in time
 --   kill `group` together, and the seconds it takes -- a helper is another companion of the clearing
---   members' roles (nest_safety.members), armed (her rounds and rate: combat_threat.armed), in this
+--   members' roles (nest_safety.members), armed (her rounds and rate: combat_arms.armed), in this
 --   fight with her already or held by no fight, heal or clearing of her own (a call brings her from
 --   any other work: combat_errand), whose run to her gun's range of the group's centre ends before
 --   she alone falls to her reserve (the group's damage a second against her health above it);

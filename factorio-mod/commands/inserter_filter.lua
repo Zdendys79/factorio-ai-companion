@@ -3,7 +3,7 @@
 -- furnace takes iron plates for steel; game rule 110: every fuel). Used by queues_build.lua
 -- right after create_entity, before the inserter's first swing (a later tick).
 
-local u = require("commands.init")
+local give_back = require("commands.give_back")
 
 local M = {}
 
@@ -19,10 +19,8 @@ end
 
 -- Set the filters of `placed` to the items of `item` ("coal" or "coal|wood", M.items -- 2.1:
 -- a filter acts only with use_filters) and read them back. nil when it holds; else the
--- inserter is taken back -- its item returned
--- to `char` (spilled beside it when her inventory is full, never lost), logged -- and
--- the reason is returned, prefixed "filter <item> not set: " (factorio-ai
--- build_plan.failed_at_spot blames no site for it).
+-- inserter is taken back to `char` (give_back.take_back) and the reason is returned, prefixed
+-- "filter <item> not set: " (factorio-ai build_plan.failed_at_spot blames no site for it).
 function M.apply(placed, item, char)
   local ok, err = pcall(function()
     local items = M.items(item)
@@ -50,31 +48,9 @@ function M.apply(placed, item, char)
     return nil
   end
   -- an unfiltered inserter must not stay: it would feed plates into an empty furnace
-  local name, surf = placed.name, placed.surface
-  local at = { x = placed.position.x, y = placed.position.y }
-  placed.destroy()
-  local back = char.insert({ name = name, count = 1 })
-  if back < 1 then
-    surf.spill_item_stack({
-      position = at,
-      stack = { name = name, count = 1 },
-      allow_belts = false,
-      use_start_position_on_failure = true,
-    })
-  end
-  u.log_error(
-    "build queue: filter "
-      .. item
-      .. " on "
-      .. name
-      .. " failed: "
-      .. tostring(err)
-      .. " -- taken back (item returned: "
-      .. back
-      .. ")",
-    "build_queue"
-  )
-  return "filter " .. item .. " not set: " .. tostring(err)
+  local why = tostring(err)
+  give_back.take_back(placed, char, "filter " .. item .. " on " .. placed.name .. " failed: " .. why)
+  return "filter " .. item .. " not set: " .. why
 end
 
 return M

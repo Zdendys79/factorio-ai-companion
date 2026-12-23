@@ -5,6 +5,7 @@ local u = require("commands.init")
 local core = require("commands.queues_core")
 local inv_watch = require("commands.inventory_watch")
 local hand_mining = require("commands.hand_mining")
+local requests = require("commands.controller_requests")
 local walks = require("commands.walk")
 
 local TICK_INTERVAL = core.TICK_INTERVAL
@@ -20,6 +21,9 @@ function M.start_harvest(cid, position, target_count, resource_name)
   local c = valid_companion(cid)
   if not c then
     return { error = "Invalid companion" }
+  end
+  if u.distance(c.entity.position, position) > MINING_RANGE then
+    return { error = "Too far" }
   end
 
   -- Filter by resource name if specified, otherwise get all resources
@@ -89,6 +93,11 @@ function M.start_harvest(cid, position, target_count, resource_name)
   -- dropped the queue; removed 2026-10-23.)
   return { started = true, entities = #entities, target = target_count, resource = resource_name }
 end
+
+-- (the controller's queued mining, started by the scheduler: controller_requests.lua)
+requests.register("mine", function(cid, a)
+  return M.start_harvest(cid, a.position, a.count, a.resource)
+end)
 
 function M.start_mining_next(cid)
   local q = storage.harvest_queues[cid]

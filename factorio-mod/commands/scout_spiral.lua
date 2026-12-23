@@ -38,8 +38,10 @@
 -- /fac_scout_spiral <cid> off         -> off, her walk stopped (the controller's own errand)
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
 --                                         late, water, nest, no_way_home, fled, out, target, bound,
---                                         camp_since: a base camp holds it since that tick}
+--                                         camp_since: a base camp holds it since that tick,
+--                                         asked at this read, her spiral on or off}
 local u = require("commands.init")
+local command_args = require("commands.command_args")
 local seen_map = require("commands.seen_map")
 local combat_loop = require("commands.combat_loop")
 local defend = require("commands.combat_defend")
@@ -133,12 +135,6 @@ local function crosses_nest(e, from, p)
 end
 
 local function start_walk(cid, s, e, p, clipped)
-  if storage.walk_last_outcome then
-    storage.walk_last_outcome[cid] = nil
-  end
-  if storage.walk_last_arrived then
-    storage.walk_last_arrived[cid] = nil
-  end
   -- (her queue kept: only a walk of the spiral's own is judged, timed or stopped by it)
   s.queue = walks.set(cid, { target = { x = p.x, y = p.y }, giveup_enabled = true }, "scout spiral")
   s.target = { x = p.x, y = p.y }
@@ -184,12 +180,8 @@ local function judge_walk(cid, e, s, q)
   end
 end
 
--- Her walk ended: there, or given up -- read from where she stands, not from the walk's
--- one-shot outcome, which a position reply of the controller's may have taken.
-local function walk_ended(cid, e, s)
-  if storage.walk_last_outcome then
-    storage.walk_last_outcome[cid] = nil
-  end
+-- Her walk ended: there, or given up -- read from where she stands.
+local function walk_ended(e, s)
   if s.target then
     if u.distance(e.position, s.target) > M.ARRIVED then
       skip(s, "no_path")
@@ -273,7 +265,7 @@ local function step(cid, c, s)
     judge_walk(cid, e, s, q)
     return
   end
-  walk_ended(cid, e, s)
+  walk_ended(e, s)
   if s.fled_here then
     past_flight(cid, s)
   end
@@ -303,7 +295,8 @@ local function yield_walk(cid, c, s)
 end
 
 -- Whether a camp in the base holds her spiral (module header); the tick it began held in
--- s.camp_since while it lasts (her status: the controller's bounded hold of it).
+-- s.camp_since while it lasts (her status: the controller's bounded hold of it), read by the
+-- spiral's tick while it is on and by every status read.
 local function camp_hold(c, s)
   if not defend.camp_in_base(c.entity) then
     s.camp_since = nil
@@ -411,9 +404,11 @@ end
 
 commands.add_command("fac_scout_spiral", nil, function(cmd)
   u.safe_command(function()
-    local w = u.words(cmd.parameter)
-    local id, c = u.find_companion(w[1] or "")
-    if not c or (w[2] ~= "on" and w[2] ~= "off" and w[2] ~= "status" and w[2] ~= "bound") then
+    local id, c, w = command_args.companion_args(cmd, "^(%S+)%s*(%S*)%s*(%S*)%s*(%S*)$")
+    if not id then
+      return
+    end
+    if w[2] ~= "on" and w[2] ~= "off" and w[2] ~= "status" and w[2] ~= "bound" then
       u.json_response({ error = "usage: /fac_scout_spiral <cid> <on|off|status|bound> [cx cy|mode]" })
       return
     end
@@ -423,6 +418,11 @@ commands.add_command("fac_scout_spiral", nil, function(cmd)
     elseif not s then
       u.json_response({ error = "no spiral for this companion" })
     elseif w[2] == "status" then
+      -- (asked at every read, her spiral on or off: a look of the controller's turns it off,
+      -- and a camp that came meanwhile must still hold her)
+      if c and c.entity and c.entity.valid then
+        camp_hold(c, s)
+      end
       u.json_response(status(id, s))
     elseif w[2] == "bound" then
       spiral_bound(id, c, s, w[3])

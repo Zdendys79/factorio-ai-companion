@@ -80,16 +80,40 @@ function M.timed_out(cid, c, active, t, step)
   return true
 end
 
+-- What companion `c` has of a `more` step's item: in her inventory, and on an until_queued step in
+-- her crafting queue too (a craft queued is the step's: task_pool_ensure_item.held_counter).
+local function had_of(c, step)
+  local n = c.entity.get_main_inventory().get_item_count(step.item)
+  return n + (step.until_queued and queues.queued_of(c, step.item) or 0)
+end
+
+-- The count a `more` step asks her to hold: fixed at its first start (step.fixed) and kept across
+-- a fight's hold that clears the stack while her crafting queue runs on; on another companion (a
+-- task moved to her partner) what was left to make of it, added to what that one has.
+local function more_count(c, t, step)
+  local fixed = step.fixed
+  if fixed and fixed.cid == t.cid then
+    return fixed.count
+  end
+  local left = step.more
+  local before = fixed and (storage.companions or {})[fixed.cid]
+  if before and before.entity and before.entity.valid then
+    left = math.max(0, fixed.count - had_of(before, step))
+  end
+  step.fixed = { cid = t.cid, count = had_of(c, step) + left }
+  return step.fixed.count
+end
+
 -- The step's need stack, made at its first action.
 local function init_stack(c, t, step)
-  -- (no_pull / raw / no_mine / no_wait / stock / arms: the step's options,
-  -- task_pool_ensure_item.lua; more = N: the
-  -- count is what she holds of the item when the step starts plus N -- review: a
-  -- count the controller read earlier made her get what she burned meanwhile too)
+  -- (no_pull / raw / no_mine / no_wait / stock / arms / until_queued: the step's options,
+  -- task_pool_ensure_item.lua; more = N: the count is what she has of the item when the step
+  -- first starts plus N, more_count -- review: a count the controller read earlier made her get
+  -- what she burned meanwhile too)
   if not t.ctx.ensure_stack then
     local count = step.count
     if type(step.more) == "number" then
-      count = c.entity.get_main_inventory().get_item_count(step.item) + step.more
+      count = more_count(c, t, step)
     end
     t.ctx.ensure_stack = {
       {
@@ -103,6 +127,7 @@ local function init_stack(c, t, step)
         stock = step.stock,
         arms = step.arms,
         keep = step.keep,
+        until_queued = step.until_queued,
       },
     }
   end
@@ -189,13 +214,16 @@ function M.act(cid, c, active, t, step)
     common.fail_step(cid, active, ensure_item.ARMS_REASON .. why)
   elseif kind == "wait" then
     on_wait(cid, c, active, t)
+  elseif kind == "craft" and t.ctx.ensure_stack[#t.ctx.ensure_stack].until_queued then
+    -- (its craft queued holds its ingredients and is the step's: she is free while it crafts,
+    -- P3 -- the next pass finds the need met)
+    return
   elseif kind == "gather" or kind == "craft" then
     active.state = "ensuring"
     active.ensuring_kind = kind
-    if kind == "gather" then -- (what it mines is the step's: task_pool_ensure_gathered)
-      local top = t.ctx.ensure_stack[#t.ctx.ensure_stack]
-      Gathered.start(active, top.item, c.entity.get_main_inventory())
-    end
+    -- (what it mines or crafts is the step's: task_pool_ensure_gathered)
+    local top = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+    Gathered.start(active, top.item, c.entity.get_main_inventory())
   elseif kind == "fetch" then
     -- a walk to the place holding the item (task_pool_fetch.lua)
     fetch.begin_walk(c, cid, active, t)
@@ -265,6 +293,7 @@ function M.poll(cid, c, active, t)
     end
   elseif kind == "craft" then
     if craft_done(cid, c, active) then
+      Gathered.finish(active, t, c.entity.get_main_inventory())
       active.state = "acting"
     end
   elseif kind == "fetch_walk" then

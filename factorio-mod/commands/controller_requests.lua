@@ -1,4 +1,4 @@
--- The controller's (Python's) direct commands while a task-pool step holds her: never
+-- The controller's (Python's) direct commands while a task-pool step or a fight holds her: never
 -- refused (Zdendys: the mod has no right to refuse -- Python's commands must be carried
 -- out), but queued here and started by the task pool when its scheduler picks them
 -- (task_pool.lua pick_next). A request's priority is the base priority of a build
@@ -13,11 +13,12 @@
 -- storage.controller_request_results[cid] = {kind, result}: a started request whose
 --   start failed, until its status poll reads it (the queue's own status reports
 --   everything after a successful start).
--- Kinds: "place", "gather", "move" -- each module registers
+-- Kinds: "place", "gather", "mine", "move", "follow" -- each module registers
 -- its starter (M.register) so this file requires none of them. The starter runs when
--- no step holds her, so its own guards pass.
+-- neither a step nor a fight holds her, so its own guards pass.
 -- /fac_controller_cancel <cid> drops a pending request (the controller gave up on it).
 local u = require("commands.init")
+local activity = require("commands.activity")
 local priority = require("commands.priority")
 
 local M = {}
@@ -69,13 +70,13 @@ function M.defer(cid, kind, args, pos)
   return { queued = true, request = pending[cid].id, kind = kind }
 end
 
--- The entry of every direct command: while a task-pool step holds her the command is
+-- The entry of every direct command: while a task-pool step or a fight holds her the command is
 -- queued (M.defer -- the reply to send back); otherwise it runs at once, and a pending
 -- older request is dropped first (logged) -- the controller gave its newer command, so
 -- the old one must not start over it later.
 -- @return table|nil the queued reply, or nil: run the command now
 function M.gate(cid, kind, args, pos)
-  if storage.active_step and storage.active_step[cid] then
+  if (storage.active_step and storage.active_step[cid]) or activity.fighting(cid) then
     return M.defer(cid, kind, args, pos)
   end
   local old = M.pending(cid)

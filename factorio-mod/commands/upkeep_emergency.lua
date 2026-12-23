@@ -10,11 +10,12 @@
 -- holds; factorio-ai's layout audit moves its contents to the item's chain start and removes it,
 -- P9), the items put in. Bounded: a companion's next try waits RETRY_TICKS after a try that
 -- found no tile or could not be submitted (logged); a failed task holds its tile off by the
--- scan's FAIL_BACKOFF. Nothing is discarded.
+-- scan's back-off. Nothing is discarded.
 local base_map = require("commands.base_map")
 local keep_off = require("commands.keep_off")
 local reserved_tiles = require("commands.reserved_tiles")
 local ledger = require("commands.task_pool_ledger")
+local BackOff = require("commands.back_off")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -24,6 +25,7 @@ M.CHEST_SLOTS = 16 -- the wooden chest's inventory_size (base/prototypes/entity/
 M.SEARCH_RADIUS = 6 -- tiles round her a chest may stand on
 M.MIN_DIST = 2 -- off her own tile and the tiles touching it
 M.RETRY_TICKS = 1800 -- a companion's next try after one that placed nothing
+local RETRY = { base = M.RETRY_TICKS }
 local BELT_TYPES = { "transport-belt", "underground-belt", "splitter" }
 -- a belt's direction (of 16) -> the step its items move by
 local MOVES = { [0] = { 0, -1 }, [4] = { 1, 0 }, [8] = { 0, 1 }, [12] = { -1, 0 } }
@@ -123,16 +125,16 @@ local function steps_for(inv, at, item, count)
 end
 
 -- The emergency chest's task for `count` of `item` of companion `cid` (`c` her record; `book`
--- the surplus book's per-companion next-try ticks; `priority` the put-away's): its task id and
+-- the surplus part's waits per companion, back_off; `priority` the put-away's): its task id and
 -- its tile's key "x,y", or nil when it waits (logged).
 function M.submit(cid, c, item, count, book, priority)
-  if game.tick < (book[cid] or 0) then
+  if BackOff.held(book, cid) then
     return nil
   end
   local entity = c.entity
   local at = M.spot(entity)
   if not at then
-    book[cid] = game.tick + M.RETRY_TICKS
+    BackOff.hold_off(book, cid, RETRY)
     log(
       string.format(
         "[ai-companion] upkeep surplus: her inventory is tight and no tile within %d of her takes "
@@ -149,7 +151,7 @@ function M.submit(cid, c, item, count, book, priority)
   local steps = steps_for(entity.get_main_inventory(), at, item, fits)
   local r = ledger.submit_task(cid, steps, "upkeep", priority)
   if not r.task_id then
-    book[cid] = game.tick + M.RETRY_TICKS
+    BackOff.hold_off(book, cid, RETRY)
     log("[ai-companion] upkeep surplus: the emergency chest's task not submitted: " .. tostring(r.error))
     return nil
   end

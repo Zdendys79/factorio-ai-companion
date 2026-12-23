@@ -15,9 +15,10 @@
 -- was asked for -- never for its target moved onto walkable ground (walk_tick.lua): set
 -- again, a walk drops its path and she stands while the next one is found; once it ended, its
 -- caller goes on from the spot reached or drops a way given up (nest_gather.ended_at).
--- storage.combat_defend_way[cid] = {id, order | refused}: her way to the defence's goal (way_to),
--- or why her walk home was given up -- the walker's verdict on the ground (kept while she is
--- stranded).
+-- storage.combat_defend_way[cid] = {id, order | refused, route, walk}: her way to the defence's
+-- goal (way_to), or why her walk home was given up -- the walker's verdict on the ground (kept
+-- while she is stranded) -- or her route home refused (`route` its points, `walk` its walk: held
+-- while it enters a keep-off).
 --   migrate() -- a way kept by an older version dropped (looked for again at the next look)
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
@@ -30,6 +31,7 @@ local dodge = require("commands.combat_dodge")
 local rule = require("commands.combat_engage_rule")
 local arms_ready = require("commands.arms_ready")
 local walks = require("commands.walk")
+local flight_way = require("commands.combat_flight")
 
 local M = {}
 
@@ -51,11 +53,14 @@ end
 -- way), as a one-member order for nest_gather.move -- kept for that goal while her errand goes
 -- on, looked for afresh when it begins again (after a flight, a heal or a task: a camp booked
 -- meanwhile is gone round) and at every look while none is found (a group on it asked again
--- each look whether it bars it still); nil while she has none.
+-- each look whether it bars it still); a refused route held while it enters a keep-off that bars
+-- her walk (no request of it again before); nil while she has none.
 local function way_to(cid, e, goal)
   storage.combat_defend_way = storage.combat_defend_way or {}
   local going = storage.combat_loop and storage.combat_loop[cid]
-  if not (going and going.state == "defend" or stranded.stands(cid)) then
+  local held = storage.combat_defend_way[cid]
+  if not (going and going.state == "defend" or stranded.stands(cid))
+    or (held and held.route and not flight_way.way_enters(e, held.route, held.walk)) then
     storage.combat_defend_way[cid] = nil
   end
   local kept = storage.combat_defend_way[cid]
@@ -87,15 +92,15 @@ local function defend_walk(cid, e, rec, loop, walk)
 end
 
 -- Her move to the defence's goal `wave` by her way (way_to) -- home with none, or with it refused
--- now (asked again at the next look) or its walk given up (kept while she is stranded), or her
--- recall past its one bound
+-- (no way now: asked again at the next look; its route: held while it enters a keep-off) or its
+-- walk given up (kept while she is stranded), or her recall past its one bound
 -- (stranded.overdue), the bounded stranding's (commands/combat_stranded.lua); an attack answered
 -- keeps her stranding and its bound.
 local function way_move(cid, e, wave)
   local order, refused = way_to(cid, e, wave)
-  local move, unplanned
+  local move, rests
   if order then
-    move, refused, unplanned = gathering.move(cid, e, order)
+    move, refused, rests = gathering.move(cid, e, order)
   end
   if not wave.home then
     return move
@@ -103,8 +108,8 @@ local function way_move(cid, e, wave)
     stranded.clear(cid)
     return move
   end
-  if order and not move and not unplanned then -- (her way now refused: asked again next look)
-    storage.combat_defend_way[cid] = { id = wave.id, refused = refused }
+  if order and not move and rests ~= true then -- (no way now: asked again at the next look)
+    storage.combat_defend_way[cid] = { id = wave.id, refused = refused, route = rests, walk = order.walk }
   end
   return stranded.move(cid, e, wave, string.format("%s: %s", wave.why, tostring(refused or "past its bound")))
 end

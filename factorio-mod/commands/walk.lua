@@ -14,12 +14,16 @@
 --   is_mine(cid, walk)        -- whether `walk` is the one that runs (none kept: no)
 --   stop(cid, e)              -- whatever walk runs ends
 --   drop(cid, walk, e)        -- the walk that runs ends only when it is `walk`
+--   stop_of(cid, by, e)       -- the walk that runs ends only when the job `by` set it (one without a
+--                                name, of an older save, too); whether none runs now
 --   step(e, direction)        -- her body steps that way until told otherwise
 --   still(e)                  -- her body stands; her walk is left as it is
--- stop and drop stand her still when given her character `e`; without it her body is left to the
+-- stop, drop and stop_of stand her still when given her character `e`; without it her body is left to the
 -- job that steers it next (a step of a fight, of a build), or she is gone.
 -- storage.walking_queues[cid] = {target = {x, y} | follow_player = name, by = its setter, ...}: the
--- options of a walk are its readers' (walk_*.lua, stand_spot.lua, move.lua).
+-- options of a walk are its readers' (walk_*.lua, stand_spot.lua). Two of them say how it ends
+-- (walk_end.lua): `controller` -- the controller's own walk (move.lua alone sets it), its end told to
+-- the controller; `giveup_enabled` -- it is given up quickly once she covers no ground.
 -- This module requires nothing: every setter of a walk requires it.
 local M = {}
 
@@ -67,6 +71,14 @@ function M.drop(cid, walk, e)
   if M.is_mine(cid, walk) then
     M.stop(cid, e)
   end
+end
+
+function M.stop_of(cid, by, e)
+  local walk = M.get(cid)
+  if walk and (walk.by == nil or walk.by == by) then
+    M.stop(cid, e)
+  end
+  return M.get(cid) == nil
 end
 
 return M

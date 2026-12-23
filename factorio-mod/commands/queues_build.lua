@@ -329,6 +329,12 @@ local STATES = {
   building = place.tick,
 }
 
+-- A build a fight held goes on from where she stands now: a fresh way to it and its deadline.
+local function approach_afresh(cid, q, c)
+  q.clear = nil
+  spots.reapproach(cid, c, q, c.entity.surface, c.entity.build_distance or 10)
+end
+
 function M.tick_build_queues()
   process_queue("build_queues", function(cid, q, c)
     -- TERMINAL: sit here (do nothing more) until get_build_status consumes+clears this entry.
@@ -347,7 +353,7 @@ function M.tick_build_queues()
     end
     q.run_end_tick = game.tick
     return true
-  end)
+  end, approach_afresh)
 end
 
 function M.get_build_status(cid)

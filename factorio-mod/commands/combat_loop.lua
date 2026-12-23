@@ -24,6 +24,7 @@
 --   storage.combat_counts[cid] = {engage, flee, heal, late, hold} (times entered; deadlines passed;
 --                                no way on); read by /fac_combat_status (combat_status.lua)
 local u = require("commands.init")
+local arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
@@ -53,14 +54,14 @@ local M = {}
 
 M.EVERY = threat.LOOK_TICKS -- ticks between two looks (her spiral's)
 M.HEAL_SHARE = threat.HEAL_SHARE
-M.STAND = 8 -- tiles from a refuge within which she stands and fights
+M.STAND = flight_way.STAND -- tiles from a refuge within which she stands and fights
 M.QUIET_TICKS = 600 -- ticks with no unit in her read before she resumes after such a flight
 M.RENEWALS = 3 -- flights renewed past their deadline in one fight before she holds and shoots
 -- a fight's hold past this -- every renewal's wait once more -- is a fault (B2)
 M.HOLD_BOUND = (M.RENEWALS + 1) * M.QUIET_TICKS
 M.WALK_SLACK = threat.WALK_SLACK -- (a flight: plus the pursuit time)
 local WALKS = renewal.WALKS -- (each tick's renewal of her states and walk: combat_renew.lua)
-M.renew_all, M.renew, M.keep_flight = renewal.all, renewal.renew, renewal.keep_flight
+M.renew_all, M.renew = renewal.all, renewal.renew
 
 M.role = threat.role -- (what companion `c`'s role does in a fight: combat_threat.ROLES)
 
@@ -136,8 +137,7 @@ end
 
 local decide, land, quiet -- (below: a flight decides at its refuge, ends with no way on and no unit)
 
--- A new flight from `group`: its record entered (bounds, deadline; a group she cannot outrun:
--- her refuge, a gun turret or an armed guard, to fight there).
+-- A new flight from `group`: its record entered (bounds, deadline).
 local function new_flight(cid, e, group, why, turn, kept)
   local was = records()[cid]
   if was and was.state == "defend" then
@@ -157,8 +157,7 @@ local function new_flight(cid, e, group, why, turn, kept)
   local rec = enter(cid, e, "flee", deadline, combat_log.about(group.units and group or nil), why)
   -- (each flight is bounded from where it begins, never from an earlier flight of the fight)
   rec.anchor = { x = e.position.x, y = e.position.y }
-  rec.flight = check.flight_of(cid, e, group, why, turn, { limit = limit, health = since, failed = rec.failed,
-    may = may_arm })
+  rec.flight = check.flight_of(e, group, why, turn, { limit = limit, health = since, failed = rec.failed })
   if kept then -- (a renewed flight keeps its last goal while that stays safe: leg_goal)
     rec.flight.goal, rec.flight.goal_cost = kept.goal, kept.cost
   end
@@ -187,9 +186,10 @@ local function flee(cid, e, group, why, turn, kept)
     rec, flight = new_flight(cid, e, group, why, turn, kept)
   end
   rec.step = nil
-  local refuge = flight.refuge or check.refuge_of(e, rec, flight, group, nest_clear.backed(cid))
+  local refuge = flight.refuge
+    or flight_way.refuge_of(cid, e, rec, flight, group, nest_clear.backed(cid), may_arm)
   flight.refuge = check.reachable(e, refuge) -- (none past the seen map's edge: her goal instead)
-  flight.unarmed = threat.armed(e) == nil -- (to her base or an armed guard, never the unknown)
+  flight.unarmed = arms.armed(e) == nil -- (to her base or an armed guard, never the unknown)
   if flight.refuge or check.arcs(cid, e, rec, flight, group, rule.circling, M.HOLD_BOUND) then
     return flight.refuge and leg(cid, e, flight, flight.refuge)
   end
@@ -287,7 +287,7 @@ end
 local function flee_on(cid, e, rec, group, nums, kit)
   local flight = rec.flight
   rule.shoot(cid, e, rec, group, nums)
-  if check.refuge_lost(e, flight, group, nest_clear.backed(cid), M.STAND) then
+  if flight_way.refuge_lost(e, flight, group, nest_clear.backed(cid), M.STAND) then
     flight.refuge = nil -- (no armed turret holds it, or it lies toward the units: away instead)
     return flee(cid, e, group, flight.why)
   end
@@ -370,7 +370,7 @@ decide = function(cid, e, group, kit, nums)
   if can then
     return left_alone(cid, e, group, why) or engage(cid, e, group, nums, seconds, why)
   end
-  local refuge = kit and check.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm)
+  local refuge = kit and flight_way.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm)
   local stays = rule.stays(cid, e, group, kit, nums, refuge, M.STAND, M.EVERY)
   if stays == "fight" then
     return engage(cid, e, group, nums, group.rounds / nums.rate, "refuge")
@@ -439,8 +439,8 @@ end
 -- One look at companion `cid` (reach).
 local function look(cid, c)
   local e = c.entity
-  threat.arm(e)
-  local kit, nums = threat.armed(e) -- (no usable gun: unarmed)
+  arms.arm(e)
+  local kit, nums = arms.armed(e) -- (no usable gun: unarmed)
   local rec = record_of(cid, e)
   local group, wide, found = look_read.read(cid, e, rec, kit, nums, M.guards(c)) -- (its read)
   if rec and #group.units > 0 then
@@ -459,7 +459,9 @@ local function look(cid, c)
   if from then
     return flee(cid, e, from, "still", nil, out) -- (standing in a worm's keep-off: out of it)
   end
-  local function refuge() return kit and check.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm) end
+  local function refuge()
+    return kit and flight_way.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm)
+  end
   group = still.read_of(stood, rec, group, hers, refuge) -- (units that come for her: her fight's)
   group.threat = wide.threat -- (the look's one answer: combat_look_read)
   if rec and rec.state == "flee" then

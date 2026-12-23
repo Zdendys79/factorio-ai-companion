@@ -20,6 +20,7 @@ local ensure_step = require("commands.task_pool_ensure_step")
 local common = require("commands.task_pool_tick_common")
 local reach_steps = require("commands.task_pool_reach_steps")
 local swap_belt = require("commands.task_pool_swap_belt")
+local splitter_set = require("commands.splitter_set")
 
 local M = {}
 
@@ -40,6 +41,8 @@ local REACH_STEPS = {
   swap_belt = true,
   wire = true,
   wire_chain = true,
+  rotate = true,
+  splitter_set = true,
   walk = true,
 }
 
@@ -68,6 +71,8 @@ local RUNNERS = {
   walk = reach_steps.run_walk,
   wire = reach_steps.run_wire,
   wire_chain = reach_steps.run_wire_chain,
+  rotate = reach_steps.run_rotate,
+  splitter_set = splitter_set.run,
 }
 
 -- One tick of the pick-up of a "remove" step; true while it goes on (this tick ends).
@@ -84,7 +89,7 @@ function M.poll_removing(cid, c, active)
 end
 
 -- A step that acts on a target by hand (remove, fuel, insert, set_recipe, take,
--- fill, take_out, wire, wire_chain) or a walk acts only
+-- fill, take_out, wire, wire_chain, rotate, splitter_set) or a walk acts only
 -- within her reach: the walk also ends when the walker gives it up (its queue
 -- dropped -- an entity across water), and the step would then reach from any
 -- distance (independent review: a pick-up mined from tens of tiles away). Out

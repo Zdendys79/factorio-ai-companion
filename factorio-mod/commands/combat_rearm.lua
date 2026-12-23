@@ -11,6 +11,7 @@
 --   shortfall is begun by hand (LuaControl.begin_crafting), at most what she can make -- while her
 --   flight gives her the distance, not only once her gun is empty; the combat loop's arm puts each
 --   in her ammo slot as it is made; logged; the count begun, else nil.
+local arms = require("commands.combat_arms")
 local combat_log = require("commands.combat_log")
 local numbers = require("commands.combat_numbers")
 local Fit = require("commands.recipe_fit")
@@ -32,14 +33,7 @@ end
 local function categories_of(e)
   local guns = e.get_inventory(defines.inventory.character_guns)
   local gun = guns and e.selected_gun_index and guns[e.selected_gun_index]
-  local out = {}
-  if not (gun and gun.valid_for_read) then
-    return out
-  end
-  for _, category in ipairs(prototypes.item[gun.name].attack_parameters.ammo_categories or {}) do
-    out[category] = true
-  end
-  return out
+  return gun and gun.valid_for_read and arms.categories(gun.name) or {}
 end
 
 -- The enabled recipe of an ammo of `categories` she can make now, and how many, or nil.

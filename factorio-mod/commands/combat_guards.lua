@@ -8,6 +8,7 @@
 --   may_join(other, c)   -- whether a builder may run to the guard `c` (companion `other`): a guard
 --                           not fighting herself
 --   may_arm(other, c)    -- whether the guard `c` is a refuge to fight beside: joinable and armed
+local arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
 
 local M = {}
@@ -22,7 +23,7 @@ function M.may_join(other, c)
 end
 
 function M.may_arm(other, c)
-  return M.may_join(other, c) and threat.armed(c.entity) ~= nil
+  return M.may_join(other, c) and arms.armed(c.entity) ~= nil
 end
 
 return M

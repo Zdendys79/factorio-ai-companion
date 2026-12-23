@@ -7,6 +7,8 @@
 -- queues.lua is the facade over them.
 
 local u = require("commands.init")
+local activity = require("commands.activity")
+local hand_mining = require("commands.hand_mining")
 local events = require("commands.events")
 local walks = require("commands.walk")
 
@@ -401,8 +403,34 @@ local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
   end
 end
 
--- One queue entry's tick: the backstop's no-progress check, else its own processor.
-local function process_one(queue_name, processor, cid, q, c, to_remove)
+-- Whether the running job `q` rests this pass: a fight holds her, so her walk and her hands are the
+-- fight's -- the job, going on, would pull her off it, or end as stalled for the time it took. It
+-- stops her mining, its no-progress clock stands, and once the fight is over it starts its way
+-- `afresh` from where she then stands. A job without `afresh` (a hand craft, a harvest) never rests.
+local function rests(cid, q, c, afresh)
+  if not afresh or not activity.running(q) then
+    return false
+  end
+  local fighting = activity.fighting(cid)
+  if fighting and not q.rests then
+    hand_mining.stop(cid, c.entity)
+  elseif q.rests and not fighting then
+    q._stale_total, q._stale_pos, q._stale_ticks = nil, nil, 0
+    afresh(cid, q, c)
+  end
+  q.rests = fighting or nil
+  if fighting then
+    q._stale_ticks = 0
+  end
+  return fighting
+end
+
+-- One queue entry's tick: rested for a fight, else the backstop's no-progress check, else its own
+-- processor.
+local function process_one(queue_name, processor, afresh, cid, q, c, to_remove)
+  if rests(cid, q, c, afresh) then
+    return
+  end
   local total = c.entity.get_inventory(defines.inventory.character_main).get_item_count()
   local pos = c.entity.position
   update_stale(queue_name, q, total, pos)
@@ -453,7 +481,9 @@ local function process_one(queue_name, processor, cid, q, c, to_remove)
   end
 end
 
-function M.process_queue(queue_name, processor)
+-- Every entry of the queue `queue_name` one pass on by its `processor` (cid, q, c); a job with
+-- `afresh` (cid, q, c) rests while she fights and starts its way again by it (rests).
+function M.process_queue(queue_name, processor, afresh)
   local queues = storage[queue_name]
   if not queues then
     return
@@ -465,7 +495,7 @@ function M.process_queue(queue_name, processor)
     if not c then
       to_remove[#to_remove + 1] = cid
     else
-      process_one(queue_name, processor, cid, q, c, to_remove)
+      process_one(queue_name, processor, afresh, cid, q, c, to_remove)
     end
   end
 

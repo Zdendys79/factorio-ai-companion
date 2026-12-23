@@ -50,12 +50,14 @@
 --   no store holds it -- P3, P8); its
 --   priority PRIORITY, below every need of the upkeep and her surplus put-away; its wait gives
 --   way to any other ready step (task_pool_pick.wait_preempted); a task that failed holds its item
---   off FAIL_BACKOFF_TICKS, doubled while it repeats up to x16, then a fault reported once
---   (hold_off), logged; an open task no
---   longer wanted (the stock filled, a build ready) cancelled unless being acted on;
+--   off (upkeep_part.hold_off), logged, the FAULT_AFTER-th since one succeeded a fault reported
+--   once (hold_off); an open task no longer wanted (the stock filled, a build ready) cancelled
+--   unless being acted on;
 -- - status(cid): her open task and the items held off, for /fac_upkeep;
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local Stock = require("commands.upkeep_stock")
 local FuelKeep = require("commands.upkeep_fuel_keep")
 local Surplus = require("commands.stock_surplus")
@@ -107,20 +109,14 @@ local TECHNIQUE_ITEMS = { grenade = true, ["gun-turret"] = true, ["repair-pack"]
 M.LOW_SHARE = 0.5 -- under this share of its keep: a top-up
 M.PRIORITY = 0.4 -- below every upkeep need and the surplus put-away (upkeep_surplus.PRIORITY)
 M.ARMS_PRIORITY = priority.BASE.dismantle -- (above every build kind: armed first)
-local FAIL_BACKOFF_TICKS = 3600
-local MAX_BACKOFF_DOUBLINGS = 4 -- x16
-M.LOG_BOOKS = {}
+-- the failures without a success that make a fault: in quick succession the last has the longest wait
+local FAULT_AFTER = Part.RULE.doublings + 1
 
 function M.init()
   -- storage.upkeep.carry = {tasks = {[cid] = task_id}, item = {[cid] = item}, target =
-  --   {[cid] = {count, urgent}}, backoff = {[cid] = {[item] = {until_tick, n}}}}
-  storage.upkeep = storage.upkeep or {}
-  local s = storage.upkeep.carry or {}
-  for _, k in ipairs({ "tasks", "item", "target", "backoff" }) do
-    s[k] = s[k] or {}
-  end
-  storage.upkeep.carry = s
-  return s
+  --   {[cid] = {count, urgent}}, backoff = {[cid] = {[item] = its hold (upkeep_part.hold_off)}},
+  --   failures = {[cid] = {[item] = count}}: its failed top-ups since the last that succeeded}
+  return Part.record("carry", { "tasks", "item", "target", "backoff", "failures" })
 end
 
 -- The count of `item` she keeps now (wood: none once a production makes the small poles; her
@@ -150,29 +146,25 @@ local function obtainable(c, item)
   return recipe ~= nil and recipe.enabled
 end
 
--- `item` held off after a top-up that failed or could get none (`why`): FAIL_BACKOFF_TICKS,
--- doubled while it repeats, bounded at x16 (MAX_BACKOFF_DOUBLINGS); the first time it reaches
--- that bound it is a fault: logged as one with its reason and reported to the controller as a
--- shortage (supply_stores.report: /fac_upkeep's build_short -- its production is wanted, P25),
--- told again only once a top-up of it succeeded in between.
-local function hold_off(s, cid, item, why)
-  s.backoff[cid] = s.backoff[cid] or {}
-  local off = s.backoff[cid][item] or { n = 0 }
-  off.n = math.min(off.n + 1, MAX_BACKOFF_DOUBLINGS)
-  off.until_tick = game.tick + FAIL_BACKOFF_TICKS * 2 ^ (off.n - 1)
-  s.backoff[cid][item] = off
-  if off.n == MAX_BACKOFF_DOUBLINGS and not off.fault then
-    off.fault = true
-    local c = storage.companions and storage.companions[cid]
-    Supply.report(cid, item, c and M.keep_of(c, item) or 1, false)
+-- `item` held off after a top-up that failed (its error `err`) or could get none, told as `why`; the
+-- FAULT_AFTER-th failure since one succeeded, however far apart they came, is a fault: logged as one
+-- with its reason and reported to the controller as a shortage (supply_stores.report: /fac_upkeep's
+-- build_short -- its production is wanted, P25), told again only once a top-up of it succeeded in
+-- between.
+local function hold_off(s, cid, c, item, why, err)
+  local ticks = Part.hold_off(Part.per(s.backoff, cid), item, err, c.entity)
+  local failures = Part.per(s.failures, cid)
+  failures[item] = (failures[item] or 0) + 1
+  if failures[item] == FAULT_AFTER then
+    Supply.report(cid, item, M.keep_of(c, item), false)
     log(
       string.format(
         "[ai-companion] [FAULT] upkeep carry: the top-up of %s %s %d times in a row -- reported "
-          .. "short, tried again every %d ticks",
+          .. "short, tried again in %d ticks",
         item,
         why,
-        MAX_BACKOFF_DOUBLINGS,
-        off.until_tick - game.tick
+        FAULT_AFTER,
+        ticks
       )
     )
     return
@@ -182,31 +174,26 @@ local function hold_off(s, cid, item, why)
       "[ai-companion] [WHY] upkeep carry: the top-up of %s %s -- held off %d ticks",
       item,
       why,
-      off.until_tick - game.tick
+      ticks
     )
   )
 end
 
 -- Her own task's end: a failure holds its item off, a success ends the back-off; the record
 -- forgotten. Returns the open task or nil.
-local function prune(s, cid)
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" then
-    return t
-  end
+local function prune(s, cid, c)
   local item = s.item[cid]
-  s.backoff[cid] = s.backoff[cid] or {}
-  if t and item and t.status == "failed" then
-    hold_off(s, cid, item, "failed (" .. tostring(t.error) .. ")")
-  elseif t and item and t.status == "done" then
-    s.backoff[cid][item] = nil
+  local open = Part.ended(s.tasks, cid, function(t)
+    if item and t.status == "failed" then
+      hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", t.error)
+    elseif item and t.status == "done" then
+      Part.per(s.backoff, cid)[item], Part.per(s.failures, cid)[item] = nil, nil
+    end
+  end)
+  if not open then
+    s.item[cid], s.target[cid] = nil, nil
   end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.item[cid], s.target[cid] = nil, nil, nil
-  return nil
+  return open
 end
 
 -- What she holds free of `item`: less other tasks' reservations and the builds' fetched stocks
@@ -288,8 +275,7 @@ local function wanted(s, cid, c, arms_only)
   local off = s.backoff[cid] or {}
   local out = {}
   for item in pairs(M.KEEP) do
-    local held = off[item]
-    local w = not (held and game.tick < held.until_tick) and obtainable(c, item) and want_of(c, item)
+    local w = not BackOff.held(off, item) and obtainable(c, item) and want_of(c, item)
     if w and (w.urgent or not arms_only) then
       out[#out + 1] = w
     end
@@ -307,7 +293,7 @@ local function most_wanted(s, cid, c, arms_only)
     if M.gets_any(cid, c, w.item, w.keep - ArmsKept.carried(c.entity, w.item)) then
       return w
     end
-    hold_off(s, cid, w.item, "gets none now (no place holds it, her surplus makes none)")
+    hold_off(s, cid, c, w.item, "gets none now (no place holds it, her surplus makes none)")
   end
   return nil
 end
@@ -345,17 +331,15 @@ function M.scan(cid, c, acting, _log_once, arms_only)
   local s = M.init()
   -- (what is available is judged again once a pass: the base changes between them)
   Surplus.new_pass(cid)
-  local open = prune(s, cid)
+  local open = prune(s, cid, c)
   local building = Stock.building(cid)
   if open then
     local item, target = s.item[cid], s.target[cid] or {}
     local filled = item and ArmsKept.carried(c.entity, item) >= (target.count or M.keep_of(c, item))
     local gives_way = building and not target.urgent -- (her own arms are no stock: a build waits)
-    if (gives_way or filled) and not acting(s.tasks[cid]) then
-      local why = building and "upkeep carry: a build is ready" or "upkeep carry: filled"
-      ledger.cancel_task(s.tasks[cid], why)
-      storage.tasks[s.tasks[cid]] = nil
-      s.tasks[cid], s.item[cid], s.target[cid] = nil, nil, nil
+    local why = building and "upkeep carry: a build is ready" or "upkeep carry: filled"
+    if (gives_way or filled) and Part.cancel_or_forget(s.tasks, cid, acting, why) then
+      s.item[cid], s.target[cid] = nil, nil
     end
     return
   end
@@ -374,10 +358,8 @@ function M.status(cid)
     return {}
   end
   local held = {}
-  for item, off in pairs((s.backoff and s.backoff[cid]) or {}) do
-    if game.tick < off.until_tick then
-      held[item] = off.until_tick
-    end
+  for item in pairs((s.backoff and s.backoff[cid]) or {}) do
+    held[item] = BackOff.held(s.backoff[cid], item)
   end
   local task_id = s.tasks[cid]
   return { item = s.item[cid], task_id = task_id, held_off = held }
@@ -385,26 +367,16 @@ end
 
 -- Whether the companion has a carry task record (upkeep.tick: cleaned up while off).
 function M.has_tasks(cid)
-  local s = storage.upkeep and storage.upkeep.carry
-  return s ~= nil and s.tasks[cid] ~= nil
+  return Part.has_tasks("carry", cid)
 end
 
 -- Upkeep switched off: her open task cancelled unless being acted on (its record then kept
 -- until it ended); her back-offs dropped.
 function M.stop(cid, acting)
   local s = M.init()
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" and acting(task_id) then
-    return
+  if Part.cancel_or_forget(s.tasks, cid, acting, Part.SWITCHED_OFF) then
+    s.item[cid], s.target[cid], s.backoff[cid], s.failures[cid] = nil, nil, nil, nil
   end
-  if t and t.status == "active" then
-    ledger.cancel_task(task_id, "upkeep switched off")
-  end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.item[cid], s.target[cid], s.backoff[cid] = nil, nil, nil, nil
 end
 
 return M

@@ -94,6 +94,13 @@
 --   {type="wire_chain", x=, y=, reach=R, links={...}} -> she walks to within R of (x, y)
 --                                                          and lays that part of the mall's
 --                                                          circuit chain (inserter_circuit.chain)
+--   {type="rotate", entity=NAME, x=, y=, dir=0..3, from=0..3|nil}
+--                                                       -> the standing NAME there turned, not one
+--                                                          that no longer faces `from`
+--                                                          (task_pool_reach_steps)
+--   {type="splitter_set", x=, y=, output=SIDE, filter=ITEM}
+--                                                       -> the standing splitter's output side
+--                                                          and filter set (splitter_set.lua)
 --   {type="ensure_item", item=NAME, count=N}            -> gets / crafts NAME
 --                                                          up to N in inventory
 --                                                          BEFORE the next step
@@ -130,7 +137,8 @@
 --                                                       -> the recipe of the machine of that
 --                                                          name (a plan's piece's "recipe";
 --                                                          task_pool_steps.run_set_recipe)
--- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace, swap_belt, wire) act
+-- The hand steps (remove, fuel, insert, set_recipe, take, fill, take_out, replace, swap_belt, wire,
+-- rotate, splitter_set) act
 -- only within her reach (replace: her build distance); a walk ends within its own reach.
 --
 -- ensure_item: the one resolver of what an item is made of and where it comes from (Python asks,
@@ -233,9 +241,8 @@ M.CONTROLLER = pick.CONTROLLER
 
 -- A task whose helper is gone (died, disappeared) ends FAILED at once ("its helper is gone"): its
 -- reservations are released and the submitter, told by the status, submits it again -- to the
--- team, so it lands on a helper that stands (the helpers are interchangeable). Before, such a task
--- stayed active for good.
-local function fail_orphans()
+-- team, so it lands on a helper that stands (the helpers are interchangeable).
+function M.fail_orphans()
   for task_id, t in task_book.open_of() do
     if t.cid and not u.get_companion(t.cid) then
       ledger.fail_task(task_id, "its helper is gone (companion #" .. t.cid .. ")")
@@ -248,7 +255,7 @@ end
 -- (the dispatch waits for that: task_pool_dispatch.busy_elsewhere, then .hold's resume) -- its
 -- ensure state cleared, so no wait or attempt bound of it counts the fight, but the step's own
 -- deadline (ensure_since) kept: a step
--- held again and again still ends (P8); her flight's walk is kept. A build that already ended
+-- held again and again still ends (P8). Her fight's own walk goes on. A build that already ended
 -- is booked by its own poll first (placed: consumed and the step done -- never placed twice;
 -- failed: the step fails with the build's own reason).
 -- A step whose place lies in a seen nest's danger, or one fights held HOLD_LIMIT times, is
@@ -272,7 +279,6 @@ local function hold_for_fight(cid, c, active, t, step)
     ledger.clear_ensure_ctx(t)
     t.ctx.ensure_since = since
   end
-  combat_loop.keep_flight(cid)
   dispatch.hold(cid, active.task_id)
   log(string.format("[ai-companion] [combat] #%d holds task %d at step %d", cid, active.task_id, t.cursor))
 end
@@ -336,7 +342,7 @@ end
 
 -- ---- main scheduler tick ----
 function M.tick()
-  fail_orphans()
+  M.fail_orphans()
   gathered.sweep() -- (what a step gathers is its own before anyone reads her inventory)
   needs.refresh()
   for cid, active in pairs(storage.active_step) do

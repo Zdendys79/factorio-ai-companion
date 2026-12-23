@@ -91,7 +91,8 @@ async function walkTo(x: number, y: number): Promise<boolean> {
 async function startMining(x: number, y: number, count: number): Promise<boolean> {
   // Pass resource name to filter only the specific resource type
   const result = await exec(`/fac_resource_mine ${companionId} ${x} ${y} ${count} ${resource}`);
-  return result?.mining === true;
+  // (queued: a task step or a fight holds her, the mod starts it after -- its status reads active)
+  return result?.mining === true || result?.queued === true;
 }
 
 async function waitForMiningComplete(): Promise<number> {

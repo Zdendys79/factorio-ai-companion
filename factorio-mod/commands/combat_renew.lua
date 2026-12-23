@@ -4,7 +4,6 @@
 --                         clearing's walk), not a step
 --   all()              -- every fighting companion's states renewed (on_tick)
 --   renew(cid, e)      -- her shooting and stepping as the look decided
---   keep_flight(cid)   -- her flight's or errand's walk set again (a held step's stop cleared it)
 local walks = require("commands.walk")
 
 local M = {}
@@ -41,15 +40,6 @@ function M.renew(cid, e)
     walks.still(e)
   elseif e.walking_state.walking then
     walks.step(e, e.walking_state.direction) -- (her walk, steered every 5 ticks, kept between)
-  end
-end
-
--- Her flight's or errand's walk set again (a held step's stop cleared her walk: task_pool.lua).
-function M.keep_flight(cid)
-  local rec = storage.combat_loop and storage.combat_loop[cid]
-  local walk = rec and (rec.flight and rec.flight.queue or rec.walk)
-  if walk then
-    walks.set(cid, walk)
   end
 end
 

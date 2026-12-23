@@ -2,6 +2,7 @@
 -- upkeep's (commands/upkeep.lua) open tasks, the burners she had no free coal for, the
 -- coal fetch, the feed upkeep and the stock upkeep.
 local upkeep = require("commands.upkeep")
+local Part = require("commands.upkeep_part")
 local Fetch = require("commands.upkeep_fetch")
 local Stores = require("commands.supply_stores")
 local Feed = require("commands.upkeep_feed")
@@ -10,30 +11,19 @@ local Hand = require("commands.upkeep_hand")
 local Policy = require("commands.hand_craft_policy")
 local SideFeed = require("commands.upkeep_side_feed")
 local Carry = require("commands.upkeep_carry")
+local Dark = require("commands.upkeep_dark_plant")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
 -- Her open fuel-upkeep tasks: [{key, task_id, status, priority, fills, at}].
 local function open_tasks(up, cid)
-  local tasks = {}
-  for key, task_id in pairs((up.tasks and up.tasks[cid]) or {}) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" then
-      -- fills: what the task fills -- the burner's slot ("fuel") or a fuel chest
-      -- ("insert"), at "x,y"
-      local s = t.steps and t.steps[1]
-      tasks[#tasks + 1] = {
-        key = key,
-        task_id = task_id,
-        status = t.status,
-        priority = t.priority,
-        fills = s and s.type,
-        at = s and pos_key(s),
-      }
-    end
-  end
-  return tasks
+  return Part.open_list(up.tasks and up.tasks[cid], function(t, key)
+    -- fills: what the task's last step fills -- the burner's slot ("fuel") or a fuel chest
+    -- ("insert"), at "x,y" (a dark base's wood is got by a step before it)
+    local s = t.steps and t.steps[#t.steps]
+    return { key = key, status = t.status, fills = s and s.type, at = s and pos_key(s) }
+  end)
 end
 
 -- The keys of the burners she had no free coal for within `recent` ticks.
@@ -88,6 +78,8 @@ function M.status(cid)
   out.side_feed = SideFeed.status(cid)
   -- what she carries beyond her plates (commands/upkeep_carry.lua): {item, task_id, held_off}
   out.carry = Carry.status(cid)
+  -- her base gone dark, started by hand (commands/upkeep_dark_plant.lua): {began, boilers, item}
+  out.dark = Dark.status(cid)
   return out
 end
 

@@ -26,12 +26,15 @@
 --      inserter takes only coal -- unfiltered, an empty furnace takes iron plates
 --      for steel); a piece marked optional that cannot be placed is skipped (the
 --      task's step_errors say so) and the task goes on;
+--   (after 5: one rotate step per turn -- a standing building the new pieces join, turned toward
+--    them only once they all stand)
 --   6. one insert step per fill, optional (a fill that fails leaves the build
 --      standing; the task's step_errors say so) -- the fuel goes in only once the
 --      whole chain stands.
 -- A plan with "by_piece" (a turret group: the first turret shoots before the last is made)
--- and no removals, resource check or water under it is split piece by piece instead: for each piece its part
--- ensured, the piece placed, then its own fills ensured and inserted (optional, as above).
+-- and no removals, turns, resource check or water under it is split piece by piece instead: for
+-- each piece its part ensured, the piece placed, then its own fills ensured and inserted
+-- (optional, as above).
 -- The steps run one at a time, each competing in her queue by its priority; the next
 -- exists for her only once the one before it is done (task_pool.lua: the cursor).
 --
@@ -46,8 +49,7 @@
 --               "left" | "none" | "right"; commands/splitter_settings.lua),
 --               "chest_role": "store" | "surplus" | nil, "chest_item": ITEM (with
 --               chest_role), "chest_at": "consumer" | "belt" | "central" (a surplus
---               chest's place) | "machine" (a store at a lone machine's output, barred
---               whatever its item: chest_roles.store_slots),
+--               chest's place; a store has none),
 --               "replaces": OLD | nil, "lanes": {"left": [ITEM], "right": [ITEM],
 --               "accepts": [ITEM] | nil} | nil (a belt piece's planned lanes and what it takes
 --               as its own, checked where it is placed: lane_check.lua)},
@@ -58,7 +60,10 @@
 --   ("ug": an underground belt's side -- the entrance or the exit; create_entity's
 --    type, which can_place_entity does not take)
 --   "fills": [{"entity": NAME, "x": X, "y": Y, "item": NAME, "count": N}, ...],
---   "removals": [{"entity": NAME, "x": X, "y": Y}, ...] | nil, "by_piece": true | nil}
+--   "removals": [{"entity": NAME, "x": X, "y": Y}, ...] | nil,
+--   "turns": [{"entity": NAME, "x": X, "y": Y, "dir": 0-3, "from": 0-3}, ...] | nil,
+--     ("from": the way it faced when the plan was made)
+--   "by_piece": true | nil}
 
 local belt_runs = require("commands.belt_runs")
 local build_plan_check = require("commands.build_plan_check")
@@ -362,12 +367,16 @@ local function add_group(steps, g)
   add_recipe(steps, p)
 end
 
--- Stage 5 and 6: the pieces in the plan's order, then the fills.
+-- Stage 5 and 6: the pieces in the plan's order, the turns, then the fills.
 local function add_pieces_and_fills(steps, plan)
   -- (a run of two or more belt pieces, each following the last, is one lay step: laid
   -- as she walks along, no build wait per piece -- belt_runs.lua, task_pool_lay.lua)
   for _, g in ipairs(belt_runs.group(plan.pieces)) do
     add_group(steps, g)
+  end
+  for _, turn in ipairs(plan.turns or {}) do
+    steps[#steps + 1] =
+      { type = "rotate", entity = turn.entity, x = turn.x, y = turn.y, dir = turn.dir, from = turn.from }
   end
   for _, f in ipairs(plan.fills or {}) do
     steps[#steps + 1] = {
@@ -421,7 +430,8 @@ function M.expand(plan, force, surface)
     return nil, refusal
   end
   local steps = {}
-  if plan.by_piece and #(plan.removals or {}) == 0 and not plan.resource and #water == 0 then
+  local whole = #(plan.removals or {}) > 0 or #(plan.turns or {}) > 0 or plan.resource or #water > 0
+  if plan.by_piece and not whole then
     add_by_piece(steps, plan)
     return steps
   end

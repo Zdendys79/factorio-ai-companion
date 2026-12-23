@@ -19,10 +19,11 @@
 -- room anywhere Python is asked for a surplus chest (the "surplus" job-end event) and nothing is
 -- taken -- never plates she cannot put away.
 -- Not while a build / relocate / dismantle task of hers is ready (upkeep_stock.building);
--- one open task at a time; a failed one holds its output off FAIL_BACKOFF_TICKS, doubled
--- while it repeats (at most x16), logged.
+-- one open task at a time; a failed one holds its output off (upkeep_part.hold_off), logged.
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local F = require("commands.upkeep_feeds")
 local Regs = require("commands.upkeep_feed_regs")
 local Stock = require("commands.upkeep_stock")
@@ -37,19 +38,11 @@ M.RELIEF_SHARE = 0.8 -- an output at or above this share of a stack is full enou
 M.MIN_TAKE = 10 -- not worth a walk below this many plates (her room or the chest's)
 M.MAX_TRIES = 3 -- full outputs tried a scan (each a search for a chest)
 M.PRIORITY = 0.6 -- above the surplus band (0.5), below every need of the upkeep
-local FAIL_BACKOFF_TICKS = 3600
-M.LOG_BOOKS = {}
 
 function M.init()
   -- storage.upkeep.relief = {tasks = {[cid] = task_id}, from = {[cid] = "x,y|item"},
-  --   backoff = {[cid] = {["x,y|item"] = {until_tick, failures}}}}
-  storage.upkeep = storage.upkeep or {}
-  local s = storage.upkeep.relief or {}
-  for _, k in ipairs({ "tasks", "from", "backoff" }) do
-    s[k] = s[k] or {}
-  end
-  storage.upkeep.relief = s
-  return s
+  --   backoff = {[cid] = {["x,y|item"] = its hold (upkeep_part.hold_off)}}}
+  return Part.record("relief", { "tasks", "from", "backoff" })
 end
 
 local MACHINES = { "furnace", "assembling-machine" }
@@ -76,8 +69,7 @@ local function output_to_empty(e, off)
   if not item or Regs.own(e) or F.picked_from(e) then
     return nil
   end
-  local held = off[pos_key(e.position) .. "|" .. item]
-  if held and game.tick < held[1] then
+  if BackOff.held(off, pos_key(e.position) .. "|" .. item) then
     return nil
   end
   return item, n
@@ -103,45 +95,23 @@ local function full_outputs(c, machines, off)
   return out
 end
 
--- An ended task `t` (or nil, gone) of furnace `key`: a failure holds the furnace off,
--- doubled while it repeats (logged); a success lifts its hold.
-local function book_end(off, key, t)
-  if key and t and t.status == "failed" then
-    local n = ((off[key] and off[key][2]) or 0) + 1
-    local wait = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-    off[key] = { game.tick + wait, n }
-    log(
-      string.format(
-        "[ai-companion] upkeep relief: emptying %s failed (%s) -- held off " .. "%d ticks",
-        key,
-        tostring(t.error),
-        wait
-      )
-    )
-  elseif key and t and t.status == "done" then
-    off[key] = nil
-  end
-end
-
--- Ended tasks forgotten; a failed one holds its furnace off (logged).
-local function prune(cid, s)
-  local task_id = s.tasks[cid]
-  if task_id then
-    local t = storage.tasks[task_id]
-    if not t or t.status ~= "active" then
-      local key = s.from[cid]
-      local off = s.backoff[cid] or {}
-      s.backoff[cid] = off
-      book_end(off, key, t)
-      storage.tasks[task_id] = nil
-      s.tasks[cid], s.from[cid] = nil, nil
+-- Her own task's end: a failure holds its output off (logged), a success ends the back-off; the
+-- record forgotten. Returns the open task or nil.
+local function prune(s, cid, c, off)
+  local key = s.from[cid]
+  local open = Part.ended(s.tasks, cid, function(t)
+    if key and t.status == "failed" then
+      local ticks = Part.hold_off(off, key, t.error, c.entity)
+      local text = "[ai-companion] upkeep relief: emptying %s failed (%s) -- held off %d ticks"
+      log(string.format(text, key, tostring(t.error), ticks))
+    elseif key and t.status == "done" then
+      off[key] = nil
     end
+  end)
+  if not open then
+    s.from[cid] = nil
   end
-  for key, v in pairs(s.backoff[cid] or {}) do
-    if game.tick >= v[1] then
-      s.backoff[cid][key] = nil
-    end
-  end
+  return open
 end
 
 -- The two-step task emptying a full output (`full`: {e, item, n, chest}) into a chest that
@@ -190,22 +160,17 @@ end
 -- is her current step; `log_once` is the upkeep's log books (unused: nothing here repeats).
 function M.scan(cid, c, acting, _log_once)
   local s = M.init()
-  prune(cid, s)
-  local building = Stock.building(cid)
-  local open = s.tasks[cid]
-  if building then
-    if open and not acting(open) then
-      ledger.cancel_task(open, "upkeep relief: a build is ready")
-      storage.tasks[open] = nil
-      s.tasks[cid], s.from[cid] = nil, nil
+  local off = Part.per(s.backoff, cid)
+  local open = prune(s, cid, c, off)
+  if Stock.building(cid) then
+    if Part.cancel_or_forget(s.tasks, cid, acting, "upkeep relief: a build is ready") then
+      s.from[cid] = nil
     end
     return
   end
   if open then
     return
   end
-  local off = s.backoff[cid] or {}
-  s.backoff[cid] = off
   local machines = base_map.find { surface = c.entity.surface, force = c.entity.force, type = MACHINES }
   -- (the nearest first; one whose item no chest takes is passed for the next, MAX_TRIES at
   -- most: each try searches the chests)
@@ -218,24 +183,15 @@ end
 
 -- Whether the companion has a relief task record left (upkeep.tick: cleaned up while off).
 function M.has_tasks(cid)
-  local s = storage.upkeep and storage.upkeep.relief
-  return s ~= nil and s.tasks[cid] ~= nil
+  return Part.has_tasks("relief", cid)
 end
 
 -- Upkeep switched off: its open task not being acted on cancelled, its record cleared once
 -- it ended, its back-offs dropped.
 function M.stop(cid, acting)
   local s = M.init()
-  local task_id = s.tasks[cid]
-  if task_id then
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" and not acting(task_id) then
-      ledger.cancel_task(task_id, "upkeep switched off")
-    end
-    if not (t and t.status == "active" and acting(task_id)) then
-      storage.tasks[task_id] = nil
-      s.tasks[cid], s.from[cid] = nil, nil
-    end
+  if Part.cancel_or_forget(s.tasks, cid, acting, Part.SWITCHED_OFF) then
+    s.from[cid] = nil
   end
   s.backoff[cid] = nil
 end

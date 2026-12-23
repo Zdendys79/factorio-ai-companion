@@ -16,6 +16,7 @@
 -- one (upkeep_surplus.KEEP_NONE_TYPES): her put-away brings them to a store.
 
 local u = require("commands.init")
+local give_back = require("commands.give_back")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 
@@ -99,16 +100,7 @@ local function swap_slot(c, inv, stack, item, quality)
     u.log_error("module_swap: the slot took no " .. item .. " -- its module kept", "module_swap")
     return nil
   end
-  if inv.insert(old) < 1 then
-    c.entity.surface.spill_item_stack {
-      position = c.entity.position,
-      stack = old,
-      enable_looted = true,
-      allow_belts = false,
-      use_start_position_on_failure = true,
-    }
-    u.log_error("module_swap: no room for the " .. old.name .. " taken out -- spilled", "module_swap")
-  end
+  give_back.give(c.entity, old, c.entity.position, "module_swap", true)
   return old.name
 end
 

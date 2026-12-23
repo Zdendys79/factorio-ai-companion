@@ -9,6 +9,9 @@
 --                            nil when the game has no such capsule
 --   turret(force, ammo)   -- {item, range, rate, round = {[type] = amount}, health, resistances,
 --                            magazine} of one gun turret firing `ammo`, or nil
+--   armed(turret)         -- whether gun turret `turret` (an entity) can fight now: valid, and with ammo
+--                            in it or a target it shoots at (a turret firing its last loaded
+--                            magazine is armed though its inventory reads empty)
 --   per_hit(damage, proto) -- the damage `damage` does to enemy prototype `proto` (its resistances)
 --   lifts(force, ammo)    -- what would lift a refusal of the fight with `ammo` (B1: a refusal names
 --                            it): " -- lifted by: " the force's researches it can start now that
@@ -85,6 +88,14 @@ function M.turret(force, ammo_name)
     resistances = proto.resistances,
     magazine = ammo.magazine_size,
   }
+end
+
+function M.armed(turret)
+  if not turret.valid then
+    return false
+  end
+  local ammo = turret.get_inventory(defines.inventory.turret_ammo)
+  return (ammo ~= nil and not ammo.is_empty()) or turret.shooting_target ~= nil
 end
 
 function M.per_hit(damage, proto)

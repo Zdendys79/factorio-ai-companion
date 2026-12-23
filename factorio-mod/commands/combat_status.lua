@@ -3,7 +3,7 @@
 -- /fac_combat_status <cid>  -> {id, state, since, deadline, why, health, max_health, rounds,
 --                               target, counts}
 local u = require("commands.init")
-local threat = require("commands.combat_threat")
+local arms = require("commands.combat_arms")
 
 commands.add_command("fac_combat_status", nil, function(cmd)
   u.safe_command(function()
@@ -13,7 +13,7 @@ commands.add_command("fac_combat_status", nil, function(cmd)
       return
     end
     local rec = (storage.combat_loop or {})[id] or { state = "idle" }
-    local kit = threat.loadout(c.entity)
+    local kit = arms.loadout(c.entity)
     local target = rec.target and rec.target.valid and rec.target
     u.json_response({
       id = id,

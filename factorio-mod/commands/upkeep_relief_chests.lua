@@ -20,6 +20,7 @@ local u = require("commands.init")
 local roles = require("commands.chest_roles")
 local F = require("commands.upkeep_feeds")
 local Regs = require("commands.upkeep_feed_regs")
+local BackOff = require("commands.back_off")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -71,8 +72,7 @@ local function emptiable(r, off)
   if share < M.FILL_SHARE or Regs.own(chest) then
     return nil
   end
-  local held = off[pos_key(chest.position) .. "|" .. r.item]
-  if held and game.tick < held[1] then
+  if BackOff.held(off, pos_key(chest.position) .. "|" .. r.item) then
     return nil
   end
   if not buffer_kind(r) or F.picked_from(chest) or not furnace_fills(chest) then
@@ -82,7 +82,7 @@ local function emptiable(r, off)
 end
 
 -- The full buffers she may empty (module header), nearest first: [{e, item, n, d}]. `off`: the
--- relief's back-off book ({["x,y|item"] = {until_tick, n}}).
+-- relief's back-off book, by "x,y|item" (back_off).
 function M.full_chests(c, off)
   local pos = c.entity.position
   local out = {}

@@ -174,6 +174,24 @@ function M.held_by_place(c, item, want)
   return pick(c, item, want, {}) ~= nil
 end
 
+-- How much of `item` she may take from all places, counting each place that holds at least
+-- MIN_TAKE (several promises against the places add up against this, not against one place).
+function M.held_in_places(c, item)
+  local out, total = unreachable_book(), 0
+  for _, e in
+    pairs(c.entity.surface.find_entities_filtered {
+      type = SOURCE_TYPES,
+      force = c.entity.force,
+    })
+  do
+    local inv = open_place(e, item, {}, out) and source_inv(e)
+    local n = inv and inv.get_item_count(item) or 0
+    local share = n >= M.MIN_TAKE and share_of(e, item, n) or 0
+    total = total + (share >= M.MIN_TAKE and share or 0)
+  end
+  return total
+end
+
 -- A take from the place `place`: the step's walks in a row past their deadline forgotten, and
 -- the place's own.
 local function note_take(t, place)

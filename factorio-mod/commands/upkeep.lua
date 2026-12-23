@@ -36,8 +36,10 @@
 --   burner at 5 fuel items, a boiler's ~12 s, so its seconds left tell nothing) and its
 --   fuel slot holds at least LINE_MIN_ITEMS (4); a supply line delivering nothing at
 --   two scans in a row (an empty belt, a partner drill without fuel, a slot under 4)
---   makes it hers like an unfed one once its fuel lasts under LINE_DRY_S (a sparse
---   belt is slow, not dead), named underfed, logged once per UNDERFED_LOG_TICKS;
+--   is named underfed, logged once per UNDERFED_LOG_TICKS; it makes hers, like an unfed
+--   one once its fuel lasts under LINE_DRY_S (a sparse belt is slow, not dead), only a
+--   boiler of a plant no belt has fed yet and a burner drill on its ore before the
+--   electric drill's research (upkeep_scan_burners.belt_reached, keeps_production);
 -- - a fuel chest an inserter feeds it from, supplied by nothing (Zdendys: she supplies
 --   a production or a chest no belt with that material reaches yet), is what she fills
 --   (Zdendys 2026-11-09: kept at 4 stacks at least, a task now and then -- found through
@@ -72,9 +74,10 @@
 -- a coal drill's chest too -- or, while no drill with a chest can be had, mining).
 local u = require("commands.init")
 local task_book = require("commands.task_book")
-local ledger = require("commands.task_pool_ledger")
 local Claims = require("commands.task_pool_claims")
 local Fetch = require("commands.upkeep_fetch")
+local Part = require("commands.upkeep_part")
+local hold_refusal = require("commands.task_pool_hold_refusal")
 local N = require("commands.upkeep_need")
 local Feed = require("commands.upkeep_feed")
 local Stock = require("commands.upkeep_stock")
@@ -89,10 +92,25 @@ local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
 local ScanBurners = require("commands.upkeep_scan_burners")
 local ScanTasks = require("commands.upkeep_scan_tasks")
-local hold_refusal = require("commands.task_pool_hold_refusal")
 local StandIn = require("commands.upkeep_stand_in")
 
 local M = {}
+
+-- the parts with task records of their own, each by the name of its storage.upkeep record, in the
+-- order the scan runs them after the burners' tasks: the packs she holds into a lab, feeding the
+-- productions no belt feeds, keeping her stock, putting her surplus into the stores, topping up the
+-- mall's side-feed chests, keeping what she carries beyond her plates, filling the gun turrets,
+-- emptying full outputs
+local PARTS = {
+  { "lab_fill", LabFill },
+  { "feed", Feed },
+  { "stock", Stock },
+  { "surplus", Surplus },
+  { "side_feed", SideFeed },
+  { "carry", Carry },
+  { "turret", Turret },
+  { "relief", Relief },
+}
 
 M.SCAN_TICKS = 120
 Turret.configure(M) -- (the turrets' dry span is counted in these scan intervals)
@@ -117,8 +135,6 @@ local UNDERFED_LOG_TICKS = N.UNDERFED_LOG_TICKS
 -- (also how long upkeep_status.lua lists a burner as short)
 M.SHORT_LOG_TICKS = 18000
 local SHORT_LOG_TICKS = M.SHORT_LOG_TICKS
--- a burner whose upkeep task failed is left out this long, doubled while it repeats
-local FAIL_BACKOFF_TICKS = 3600
 -- what feeds a burner whose fuel is not urgent (TARGET_S / 2 or more left) is read
 -- again after this many ticks (review of 0.16.177: since the half-slot rule every
 -- line-fed burner -- 5 items -- passes the scan's gate; feeds() is area searches)
@@ -128,7 +144,7 @@ function M.init()
   -- storage.upkeep = {enabled = {[cid] = true}, arms_only = {[cid] = true}: off but for her
   --   arms (set_arms_only), tasks = {[cid] = {[key] = task_id}},
   --   last_scan = {[cid] = tick},
-  --   backoff = {[cid] = {[key] = {until_tick, n failures in a row}}},
+  --   backoff = {[cid] = {[key] = her hold of a burner (upkeep_part.hold_off)}},
   --   down = {[cid] = {[key] = {first, last, path}: scan ticks its supply delivered
   --   nothing}} (made by the scan), fetch (commands/upkeep_fetch.lua),
   --   logs = {[book] = {[cid] = {[key] = tick logged}}} -- the books underfed, short,
@@ -143,7 +159,9 @@ function M.init()
   --   feeds_seen = {[cid] = {[key] = {tick, kind, chest}}}: what feeds a burner whose
   --   fuel is not urgent ("other" / "chest" -- its nearest fuel chest -- / "none"), kept
   --   FEEDS_RECHECK_TICKS (a "chest" record without a valid chest -- 0.16.177's first
-  --   form -- is dropped)}
+  --   form -- is dropped),
+  --   belt_fed = {["surface|place"] = {si, x, y}}: the boiler places a belt has fed (made by
+  --   the scan)}
   storage.upkeep = storage.upkeep or {}
   storage.upkeep.enabled = storage.upkeep.enabled or {}
   storage.upkeep.arms_only = storage.upkeep.arms_only or {}
@@ -156,15 +174,10 @@ function M.init()
   storage.upkeep.chests = storage.upkeep.chests or {}
   -- (the books of 0.16.154 and before, at the top level: dropped)
   storage.upkeep.underfed, storage.upkeep.short, storage.upkeep.blocked = nil, nil, nil
-  -- (the feed's and the stock's books set up -- and migrated -- with it, before any
-  -- status read: review)
-  Feed.init()
-  Stock.init()
-  Surplus.init()
-  Relief.init()
-  Carry.init()
-  Turret.init()
-  LabFill.init()
+  -- (the parts' records set up -- and migrated -- with it, before any status read)
+  for _, part in ipairs(PARTS) do
+    part[2].init()
+  end
   Regs.init()
 end
 
@@ -204,10 +217,14 @@ local LOG_BOOKS = {
   blocked = SHORT_LOG_TICKS,
   noroom = SHORT_LOG_TICKS,
 }
-for _, part in pairs({ Feed, Stock, Surplus, Relief, Fetch, SideFeed, Carry }) do
-  for name, every in pairs(part.LOG_BOOKS) do
+local function add_log_books(part)
+  for name, every in pairs(part.LOG_BOOKS or {}) do
     LOG_BOOKS[name] = every
   end
+end
+add_log_books(Fetch)
+for _, part in ipairs(PARTS) do
+  add_log_books(part[2])
 end
 
 -- the errors of a task that failed because she could not get to its burner: her walk did not
@@ -225,54 +242,15 @@ local function unreachable(t)
   return false
 end
 
--- the parts the scan runs after the burners' tasks, in order, each guarded on its own
-local SCAN_PARTS = {
-  { "lab_fill", LabFill },
-  { "feed", Feed },
-  { "stock", Stock },
-  { "surplus", Surplus },
-  { "side_feed", SideFeed },
-  { "carry", Carry },
-  { "turret", Turret },
-  { "relief", Relief },
-}
-
--- The ticks of the n-th hold-off in a row (FAIL_BACKOFF_TICKS, doubled, at most x16).
-local function backoff_ticks(n)
-  return FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-end
-
--- The place of the danger a fight-held refusal names last ("at (x,y)": a camp's, a nest's, a
--- worm's -- the words of camp_hold, walk_nest_way and task_pool_hold_refusal; Python's
--- build_queue_retry.named_at reads the same), or nil.
-local function danger_named(err)
-  local text = tostring(err)
-  if not text:find("a fight holds the step", 1, true) then
-    return nil
-  end
-  local x, y
-  for mx, my in text:gmatch("at %((%-?[%d.]+),(%-?[%d.]+)%)") do
-    x, y = mx, my
-  end
-  return x and { x = tonumber(x), y = tonumber(y) } or nil
-end
-
--- A task that failed because she could not reach its burner: the burner held off,
--- doubled while it repeats (a hold that ended longer ago than it lasted is no repeat: the
--- count starts afresh), and the hold logged; a fight's refusal keeps the place of the danger
--- it names, the hold ending with that danger (release_dangers).
+-- A task that failed because she could not reach its burner: the burner held off
+-- (upkeep_part.hold_off), and the hold logged.
 local function hold_off(cid, off, key, t)
-  local prev = off[key]
-  local repeats = prev and game.tick - prev.until_tick <= backoff_ticks(prev.n)
-  local n = (repeats and prev.n or 0) + 1
-  local ticks = backoff_ticks(n)
-  off[key] = { until_tick = game.tick + ticks, n = n, danger = danger_named(t.error) }
   -- (where she stands now: a walk that timed out is diagnosed from it -- the
   -- slow-line smoke's 28 timeouts at two furnaces could not be replayed)
   local c = u.get_companion(cid)
-  local at = (c and c.entity and c.entity.valid)
-      and string.format("; she is at %.1f,%.1f", c.entity.position.x, c.entity.position.y)
-    or ""
+  local e = c and c.entity and c.entity.valid and c.entity or nil
+  local ticks = Part.hold_off(off, key, t.error, e)
+  local at = e and string.format("; she is at %.1f,%.1f", e.position.x, e.position.y) or ""
   log(
     "[ai-companion] upkeep: the task at "
       .. key
@@ -285,17 +263,6 @@ local function hold_off(cid, off, key, t)
   )
 end
 
--- The burners a fight's refusal held off released once its danger is gone -- the camp's booking
--- ended, the nest or worm dead: no danger left at its place (task_pool_hold_refusal.point_danger)
--- -- the burner is fuelled again at once.
-local function release_dangers(off, si)
-  for key, held in pairs(off) do
-    if held.danger and not hold_refusal.point_danger(si, held.danger) then
-      off[key] = nil
-    end
-  end
-end
-
 -- Forget the ended tasks: their keys freed, removed from the pool (nothing polls them); one
 -- that failed because she could not reach its burner, or a fight refused its step (a camp or a
 -- nest bars it), holds that burner off (hold_off) so the next scan does not send her straight back to
@@ -303,21 +270,15 @@ end
 -- nothing off: the next scan judges it afresh.
 local function prune(cid, mine)
   storage.upkeep.backoff = storage.upkeep.backoff or {}
-  storage.upkeep.backoff[cid] = storage.upkeep.backoff[cid] or {}
-  local off = storage.upkeep.backoff[cid]
-  for key, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    if not t or t.status ~= "active" then
-      if t and t.status == "failed" and unreachable(t) then
-        hold_off(cid, off, key, t)
-      elseif t and t.status == "done" then
-        off[key] = nil -- served again: the back-off ends
-        Hand.note(cid, key, t) -- (the list for the controller)
-      end
-      mine[key] = nil
-      storage.tasks[task_id] = nil
+  local off = Part.per(storage.upkeep.backoff, cid)
+  Part.ended_all(mine, function(key, t)
+    if t.status == "failed" and unreachable(t) then
+      hold_off(cid, off, key, t)
+    elseif t.status == "done" then
+      off[key] = nil -- served again: the back-off ends
+      Hand.note(cid, key, t) -- (the list for the controller)
     end
-  end
+  end)
 end
 
 -- One part of the scan run on its own: an error of one part (a read the game refuses) is
@@ -363,50 +324,28 @@ local function burner_tasks(cid, c, needs, fill, acting)
   })
 end
 
--- One companion's scan: the needs ranked, tasks kept / created / cancelled
--- (commands/upkeep_scan_burners.lua finds the needs); a burner scan that failed leaves the
--- burners' tasks as they stand this pass -- its empty needs would cancel every open one.
-local function scan(cid, c)
-  storage.upkeep.tasks[cid] = storage.upkeep.tasks[cid] or {}
-  prune(cid, storage.upkeep.tasks[cid])
-  Logs.prune(cid, LOG_BOOKS)
-  local off = storage.upkeep.backoff[cid]
-  release_dangers(off, c.entity.surface.index)
-  local active = storage.active_step and storage.active_step[cid]
-  local function acting(task_id)
-    return active and active.task_id == task_id
-  end
-  local needs, fill = guarded("burners", ScanBurners.collect, M, cid, c, off)
-  if needs then
-    guarded("tasks", burner_tasks, cid, c, needs, fill or {}, acting)
-  end
-  -- feeding the productions no belt feeds, keeping her stock, putting her surplus into the
-  -- stores, topping up the mall's side-feed chests and keeping what she carries beyond her
-  -- plates (commands/upkeep_feed.lua, upkeep_stock.lua, upkeep_surplus.lua,
-  -- upkeep_side_feed.lua, upkeep_carry.lua), filling the gun turrets (upkeep_turret.lua) and putting
-  -- the science packs she holds into a lab (upkeep_lab_fill.lua)
-  for _, part in ipairs(SCAN_PARTS) do
-    guarded(part[1], part[2].scan, cid, c, acting, log_once)
-  end
-end
-
--- the upkeep's parts with task records of their own, by their storage.upkeep book
-local PARTS = {
-  feed = Feed,
-  stock = Stock,
-  surplus = Surplus,
-  relief = Relief,
-  side_feed = SideFeed,
-  carry = Carry,
-  turret = Turret,
-  lab_fill = LabFill,
-}
-
 -- Whether a task id is the one her active step acts on (fixed at the call).
 local function acting_of(cid)
   local active = storage.active_step and storage.active_step[cid]
   return function(task_id)
     return active and active.task_id == task_id
+  end
+end
+
+-- One companion's scan: the needs ranked, tasks kept / created / cancelled
+-- (commands/upkeep_scan_burners.lua finds the needs); a burner scan that failed leaves the
+-- burners' tasks as they stand this pass -- its empty needs would cancel every open one.
+local function scan(cid, c)
+  prune(cid, Part.per(storage.upkeep.tasks, cid))
+  Logs.prune(cid, LOG_BOOKS)
+  local off = storage.upkeep.backoff[cid]
+  local acting = acting_of(cid)
+  local needs, fill = guarded("burners", ScanBurners.collect, M, cid, c, off)
+  if needs then
+    guarded("tasks", burner_tasks, cid, c, needs, fill or {}, acting)
+  end
+  for _, part in ipairs(PARTS) do
+    guarded(part[1], part[2].scan, cid, c, acting, log_once)
   end
 end
 
@@ -438,14 +377,24 @@ local function stop_disabled()
       prune(cid, mine)
     end
   end
-  -- (the feed's and the stock's records likewise -- review)
-  for name, part in pairs(PARTS) do
-    stop_part(name, part)
+  -- (the parts' records likewise)
+  for _, part in ipairs(PARTS) do
+    stop_part(part[1], part[2])
   end
   for cid, b in pairs(storage.upkeep.fetch or {}) do
     if not serving(cid) and b.task_id then
       Fetch.cancel(cid, acting_of(cid))
     end
+  end
+end
+
+-- The back-off books of the burners and of every part, tidied before a scan at the surface `si`
+-- (upkeep_part.tidy_holds): the holds of a danger that is gone end.
+local function tidy_holds(si)
+  Part.tidy_holds(storage.upkeep.backoff, si, hold_refusal.point_danger)
+  for _, part in ipairs(PARTS) do
+    local record = storage.upkeep[part[1]]
+    Part.tidy_holds(record and record.backoff or {}, si, hold_refusal.point_danger)
   end
 end
 
@@ -459,6 +408,7 @@ local function scan_due(cid, now, run)
   local last = storage.upkeep.last_scan[cid] or -M.SCAN_TICKS
   if now - last >= M.SCAN_TICKS then
     storage.upkeep.last_scan[cid] = now
+    guarded("holds", tidy_holds, c.entity.surface.index)
     run(cid, c)
   end
   return true
@@ -482,45 +432,12 @@ local function switch_off(cid)
     storage.upkeep.cursor[cid] = nil
   end
   Logs.prune(cid, LOG_BOOKS)
-  local active = storage.active_step and storage.active_step[cid]
-  Fetch.cancel(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  Feed.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  Stock.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  Surplus.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  Relief.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  SideFeed.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  Carry.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  Turret.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  LabFill.stop(cid, function(task_id)
-    return active and active.task_id == task_id
-  end)
-  for key, task_id in pairs(storage.upkeep.tasks[cid] or {}) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" and not (active and active.task_id == task_id) then
-      ledger.cancel_task(task_id, "upkeep switched off")
-      storage.tasks[task_id] = nil
-      storage.upkeep.tasks[cid][key] = nil
-    elseif not t or t.status ~= "active" then
-      storage.tasks[task_id] = nil
-      storage.upkeep.tasks[cid][key] = nil
-    end
+  local acting = acting_of(cid)
+  Fetch.cancel(cid, acting)
+  for _, part in ipairs(PARTS) do
+    part[2].stop(cid, acting)
   end
+  Part.stop(storage.upkeep.tasks[cid] or {}, acting)
 end
 
 -- The scan of a companion whose upkeep keeps only her arms: the whole one while she stands in for

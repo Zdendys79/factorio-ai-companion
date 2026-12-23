@@ -382,15 +382,11 @@ function M.placed(order, forward)
   return true
 end
 
--- Whether a backline turret `rec` of `backline` stands armed: valid, no forward or moving one, and
--- holding its ammo or firing (a turret's shooting_target: a firing one is armed whatever its
--- inventory reads).
+-- Whether a backline turret `rec` of `backline` stands armed (combat_tools.armed): no forward or
+-- moving one, nor one she leaves behind.
 local function armed_one(backline, rec)
   local spot = rec.spot and backline.spots[rec.spot] -- (none: one adopted from an earlier order)
-  if not rec.turret.valid or (spot and spot.forward) or rec.move or rec.left then
-    return false
-  end
-  return rec.turret.get_item_count(backline.ammo) > 0 or rec.turret.shooting_target ~= nil
+  return not ((spot and spot.forward) or rec.move or rec.left) and tools.armed(rec.turret)
 end
 
 -- The backline's turrets as read (place, valid, ammo), logged once when an armed backline reads

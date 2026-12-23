@@ -23,14 +23,15 @@ local threat = require("commands.combat_threat")
 local arms_keep = require("commands.arms_keep")
 local arms_kept = require("commands.arms_kept")
 local bounded_hold = require("commands.bounded_hold")
+local back_off = require("commands.back_off")
 
 local M = {}
 
 M.LOW_SHARE = 0.5 -- (out of the base: below half her keep she crafts)
--- a wait's bound: two retry windows of her top-up (upkeep_carry FAIL_BACKOFF_TICKS 3600), time for
+-- a wait's bound: two first retry waits of her top-up (upkeep_part.RULE), time for
 -- a fetch and the crafts of a whole keep (20 magazines x 1 s)
 M.BOUND_TICKS = 7200
--- the longest pause between two asks of one wait: a retry window of her top-up, whose own task runs
+-- the longest pause between two asks of one wait: the first retry wait of her top-up, whose own task runs
 -- while the errand asks nothing
 M.KEEP_TICKS = 3600
 -- our entities that make no base: she herself, and a clearing's backline (turrets, walls)
@@ -54,8 +55,8 @@ end
 -- Whether her magazines' top-up is held off now (upkeep_carry's book: it could get none).
 local function held_off(cid)
   local carry = storage.upkeep and storage.upkeep.carry
-  local off = carry and carry.backoff and carry.backoff[cid] and carry.backoff[cid][arms_kept.AMMO]
-  return off ~= nil and game.tick < off.until_tick
+  local off = carry and carry.backoff and carry.backoff[cid]
+  return back_off.held(off, arms_kept.AMMO) ~= nil
 end
 
 local function key_of(cid)

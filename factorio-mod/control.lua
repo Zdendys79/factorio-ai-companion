@@ -8,7 +8,7 @@ local crash_site_start = require("commands.crash_site_start")
 local pole_route = require("commands.pole_route")
 local chest_roles = require("commands.chest_roles")
 local base_map = require("commands.base_map")
-local carry = require("commands.inventory_carry")
+local companion_books = require("commands.companion_books")
 require("commands.scout")
 require("commands.companion_remote")
 local seen_map = require("commands.seen_map")
@@ -23,6 +23,7 @@ local roam_book = require("commands.roam_book")
 -- (a backline turret destroyed under a pick-up: events.lua cannot require the clearing's module)
 table.insert(require("commands.events").died_hooks, require("commands.nest_backline_place").on_died)
 local walks = require("commands.walk")
+local move = require("commands.move")
 local walk_path = require("commands.walk_path")
 local walk_tick = require("commands.walk_tick")
 local stand_spot = require("commands.stand_spot")
@@ -51,12 +52,10 @@ local function init_storage()
   -- onto ground she can stand on, and the walk is gone the tick it ends: a poll that comes after
   -- it still reads where she was sent (fac_companion_position), as often as it asks.
   storage.walk_last_arrived = storage.walk_last_arrived or {}
-  -- controller_walk_end: the game tick the controller's own walk (fac_move_to,
-  -- giveup_enabled) ended -- arrived or given up. The task pool holds off its read
-  -- window after it (task_pool.lua controller_walk_held): else a ready upkeep task took
-  -- her the next tick, before the controller's poll saw the arrival, and its wait read
-  -- her walking elsewhere as stuck (factorio-ai smoke_no_give_up11: 18 "give-up
-  -- (stuck)" walks, the visits skipped).
+  -- controller_walk_end: the game tick the controller's own walk (fac_move_to, q.controller)
+  -- ended -- arrived or given up. The task pool holds off its read window after it
+  -- (task_pool_dispatch.lua controller_walk_held): a step taking her the next tick would walk her off
+  -- before the controller's poll saw the arrival, and its wait would read that as stuck.
   storage.controller_walk_end = storage.controller_walk_end or {}
   storage.controller_walk_open = storage.controller_walk_open or {}
   -- (0.16.164: a controller command is queued, never refused -- the refusal's upkeep
@@ -98,6 +97,7 @@ script.on_configuration_changed(function()
   chest_roles.reapply_store_bars()
   nest_clear.migrate() -- (an order saved by an older version)
   combat_errand.migrate() -- (a defence way saved by an older version)
+  move.migrate() -- (a controller's walk under way in an older version)
   roam_book.migrate() -- (a camp's one work mark of an older version: its companion's now)
   game.print("[AI Companion] Updated to v" .. MOD_VERSION, u.print_color(u.COLORS.system))
 end)
@@ -127,7 +127,7 @@ subcommands.list = function(_player)
       )
       count = count + 1
     else
-      storage.companions[id] = nil
+      companion_books.forget(id) -- (her body is gone)
     end
   end
   if count == 0 then
@@ -138,24 +138,8 @@ end
 subcommands.kill = function(_player, args)
   local id, killed = tonumber(args), 0
   local function kill_one(cid)
-    local c = storage.companions[cid]
-    if c then
-      if c.label and c.label.valid then
-        c.label.destroy()
-      end
-      -- Remove map marker
-      if storage.companion_markers and storage.companion_markers[cid] then
-        if storage.companion_markers[cid].valid then
-          storage.companion_markers[cid].destroy()
-        end
-        storage.companion_markers[cid] = nil
-      end
-      if c.entity and c.entity.valid then
-        carry.spill_all(c.entity, cid) -- (her belongings stay on the ground)
-        c.entity.destroy()
-        killed = killed + 1
-      end
-      storage.companions[cid] = nil
+    if storage.companions[cid] and companion_books.forget(cid) then -- (her belongings stay on the ground)
+      killed = killed + 1
     end
   end
   if id then
@@ -262,7 +246,6 @@ require("commands.companion")
 require("commands.context")
 require("commands.item")
 require("commands.hand_craft_policy")
-require("commands.move")
 require("commands.research")
 require("commands.resource")
 require("commands.task")
@@ -270,7 +253,6 @@ require("commands.world")
 require("commands.tile_info")
 require("commands.reserved_tiles")
 require("commands.inserter_circuit")
-require("commands.splitter_set")
 require("commands.combat")
 require("commands.nest_plan_read")
 require("commands.enemies")

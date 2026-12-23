@@ -67,7 +67,7 @@ end)
 -- resource_name is optional - if provided, only mines that specific resource type
 commands.add_command("fac_resource_mine", nil, function(cmd)
   u.safe_command(function()
-    local id, c, args =
+    local id, _, args =
       command_args.companion_args(cmd, "^(%S+)%s+(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s*(%d*)%s*(%S*)$")
     if not id then
       return
@@ -82,24 +82,32 @@ commands.add_command("fac_resource_mine", nil, function(cmd)
     if not tpos then
       return
     end
-    if u.distance(c.entity.position, tpos) > 5 then
-      u.json_response({ id = id, error = "Too far" })
+    -- (while a task-pool step or a fight holds her it is queued: controller_requests.lua)
+    local queued = requests.gate(
+      id,
+      "mine",
+      { position = tpos, count = count, resource = resource_name },
+      tpos
+    )
+    if queued then
+      queued.id = id
+      u.json_response(queued)
       return
     end
     -- Start realistic mining via queue system (with optional resource filter)
     local result = queues.start_harvest(id, tpos, count, resource_name)
-    if result then
-      u.json_response({
-        id = id,
-        mining = true,
-        target = count,
-        entities = result.entities or 0,
-        resource = resource_name,
-        status = "started",
-      })
-    else
-      u.json_response({ id = id, error = "Failed to start mining" })
+    if result.error then
+      u.json_response({ id = id, error = result.error })
+      return
     end
+    u.json_response({
+      id = id,
+      mining = true,
+      target = count,
+      entities = result.entities or 0,
+      resource = resource_name,
+      status = "started",
+    })
   end)
 end)
 
@@ -110,10 +118,9 @@ commands.add_command("fac_resource_mine_status", nil, function(cmd)
     if not id then
       return
     end
-    local status = queues.get_harvest_status(id)
-    -- `id` passed as 2nd arg (2026-07-05): same free-status-attachment as
-    -- fac_companion_position -- wait_mine()'s existing poll now also surfaces any OTHER
-    -- in-flight job for this companion (e.g. a build queued right after mining started).
+    -- (a queued mining reports "queued" or its failed start first: controller_requests.lua)
+    local status = requests.status(id, "mine") or queues.get_harvest_status(id)
+    -- (`id` as 2nd argument: the reply also names the other jobs she has under way)
     u.json_response({ id = id, status = status }, id)
   end)
 end)
@@ -125,8 +132,13 @@ commands.add_command("fac_resource_mine_stop", nil, function(cmd)
     if not id then
       return
     end
+    local cancelled = requests.pending(id, "mine") ~= nil and requests.cancel(id)
     local result = queues.stop_harvest(id)
-    u.json_response({ id = id, stopped = result.stopped, harvested = result.harvested or 0 })
+    u.json_response({
+      id = id,
+      stopped = result.stopped or cancelled,
+      harvested = result.harvested or 0,
+    })
   end)
 end)
 

@@ -7,9 +7,10 @@
 -- A step refused with no way round a seen nest's keep-off fails its task (its retry lands on a
 -- partner: commands/team.lua) and recalls her (commands/home_recall.lua; never on a peaceful
 -- map nor while she is home, combat_defend.is_home: a partner goes): her walk home
--- holds the pool as any walk does; while she has none (a stranding's hold) a step refused for its
--- way is passed over and kept (home_recall.away; told once a step; no wave's skip) and the next
--- is tried, so a step whose way is clear starts.
+-- holds the pool as any walk does; while she has none (a stranding's hold, a refused way held) a
+-- step that would walk her is passed over and kept (home_recall.away; told once a step; no wave's
+-- skip: start_step) and the next is tried, so a step she does where she stands goes on -- no step
+-- walks her off while she is called home, none is held by her walk home when it goes on.
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local requests = require("commands.controller_requests")
@@ -48,14 +49,24 @@ local function read_window()
   return math.max(ENDED_GRACE_TICKS, 60 * ENDED_GRACE_REAL_S * game.speed)
 end
 
--- Whether a gather or build entry holds the pool: running, or ended within the read window -- a
--- pool step could overwrite its result (an entry without run_end_tick, an older save, holds
--- only while running).
-local function holds_pool(q)
+-- The queues outside the pool whose job holds it, by the name of their hold: a running entry holds;
+-- of those with a read window (`read`: their ended entry waits for its caller's status poll) an entry
+-- that ended within it does too -- a pool step could overwrite its result (an entry without
+-- run_end_tick, an older save, holds only while running). The one table of them (busy_elsewhere,
+-- task_pool_diag.lua).
+local HOLDING = {
+  { name = "gather", book = "gather_queues", read = true },
+  { name = "build", book = "build_queues", read = true },
+  { name = "harvest", book = "harvest_queues", read = false },
+}
+
+-- Whether the queue `row` (HOLDING) holds the pool for companion `cid`.
+local function queue_holds(row, cid)
+  local q = storage[row.book] and storage[row.book][cid]
   if activity.running(q) then
     return true
   end
-  if type(q) ~= "table" or q.run_end_tick == nil then
+  if not row.read or type(q) ~= "table" or q.run_end_tick == nil then
     return false
   end
   return game.tick - q.run_end_tick < read_window()
@@ -93,14 +104,28 @@ local function note_controller_hold(cid, picked)
   end
 end
 
--- Whether a job outside the pool holds companion `cid`: a gather or a build (holds_pool), a
--- fight, or the controller's walk just ended. Why: M.dispatch_idle.
+-- What of the controller's jobs holds the pool for companion `cid`: {<name of a HOLDING queue> =
+-- whether it does, controller_walk = whether her walk just ended does}.
+function M.pool_holds(cid)
+  local holds = { controller_walk = controller_walk_held(cid) }
+  for _, row in ipairs(HOLDING) do
+    holds[row.name] = queue_holds(row, cid)
+  end
+  return holds
+end
+
+-- Whether a job outside the pool holds companion `cid`: a queue's (HOLDING), the controller's walk
+-- just ended, or a fight (commands/combat_loop.lua). Why: M.dispatch_idle.
 local function busy_elsewhere(cid)
-  return holds_pool(storage.gather_queues and storage.gather_queues[cid])
-    or holds_pool(storage.build_queues and storage.build_queues[cid])
-    -- (a fight of hers: commands/combat_loop.lua)
-    or (storage.combat_loop and storage.combat_loop[cid]) ~= nil
-    or controller_walk_held(cid)
+  if (storage.combat_loop and storage.combat_loop[cid]) ~= nil then
+    return true
+  end
+  for _, held in pairs(M.pool_holds(cid)) do
+    if held then
+      return true
+    end
+  end
+  return false
 end
 
 -- The step of task `task_id` started for `c`: a walk to its target first when it is out
@@ -128,15 +153,15 @@ local function start_step(cid, c, task_id)
   end
   local here = c.entity.position
   if pos and (not targeting.in_reach(c.entity, step, pos, here) or not stand_spot.may_stop(c.entity)) then
+    if recall.away(cid) then -- (called home or stranded: a step that walks her waits, kept: home first)
+      if t.passed_over ~= t.cursor then
+        t.passed_over = t.cursor
+        log(string.format("[ai-companion] [combat] #%d passes task %d over: called home first", cid, task_id))
+      end
+      return false, true
+    end
     local ways, refused = nest_way.plan(c.entity, pos, camp_hold.round(cid))
     if not ways then
-      if recall.away(cid) then -- (recalled or stranded: passed over, kept for her walk home)
-        if t.passed_over ~= t.cursor then
-          t.passed_over = t.cursor
-          log(string.format("[ai-companion] [combat] #%d passes task %d over: %s", cid, task_id, refused))
-        end
-        return false, true
-      end
       log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, refused))
       ledger.step_failed(task_id, refused, game.tick, activity.walked(cid))
       if not (c.entity.surface.peaceful_mode or defend.is_home(cid, c.entity)) then
@@ -196,18 +221,28 @@ function M.hold(cid, task_id)
   storage.held_step[cid] = task_id
 end
 
--- The held step resumed (module header): whether it started; a hold whose task is no longer
--- hers and active is dropped.
-local function resume_held(cid, c)
+-- The id of the task whose step is held for companion `cid` (M.hold), nil when none is; a hold
+-- whose task is no longer hers and active is dropped.
+function M.held_task(cid)
   local task_id = storage.held_step and storage.held_step[cid]
+  if not task_id then
+    return nil
+  end
+  local t = storage.tasks[task_id]
+  if t and t.status == "active" and t.cid == cid and t.cursor <= #t.steps then
+    return task_id
+  end
+  storage.held_step[cid] = nil
+  return nil
+end
+
+-- The held step resumed (module header): whether it started.
+local function resume_held(cid, c)
+  local task_id = M.held_task(cid)
   if not task_id then
     return false
   end
   local t = storage.tasks[task_id]
-  if not (t and t.status == "active" and t.cid == cid and t.cursor <= #t.steps) then
-    storage.held_step[cid] = nil
-    return false
-  end
   if not targeting.task_ready(t) or not start_step(cid, c, task_id) then
     return false -- (its needs, or a wave on its way: the next best meanwhile, the hold kept)
   end
@@ -241,6 +276,8 @@ local function dispatch(cid, c)
       -- (an idle helper may take another's task not started: its step on the next dispatch)
       team.hand_over(cid, c, ledger)
       return
+    elseif blocked[task_id] then
+      return -- (each task tried once a dispatch: a passed step counts no skip)
     end
     local started, passed = start_step(cid, c, task_id)
     if started or (not away and recall.stands(cid)) then
@@ -277,7 +314,7 @@ end
 -- target, corrupting that other queue's in-progress state. The pool's own steps DO
 -- start some of these (a place step's start_build, ensure_item's start_gather) --
 -- their entries are covered by active_step[cid] while those steps run. A finished
--- entry holds the pool ENDED_GRACE_TICKS more (holds_pool), so a pool step's
+-- entry holds the pool ENDED_GRACE_TICKS more (HOLDING's read window), so a pool step's
 -- start_build / start_gather cannot overwrite a result its other caller has not
 -- read yet.
 function M.dispatch_idle()
@@ -346,8 +383,5 @@ end
 function M.turn_taken(task_id, t)
   return M.turn_holder(task_id, t) ~= nil
 end
-
-M.holds_pool = holds_pool
-M.controller_walk_held = controller_walk_held
 
 return M

@@ -54,8 +54,8 @@
 --   (a stuck furnace makes nothing: as one with no input left).
 -- At most MAX_TASKS feed tasks per companion, the highest p; an open task's priority is
 -- kept up to date, one no longer needed (and not being acted on) cancelled; one that
--- failed holds that furnace off FAIL_BACKOFF_TICKS, doubled while it repeats (at most
--- x16), every failure logged. Every furnace fed by hand is listed once its feed is done
+-- failed holds that furnace off (upkeep_part.hold_off), every failure logged. Every furnace
+-- fed by hand is listed once its feed is done
 -- (rule 6: an emergency until a belt feeds it -- the controller plans one).
 -- (what a furnace needs -- its recipe, seconds left, line, wrong item: the constants
 -- FEED_SKIP_SHARE, LINE_RECHECK_TICKS, OUTPUT_STOP_SHARE -- is upkeep_feed_need.lua; TARGET_S
@@ -63,6 +63,8 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local task_pool = require("commands.task_pool")
 local lines = require("commands.upkeep_lines")
 local N = require("commands.upkeep_need")
@@ -77,7 +79,6 @@ local M = {}
 
 M.MAX_TASKS = 2
 M.MINE_CHUNK = 20
-local FAIL_BACKOFF_TICKS = 3600
 local HAND_KEEP_TICKS = 18000 -- a furnace fed by hand stays listed this long
 -- its log books (pruned by the upkeep with its own: commands/upkeep.lua LOG_BOOKS;
 -- "underfed" is the fuel upkeep's book, shared)
@@ -91,7 +92,8 @@ function M.init()
   -- storage.upkeep.feed = {tasks = {[cid] = {[key] = task_id}}; per surface index s:
   --   down = {[cid] = {[s] = {[key] = first tick its line delivered nothing}}}, lines =
   --   {[cid] = {[s] = {[key] = tick a line was seen}}}, backoff = {[cid] = {[s] = {[key] =
-  --   {until_tick, n}}}}, hand = {[cid] = {[s] = {["x,y|item"] = {item, tick, supply}}}}, filling =
+  --   its hold (upkeep_part.hold_off)}}}, hand =
+  --   {[cid] = {[s] = {["x,y|item"] = {item, tick, supply}}}}, filling =
   --   {[cid] = {[s] = {[key] = true: a fill in chunks goes on to full}}}, mined = {[cid]
   --   = {[s] = {[key] = true: its drill mined out, logged}}}, foreign = {[cid] = {[s] =
   --   {[key] = true: a drill of another ore drops into it, logged}}}; unknown =
@@ -99,9 +101,7 @@ function M.init()
   --   of her last scan}), picks = {[unit number]
   --   = {tick, items}: what an inserter's pickup last held -- upkeep_lines},
   --   books_version}; the registrations: upkeep_feed_regs.lua
-  storage.upkeep = storage.upkeep or {}
-  local f = storage.upkeep.feed or {}
-  for _, k in ipairs({
+  local f = Part.record("feed", {
     "tasks",
     "down",
     "lines",
@@ -113,9 +113,7 @@ function M.init()
     "unknown",
     "scanned",
     "picks",
-  }) do
-    f[k] = f[k] or {}
-  end
+  })
   -- (the hand cap's list of furnaces left unfed and its log book -- before 0.16.176:
   -- gone with the cap)
   f.unfed = nil
@@ -147,54 +145,32 @@ function M.init()
     )
     f.regs = nil
   end
-  storage.upkeep.feed = f
   return f
-end
-
-local function per(f, cid)
-  f[cid] = f[cid] or {}
-  return f[cid]
 end
 
 -- The book `f`'s entries of the companion `cid` on the surface `s`.
 local function per_surface(f, cid, s)
-  local mine = per(f, cid)
-  mine[s] = mine[s] or {}
-  return mine[s]
+  return Part.per(Part.per(f, cid), s)
 end
 
 -- Forget ended tasks: a feed done lists its furnace as fed by hand (0.16.189: with its own
 -- supply "broken" -- a line delivering nothing, `down` -- or "none"); one that failed
--- holds its furnace off (doubled while it repeats, at most x16), every failure logged
--- (the back-off spaces them -- review: a log book keyed by the doubled wait swallowed
--- the repeats).
-local function prune(mine, off, hand, down)
-  for key, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    if not t or t.status ~= "active" then
+-- holds its furnace off, every failure logged (the back-off spaces them).
+local function prune(k)
+  local off, down = k.off, k.b.down
+  Part.ended_all(k.mine, function(key, t)
+    if t.status == "failed" then
+      local ticks = Part.hold_off(off, key, t.error, k.c.entity)
+      local text = "[ai-companion] upkeep feed: the task at %s failed (%s) -- held off %d ticks"
+      log(string.format(text, key, tostring(t.error), ticks))
+    elseif t.status == "done" then
+      off[key] = nil
       local item = key:match("^.-|(.+)$")
-      if t and t.status == "done" then
-        off[key] = nil
-        if item ~= "clear" then
-          hand[key] = { item = item, tick = game.tick, supply = (down and down[key]) and "broken" or "none" }
-        end
-      elseif t and t.status == "failed" then
-        local n = ((off[key] and off[key][2]) or 0) + 1
-        local wait = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-        off[key] = { game.tick + wait, n }
-        log(
-          string.format(
-            "[ai-companion] upkeep feed: the task at %s failed (%s) -- " .. "held off %d ticks",
-            key,
-            tostring(t.error),
-            wait
-          )
-        )
+      if item ~= "clear" then
+        k.hand[key] = { item = item, tick = game.tick, supply = down[key] and "broken" or "none" }
       end
-      storage.tasks[task_id] = nil
-      mine[key] = nil
     end
-  end
+  end)
 end
 
 -- Why the feed need `n` is hers, logged (once per its book's interval): no line into
@@ -346,7 +322,6 @@ local function submit(k, n)
   return true
 end
 
--- the task slots by priority
 -- The feed keys ("x,y|item") another companion's open feed task serves: a furnace and
 -- item served once, not by two walks.
 local function served_by_others(f, cid)
@@ -364,16 +339,14 @@ local function served_by_others(f, cid)
   return keys
 end
 
+-- The free task slots filled by priority.
 local function fill_slots(k, needs)
   table.sort(needs, function(a, b2)
     return a.p > b2.p
   end)
-  local open = 0
-  for _ in pairs(k.mine) do
-    open = open + 1
-  end
+  local open = Part.open_count(k.mine)
   for _, n in ipairs(needs) do
-    local held_off = (k.off[n.key] and game.tick < k.off[n.key][1]) or k.others[n.key]
+    local held_off = BackOff.held(k.off, n.key) or k.others[n.key]
     if not k.mine[n.key] and not held_off and open < M.MAX_TASKS and submit(k, n) then
       open = open + 1
     end
@@ -385,28 +358,21 @@ end
 -- she kept mining and inserting for it while the controller's loop filled it;
 -- task_pool.cancel_task stops her step cleanly)
 local function refresh_open(k, by_key, acting)
-  local mine = k.mine
-  for key, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    local pos = key:match("^(.-)|")
-    if by_key[key] and t then
-      t.priority = by_key[key].p
-    elseif t and k.owned[pos] then
-      task_pool.cancel_task(task_id)
+  Part.refresh(k.mine, function(key, t)
+    local need = by_key[key]
+    if need then
+      t.priority = need.p
+    elseif k.owned[key:match("^(.-)|")] then
+      task_pool.cancel_task(k.mine[key])
       log(
         "[ai-companion] upkeep feed: the task at "
           .. key
           .. " cancelled -- the "
           .. "controller loads that furnace itself now"
       )
-      storage.tasks[task_id] = nil
-      mine[key] = nil
-    elseif t and not acting(task_id) then
-      ledger.cancel_task(task_id, "upkeep feed: no longer needed")
-      storage.tasks[task_id] = nil
-      mine[key] = nil
     end
-  end
+    return need ~= nil
+  end, acting, "upkeep feed: no longer needed")
 end
 
 -- The hand-fed list and the line picks forgotten once old.
@@ -429,7 +395,7 @@ function M.scan(cid, c, acting, log_once)
   local f = M.init()
   local surface = c.entity.surface
   local s = surface.index
-  local mine = per(f.tasks, cid)
+  local mine = Part.per(f.tasks, cid)
   local b = {
     down = per_surface(f.down, cid, s),
     lines = per_surface(f.lines, cid, s),
@@ -444,7 +410,6 @@ function M.scan(cid, c, acting, log_once)
   -- only for the surface they were made on -- review)
   f.unknown[cid] = {}
   f.scanned[cid] = s
-  prune(mine, off, hand, b.down)
   local k = {
     cid = cid,
     c = c,
@@ -460,6 +425,7 @@ function M.scan(cid, c, acting, log_once)
     inv = c.entity.get_main_inventory(),
     log_once = log_once,
   }
+  prune(k)
   local needs, by_key, present, seen_pos = collect(k)
   drop_gone(k, present, seen_pos)
   fill_slots(k, needs)
@@ -484,25 +450,12 @@ end
 -- the feeds held off after failures, on her surface: [{at, item, until_tick}]
 local function held_off(f, cid)
   local out = {}
-  for key, v in pairs(on_her_surface(f.backoff, cid)) do
-    local pos, item
-    if type(key) == "string" then
-      pos, item = key:match("^(.-)|(.+)$")
-    end
-    if pos and type(v) == "table" and game.tick < (v[1] or 0) then
-      out[#out + 1] = { at = pos, item = item, until_tick = v[1] }
-    end
-  end
-  return out
-end
-
--- her open feed tasks: [{key, task_id, priority}]
-local function open_tasks(f, cid)
-  local out = {}
-  for key, task_id in pairs((f.tasks and f.tasks[cid]) or {}) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" then
-      out[#out + 1] = { key = key, task_id = task_id, priority = t.priority }
+  local off = on_her_surface(f.backoff, cid)
+  for key in pairs(off) do
+    local until_tick = BackOff.held(off, key)
+    if until_tick then
+      local pos, item = key:match("^(.-)|(.+)$")
+      out[#out + 1] = { at = pos, item = item, until_tick = until_tick }
     end
   end
   return out
@@ -544,7 +497,9 @@ end
 function M.status(cid)
   local f = (storage.upkeep and storage.upkeep.feed) or {}
   return {
-    tasks = open_tasks(f, cid),
+    tasks = Part.open_list(f.tasks and f.tasks[cid], function(_t, key)
+      return { key = key }
+    end),
     hand_fed = hand_fed(f, cid),
     unknown = unknown_inputs(f, cid),
     held_off = held_off(f, cid),
@@ -558,16 +513,7 @@ end
 -- word on its furnaces holds for the next run).
 function M.stop(cid, acting)
   local f = M.init()
-  for key, task_id in pairs(per(f.tasks, cid)) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" and not acting(task_id) then
-      ledger.cancel_task(task_id, "upkeep switched off")
-    end
-    if not (t and t.status == "active" and acting(task_id)) then
-      storage.tasks[task_id] = nil
-      f.tasks[cid][key] = nil
-    end
-  end
+  Part.stop(Part.per(f.tasks, cid), acting)
   for _, k in ipairs({
     "down",
     "lines",
@@ -584,8 +530,7 @@ end
 
 -- Whether the companion has feed task records left (upkeep.tick: clean them up while off).
 function M.has_tasks(cid)
-  local f = storage.upkeep and storage.upkeep.feed
-  return f ~= nil and f.tasks[cid] ~= nil and next(f.tasks[cid]) ~= nil
+  return Part.has_tasks("feed", cid)
 end
 
 return M

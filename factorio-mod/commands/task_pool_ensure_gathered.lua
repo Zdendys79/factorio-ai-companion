@@ -1,14 +1,14 @@
--- What an ensure_item step gathers itself -- the trees it fells, the ore, stone or coal it mines
--- -- is that step's task's until its steps have used it (factorio-ai P8: she takes for the whole
--- build, not for a part of it).
+-- What an ensure_item step gathers itself -- the trees it fells, the ore, stone or coal it mines,
+-- the pieces it crafts (a gear crafted for a pack's craft) -- is that step's task's until its steps
+-- have used it (factorio-ai P8: she takes for the whole build, not for a part of it).
 --
 -- Why: the pool reserves for a task only what its steps place, insert or fuel
 -- (task_pool_ledger), so what a step gathered lay free in her inventory: every needy task
 -- reserved it as it came (task_pool_needs.refresh, run when her inventory changed), and the
 -- upkeep's put-away and wood-chest top-up counted it as hers to give.
--- What: while a gather or a chop runs, every rise of its item is booked -- each tick, before the
--- refresh and the upkeep read her inventory (task_pool.tick) -- in her inventory's reserve
--- (commands/reservations.lua, the one every reader subtracts: the refresh, the put-away, the
+-- What: while a gather, a craft or a chop runs, every rise of its item is booked -- each tick,
+-- before the refresh and the upkeep read her inventory (task_pool.tick) -- in her inventory's
+-- reserve (commands/reservations.lua, the one every reader subtracts: the refresh, the put-away, the
 -- top-up, the claims, the turret groups' reach) on the task (t.gathered), counted as the task's
 -- own by its ensure step (own). When the step ends (done: task_pool_ensure_step; an optional one
 -- failed: task_pool_ledger.step_failed) it is handed to what the task's steps ahead still need of
@@ -40,8 +40,8 @@ local function book(t, active, inv)
   R.add(t.cid, active.gather_item, rise)
 end
 
--- A gather or a chop of `item` begins on the active step `active`: its rises are booked from
--- now on.
+-- A gather, a craft or a chop of `item` begins on the active step `active`: its rises are booked
+-- from now on.
 function M.start(active, item, inv)
   active.gather_item, active.gather_seen = item, inv.get_item_count(item)
 end
@@ -54,7 +54,7 @@ function M.finish(active, t, inv)
   active.gather_item, active.gather_seen = nil, nil
 end
 
--- Every running gather's and chop's rise booked (task_pool.tick, before the refresh).
+-- Every running gather's, craft's and chop's rise booked (task_pool.tick, before the refresh).
 function M.sweep()
   for cid, active in pairs(storage.active_step or {}) do
     local t = active.gather_item and storage.tasks[active.task_id]

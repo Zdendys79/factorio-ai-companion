@@ -7,6 +7,7 @@
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
 local base_map = require("commands.base_map")
+local give_back = require("commands.give_back")
 local machine_fill = require("commands.machine_fill")
 local machine_empty = require("commands.machine_empty")
 
@@ -141,17 +142,8 @@ function M.run_take_belt(c, t, step)
         n = line.remove_item { name = item, count = left }
       end
       if n > 0 then
-        local put = inv.insert { name = item, count = n }
-        if put < n then
-          -- (never onto a belt: a spill there is the contamination this takes off)
-          c.entity.surface.spill_item_stack {
-            position = c.entity.position,
-            stack = { name = item, count = n - put },
-            enable_looted = true,
-            allow_belts = false,
-            use_start_position_on_failure = true,
-          }
-        end
+        -- (never onto a belt: a spill there is the contamination this takes off)
+        give_back.give(c.entity, { name = item, count = n }, c.entity.position, "take_belt", true)
         got, left = got + n, left - n
       end
     end

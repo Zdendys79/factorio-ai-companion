@@ -8,6 +8,8 @@
 --   finish_step -- the step is done: the cursor on, the task completed after its last step
 --   drop_step   -- the step given up halfway: her mining, its own walk, the hand gather or the
 --                  build it started stop
+--   release     -- what the step has her hands and feet do stops, the step itself goes on
+--   end_gather  -- her hand gather ended: its mining, its own walk
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
 local queues = require("commands.queues")
@@ -51,37 +53,52 @@ local function holds_mining(active)
     or (active.state == "ensuring" and active.ensuring_kind == "chop")
 end
 
--- Whether the step of `active` walks her itself (its own walk, a lay's, a fetch walk).
-local function walks_own(active)
-  return active.state == "walking"
-    or active.state == "laying"
-    or (active.state == "ensuring" and active.ensuring_kind == "fetch_walk")
+-- What a job of hers left running stops: her mining and the walk set as `by` (a clearing's of the job
+-- too); `c` is nil when she is gone.
+local function end_job(cid, c, by)
+  if c then
+    clearing.release(cid, c, by)
+  else
+    walks.stop_of(cid, by)
+  end
 end
 
--- The hand gather an ensuring step started, ended with the step: the gather queue done
--- and its own walk stopped (queues_gather q.walk: only that walk; a gather saved by an
--- older version keeps no q.walk -- her walk then is its own, the step holding her). Ended, not
--- only its walk stopped, so it does not judge its tile unreachable. Not stamped with an end
--- tick: no reader waits for it.
-local function end_step_gather(cid, c)
+-- The setter's name of the step's own walk (commands/walk.lua), by its state; nil: it walks her not
+-- itself.
+local STATE_WALKS = { walking = "pool step", laying = "pool lay" }
+local function own_walk(active)
+  if active.state == "ensuring" and active.ensuring_kind == "fetch_walk" then
+    return "pool fetch"
+  end
+  return STATE_WALKS[active.state]
+end
+
+-- Her mining and the walk the step of `active` set stop; a walk of another job -- a fight that took
+-- her -- goes on.
+function M.release(cid, c, active)
+  clearing.release(cid, c, own_walk(active))
+end
+
+-- Her hand gather ended (an ensuring step's with the step, any with a stop of all she does): the
+-- queue done, its mining and its own walk stopped. Ended, not only its walk stopped, so it does not
+-- judge its tile unreachable. Not stamped with an end tick: no reader waits for it. `c` is nil when
+-- the companion is gone. Returns whether one ran.
+function M.end_gather(cid, c)
   local g = storage.gather_queues and storage.gather_queues[cid]
   if not g or g.state == "done" then
-    return
+    return false
   end
   g.state = "done"
-  -- (her mining stops with it: a done gather no longer runs the step that stops it)
-  if c and c.entity.mining_state.mining then
-    c.entity.mining_state = { mining = false }
-  end
-  local walk = walks.get(cid)
-  if walk and (g.walk == nil or walk == g.walk) then
-    walks.stop(cid, c and c.entity)
-  end
+  end_job(cid, c, "gather approach")
+  return true
 end
+
+-- the names a build sets its walks by (queues_build.lua, queues_build_spots.lua)
+local BUILD_WALKS = { "build approach", "build step-away" }
 
 -- The build a place step of task `t` started, ended: nothing is placed after it, and a piece it
 -- had already placed is recorded as the task's (t.placed: what to pick up again).
-local function end_step_build(cid, t)
+local function end_step_build(cid, c, t)
   local st = queues.get_build_status(cid)
   if t and st.placed and st.position then
     local step = t.steps[t.cursor]
@@ -91,24 +108,23 @@ local function end_step_build(cid, t)
     t.placed[#t.placed + 1] = rec
   end
   storage.build_queues[cid] = nil
+  for _, by in ipairs(BUILD_WALKS) do
+    walks.stop_of(cid, by, c and c.entity)
+  end
 end
 
 -- The active step dropped halfway: what it left running stops and the active step is released.
 -- `c` is nil when the companion is gone (only her queues are left to end), `t` when its task is.
 -- A craft queue a step started ends by itself.
 function M.drop_step(cid, c, active, t)
-  if holds_mining(active) or walks_own(active) then
-    if c then
-      clearing.release(cid, c)
-    else
-      walks.stop(cid)
-    end
+  if holds_mining(active) or own_walk(active) then
+    end_job(cid, c, own_walk(active))
   end
   if active.state == "ensuring" and active.ensuring_kind == "gather" then
-    end_step_gather(cid, c)
+    M.end_gather(cid, c)
   end
   if active.state == "building" then
-    end_step_build(cid, t)
+    end_step_build(cid, c, t)
   end
   storage.active_step[cid] = nil
 end

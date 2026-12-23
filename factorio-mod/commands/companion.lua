@@ -2,11 +2,7 @@
 local u = require("commands.init")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
-local carry = require("commands.inventory_carry")
-local combat_loop = require("commands.combat_loop")
-local roam_book = require("commands.roam_book")
-local camp_hold = require("commands.camp_hold")
-local arms_ready = require("commands.arms_ready")
+local books = require("commands.companion_books")
 local R = require("commands.reservations")
 local walks = require("commands.walk")
 
@@ -106,6 +102,7 @@ commands.add_command("fac_companion_spawn", nil, function(cmd)
       return
     end
     local id = take_spawn_id(req_id)
+    books.forget(id) -- (nothing of a dead companion of that id passes to the new one)
     local surface, force, pos = spawn_place(id)
     local e = surface.create_entity({ name = "character", position = pos, force = force })
     if e then
@@ -123,7 +120,6 @@ commands.add_command("fac_companion_spawn", nil, function(cmd)
       if storage.dead_companions then
         storage.dead_companions[id] = nil
       end -- (re)spawned -> no longer dead
-      requests.cancel(id) -- a (re)spawned companion has no queued command
       game.print("[" .. name .. " spawned]", u.print_color(color))
       u.json_response({ spawned = true, id = id, name = name })
     else
@@ -145,59 +141,16 @@ commands.add_command("fac_companion_spawn", nil, function(cmd)
   end)
 end)
 
--- Her map marker destroyed and forgotten (when she has one).
-local function destroy_marker(id)
-  if storage.companion_markers and storage.companion_markers[id] then
-    if storage.companion_markers[id].valid then
-      storage.companion_markers[id].destroy()
-    end
-    storage.companion_markers[id] = nil
-  end
-end
-
--- Her entry of the storage table `name` dropped (when the table exists).
-local function forget_book(name, id)
-  if storage[name] then
-    storage[name][id] = nil
-  end
-end
-
+-- (everything she carries -- every inventory, the cursor -- lies on the ground at her feet)
 commands.add_command("fac_companion_disappear", nil, function(cmd)
   u.safe_command(function()
-    local id, c = u.find_companion(cmd.parameter)
+    local id = u.find_companion(cmd.parameter)
     if not id then
       u.not_found()
       return
     end
-    -- everything she carries (every inventory, the cursor) lies on the ground at her feet
-    local dropped = carry.spill_all(c.entity, id)
-    if c.label and c.label.valid then
-      c.label.destroy()
-    end
-    destroy_marker(id)
-    c.entity.destroy()
+    local dropped = books.forget(id)
     storage.context_clear_requests[id] = game.tick
-    storage.companions[id] = nil
-    walks.stop(id)
-    forget_book("controller_walk_open", id)
-    forget_book("hand_crafts", id) -- (her hand-craft count: a new companion starts at 0)
-    forget_book("controller_walk_end", id) -- (her walk's books too: no hold, no arrival inherited)
-    forget_book("controller_hold_since", id)
-    forget_book("walk_last_arrived", id)
-    forget_book("scout_spiral", id) -- (her spiral too: a new companion is no scout on her way)
-    forget_book("worm_hits", id) -- (and a spit her next look had not answered)
-    forget_book("refuge_wait", id) -- (her wait at a refuge: never read by another companion)
-    forget_book("combat_still", id) -- (her stand in reach: a new companion starts unwatched)
-    camp_hold.forget(id) -- (her camp hold: a new companion starts with none)
-    arms_ready.forget(id) -- (her wait for magazines too)
-    forget_book("home_recall", id) -- (her recall and stranding: a new companion is not called home)
-    forget_book("combat_stranded", id)
-    roam_book.forget(id) -- (her marks on the camps: no clearing first for her refused work)
-    -- (her arms-only upkeep too: a new companion under the id gets her upkeep switched anew)
-    if storage.upkeep and storage.upkeep.arms_only then
-      storage.upkeep.arms_only[id] = nil
-    end
-    requests.cancel(id) -- and her queued controller command
     game.print("[#" .. id .. " gone]", u.print_color(u.COLORS.system))
     u.json_response({ id = id, disappeared = true, dropped = dropped })
   end)
@@ -353,50 +306,20 @@ commands.add_command("fac_companion_position", nil, function(cmd)
     local pos, surf = c.entity.position, c.entity.surface
     local summary = nearby_summary(c.entity, surf, pos)
     local players = nearby_players(surf, pos)
-    -- `id` passed as 2nd arg (2026-07-05): the companion's OWN position poll -- which
-    -- Python's wait_arrive() already calls every ~1-2s while blocking on movement -- now
-    -- also surfaces whatever OTHER async jobs (mine/build/craft/...) are still in flight
-    -- for this same companion, for free, no extra RCON round-trip needed to discover it.
-    --
-    -- walk_target (2026-07-25, Zdendys's own "stop server, work through everything"
-    -- directive -- found live via the discard-pause investigation mechanism during a
-    -- recording run): the walker's target check (walk_tick.lua,
-    -- WALK_TARGET_WALKABLE_RADIUS) silently CORRECTS an unwalkable q.target (e.g. a
-    -- servicing call's own go_to(dx,dy,dist=2.2) where (dx,dy) is a drill/furnace's
-    -- own exact placed position -- always "inside a building's footprint" by
-    -- definition) to the nearest walkable tile, up to 3 tiles away. wait_arrive()
-    -- (companion.py) polls distance against the ORIGINAL (dx,dy) with the CALLER's
-    -- own `dist` (often 2.2) -- it has no idea the mod silently walked her to a
-    -- DIFFERENT point instead. Live-confirmed: this produced repeated, intermittent
-    -- "could not reach X -- skipping this visit" failures across EVERY servicing
-    -- dispatch in one recording episode (stone/iron/copper drill+furnace, all
-    -- retargeted 0.7-1.4 tiles from their own exact position) -- sometimes still
-    -- landing within the caller's dist by chance, sometimes not, matching the
-    -- "sometimes works, sometimes doesn't" pattern observed live. Exposing the
-    -- CURRENT (possibly-corrected) walk target here lets wait_arrive() also accept
-    -- arrival relative to what the mod is ACTUALLY walking her to, not just the
-    -- stale original -- see companion.py's wait_arrive() for the consuming side.
-    -- (the controller's own walk only -- fac_move_to's giveup_enabled: a pool step's
-    -- walk target read as the controller's let wait_arrive accept "arrived" 60 tiles
-    -- off the controller's target -- factorio-ai probe_service_walk_6; while such a walk
-    -- runs, the controller's last arrival is no target of it either)
+    -- walk_target: where the controller's own walk (q.controller) really takes her -- the walker moves
+    -- a target she cannot stand on --, so Python's wait_arrive accepts the arrival there. No other
+    -- walk's target: read as the controller's it would be an arrival far off the one it gave.
+    -- (`id` as 2nd argument of the reply: it also names the jobs she has under way)
     local wq = walks.get(id)
-    local walk_target = (wq and wq.target and wq.giveup_enabled) and { x = wq.target.x, y = wq.target.y }
+    local walk_target = (wq and wq.target and wq.controller) and { x = wq.target.x, y = wq.target.y }
       or nil
-    -- walk_last_arrived fallback (2026-07-26, see control.lua's init_storage
-    -- comment on storage.walk_last_arrived for the full race this closes): the
-    -- live queue can be gone (walk_target nil above) NOT because no walk ever
-    -- happened, but because the walker's own dist<2 arrival check
-    -- already cleared it moments ago -- still expose that corrected point so
-    -- wait_arrive() (companion.py) can accept arrival relative to it, closing
-    -- the exact race a live mid-wait diagnostic (companion.py, same session)
-    -- proved was happening (active:false from the very first poll of an
-    -- affected wait).
-    if not (wq and wq.giveup_enabled) and storage.walk_last_arrived[id] then
+    -- (the walk over: where its last one arrived -- it is gone the tick she arrives, a poll after
+    -- it still reads the target)
+    if not (wq and wq.controller) and storage.walk_last_arrived[id] then
       local la = storage.walk_last_arrived[id]
       walk_target = { x = la.x, y = la.y }
     end
-    -- the controller's walk queued while a task-pool step holds her
+    -- the controller's walk queued while a task-pool step or a fight holds her
     -- (controller_requests.lua): not started yet -- no walk target (an old one would
     -- read as arrived), walk_queued for wait_arrive
     local walk_queued = requests.pending(id, "move") ~= nil
@@ -559,6 +482,7 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
   end)
 end)
 
+-- (all she does now ends; her other tasks, her upkeep and a scout's spiral go on: companion_books.lua)
 commands.add_command("fac_companion_stop_all", nil, function(cmd)
   u.safe_command(function()
     local id, c = u.find_companion(cmd.parameter)
@@ -566,30 +490,6 @@ commands.add_command("fac_companion_stop_all", nil, function(cmd)
       u.not_found()
       return
     end
-    local stopped = {}
-    if storage.harvest_queues and storage.harvest_queues[id] then
-      storage.harvest_queues[id] = nil
-      stopped[#stopped + 1] = "harvest"
-    end
-    if storage.craft_queues and storage.craft_queues[id] then
-      storage.craft_queues[id] = nil
-      stopped[#stopped + 1] = "craft"
-    end
-    if storage.build_queues and storage.build_queues[id] then
-      storage.build_queues[id] = nil
-      stopped[#stopped + 1] = "build"
-    end
-    if combat_loop.busy(id) then
-      combat_loop.stop(id, c and c.entity)
-      stopped[#stopped + 1] = "combat"
-    end
-    if walks.get(id) then
-      stopped[#stopped + 1] = "walk"
-    end
-    if storage.controller_walk_open then
-      storage.controller_walk_open[id] = nil
-    end
-    walks.stop(id, c.entity)
-    u.json_response({ id = id, stopped = stopped })
+    u.json_response({ id = id, stopped = books.stop(id, c) })
   end)
 end)

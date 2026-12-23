@@ -55,6 +55,7 @@
 --   unlocked arms a member lacks ("arms: ..."), else "stuck: ..." (the controller wishes the
 --   research that changes it);
 local nest_book = require("commands.nest_book")
+local combat_arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
 local ArmsKeep = require("commands.arms_keep")
 local technique_rule = require("commands.nest_technique")
@@ -79,7 +80,7 @@ function M.members()
   for cid, c in pairs(storage.companions or {}) do
     local e = c.entity
     if e and e.valid and threat.role(c) then
-      local kit, nums = threat.armed(e)
+      local kit, nums = combat_arms.armed(e)
       out[#out + 1] = { cid = cid, c = c, e = e, kit = kit, nums = nums }
     end
   end

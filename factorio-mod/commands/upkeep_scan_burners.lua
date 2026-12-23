@@ -14,7 +14,9 @@ local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
 local Chests = require("commands.upkeep_chests")
 local Logs = require("commands.upkeep_logs")
+local back_off = require("commands.back_off")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local Dark = require("commands.upkeep_dark_plant")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -28,12 +30,14 @@ local FILLING_KEEP_TICKS = 36000
 -- the burners judged at one scan beside the plant's boilers (judged at every scan, P15):
 -- the rest in turn, by a cursor, so a scan's reads stay bounded on a large base
 M.BURNERS_PER_SCAN = 150
+-- a plant's boilers stand side by side, one every 3 tiles (factorio-ai P15): the next one lies
+-- within this many tiles
+local NEXT_BOILER = 3.5
 
 -- Whether the burner `e` keeps the hand rescue of a dry supply line: a burner drill standing
 -- on its resource, until the electric mining drill is researched (factorio-ai P4, Zdendys's
 -- answer 8b). From that research on, Python's electric replacement answers a dry burner line
--- (P5, P12), and no burner a belt leads to is fed by hand again -- a boiler neither (P4: its
--- line's supply is repaired; a boiler's side fuel chest is filled, P15).
+-- (P5, P12), and no burner a belt leads to is fed by hand again (a boiler: belt_reached).
 local function keeps_production(e)
   if e.type ~= "mining-drill" then
     return false
@@ -44,6 +48,13 @@ local function keeps_production(e)
   end
   local recipe = e.force.recipes["electric-mining-drill"]
   return not (recipe and recipe.enabled)
+end
+
+-- The places of the boilers a belt has brought fuel to, {[surface|place] = {si, x, y}}: their hand
+-- feeding has ended for good (belt_reached), a boiler built again on its place included.
+local function belt_fed_book()
+  storage.upkeep.belt_fed = storage.upkeep.belt_fed or {}
+  return storage.upkeep.belt_fed
 end
 
 -- A burner whose supply line delivers nothing: {[key] = {first, last judged ticks,
@@ -150,14 +161,14 @@ local function served_by_others(cid)
   return keys
 end
 
--- Whether the burner is held off after its task failed (upkeep.lua prune), or another
+-- Whether the burner is held off after its task failed (upkeep.lua prune, back_off), or another
 -- companion's upkeep task serves it.
 local function is_off(s, e)
   local key = pos_key(e.position)
   if s.others[key] then
     return true
   end
-  return s.off[key] ~= nil and game.tick < s.off[key].until_tick
+  return back_off.held(s.off, key) ~= nil
 end
 
 -- Whether the burner's supply (path: its "line" or its fuel "chest") was down at this
@@ -213,62 +224,95 @@ local function inserter_need(s, e)
   end
 end
 
+-- Whether the boiler `e` stands beside one a belt has brought fuel to: a boiler of that plant, on
+-- the belt that runs along them all.
+local function beside_belt_fed(s, e)
+  for _, place in pairs(s.belt_fed) do
+    if place.si == s.si and u.distance(place, e.position) <= NEXT_BOILER then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether a belt has reached the boiler `e`, booked at the first reading `f` (upkeep_feeds.feeds)
+-- in which its supply line delivers, or in which it has one beside a boiler booked already (a new
+-- column on the plant's belt). Why: a hungry boiler is never fed by hand (factorio-ai P4, P15) --
+-- its belt's fault is repaired, a source run dry replaced by another; only a plant no belt has
+-- brought coal to yet, or a boiler no belt leads to yet, lives on her hand (and a base gone
+-- dark: upkeep_dark_plant, judged before this). Other burners: false.
+local function belt_reached(s, e, f)
+  if e.type ~= "boiler" then
+    return false
+  end
+  local key = s.si .. "|" .. pos_key(e.position)
+  if not s.belt_fed[key] and (f.other_ok or (f.other and beside_belt_fed(s, e))) then
+    s.belt_fed[key] = { si = s.si, x = e.position.x, y = e.position.y }
+  end
+  return s.belt_fed[key] ~= nil
+end
+
+-- Whether the hand feeding of the burner `e`, on a supply line that delivers nothing, is over
+-- (factorio-ai P4): a belt reached the boiler, or the belt leading to any other burner ended it
+-- (but for keeps_production).
+local function hand_feed_over(s, e, f)
+  if e.type == "boiler" then
+    return belt_reached(s, e, f)
+  end
+  return not keeps_production(e)
+end
+
+-- The fault of a supply line that delivers nothing to the burner `e`, told once in a while
+-- (`left`: its seconds of fuel; `answer`: what is done about it).
+local function tell_line_down(s, e, f, left, answer)
+  local key = pos_key(e.position)
+  local tag = e.type == "boiler" and "[PLANT FAULT]" or "[UNDERFED]"
+  log_once(
+    "underfed",
+    s.cid,
+    key .. "|" .. answer,
+    UNDERFED_LOG_TICKS,
+    string.format(
+      "%s %s at %s: its supply line delivers nothing (%s), %.0f s of fuel left -- %s",
+      tag,
+      e.name,
+      key,
+      f.why or "no inserter feeds it from a belt",
+      left,
+      answer
+    )
+  )
+end
+
 -- A burner fed by a supply line of its own: its supply line feeds it while one of its
 -- sources supplies (the insertion limit keeps only a few items in it -- a boiler's
 -- ~12 s); down at two scans in a row (a sparse belt's inserter waits now and then), it
--- is hers like an unfed one, named underfed
--- (a line delivering nothing while the burner still has LINE_DRY_S of fuel is a
--- slow line, not a dead one -- the wood smoke: a sparse coal belt sent her to
--- burners with 130 s of fuel 120 times; it is hers once its fuel runs low). A boiler whose
--- line is down is fed by hand directly and its line's fault told as an upkeep fault (P15: the
--- plant never goes dark; its surplus chest, an overflow buffer the belt fills, is never hers).
+-- is named underfed, a boiler as the plant's fault, and is hers like an unfed one unless its
+-- hand feeding is over (with LINE_DRY_S of fuel or more left the line is slow, not dead).
 local function line_fed(s, e, f, own_t)
+  local key = pos_key(e.position)
   if f.other_ok or own_t >= s.cfg.LINE_DRY_S then
-    s.down[pos_key(e.position)] = nil
-  elseif
-    not is_off(s, e)
-    and e.type ~= "boiler"
-    and not keeps_production(e)
-    and down_twice(s, pos_key(e.position), "line")
-  then
-    -- (factorio-ai game rule 99 (5): a belt leads to it, so no hand feeding -- its
-    -- line's supply is what is repaired)
-    log_once(
-      "underfed",
-      s.cid,
-      pos_key(e.position),
-      UNDERFED_LOG_TICKS,
-      string.format(
-        "[UNDERFED] %s at %s: its supply line delivers nothing "
-          .. "(%s), %.0f s of fuel left -- not fed by hand (a belt "
-          .. "leads to it): its line's supply is to be repaired",
-        e.name,
-        pos_key(e.position),
-        tostring(f.why),
-        own_t
-      )
-    )
-  elseif not is_off(s, e) and down_twice(s, pos_key(e.position), "line") then
-    local need = need_of(s, e)
-    if need then
-      log_once(
-        "underfed",
-        s.cid,
-        pos_key(e.position),
-        UNDERFED_LOG_TICKS,
-        string.format(
-          (e.type == "boiler" and "[PLANT FAULT]" or "[UNDERFED]")
-            .. " %s at %s: its supply line delivers nothing "
-            .. "(%s), %.0f s of fuel left -- served by hand",
-          e.name,
-          pos_key(e.position),
-          tostring(f.why),
-          need.t
-        )
-      )
-    end
-    add(s, need, e)
+    s.down[key] = nil
+    return
   end
+  if is_off(s, e) or not down_twice(s, key, "line") then
+    return
+  end
+  if hand_feed_over(s, e, f) then
+    tell_line_down(
+      s,
+      e,
+      f,
+      own_t,
+      "not fed by hand (a belt leads to it): its line's supply is to be repaired"
+    )
+    return
+  end
+  local need = need_of(s, e)
+  if need then
+    tell_line_down(s, e, f, need.t, "served by hand")
+  end
+  add(s, need, e)
 end
 
 -- A burner fed from a fuel chest by an inserter.
@@ -333,20 +377,22 @@ end
 -- burner judged by its line, its fuel chest or as fed by nothing. A burner with both is fed
 -- while its chest's inserter supplies it: its line's inserter is then off by its circuit gate
 -- (P15: the boiler's belt inserter works only while its surplus chest is empty) -- no line
--- that delivers nothing, and the surplus chest, an overflow buffer the belt fills, is never
--- hers to fill; underfed only when neither the line nor the chest delivers (line_fed).
+-- that delivers nothing, and the surplus chest is never hers to fill; underfed only when
+-- neither the line nor the chest delivers (line_fed). A boiler a belt reached stays its line's
+-- when the line's last inserter is gone (belt_reached).
 local function judge_feeds(s, e, k, own_t, calm)
   local f = F.feeds(e)
+  local lined = belt_reached(s, e, f) or f.other
   if calm or (f.other and f.other_ok and own_t >= s.cfg.LINE_DRY_S) then
     s.seen_feeds[k] = {
       tick = game.tick,
       chest = f.chests[1],
-      kind = f.other and "other" or (#f.chests > 0 and "chest") or "none",
+      kind = lined and "other" or (#f.chests > 0 and "chest") or "none",
     }
   end
-  if f.other and f.chest_ok then
+  if lined and f.chest_ok then
     s.down[pos_key(e.position)] = nil
-  elseif f.other then
+  elseif lined then
     line_fed(s, e, f, own_t)
   elseif #f.chests > 0 then
     chest_fed(s, e, f, own_t)
@@ -402,6 +448,9 @@ local function judge_burner(s, e)
   local own_t, k, low = fuel_state(s, e)
   if not low or fill_pending(s.fills, e) then
     return
+  end
+  if s.dark and e.type == "boiler" then -- (a dark base's restart by hand: upkeep_dark_plant)
+    return not is_off(s, e) and add(s, Dark.need(s.c, s.cid, e, s.promised), e)
   end
   local calm = own_t >= s.cfg.TARGET_S / 2
   local seen = kept_feeds(s, k, own_t, calm)
@@ -493,11 +542,14 @@ function M.collect(cfg, cid, c, off)
   local s = {
     cfg = cfg,
     cid = cid,
+    c = c,
+    promised = {}, -- (what this scan gave a dark base's boilers: upkeep_dark_plant.need)
     pos = c.entity.position,
     si = c.entity.surface.index,
     off = off,
     needs = {},
     down = down_book(cid, period),
+    belt_fed = belt_fed_book(),
     fill = fill,
     seen_feeds = feeds_book(cfg, cid),
     chests = chests,
@@ -505,6 +557,7 @@ function M.collect(cfg, cid, c, off)
     others = served_by_others(cid),
   }
   s.period = cfg.SCAN_TICKS
+  s.dark = Dark.judge(c, cid, plant, s.belt_fed)
   for _, e in ipairs(plant) do
     judge_burner(s, e)
   end

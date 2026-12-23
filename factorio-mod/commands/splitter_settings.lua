@@ -3,7 +3,7 @@
 -- filter splitter, a surplus chest's belt drained first). Used by queues_build.lua right
 -- after create_entity; a plan piece carries them (build_plan.lua: "splitter").
 
-local u = require("commands.init")
+local give_back = require("commands.give_back")
 
 local M = {}
 
@@ -80,7 +80,7 @@ end
 
 -- The splitters whose settings a build set on purpose (a sorter's filter, a priority), by unit
 -- number (storage.splitters_on_purpose; made on first use, so an older save has none): no later
--- command changes them (commands/splitter_set.lua).
+-- step changes them (commands/splitter_set.lua).
 local function on_purpose()
   storage.splitters_on_purpose = storage.splitters_on_purpose or {}
   return storage.splitters_on_purpose
@@ -101,37 +101,15 @@ function M.set_on_purpose(splitter)
 end
 
 -- Set `s` on the placed splitter and read it back. nil when it holds; else the splitter is
--- taken back -- its item returned to `char` (spilled beside it when her inventory is full,
--- never lost), logged -- and the reason returned, prefixed "splitter not set: ".
+-- taken back to `char` (give_back.take_back) and the reason returned, prefixed "splitter not set: ".
 function M.apply(placed, s, char)
   local err = M.set(placed, s)
   if err == nil then
     M.note_on_purpose(placed, s)
     return nil
   end
-  local name, surf = placed.name, placed.surface
-  local at = { x = placed.position.x, y = placed.position.y }
-  placed.destroy()
-  local back = char.insert { name = name, count = 1 }
-  if back < 1 then
-    surf.spill_item_stack {
-      position = at,
-      stack = { name = name, count = 1 },
-      allow_belts = false,
-      use_start_position_on_failure = true,
-    }
-  end
-  u.log_error(
-    "build queue: splitter settings on "
-      .. name
-      .. " failed: "
-      .. tostring(err)
-      .. " -- taken back (item returned: "
-      .. back
-      .. ")",
-    "build_queue"
-  )
-  return "splitter not set: " .. tostring(err)
+  give_back.take_back(placed, char, "splitter settings on " .. placed.name .. " failed: " .. err)
+  return "splitter not set: " .. err
 end
 
 return M

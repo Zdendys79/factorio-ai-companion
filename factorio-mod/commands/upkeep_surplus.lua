@@ -31,7 +31,7 @@
 -- the controller (controller_hold, owner "queue": factorio-ai queue_parts_hold.py); an open
 -- deposit, walked to or not, is capped every scan at what may go now, cancelled with none
 -- (upkeep_surplus_open.lua: a hold that came after it was planned). A failed task holds its chest
--- off FAIL_BACKOFF_TICKS for that item. What the controller holds for a build of its
+-- off for that item (upkeep_part.hold_off). What the controller holds for a build of its
 -- own (controller_hold.lua, /fac_upkeep_hold: parts it made ahead for a build of several
 -- steps, a build's stock fetched for it) is no surplus until the hold's deadline.
 -- An ore (KEEP_NONE) with no store or surplus chest within RADIUS goes into the nearest
@@ -50,6 +50,8 @@ local u = require("commands.init")
 local R = require("commands.reservations")
 local ArmsKept = require("commands.arms_kept")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local Stock = require("commands.upkeep_stock")
 local Ask = require("commands.upkeep_surplus_ask")
 local Hold = require("commands.controller_hold")
@@ -99,7 +101,6 @@ M.DOUBLING_TICKS = 1800
 M.MAX_TASKS = 1
 local NOSTORE_LOG_TICKS = Ask.LOG_TICKS
 local NOSTORE_RESEARCH_TICKS = Ask.RESEARCH_TICKS
-local FAIL_BACKOFF_TICKS = 3600
 -- a room request tries this many of her most held items a scan (each a search)
 local ROOM_TRIES = 3
 -- its log books (pruned by the upkeep with its own: commands/upkeep.lua LOG_BOOKS)
@@ -111,23 +112,15 @@ M.LOG_BOOKS = {
 
 function M.init()
   -- storage.upkeep.surplus = {tasks = {[cid] = {[item] = task_id}}, into = {[cid] =
-  --   {[item] = "x,y"}}, backoff = {[cid] = {["x,y|item"] = until_tick}}, search =
-  --   {[cid] = {[item] = the tick the next store search may run}}, hold = {[cid] =
-  --   {[item] = {count, until}}} (controller_hold.lua), emergency = {[cid] = the tick of the
+  --   {[item] = "x,y"}}, backoff = {[cid] = {["x,y|item"] = its hold (upkeep_part.hold_off)}},
+  --   search = {[cid] = {[item] = the wait of its next store search (back_off)}}, hold = {[cid] =
+  --   {[item] = {count, until}}} (controller_hold.lua), emergency = {[cid] = the wait of the
   --   next emergency chest's try} (upkeep_emergency.lua), since = {[cid] = {[item] = the
   --   tick her surplus of it rose above its keep}}} (a save from before "since" gets it here)
-  storage.upkeep = storage.upkeep or {}
-  local s = storage.upkeep.surplus or {}
-  for _, k in ipairs({ "tasks", "into", "backoff", "search", "asked", "hold", "emergency", "since" }) do
-    s[k] = s[k] or {}
-  end
-  storage.upkeep.surplus = s
-  return s
-end
-
-local function per(t, cid)
-  t[cid] = t[cid] or {}
-  return t[cid]
+  return Part.record(
+    "surplus",
+    { "tasks", "into", "backoff", "search", "asked", "hold", "emergency", "since" }
+  )
 end
 
 -- The chest that relieves her of `item` now (no back-offs): the nearest role chest of it
@@ -178,38 +171,27 @@ local function surplus_items(inv)
   return out
 end
 
--- Ended tasks forgotten; a failed one holds its chest off for its item (logged).
-local function prune(cid, s, mine)
-  local into, off = per(s.into, cid), per(s.backoff, cid)
-  for item, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    if not t or t.status ~= "active" then
-      if t and t.status == "failed" and into[item] then
-        off[into[item] .. "|" .. item] = game.tick + FAIL_BACKOFF_TICKS
-        log(
-          string.format(
-            "[ai-companion] upkeep surplus: the deposit of %s at %s failed " .. "(%s) -- held off %d ticks",
-            item,
-            into[item],
-            tostring(t.error),
-            FAIL_BACKOFF_TICKS
-          )
-        )
-      end
-      storage.tasks[task_id] = nil
-      mine[item] = nil
-      into[item] = nil
-    end
-  end
-  for key, until_tick in pairs(off) do
-    if game.tick >= until_tick then
+-- Ended tasks forgotten; a failed one holds its chest off for its item (logged), a deposit made
+-- ends that chest's back-off.
+local function prune(k)
+  local into, off = k.into, k.off
+  Part.ended_all(k.mine, function(item, t)
+    local key = into[item] and (into[item] .. "|" .. item)
+    if key and t.status == "failed" then
+      local ticks = Part.hold_off(off, key, t.error, k.c.entity)
+      local text = "[ai-companion] upkeep surplus: the deposit of %s at %s failed (%s) -- held off %d ticks"
+      log(string.format(text, item, into[item], tostring(t.error), ticks))
+    elseif key and t.status == "done" then
       off[key] = nil
+    end
+  end)
+  for item in pairs(into) do
+    if not k.mine[item] then
+      into[item] = nil
     end
   end
 end
 
--- The surplus scan of one companion (module header). `acting(task_id)`: whether that
--- task is her current step; `log_once(book, cid, key, every, msg)`: the upkeep's books.
 -- What she holds of `item` above what tasks reserved (this part's own open task's unused
 -- reservation counted back), what the controller holds and her own arms.
 local function free_of(k, item)
@@ -261,7 +243,7 @@ end
 -- above its keep (`above`), cleared only when it has fallen to the keep; `k.judged` records
 -- the item as looked at (scan clears the ticks of the items it did not look at).
 local function note_since(k, item, above)
-  local book = per(k.s.since, k.cid)
+  local book = Part.per(k.s.since, k.cid)
   k.judged[item] = true
   if above then
     book[item] = book[item] or game.tick
@@ -273,7 +255,7 @@ end
 -- The tick a put-away of `item` ages from: its surplus-since tick, or now (a room put-away
 -- of an item not above its keep).
 local function aged_from(k, item)
-  return per(k.s.since, k.cid)[item] or game.tick
+  return Part.per(k.s.since, k.cid)[item] or game.tick
 end
 
 -- Task `task_id` booked as this part's put-away of `item` into `at` ("x,y") of its `kind`
@@ -298,8 +280,7 @@ local function target_for(k, item)
     return box
   end
   return OreFurnace.nearest(k.c, item, k.c.entity.position, Target.RADIUS, function(e)
-    local until_tick = k.off[pos_key(e.position) .. "|" .. item]
-    return until_tick ~= nil and game.tick < until_tick
+    return BackOff.held(k.off, pos_key(e.position) .. "|" .. item) ~= nil
   end)
 end
 
@@ -362,8 +343,8 @@ local function judge_item(k, item, part)
   -- (her inventory tight -- inventory_watch.FLOOR empty slots or fewer: the surplus is a
   -- need now, its search not held off)
   local tight = k.inv.count_empty_stacks() <= InvWatch.FLOOR
-  local next_search = per(k.s.search, k.cid)[item]
-  local held = next_search and game.tick < next_search and not tight
+  local search = Part.per(k.s.search, k.cid)
+  local held = BackOff.held(search, item) and not tight
   if k.mine[item] or k.open >= M.MAX_TASKS or held then
     return
   end
@@ -440,7 +421,7 @@ end
 -- The surplus-since ticks of the items the scan did not look at cleared: she holds none of
 -- them above their keep (a stock item at its keep, or none at all).
 local function forget_unjudged(k)
-  local book = per(k.s.since, k.cid)
+  local book = Part.per(k.s.since, k.cid)
   for item in pairs(book) do
     if not k.judged[item] then
       book[item] = nil
@@ -478,7 +459,7 @@ end
 -- an older save gets its tick here).
 local function aged_of(k)
   return function(item, t)
-    t.aged_from = per(k.s.since, k.cid)[item] or t.aged_from or game.tick
+    t.aged_from = Part.per(k.s.since, k.cid)[item] or t.aged_from or game.tick
     t.priority = put_away_priority(t.aged_from)
   end
 end
@@ -487,28 +468,25 @@ end
 -- store -- while a build of hers is ready, only those it neither places nor crafts its parts
 -- from (upkeep_stock.build_parts; a fuel it names too) --, a room
 -- request served, the open tasks kept to what may go now (upkeep_surplus_open.refresh).
+-- `acting(task_id)`: whether that task is her current step; `log_once(book, cid, key, every,
+-- msg)`: the upkeep's log books.
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
-  local mine = per(s.tasks, cid)
-  prune(cid, s, mine)
   local parts = Stock.build_parts(cid)
-  local open = 0
-  for _ in pairs(mine) do
-    open = open + 1
-  end
   local k = {
     s = s,
     cid = cid,
     c = c,
     inv = c.entity.get_main_inventory(),
-    mine = mine,
-    into = per(s.into, cid),
-    off = per(s.backoff, cid),
-    open = open,
+    mine = Part.per(s.tasks, cid),
+    into = Part.per(s.into, cid),
+    off = Part.per(s.backoff, cid),
     wanted = {},
     judged = {},
     log_once = log_once,
   }
+  prune(k)
+  k.open = Part.open_count(k.mine)
   for _, item in ipairs(surplus_items(k.inv)) do
     judge_item(k, item, parts[item])
   end
@@ -520,8 +498,7 @@ end
 -- Whether the companion has surplus task records left (upkeep.tick: cleaned up while
 -- off).
 function M.has_tasks(cid)
-  local s = storage.upkeep and storage.upkeep.surplus
-  return s ~= nil and s.tasks[cid] ~= nil and next(s.tasks[cid]) ~= nil
+  return Part.has_tasks("surplus", cid)
 end
 
 -- Upkeep switched off: its open surplus tasks not being acted on cancelled; the record
@@ -529,19 +506,10 @@ end
 -- surplus-since ticks dropped (the put-away's time does not count the time it was off).
 function M.stop(cid, acting)
   local s = M.init()
-  for item, task_id in pairs(s.tasks[cid] or {}) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" and not acting(task_id) then
-      ledger.cancel_task(task_id, "upkeep switched off")
-    end
-    if not (t and t.status == "active" and acting(task_id)) then
-      storage.tasks[task_id] = nil
-      s.tasks[cid][item] = nil
-      if s.into[cid] then
-        s.into[cid][item] = nil
-      end
-    end
-  end
+  local into = Part.per(s.into, cid)
+  Part.stop(Part.per(s.tasks, cid), acting, function(item)
+    into[item] = nil
+  end)
   s.backoff[cid] = nil
   s.search[cid] = nil
   s.since[cid] = nil

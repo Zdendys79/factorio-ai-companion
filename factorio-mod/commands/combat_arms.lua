@@ -1,0 +1,118 @@
+-- Her arms in a fight (factorio-ai docs/combat.md 3.4): her gun, ammo and armour slots filled from
+-- what she carries, and what she fights with read back.
+--
+-- Why: the combat loop, a clearing's members, a guard's errand and a guard to run to all ask the
+-- same thing of a companion -- whether she can fight, and with what; one module answers it from
+-- her slots and the combat numbers (commands/combat_numbers.lua).
+-- What:
+--   arm(e)            -- her selected gun's slot, its ammo's, or her armour slot, filled from her
+--                        main inventory when empty or a better one is there -- a gun only with
+--                        ammo she carries for it (the game takes the next magazine from the
+--                        ammo slot; her best armour by its resistances)
+--   loadout(e)        -- {gun, ammo, armor, rounds} of her selected gun, or nil (no gun or ammo)
+--   armed(e)          -- her usable kit and its numbers (combat_numbers.for_her), or nil, nil: no gun,
+--                        no ammo, or ammo her gun has no numbers for -- the one test of "armed"
+--   categories(gun)   -- the ammo categories the gun item `gun` fires, as a set
+local numbers = require("commands.combat_numbers")
+
+local M = {}
+
+-- Her selected slot `index` of `slots` given the stack of `main` it takes that `strength` ranks
+-- highest (her best gun, her most damaging ammo, her best armour): filled when empty, swapped
+-- when that one ranks above what it holds (the weaker one back in her inventory).
+local function fill_slot(slots, index, main, strength)
+  local slot = slots[index]
+  local best, best_strength = nil, slot.valid_for_read and strength(slot.name) or -1
+  for i = 1, #main do
+    local stack = main[i]
+    if stack.valid_for_read and slot.can_set_stack(stack) and strength(stack.name) > best_strength then
+      best, best_strength = stack, strength(stack.name)
+    end
+  end
+  if best and slot.valid_for_read then
+    slot.swap_stack(best)
+  elseif best then
+    slot.transfer_stack(best)
+  end
+end
+
+-- An armour's strength: the sum of its resistances' percent (0 for any other item).
+local function armour_strength(name)
+  local item = prototypes.item[name]
+  local total = 0
+  for _, resistance in pairs(item and item.type == "armor" and item.resistances or {}) do
+    total = total + (resistance.percent or 0)
+  end
+  return total
+end
+
+function M.categories(gun)
+  local out = {}
+  for _, category in ipairs(prototypes.item[gun].attack_parameters.ammo_categories or {}) do
+    out[category] = true
+  end
+  return out
+end
+
+-- Whether the gun `name` fires any ammo of `inventories` (its ammo categories).
+local function fires(name, inventories)
+  local categories = M.categories(name)
+  for _, inv in ipairs(inventories) do
+    for i = 1, #inv do
+      local stack = inv[i]
+      local item = stack.valid_for_read and prototypes.item[stack.name]
+      if item and item.type == "ammo" and categories[item.ammo_category.name] then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+function M.arm(e)
+  local worn = e.get_inventory(defines.inventory.character_armor)
+  local main = e.get_main_inventory()
+  if worn and main and #worn > 0 then
+    fill_slot(worn, 1, main, armour_strength)
+  end
+  local index = e.selected_gun_index
+  local guns = e.get_inventory(defines.inventory.character_guns)
+  local ammo = e.get_inventory(defines.inventory.character_ammo)
+  if not (index and guns and ammo and main) then
+    return
+  end
+  fill_slot(guns, index, main, function(name)
+    return fires(name, { main, ammo }) and numbers.gun_strength(name) or -1 -- (none: no swap to it)
+  end)
+  if guns[index].valid_for_read then
+    fill_slot(ammo, index, main, numbers.round_damage)
+  end
+end
+
+function M.loadout(e)
+  local index = e.selected_gun_index
+  local guns = e.get_inventory(defines.inventory.character_guns)
+  local ammo = e.get_inventory(defines.inventory.character_ammo)
+  local gun, magazine = index and guns and guns[index], index and ammo and ammo[index]
+  if not (gun and gun.valid_for_read and magazine and magazine.valid_for_read) then
+    return nil
+  end
+  local armor_inventory = e.get_inventory(defines.inventory.character_armor)
+  local worn = armor_inventory and armor_inventory[1]
+  local armor = worn and worn.valid_for_read and worn.name or nil
+  local main = e.get_main_inventory()
+  local spare = (magazine.count - 1) + (main and main.get_item_count(magazine.name) or 0)
+  local rounds = spare * prototypes.item[magazine.name].magazine_size + magazine.ammo
+  return { gun = gun.name, ammo = magazine.name, armor = armor, rounds = rounds }
+end
+
+function M.armed(e)
+  local kit = M.loadout(e)
+  local nums = kit and numbers.for_her(kit.gun, kit.ammo, kit.armor, e.force)
+  if not nums then
+    return nil, nil
+  end
+  return kit, nums
+end
+
+return M

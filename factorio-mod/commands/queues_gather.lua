@@ -109,7 +109,7 @@ function M.tick_gather_queues()
     end
     state(cid, q, c, c.entity.surface, c.entity.get_main_inventory())
     return false
-  end)
+  end, approach.afresh)
 end
 
 -- Manual/test-triggerable entry point for the SAME respawn mechanism the automatic

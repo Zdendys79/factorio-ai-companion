@@ -546,11 +546,15 @@ function M.step_target(cid, c, st, target)
   return work(cid, c, st, target, "obstacle")
 end
 
--- Her mining and her walk stop at once (a task, a build or a lay that ends or is
--- cancelled mid-clearing: nothing else resets them).
-function M.release(cid, c)
+-- Her mining stops at once, and her walk when it is the clearing's own or one the job `by` set (its
+-- setter's name in commands/walk.lua): a task, a build or a lay that ends or is cancelled
+-- mid-clearing, which nothing else resets. Her walk of any other job -- a fight that took her
+-- meanwhile -- goes on.
+function M.release(cid, c, by)
   hand_mining.stop(cid, c.entity)
-  walks.stop(cid, c.entity)
+  if walks.stop_of(cid, "clearing") or walks.stop_of(cid, by) then
+    walks.still(c.entity)
+  end
 end
 
 return M

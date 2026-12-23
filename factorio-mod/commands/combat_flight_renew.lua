@@ -12,11 +12,12 @@ local combat_log = require("commands.combat_log")
 local nest_clear = require("commands.nest_clear")
 local rule = require("commands.combat_engage_rule")
 local check = require("commands.combat_flight_check")
+local flight_way = require("commands.combat_flight")
 local guards = require("commands.combat_guards")
 
 local M = {}
 
--- No safe way on (counted "hold", bounded: HOLD_BOUND; P28: never standing): where check.hold_goal
+-- No safe way on (counted "hold", bounded: HOLD_BOUND; P28: never standing): where hold_goal
 -- sends her ("disengage"), looked at again in QUIET_TICKS; with none she circles the units in her
 -- watch out of their reach ("arcs"; not once disengaged), else mills -- held (rec.held.stand: none
 -- of this again until the threats' count or her place changes, she loses health or STAND_LOOKS pass).
@@ -28,7 +29,7 @@ local function hold(cid, e, rec, group, kit, loop)
   rec.held = rec.held or { since = game.tick }
   local flight, may = rec.flight, kit and guards.may_join or guards.may_arm
   flight.unarmed = kit == nil
-  local far, away = check.hold_goal(cid, e, rec, group, may, nest_clear.backed(cid))
+  local far, away = flight_way.hold_goal(cid, e, rec, group, may, nest_clear.backed(cid))
   flight.refuge = far
   if away then
     flight.goal, flight.goal_cost = away, math.huge -- (kept until reached: away is the way on)

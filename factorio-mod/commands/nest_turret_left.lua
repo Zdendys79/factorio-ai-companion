@@ -24,6 +24,7 @@
 local tools = require("commands.combat_tools")
 local turret_place = require("commands.turret_place")
 local flight_way = require("commands.combat_flight")
+local back_off = require("commands.back_off")
 -- (at load: the game allows require only while control.lua is parsed)
 local ledger = require("commands.task_pool_ledger")
 
@@ -31,6 +32,8 @@ local M = {}
 
 M.RETRY_TICKS = 3600 -- a pick-up that ended with the turret standing, or was refused, tried again
 M.TRIES = 3 -- pick-ups tried before the turret is given up as lost (a fault)
+-- a booked record's pick-ups, counted at their submit, in its entry `pick_up` (back_off)
+local PICK_UP = { base = M.RETRY_TICKS, tries = M.TRIES }
 
 local function left()
   storage.nest_turrets_left = storage.nest_turrets_left or {}
@@ -96,7 +99,8 @@ local function submit(rec)
   local r = ledger.submit_task(rec.holder, {
     { type = "remove", entity = tools.TURRET, x = p.x, y = p.y },
   }, "dismantle")
-  rec.task, rec.retry, rec.tries = r.task_id, game.tick + M.RETRY_TICKS, (rec.tries or 0) + 1
+  rec.task = r.task_id
+  back_off.hold_off(rec, "pick_up", PICK_UP)
   log(
     string.format(
       "[ai-companion] nest turrets: the turret at (%.1f,%.1f) left by an order or a stand -- pick-up %s",
@@ -121,7 +125,7 @@ local function due(rec)
   local e = body(rec)
   return not (e and flight_way.in_danger(e, rec.turret.position))
     and not open(rec)
-    and game.tick >= (rec.retry or 0)
+    and not back_off.held(rec, "pick_up")
 end
 
 -- The turret of `rec` given up as lost after TRIES pick-ups (a fault); a stand's is unmarked, so
@@ -135,7 +139,7 @@ local function lost(rec)
         .. " -- given up as lost",
       p.x,
       p.y,
-      rec.tries
+      M.TRIES
     )
   )
 end
@@ -143,7 +147,7 @@ end
 function M.sweep()
   local kept = {}
   for _, rec in ipairs(left()) do
-    local give_up = rec.turret.valid and due(rec) and (rec.tries or 0) >= M.TRIES
+    local give_up = rec.turret.valid and due(rec) and back_off.spent(rec, "pick_up", PICK_UP)
     if give_up then
       lost(rec)
     elseif rec.turret.valid then

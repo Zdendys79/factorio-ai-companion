@@ -5,6 +5,7 @@
 local u = require("commands.init")
 local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
 local Fetch = require("commands.upkeep_fetch")
 local B = require("commands.upkeep_batch")
 local Claims = require("commands.task_pool_claims")
@@ -60,14 +61,6 @@ local function choose(cfg, s, n, extra)
   )
 end
 
-local function open_count(mine)
-  local k = 0
-  for _ in pairs(mine) do
-    k = k + 1
-  end
-  return k
-end
-
 -- Whether need n is a plant top-up (not dark) while PLANT_MAX_TASKS of her open tasks
 -- already serve the plant's top-ups (upkeep_need.plant_first): it waits for a slot of
 -- its own kind.
@@ -117,7 +110,8 @@ local function submit(cfg, s, n, amount, item, swap)
       count = amount,
       swap = swap or nil,
     }
-  local r = ledger.submit_task(s.cid, { step }, "upkeep", n.p)
+  -- (a dark base's portion she does not hold is got by the task itself: upkeep_dark_plant)
+  local r = ledger.submit_task(s.cid, n.get and { n.get, step } or { step }, "upkeep", n.p)
   if r.task_id then
     s.mine[n.key] = r.task_id
     -- (one that comes first is never ranked below a build whose turn is due:
@@ -133,7 +127,7 @@ local function submit(cfg, s, n, amount, item, swap)
     else
       want, room = B.wanted(n.e, n, item)
     end
-    s.fill[n.key] = (amount < (n.into and want or room)) and game.tick or nil
+    s.fill[n.key] = (not n.dark_fuel and amount < (n.into and want or room)) and game.tick or nil
   else
     u.log_error(
       "upkeep: submit for " .. n.e.name .. " at " .. n.key .. " failed: " .. tostring(r.error),
@@ -196,9 +190,7 @@ local function place_replacing(cfg, s, n)
   lend_if_first(cfg, s, n)
   local _, amount = choose(cfg, s, n, old and old.reserved)
   if amount >= 1 then
-    ledger.cancel_task(mine[wk], "upkeep: replaced by a bigger need")
-    storage.tasks[mine[wk]] = nil
-    mine[wk] = nil
+    Part.cancel_or_forget(mine, wk, s.acting, "upkeep: replaced by a bigger need")
     local item, now, _, swap = choose(cfg, s, n) -- (what it released now free)
     if now >= 1 then
       submit(cfg, s, n, now, item, swap)
@@ -220,7 +212,7 @@ local function yield_top_ups(cfg, s)
     if t and n and not first(n) and not s.acting(task_id) then
       local own = R.own_unused(t, cfg.FUEL)
       if own > 0 then
-        top_ups[#top_ups + 1] = { key = key, task_id = task_id, p = n.p, own = own }
+        top_ups[#top_ups + 1] = { key = key, p = n.p, own = own }
       end
     end
   end
@@ -232,28 +224,22 @@ local function yield_top_ups(cfg, s)
     if given >= claimed then
       break
     end
-    ledger.cancel_task(top_up.task_id, "upkeep: its coal yielded to a task waiting for coal")
-    storage.tasks[top_up.task_id] = nil
-    s.mine[top_up.key] = nil
+    Part.cancel_or_forget(s.mine, top_up.key, s.acting, "upkeep: its coal yielded to a task waiting for coal")
     given = given + top_up.own
   end
 end
 
 -- the open tasks: their priority kept up to date, those no longer needed cancelled
 local function refresh_open(s)
-  local mine = s.mine
-  for key, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    if s.by_key[key] and t then
-      t.priority = s.by_key[key].p
-      t.comes_first = Need.comes_first(s.by_key[key])
-      t.dry_tick = Need.dry_tick(s.by_key[key])
-    elseif not s.acting(task_id) then
-      ledger.cancel_task(task_id, "upkeep: no longer needed")
-      storage.tasks[task_id] = nil
-      mine[key] = nil
+  Part.refresh(s.mine, function(key, t)
+    local need = s.by_key[key]
+    if need then
+      t.priority = need.p
+      t.comes_first = Need.comes_first(need)
+      t.dry_tick = Need.dry_tick(need)
     end
-  end
+    return need ~= nil
+  end, s.acting, "upkeep: no longer needed")
 end
 
 -- getting the coal she lacks (while another task waits for coal only for a need that comes
@@ -298,7 +284,7 @@ function M.run(cfg, s)
   s.short = {}
   for _, n in ipairs(s.needs) do
     if not s.mine[n.key] and not plant_capped(cfg, s, n) then
-      if open_count(s.mine) < cfg.MAX_TASKS then
+      if Part.open_count(s.mine) < cfg.MAX_TASKS then
         place_free(cfg, s, n)
       else
         place_replacing(cfg, s, n)

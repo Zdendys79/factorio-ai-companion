@@ -29,18 +29,6 @@ local function has_entry(name, cid)
   return (storage[name] and storage[name][cid]) and true or false
 end
 
--- which of the busy_* entries actually hold the pool (busy_elsewhere / holds_pool:
--- running, or a gather / build ended within its read window) -- busy_* alone is
--- true for any entry, also a long-finished one
-local function holds_part(cid)
-  return {
-    gather = dispatch.holds_pool(storage.gather_queues and storage.gather_queues[cid]),
-    build = dispatch.holds_pool(storage.build_queues and storage.build_queues[cid]),
-    -- the controller's walk just ended (controller_walk_held)
-    controller_walk = dispatch.controller_walk_held(cid),
-  }
-end
-
 -- the build queue's own state (where a place step stands: approaching, clearing,
 -- building, stepping_away, escaping -- and its bounded counters)
 local function build_part(bq)
@@ -114,7 +102,9 @@ function M.get_diag(cid)
     busy_harvest = has_entry("harvest_queues", cid),
     busy_craft = has_entry("craft_queues", cid),
     busy_combat = has_entry("combat_loop", cid),
-    holds_pool = holds_part(cid),
+    -- (which of them hold the pool, and the controller's walk just ended: busy_* is true for any
+    -- entry, also one ended long ago)
+    holds_pool = dispatch.pool_holds(cid),
   }
   local bq = storage.build_queues and storage.build_queues[cid]
   if bq then

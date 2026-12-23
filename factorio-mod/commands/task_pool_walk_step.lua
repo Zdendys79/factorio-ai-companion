@@ -2,7 +2,6 @@
 -- at the target or within the step's reach, fails at its deadline or when blocked for
 -- good, or gives way to a better step.
 local u = require("commands.init")
-local clearing = require("commands.clearing")
 local targeting = require("commands.task_pool_targeting")
 local pick = require("commands.task_pool_pick")
 local stand_spot = require("commands.stand_spot")
@@ -76,7 +75,7 @@ end
 
 -- The step fails with `why`: her walk is over, she cannot act on it.
 local function fail(cid, c, active, why)
-  clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
+  common.release(cid, c, active) -- (the walk's obstacle mining stops with it)
   u.log_error(why, "task_pool")
   common.fail_step(cid, active, why)
 end
@@ -123,8 +122,8 @@ end
 
 -- a better step takes over (walk_preempted): the walk dropped, the task keeps its
 -- cursor; the idle pick starts the better one this same tick
-local function preempt(cid, c)
-  clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
+local function preempt(cid, c, active)
+  common.release(cid, c, active) -- (the walk's obstacle mining stops with it)
   storage.active_step[cid] = nil
   storage.walk_preempts = storage.walk_preempts or {}
   storage.walk_preempts[cid] = (storage.walk_preempts[cid] or 0) + 1
@@ -179,7 +178,7 @@ function M.tick(cid, c, active, t, step)
     -- within the step's reach (targeting.step_reach: a build, take, fill or empty
     -- reaches 10 tiles) and off every belt and rail: no need to come closer -- an enclosed
     -- burner's centre was never reached, the walk timed out 2.5 tiles from it
-    clearing.release(cid, c) -- (an obstacle she was mining on the way stops too)
+    common.release(cid, c, active) -- (an obstacle she was mining on the way stops too)
     active.state = "acting"
     return true
   end
@@ -189,7 +188,7 @@ function M.tick(cid, c, active, t, step)
   then
     give_up(cid, c, active, walk_pos, step)
   elseif game.tick % pick.PREEMPT_CHECK_TICKS == 0 and pick.walk_preempted(cid, c, active, t) then
-    preempt(cid, c)
+    preempt(cid, c, active)
   end
   -- (else still walking, check again next tick)
   return false

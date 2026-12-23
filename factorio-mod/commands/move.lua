@@ -1,25 +1,16 @@
 -- AI Companion v0.7.0 - Move commands
 local u = require("commands.init")
+local activity = require("commands.activity")
 local command_args = require("commands.command_args")
 local requests = require("commands.controller_requests")
 local walks = require("commands.walk")
 
--- Start the controller's walk to (x, y) (fac_move_to now, or its queued request later).
--- giveup_enabled (2026-07-16, Zdendys's fast-giveup directive): ONLY fac_move_to's OWN
--- walks opt into the walker's fast-giveup check (walk_end.lua) -- every OTHER
--- walking_queues[cid] writer in this mod (queues.start_build's approach walk,
--- task_pool.lua's step-driven movement) omits this field entirely.
---
--- Clear any stale walk_last_outcome (2026-07-16, independent-review finding): without
--- this, staleness protection relied only on Python's OWN giveup timeout (~8640 ticks)
--- being much larger than the mod's new one (600 active ticks) -- an implicit numeric
--- coincidence across two files, not a structural guarantee. Explicitly clearing here
--- means a NEW walk can never see a leftover outcome from a PREVIOUS one.
--- The same for walk_last_arrived: fac_companion_position falls back to it as
--- "walk_target" once the queue is gone. Left over from the PREVIOUS walk, it made a new
--- walk that gave up at once read as arrived: she stood by the old target, and go_to()
--- returned True 14 tiles from the new one (live 2026-11-06, factorio-ai
--- live_verify_lab_pole_route: every pole then "Too far").
+local M = {}
+
+-- The controller's walk to (x, y) started (fac_move_to now, or its queued request later): its own
+-- (`controller`: this module alone sets it -- walk_end.lua tells its end to the controller), given up
+-- quickly when she covers no ground. The last walk's end is forgotten first: read as this one's, a
+-- walk given up at once would look arrived at the old target.
 local function start_move(id, x, y)
   if storage.walk_last_outcome then
     storage.walk_last_outcome[id] = nil
@@ -27,7 +18,7 @@ local function start_move(id, x, y)
   if storage.walk_last_arrived then
     storage.walk_last_arrived[id] = nil
   end
-  walks.set(id, { target = { x = x, y = y }, giveup_enabled = true }, "controller move")
+  walks.set(id, { target = { x = x, y = y }, controller = true, giveup_enabled = true }, "controller move")
   -- (open until it ends: a walk of the mod's own that replaces it sends its end event,
   -- status "taken" -- walk_end.lua)
   storage.controller_walk_open = storage.controller_walk_open or {}
@@ -35,8 +26,30 @@ local function start_move(id, x, y)
   return { id = id, walking_to = { x = x, y = y } }
 end
 
+-- A controller's walk an older version saved while it ran carries its name only: marked as the
+-- controller's now, or its end would never be told and it would read as taken (walk_end.lua).
+function M.migrate()
+  for cid in pairs(storage.companions or {}) do
+    local walk = walks.get(cid)
+    if walk and walk.by == "controller move" then
+      walk.controller = true
+    end
+  end
+end
+
+-- The controller's walk after the player `pname` started: it never ends by itself, so nothing of it
+-- is told to the controller.
+local function start_follow(id, pname)
+  walks.set(id, { follow_player = pname }, "controller follow")
+  return { id = id, following = pname }
+end
+
 requests.register("move", function(cid, a)
   return start_move(cid, a.x, a.y)
+end)
+
+requests.register("follow", function(cid, a)
+  return start_follow(cid, a.player)
 end)
 
 commands.add_command("fac_move_to", nil, function(cmd)
@@ -63,10 +76,8 @@ commands.add_command("fac_move_to", nil, function(cmd)
       u.error_response("target too close to enemy base")
       return
     end
-    -- Don't steal the walking queue from an ACTIVE task-pool step (2026-07-08): a step
-    -- walking to its own target would never arrive there once redirected. The walk is
-    -- queued instead (controller_requests.lua: never refused, started by the scheduler;
-    -- fac_companion_position reports walk_queued meanwhile).
+    -- (while a task-pool step or a fight holds her the walk is queued -- controller_requests.lua --,
+    -- fac_companion_position reports walk_queued meanwhile)
     local queued = requests.gate(id, "move", pos, pos)
     if queued then
       queued.id = id
@@ -88,10 +99,28 @@ commands.add_command("fac_move_follow", nil, function(cmd)
       u.error_response("Player not found")
       return
     end
-    walks.set(id, { follow_player = pname }, "controller follow")
-    u.json_response({ id = id, following = pname })
+    local queued = requests.gate(id, "follow", { player = pname })
+    if queued then
+      queued.id = id
+      u.json_response(queued)
+      return
+    end
+    u.json_response(start_follow(id, pname))
   end)
 end)
+
+-- Whose walk or hands a stop leaves alone, nil when it may stop her: the controller stops its own walk
+-- only -- a step's, a fight's or another job's stopped by it would read as arrived or fail that job.
+local function not_the_controllers(id, walk)
+  if storage.active_step and storage.active_step[id] then
+    return "a task-pool step walks her -- its walk is not stopped"
+  elseif activity.fighting(id) then
+    return "a fight walks her -- its walk is not stopped"
+  elseif walk and not (walk.controller or walk.follow_player) then
+    return "her walk is the mod's own (" .. tostring(walk.by) .. ") -- it is not stopped"
+  end
+  return nil
+end
 
 commands.add_command("fac_move_stop", nil, function(cmd)
   u.safe_command(function()
@@ -99,35 +128,20 @@ commands.add_command("fac_move_stop", nil, function(cmd)
     if not id then
       return
     end
-    -- Same guard as fac_move_to above (2026-07-08, independent review caught this
-    -- gap in the first half of the fix): companion.py's wait_arrive() calls this on
-    -- give-up to clean up ITS OWN abandoned walking_queues[id] entry -- but if
-    -- fac_move_to's guard above REFUSED an earlier move_to() (task pool owns this
-    -- companion), Python never actually claimed the queue in the first place, and
-    -- this unconditional clear+halt would instead cut off the task pool's OWN
-    -- in-progress walk (storage.walking_queues[id]=nil looks like "arrived" to
-    -- task_pool.lua's "walking"->"acting" check, and c.entity.walking_state=false
-    -- physically stops her mid-route) -- silently breaking the very thing this
-    -- guard was meant to protect. Only clear/halt if the task pool doesn't own her --
-    -- then the controller's own walk is only its queued request: that is dropped.
-    if storage.active_step and storage.active_step[id] then
-      local cancelled = requests.pending(id, "move") ~= nil and requests.cancel(id)
-      u.json_response({
-        id = id,
-        stopped = false,
-        cancelled = cancelled,
-        reason = "a task-pool step walks her -- its walk is not stopped",
-      })
+    local cancelled = (requests.pending(id, "move") or requests.pending(id, "follow")) ~= nil
+      and requests.cancel(id)
+    local reason = not_the_controllers(id, walks.get(id))
+    if reason then
+      u.json_response({ id = id, stopped = false, cancelled = cancelled, reason = reason })
       return
-    end
-    if requests.pending(id, "move") then
-      requests.cancel(id)
     end
     walks.stop(id, c.entity)
     -- (her walk stopped, not taken: no later walk of the mod's may read as its end)
     if storage.controller_walk_open then
       storage.controller_walk_open[id] = nil
     end
-    u.json_response({ id = id, stopped = true })
+    u.json_response({ id = id, stopped = true, cancelled = cancelled })
   end)
 end)
+
+return M

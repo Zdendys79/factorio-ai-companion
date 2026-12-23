@@ -36,7 +36,8 @@ local function surface_book(up, cid, surface)
   return book
 end
 
--- Book a finished fuel task `t` of `cid` under its key (upkeep.lua prune). Only while
+-- Book a finished fuel task `t` of `cid` under its key (upkeep.lua prune; its last step fills,
+-- a dark base's wood is got by a step before it). Only while
 -- her upkeep is on (switched off, its down book is gone: a broken line would read
 -- "none").
 function M.note(cid, key, t)
@@ -44,7 +45,7 @@ function M.note(cid, key, t)
   if not (up and up.enabled and up.enabled[cid]) then
     return
   end
-  local s = t.steps and t.steps[1]
+  local s = t.steps and t.steps[#t.steps]
   if not (s and s.x and s.y) then
     return
   end

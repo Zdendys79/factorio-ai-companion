@@ -47,6 +47,7 @@
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
 local safety = require("commands.nest_safety")
+local arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
 local roam_book = require("commands.roam_book")
 local allies = require("commands.combat_allies")
@@ -80,7 +81,7 @@ local function beyond_her(rec, nums, e)
       return why
     end
   end
-  local kit = threat.loadout(e)
+  local kit = arms.loadout(e)
   local need = rounds_for(rec, nums, e)
   if not kit or kit.rounds < need then
     return string.format("ammo: its units take %d rounds, she holds %d", need, kit and kit.rounds or 0)

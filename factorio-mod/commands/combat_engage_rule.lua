@@ -17,10 +17,11 @@
 --                                       death, and the fight it turned into goes on), "expected"
 --                                       (her clearing's fight, nest_clear.expects), or nil
 --   doomed(e, flight, group, kit) -- whether her flight from units that outrun her, bitten since
---                                       it began, with no armed turret in its reach, is sure death
+--                                       it began, with no armed turret to go to
+--                                       (combat_flight.turret_near), is sure death
 --   stands_ground(e, group, kit, nums) -- whether she fights units that outrun her: she outlives
---                                       them (survives) and no armed gun turret of hers lies in
---                                       a flight's reach (P28: a flight goes to our turrets; one
+--                                       them (survives) and no armed gun turret of hers is a
+--                                       refuge in a flight's reach (P28: a flight goes to our turrets; one
 --                                       there, she runs to it and fights only there; none and
 --                                       she would not outlive them: her flight turns in arcs)
 --   survives(e, group, kit, nums) -- whether she outlives `group` in a fight she cannot run
@@ -64,7 +65,7 @@
 --                                       backline (nest_clear.round), else -- `group` outruns her
 --                                       (P28: never a long run) -- her nearest armed gun turret
 --                                       within `stand_tiles` her flight may take as a refuge
---                                       (combat_flight.refuge), circled at a turret spot's gap;
+--                                       (combat_flight.turret_refuge), circled at a turret spot's gap;
 --                                       nil with neither
 --   engage_move(cid, e, group, nums, look_ticks, held, skip, round) -- her step: `round` when
 --                                       given (her step round the turrets she fights beside:
@@ -174,7 +175,7 @@ end
 function M.doomed(e, flight, group, kit)
   local outrun = #(group.units or {}) > 0 and not flight_way.escapes(e, group)
   return kit ~= nil and flight ~= nil and e.health < (flight.health or 0) and outrun
-    and flight_way.turret_refuge(e, flight_way.reach(e, group)) == nil
+    and not flight_way.turret_near(e, group)
 end
 
 function M.judged(cid, rec, e, group, kit, nums)
@@ -202,10 +203,10 @@ end
 
 -- Whether she fights units that outrun her rather than run (P28: a flight from moving enemies goes
 -- to our armed turrets and circles them, never far): she outlives them (survives) and no armed gun
--- turret of hers lies in a flight's reach (combat_flight.turret_refuge) -- one there, her flight
--- holds until she reaches it; none, and a fight she would not outlive: her flight turns in arcs.
+-- turret of hers is a refuge in her flight's reach (combat_flight.turret_near) -- one there, her
+-- flight holds until she reaches it; none, and a fight she would not outlive: her flight turns in arcs.
 function M.stands_ground(e, group, kit, nums)
-  return M.survives(e, group, kit, nums) and flight_way.turret_refuge(e, flight_way.reach(e, group)) == nil
+  return M.survives(e, group, kit, nums) and not flight_way.turret_near(e, group)
 end
 
 -- Whether she outlives `group` in a fight she cannot run from: her ammo holds its rounds and its

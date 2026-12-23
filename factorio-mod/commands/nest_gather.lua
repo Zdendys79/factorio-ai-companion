@@ -28,10 +28,11 @@
 --                                        its way is on it; a route the
 --                                        pathfinder gives into a danger walked round; a waypoint
 --                                        reached at the spot the walker moved it to), or nil, why
---                                        (a walk to it given up: ended_at) and whether the refusal
---                                        is of her way now -- none left, or the pathfinder's route
---                                        into a keep-off: asked again at the next look; a walk
---                                        given up is the walker's verdict on the ground
+--                                        (a walk to it given up: ended_at -- the walker's verdict
+--                                        on the ground) and what the refusal rests on: `true`, no
+--                                        way left now (asked again at the next look), or the
+--                                        pathfinder's route refused ({x, y} points from where she
+--                                        stood: refused while it enters a keep-off)
 --   ended_at(cid, point), reached(cid, e, point) -- how her walk to `point` ended; whether she
 --                                        reached it (below)
 --   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
@@ -424,7 +425,7 @@ local function route_why(cid, e, goal, walk)
     return nil
   end
   local text = "way: #%d at (%.0f,%.0f): her route to the gather point enters the reach of %s at (%.0f,%.0f)"
-  return string.format(text, cid, e.position.x, e.position.y, rec.name, rec.x, rec.y), rec
+  return string.format(text, cid, e.position.x, e.position.y, rec.name, rec.x, rec.y), rec, points
 end
 
 -- A refused route is a pause of her walk, never its end (P28: a begun destruction is finished): a
@@ -519,9 +520,9 @@ function M.move(cid, e, order)
   if ended then
     return nil, string.format("her walk to (%.0f,%.0f) %s", goal.x, goal.y, ended)
   end
-  local refused, rec = route_why(cid, e, goal, walk_of(order))
+  local refused, rec, route = route_why(cid, e, goal, walk_of(order))
   if refused and not (rec and rerouted(cid, e, order, points, goal, rec)) then
-    return nil, refused, true
+    return nil, refused, route
   elseif refused then
     return { walk = points[1] }
   end

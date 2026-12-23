@@ -70,9 +70,14 @@ local function check_direction16(i, p, rail)
   return nil
 end
 
+-- Whether `dir` is one of the four directions a building faces.
+local function four_way(dir)
+  return dir == 0 or dir == 1 or dir == 2 or dir == 3
+end
+
 -- Piece `i` (`p`): its direction and its place in the build area checked; nil or the reason.
 local function check_placement(i, p)
-  if p.dir ~= nil and not (p.dir == 0 or p.dir == 1 or p.dir == 2 or p.dir == 3) then
+  if p.dir ~= nil and not four_way(p.dir) then
     return "piece " .. i .. ": dir must be 0-3"
   end
   local rail = rail_parts.is_rail(p.entity)
@@ -175,17 +180,9 @@ local function check_chest(i, p)
   if p.chest_role == nil then
     return nil
   end
-  if not chest_roles.ROLES[p.chest_role] then
-    return "piece " .. i .. ": unknown chest_role " .. tostring(p.chest_role)
-  end
-  if type(p.chest_item) ~= "string" or not prototypes.item[p.chest_item] then
-    return "piece " .. i .. ": chest_role needs a known chest_item"
-  end
-  if p.chest_role == "surplus" and not chest_roles.AT[p.chest_at] then
-    return "piece " .. i .. ": a surplus chest needs chest_at consumer | belt | central"
-  end
-  if p.chest_role ~= "surplus" and p.chest_at ~= nil and not chest_roles.STORE_AT[p.chest_at] then
-    return "piece " .. i .. ": a " .. p.chest_role .. " chest takes chest_at machine or none"
+  local why = chest_roles.role_error(p.chest_role, p.chest_item, p.chest_at)
+  if why then
+    return "piece " .. i .. ": " .. why
   end
   local e = prototypes.entity[p.entity]
   if e.type ~= "container" and e.type ~= "logistic-container" then
@@ -268,6 +265,23 @@ local function check_removals(plan)
   return nil
 end
 
+-- The plan's turns checked; nil or the reason.
+local function check_turns(plan)
+  for i, turn in ipairs(plan.turns or {}) do
+    if
+      type(turn) ~= "table"
+      or type(turn.x) ~= "number"
+      or type(turn.y) ~= "number"
+      or type(turn.entity) ~= "string"
+      or not prototypes.entity[turn.entity]
+      or not (four_way(turn.dir) and four_way(turn.from))
+    then
+      return "turn " .. i .. ": a known entity, x, y, a dir and a from 0-3 needed"
+    end
+  end
+  return nil
+end
+
 -- The plan's resource checked (known, and a primary piece to check it at); nil or the reason.
 local function check_resource(plan)
   if plan.resource == nil then
@@ -300,7 +314,7 @@ function M.check(plan, force)
       return why, locked
     end
   end
-  local err = check_fills(plan) or check_removals(plan)
+  local err = check_fills(plan) or check_removals(plan) or check_turns(plan)
   if err then
     return err
   end

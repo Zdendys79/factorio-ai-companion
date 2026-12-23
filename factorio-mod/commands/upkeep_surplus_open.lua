@@ -16,6 +16,7 @@
 --     `why`: what holds the item back, the cancel's reason)
 local R = require("commands.reservations")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
 
 local M = {}
 
@@ -70,30 +71,20 @@ function M.cap(task_id, t, item, allowed, why)
   return true
 end
 
--- The records of the put-away of `item` dropped (its task ended or cancelled).
-local function forget(k, item, task_id)
-  storage.tasks[task_id] = nil
-  k.mine[item] = nil
-  k.into[item] = nil
-end
-
 function M.refresh(k, acting, building, deposit, aged)
-  for item, task_id in pairs(k.mine) do
-    local t = storage.tasks[task_id]
-    local wanted, allowed, why = false, 0, nil
-    if t then
-      wanted, allowed, why = deposit(item, t)
+  local gone = building and "a build is ready" or "no longer needed"
+  Part.refresh(k.mine, function(item, t)
+    local wanted, allowed, why = deposit(item, t)
+    if not M.cap(k.mine[item], t, item, allowed, why) then
+      return false
     end
-    if t and t.status == "active" and not M.cap(task_id, t, item, allowed, why) then
-      forget(k, item, task_id)
-    elseif wanted then
+    if wanted then
       aged(item, t)
-    elseif not acting(task_id) then
-      local gone = building and "a build is ready" or "no longer needed"
-      ledger.cancel_task(task_id, "upkeep surplus: " .. gone)
-      forget(k, item, task_id)
     end
-  end
+    return wanted
+  end, acting, "upkeep surplus: " .. gone, function(item)
+    k.into[item] = nil
+  end)
 end
 
 return M

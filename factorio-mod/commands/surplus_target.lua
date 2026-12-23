@@ -19,6 +19,7 @@ local roles = require("commands.chest_roles")
 local OreFurnace = require("commands.ore_furnace")
 local Book = require("commands.side_feed_book")
 local UnitChests = require("commands.upkeep_relief_chests")
+local BackOff = require("commands.back_off")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -117,11 +118,10 @@ local function best_chest(chests, item, off, pos, rank_of)
   local best, best_d, best_rank = nil, math.huge, math.huge
   for _, e in pairs(chests) do
     local inv = e.get_inventory(defines.inventory.chest)
-    local held_off = off[pos_key(e.position) .. "|" .. item]
     if
       inv
       and inv.get_insertable_count(item) > 0
-      and not (held_off and game.tick < held_off)
+      and not BackOff.held(off, pos_key(e.position) .. "|" .. item)
       and not Regs.own(e)
     then
       local rank = rank_of(e, item)

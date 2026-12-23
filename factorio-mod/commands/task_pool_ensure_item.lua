@@ -115,8 +115,9 @@ end
 -- made a build's "ensure coal" pass, and its fuel step then never got ready until the
 -- 6000-tick give-up); used by every check of start_ensure_item_action (the raw gather's
 -- deficit, the smelt pull, the craft's ingredients -- a second review: the first fix
--- covered only this first check)
+-- covered only this first check). An until_queued need counts its item in her crafting queue.
 local function held_counter(c, inv, t, need)
+  local queued = need.until_queued and queues.queued_of(c, need.item) or 0
   return function(item)
     -- raw (the step's option -- the upkeep's getting material): the item counts as all
     -- she holds of it (review: reservations made while she mined moved the target, and
@@ -132,6 +133,9 @@ local function held_counter(c, inv, t, need)
       - math.max(0, others)
       - Hold.held_stock(t.cid, item, t.stock_owners, t.priority)
       - Claims.above(t, item, inv)
+    if item == need.item then
+      free = free + queued
+    end
     -- (her own arms are no build's: arms_kept.givable -- an arms step list's own count them)
     return free > 0 and ArmsKept.givable(c, item, free, t.steps) or free
   end

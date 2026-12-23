@@ -8,6 +8,7 @@
 -- target, who set it, its path request, its next waypoint and the steering's stuck counts -- told
 -- by the backline's stalled walk too), her crafting queue and the owners of her walk (her fight,
 -- her task, her queues holding work, her charting spiral).
+local activity = require("commands.activity")
 local walks = require("commands.walk")
 
 local M = {}
@@ -50,25 +51,29 @@ function M.walk_of(cid)
     q.stuck_ticks or 0, q.bypass_attempts or 0, tostring(q.no_path_tick or "none"))
 end
 
--- The mechanisms that may move her (the owners of her walk): her fight, her task, and every queue
--- of hers that holds work, "none" when nothing does.
-local MOVERS =
-  { "build_queues", "harvest_queues", "gather_queues", "craft_queues", "scout_spiral" }
+-- the job books the line tells of apart: her walk, her fight
+local TOLD_APART = { walking = true, combat = true }
 
+-- The mechanisms that may move her (the owners of her walk): her fight, her task, every other job
+-- book of hers with an entry, her hand crafts and her charting spiral -- "none" when nothing does.
 local function owners_of(cid, rec)
   local owners = {}
-  if rec and rec.state ~= "idle" then
-    owners[#owners + 1] = "combat"
-  end
-  if storage.active_step and storage.active_step[cid] then
-    owners[#owners + 1] = "task"
-  end
-  for _, name in ipairs(MOVERS) do
-    local held = storage[name] and storage[name][cid]
-    if held and held.on ~= false then -- (a spiral switched off holds none)
+  local function add(name, held)
+    if held then
       owners[#owners + 1] = name
     end
   end
+  local function entry(book)
+    return storage[book] and storage[book][cid]
+  end
+  add("combat", rec and rec.state ~= "idle")
+  add("task", entry("active_step"))
+  for _, job in ipairs(activity.JOB_BOOKS) do
+    add(job.book, not TOLD_APART[job.name] and entry(job.book))
+  end
+  add("craft_queues", entry("craft_queues"))
+  local spiral = entry("scout_spiral")
+  add("scout_spiral", spiral and spiral.on ~= false) -- (a spiral switched off holds none)
   return #owners > 0 and table.concat(owners, ",") or "none"
 end
 

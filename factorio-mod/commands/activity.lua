@@ -25,15 +25,15 @@
 -- crafting research packs while Python waited would otherwise all read "busy").
 local M = {}
 
--- the mod-side queues one of which holding her running entry means she has an action in
--- hand (init.lua's companion_queue_status list; the craft queue -- a timed hand craft
--- she stands for -- counts as crafting, below)
-local QUEUE_TABLES = {
-  "walking_queues",
-  "harvest_queues",
-  "gather_queues",
-  "build_queues",
-  "combat_loop",
+-- The job books: each keeps one entry per companion while a job of it has her. The one list of them
+-- (what she does: M.state; her status: init.lua; whose hands she is in: combat_still_line.lua) --
+-- each reader adds what only it needs (the craft queue, the scout's spiral).
+M.JOB_BOOKS = {
+  { name = "walking", book = "walking_queues" },
+  { name = "harvest", book = "harvest_queues" },
+  { name = "gather", book = "gather_queues" },
+  { name = "build", book = "build_queues" },
+  { name = "combat", book = "combat_loop" },
 }
 
 -- a queue entry's states after its job ended
@@ -54,12 +54,18 @@ end
 
 -- Whether a queue entry's job still runs: an entry whose job ended ("done" / "failed")
 -- stays until its status poll reads it, and then holds her no more. (The task pool's
--- busy_elsewhere uses it too, adding its own read window for a finished gather / build
--- -- task_pool.lua holds_pool.)
+-- busy_elsewhere uses it too, adding its own read window for a finished gather / build:
+-- task_pool_dispatch.lua HOLDING.)
 -- @param q table|nil the entry
 -- @return boolean
 function M.running(q)
   return type(q) == "table" and not ENDED[q.state]
+end
+
+-- Whether a fight holds companion `cid` (commands/combat_loop.lua): her walk and her hands are the
+-- fight's -- a command given now waits, a gather or build of hers rests.
+function M.fighting(cid)
+  return (storage.combat_loop and storage.combat_loop[cid]) ~= nil
 end
 
 -- What the companion is doing right now.
@@ -67,9 +73,9 @@ end
 -- @param entity LuaEntity her character
 -- @return string "busy", "craft_only" (only her hand-craft queue runs) or "idle"
 function M.state(cid, entity)
-  for _, name in ipairs(QUEUE_TABLES) do
-    local qs = storage[name]
-    local q = qs and qs[cid]
+  for _, job in ipairs(M.JOB_BOOKS) do
+    local entries = storage[job.book]
+    local q = entries and entries[cid]
     if M.running(q) and not q.follow_player then
       return "busy"
     end

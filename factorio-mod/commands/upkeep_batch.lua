@@ -207,9 +207,13 @@ end
 -- wood stock). Else her wood surplus where it covers the need (Zdendys: wood is never
 -- kept in stock beyond what the builds need) -- also in part (review of 0.16.177: a
 -- slot's whole room of wood, 100, was more than her surplus mostly, so it was never
--- burned; the fill goes on); else coal, unless another task waits for it.
+-- burned; the fill goes on); else coal, unless another task waits for it. A dark base's boiler
+-- (upkeep_dark_plant): its portion of the fuel chosen for it (n.dark_fuel, n.portion).
 -- (item, amount, whether free coal is what limits it, swap)
 function M.choose(cfg, n, extra, inv, blocked, free_coal, cid)
+  if n.dark_fuel then -- (a dark base's boiler: its portion -- upkeep_dark_plant)
+    return n.dark_fuel, n.portion, false, false
+  end
   local held = M.held_fuel(cfg, n)
   if held then
     local amount = M.other(cfg, n, held, free_other(cfg, inv, held, extra, true, cid), true)

@@ -58,7 +58,7 @@ export const TOOLS: Record<string, {
     params: { companionId: { type: "number", required: true } }
   },
   companion_stop_all: {
-    desc: "Stop all queues for a companion (harvest, craft, build, combat, walk)",
+    desc: "Stop what a companion does now: the running task-pool step and the one a fight or a wave holds (their tasks are cancelled), gather, harvest, craft, build, fight, a queued command and her walk. Her other submitted tasks and her upkeep go on",
     rcon: "/fac_companion_stop_all {companionId}",
     params: { companionId: { type: "number", required: true } }
   },
@@ -82,7 +82,7 @@ export const TOOLS: Record<string, {
     }
   },
   move_stop: {
-    desc: "Stop companion movement",
+    desc: "Stop the walk move_to or move_follow started (a queued one is dropped); a task step's, a fight's or another job's walk goes on",
     rcon: "/fac_move_stop {companionId}",
     params: { companionId: { type: "number", required: true } }
   },
@@ -106,7 +106,7 @@ export const TOOLS: Record<string, {
     }
   },
   resource_mine: {
-    desc: "Start mining at coordinates (companion must be within 5 tiles)",
+    desc: "Start mining at coordinates (companion must be within 5 tiles); queued while a task step or a fight holds her",
     rcon: "/fac_resource_mine {companionId} {x} {y} {count} {resourceName}",
     params: {
       companionId: { type: "number", required: true },

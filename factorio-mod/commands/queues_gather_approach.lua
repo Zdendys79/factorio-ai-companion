@@ -231,6 +231,14 @@ local function may_mine(cid, q, c)
   return false
 end
 
+-- A gather a fight held goes on from where she stands now: the nearest tile found again, its walk and
+-- deadline fresh; what it gathered and which tiles it condemned stay.
+function M.afresh(_cid, q)
+  q.state = "find"
+  q.walk, q.obs_clear, q._appr_pos = nil, nil, nil
+  q.find_retry_deadline, q.find_next_tick = nil, nil
+end
+
 function M.tick(cid, q, c)
   local d_to_target = u.distance(c.entity.position, q.entity_pos)
   if q.walk and q.walk.path then

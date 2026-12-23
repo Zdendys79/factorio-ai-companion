@@ -13,9 +13,8 @@
 -- whole shortfall, when it is less); one task: a "take_out" there, the shortfall at
 -- most (never above TARGET_SHARE of a stack, never more than fits her inventory -- a
 -- full one takes nothing), priority p kept up to date; none: logged. A task that
--- failed holds its source off FAIL_BACKOFF_TICKS for that item, doubled while it
--- repeats (at most x16), logged (review: an unreachable furnace was walked to again
--- every scan).
+-- failed holds its source off for that item (upkeep_part.hold_off), logged (an unreachable
+-- furnace is not walked to again every scan).
 -- The gate (Zdendys: "when she is not building"): no stock task while a build /
 -- relocate / dismantle task of hers is ready (its needs reserved -- a task Python
 -- submitted ahead, waiting for its parts, is no building); an open one not being acted
@@ -24,6 +23,8 @@ local u = require("commands.init")
 local base_map = require("commands.base_map")
 local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local targeting = require("commands.task_pool_targeting")
 local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
@@ -51,7 +52,6 @@ M.TARGET_SHARE = N.STOCK_TARGET_SHARE -- what a stock task fills up to
 M.MIN_TAKE = 10 -- a source holding less (unless the whole need) is no source
 M.MAX_TASKS = 2
 local NOSOURCE_LOG_TICKS = 18000
-local FAIL_BACKOFF_TICKS = 3600
 local BUILDING = { build = true, relocate = true, dismantle = true }
 -- the recipe levels a ready build's part is followed down (a belt: its gears, their plates)
 local PART_DEPTH = 3
@@ -65,20 +65,9 @@ M.LOG_BOOKS = { nosource = NOSOURCE_LOG_TICKS }
 
 function M.init()
   -- storage.upkeep.stock = {tasks = {[cid] = {[item] = task_id}}, from = {[cid] =
-  --   {[item] = "x,y" of its task's source}}, backoff = {[cid] = {["x,y|item"] =
-  --   {until_tick, n}}}}
-  storage.upkeep = storage.upkeep or {}
-  local s = storage.upkeep.stock or {}
-  for _, k in ipairs({ "tasks", "from", "backoff" }) do
-    s[k] = s[k] or {}
-  end
-  storage.upkeep.stock = s
-  return s
-end
-
-local function per(t, cid)
-  t[cid] = t[cid] or {}
-  return t[cid]
+  --   {[item] = "x,y" of its task's source}}, backoff = {[cid] = {["x,y|item"] = its hold
+  --   (upkeep_part.hold_off)}}}
+  return Part.record("stock", { "tasks", "from", "backoff" })
 end
 
 -- The stock priority of a shortfall of `want` items.
@@ -157,8 +146,7 @@ end
 
 -- Whether the source `e` is held off for `item` (`off`: a failed take's back-off).
 local function held_off(e, off, item)
-  local v = off[pos_key(e.position) .. "|" .. item]
-  return v ~= nil and game.tick < v[1]
+  return BackOff.held(off, pos_key(e.position) .. "|" .. item) ~= nil
 end
 
 -- The source for `want` of `item` nearest her among `furnaces`: (furnace, count there)
@@ -227,41 +215,23 @@ local function belt_source(c, item, least, limit)
   return best, best_n
 end
 
--- The stock scan of one companion (module header). `acting(task_id)`: whether that task
--- is her current step; `log_once(book, cid, key, every, msg)`: the upkeep's log books.
 -- Forget ended tasks; one that failed holds its source off for its item, every failure
--- logged (the back-off spaces them -- review: a log book keyed by the doubled wait
--- swallowed the repeats).
-local function prune(cid, s, mine)
-  local from, off = per(s.from, cid), per(s.backoff, cid)
-  for item, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    if not t or t.status ~= "active" then
-      local key = from[item] and (from[item] .. "|" .. item)
-      if key and t and t.status == "failed" then
-        local n = ((off[key] and off[key][2]) or 0) + 1
-        local wait = FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
-        off[key] = { game.tick + wait, n }
-        log(
-          string.format(
-            "[ai-companion] upkeep stock: the take of %s at %s failed (%s) " .. "-- held off %d ticks",
-            item,
-            from[item],
-            tostring(t.error),
-            wait
-          )
-        )
-      elseif key and t and t.status == "done" then
-        off[key] = nil
-      end
-      storage.tasks[task_id] = nil
-      mine[item] = nil
-      from[item] = nil
-    end
-  end
-  for key, v in pairs(off) do
-    if game.tick >= v[1] then
+-- logged (the back-off spaces them).
+local function prune(k)
+  local from, off = k.from, k.off
+  Part.ended_all(k.mine, function(item, t)
+    local key = from[item] and (from[item] .. "|" .. item)
+    if key and t.status == "failed" then
+      local ticks = Part.hold_off(off, key, t.error, k.c.entity)
+      local text = "[ai-companion] upkeep stock: the take of %s at %s failed (%s) -- held off %d ticks"
+      log(string.format(text, item, from[item], tostring(t.error), ticks))
+    elseif key and t.status == "done" then
       off[key] = nil
+    end
+  end)
+  for item in pairs(from) do
+    if not k.mine[item] then
+      from[item] = nil
     end
   end
 end
@@ -274,11 +244,8 @@ local function stock_places(c)
     force = c.entity.force,
   }
   -- (the chests with a role, from the role book itself -- no area search)
-  for _, r in pairs(storage.chest_roles or {}) do
-    local ch = r.entity
-    if ch and ch.valid and ch.surface == c.entity.surface and ch.force == c.entity.force then
-      furnaces[#furnaces + 1] = ch
-    end
+  for _, r in ipairs(roles.entries(c.entity.surface, c.entity.force)) do
+    furnaces[#furnaces + 1] = r.entity
   end
   return furnaces
 end
@@ -350,71 +317,52 @@ local function judge_item(k, item)
   end
 end
 
--- The open tasks: those still wanted get their priority kept up to date (review); those no
+-- The open tasks: those still wanted get their priority kept up to date; those no
 -- longer wanted (the stock filled, or a build became ready) cancelled unless being acted on.
-local function refresh_open(mine, from, wanted, acting, building)
-  for item, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    if wanted[item] and t then
-      t.priority = priority_of(wanted[item])
-    end
-  end
-  for item, task_id in pairs(mine) do
-    if not wanted[item] and not acting(task_id) then
-      ledger.cancel_task(
-        task_id,
-        building and "upkeep stock: a build is ready" or "upkeep stock: no longer needed"
-      )
-      storage.tasks[task_id] = nil
-      mine[item] = nil
-      from[item] = nil
-    end
-  end
+local function refresh_open(k, acting, building)
+  local why = building and "upkeep stock: a build is ready" or "upkeep stock: no longer needed"
+  Part.refresh(k.mine, function(item, t)
+    local want = k.wanted[item]
+    t.priority = want and priority_of(want) or t.priority
+    return want
+  end, acting, why, function(item)
+    k.from[item] = nil
+  end)
 end
 
 -- One companion's stock scan (upkeep.lua): her stock items under LOW_SHARE of a stack
--- get a take task each, the open ones kept up to date or cancelled.
+-- get a take task each, the open ones kept up to date or cancelled. `acting(task_id)`: whether
+-- that task is her current step; `log_once(book, cid, key, every, msg)`: the upkeep's log books.
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
-  local mine, from, off = per(s.tasks, cid), per(s.from, cid), per(s.backoff, cid)
-  prune(cid, s, mine)
+  local k = {
+    cid = cid,
+    c = c,
+    inv = c.entity.get_main_inventory(),
+    mine = Part.per(s.tasks, cid),
+    from = Part.per(s.from, cid),
+    off = Part.per(s.backoff, cid),
+    wanted = {},
+    log_once = log_once,
+  }
+  prune(k)
+  k.open = Part.open_count(k.mine)
   local building = M.building(cid)
-  local wanted = {}
   if not building then
-    local open = 0
-    for _ in pairs(mine) do
-      open = open + 1
-    end
-    local k = {
-      cid = cid,
-      c = c,
-      inv = c.entity.get_main_inventory(),
-      mine = mine,
-      from = from,
-      off = off,
-      open = open,
-      wanted = wanted,
-      log_once = log_once,
-    }
     for _, item in ipairs(M.STOCK_ITEMS) do
       judge_item(k, item)
     end
   end
-  refresh_open(mine, from, wanted, acting, building)
+  refresh_open(k, acting, building)
 end
 
 -- The stock part of the status: its open tasks, each with its source ("x,y").
 function M.status(cid)
   local s = (storage.upkeep and storage.upkeep.stock) or {}
   local from = (s.from and s.from[cid]) or {}
-  local out = {}
-  for item, task_id in pairs((s.tasks and s.tasks[cid]) or {}) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" then
-      out[#out + 1] = { item = item, task_id = task_id, priority = t.priority, at = from[item] }
-    end
-  end
-  return out
+  return Part.open_list(s.tasks and s.tasks[cid], function(_t, item)
+    return { item = item, at = from[item] }
+  end)
 end
 
 -- Whether an open stock task of any companion takes `item` from the furnace output at
@@ -434,27 +382,17 @@ end
 
 -- Whether the companion has stock task records left (upkeep.tick: clean them up while off).
 function M.has_tasks(cid)
-  local s = storage.upkeep and storage.upkeep.stock
-  return s ~= nil and s.tasks[cid] ~= nil and next(s.tasks[cid]) ~= nil
+  return Part.has_tasks("stock", cid)
 end
 
 -- Upkeep switched off: its open stock tasks not being acted on cancelled; the record of
 -- one being acted on is cleared by a later call once it ended; its back-offs dropped.
 function M.stop(cid, acting)
   local s = M.init()
-  for item, task_id in pairs(s.tasks[cid] or {}) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" and not acting(task_id) then
-      ledger.cancel_task(task_id, "upkeep switched off")
-    end
-    if not (t and t.status == "active" and acting(task_id)) then
-      storage.tasks[task_id] = nil
-      s.tasks[cid][item] = nil
-      if s.from[cid] then
-        s.from[cid][item] = nil
-      end
-    end
-  end
+  local from = Part.per(s.from, cid)
+  Part.stop(Part.per(s.tasks, cid), acting, function(item)
+    from[item] = nil
+  end)
   s.backoff[cid] = nil
 end
 

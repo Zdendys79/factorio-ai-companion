@@ -6,12 +6,14 @@
 --   ore_wait(k, item, surplus, have, radius) -- an ore with no chest and no furnace with room
 --   `k`: the surplus scan's record (s, cid, log_once)
 local events = require("commands.events")
+local BackOff = require("commands.back_off")
 
 local M = {}
 
 M.LOG_TICKS = 18000
 -- a search that found no store is not repeated sooner than this
 M.RESEARCH_TICKS = 1800
+local SEARCH_AGAIN = { base = M.RESEARCH_TICKS }
 
 -- (the "surplus" job-end event, one id an item: a reader keeps the last event of a kind and id)
 -- at most one an item every LOG_TICKS, so the asks do not crowd the events ring the job ends
@@ -36,7 +38,7 @@ end
 
 -- The search of `item` held off and its surplus chest asked of Python.
 local function hold_and_ask(k, item, surplus)
-  k.s.search[k.cid][item] = game.tick + M.RESEARCH_TICKS
+  BackOff.hold_off(k.s.search[k.cid], item, SEARCH_AGAIN)
   M.planner(k.s.asked, k.cid, item, surplus)
 end
 

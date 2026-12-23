@@ -146,7 +146,9 @@ commands.add_command("fac_building_rotate", nil, function(cmd)
     -- Same nearest-not-first tie-break fix as fac_inserter_set_filter below (found while
     -- fixing that one, 2026-07-04): a bare [1]/first-match pick over a radius=1 query can
     -- land on the wrong entity when several rotatable things are packed tightly together.
-    local es = c.entity.surface.find_entities_filtered { position = pos, radius = 1 }
+    -- (her force's only: the ruin a destroyed belt leaves is rotatable too)
+    local es =
+      c.entity.surface.find_entities_filtered { position = pos, radius = 1, force = c.entity.force }
     local t = nearest.closest_in(es, pos, function(e)
       return e.valid and e ~= c.entity and e.type ~= "character" and e.rotatable
     end)

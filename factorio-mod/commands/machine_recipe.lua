@@ -7,7 +7,7 @@
 -- onto the ground); a spill stays only for what still does not fit (logged).
 -- Fluids are not returned.
 local u = require("commands.init")
-local inv_watch = require("commands.inventory_watch")
+local give_back = require("commands.give_back")
 
 local M = {}
 
@@ -29,34 +29,6 @@ local function nearest_machine(c, pos, name)
     end
   end
   return target
-end
-
--- Hand the removed items to her; spill the rest at the machine (logged).
-local function return_items(c, machine, removed, tag)
-  for _, it in pairs(removed or {}) do
-    local got = c.entity.insert(it)
-    if got > 0 then
-      inv_watch.gained(c.entity)
-    end
-    if got < it.count then
-      -- (no force: spilled items marked for deconstruction would call robots)
-      c.entity.surface.spill_item_stack {
-        position = machine.position,
-        stack = { name = it.name, count = it.count - got, quality = it.quality },
-        allow_belts = false,
-        use_start_position_on_failure = true,
-      }
-      u.log_error(
-        string.format(
-          "set_recipe: %d %s from the %s spilled (her inventory full)",
-          it.count - got,
-          it.name,
-          machine.name
-        ),
-        tag
-      )
-    end
-  end
 end
 
 -- The free slots of `main` (her inventory) the machine's switch to another recipe needs
@@ -154,7 +126,9 @@ function M.set(c, pos, recipe_name, entity_name, tag)
     u.log_error("set_recipe: " .. machine.name .. ".set_recipe failed: " .. tostring(removed), tag)
     return false, "set_recipe: the " .. machine.name .. " refused " .. recipe_name
   end
-  return_items(c, machine, removed, tag)
+  for _, stack in pairs(removed or {}) do
+    give_back.give(c.entity, stack, machine.position, tag)
+  end
   local now = machine.get_recipe()
   if not now or now.name ~= recipe_name then
     return false, "set_recipe: the " .. machine.name .. " did not take " .. recipe_name

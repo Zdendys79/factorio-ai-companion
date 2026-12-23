@@ -17,7 +17,7 @@ local DEADLINE_MARGIN_TICKS = 1200
 
 -- How many of `recipe` her crafting queue still holds (the intermediates the game queued for
 -- it are other recipes, prerequisites).
-local function queued_of(c, recipe)
+function M.queued_of(c, recipe)
   local n = 0
   for _, item in pairs(c.entity.crafting_queue or {}) do
     if item.recipe == recipe and not item.prerequisite then
@@ -30,7 +30,7 @@ end
 -- The run's end: what was made booked once -- its target less what of it is still queued
 -- (her queue is first in, first out: what is left of the recipe is the newest, this run's).
 local function finish(cid, q, c)
-  local made = q.target - math.min(q.target, queued_of(c, q.recipe))
+  local made = q.target - math.min(q.target, M.queued_of(c, q.recipe))
   if made > 0 then
     -- headless: fire craft-item research triggers the scripted craft would otherwise miss
     HandCrafts.fire_triggers(c.entity.force, q.recipe, made)
@@ -68,7 +68,7 @@ function M.start_craft(cid, recipe, count)
   local old = storage.craft_queues[cid]
   local carried = 0
   if old and old.recipe == recipe then
-    carried = math.min(old.target, queued_of(c, recipe))
+    carried = math.min(old.target, M.queued_of(c, recipe))
     old.target = old.target - carried
   end
   if old then
@@ -101,7 +101,7 @@ function M.tick_craft_queues()
     -- while her queue holds the run's recipe the universal stale backstop must not count the
     -- flat inventory against the run (a batch's first product can be more than its stale
     -- limit away)
-    if queued_of(c, q.recipe) > 0 and game.tick < (q.deadline or 0) then
+    if M.queued_of(c, q.recipe) > 0 and game.tick < (q.deadline or 0) then
       q._stale_ticks = 0
       return false
     end

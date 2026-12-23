@@ -18,10 +18,12 @@
 --   the base is defended first (P28); with no wave, a turret that wants ammo she holds or can craft
 --   (upkeep_turret.any_dry) holds it there only DRY_BOUND_TICKS from that tick, and never while she
 --   stands within NEAR tiles of the lab (the packs in her hands go in on her way: one step);
--- - a task that failed holds its lab off FAIL_BACKOFF_TICKS for that pack, logged with [WHY];
+-- - a task that failed holds its lab off for that pack (upkeep_part.hold_off), logged with [WHY];
 -- - status(cid), stop(cid, acting), has_tasks(cid): the upkeep's part interface.
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
+local Part = require("commands.upkeep_part")
+local BackOff = require("commands.back_off")
 local base_map = require("commands.base_map")
 local R = require("commands.reservations")
 local Hold = require("commands.controller_hold")
@@ -38,18 +40,12 @@ M.PRIORITY = Carry.ARMS_PRIORITY - 1 -- (below the arms' fill: the base is defen
 -- magazines and its walk (arms_ready.BOUND_TICKS, the same span her keep may hold an errand)
 M.DRY_BOUND_TICKS = 7200
 M.NEAR = 10 -- tiles: her reach, within which the packs go in with no walk worth yielding
-local FAIL_BACKOFF_TICKS = 3600
 
 function M.init()
   -- storage.upkeep.lab_fill = {tasks = {[cid] = task_id}, lab = {[cid] = "unit|pack"},
-  --   since = {[cid] = tick her packs first found a lab with room}, backoff = {["unit|pack"] = tick}}
-  storage.upkeep = storage.upkeep or {}
-  local s = storage.upkeep.lab_fill or {}
-  for _, k in ipairs({ "tasks", "lab", "since", "backoff" }) do
-    s[k] = s[k] or {}
-  end
-  storage.upkeep.lab_fill = s
-  return s
+  --   since = {[cid] = tick her packs first found a lab with room}, backoff = {["unit|pack"] = its
+  --   hold (upkeep_part.hold_off)}}
+  return Part.record("lab_fill", { "tasks", "lab", "since", "backoff" })
 end
 
 -- The fill's priority for her packs that first found a lab at tick `since`, the lab at `at` (module
@@ -67,31 +63,23 @@ local function fill_priority(c, since, at)
   return priority.doubled(M.PRIORITY, since, Surplus.DOUBLING_TICKS)
 end
 
--- Her own task's end: a failure holds its lab off for its pack (logged), the record forgotten.
--- Returns the open task or nil.
-local function prune(s, cid)
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" then
-    return t
+-- Her own task's end: a failure holds its lab off for its pack (logged), a success ends that
+-- back-off; the record forgotten. Returns the open task or nil.
+local function prune(s, cid, c)
+  local key = s.lab[cid]
+  local open = Part.ended(s.tasks, cid, function(t)
+    if key and t.status == "failed" then
+      local ticks = Part.hold_off(s.backoff, key, t.error, c.entity)
+      local text = "[ai-companion] [WHY] upkeep lab fill: the fill %s failed (%s) -- held off %d ticks"
+      log(string.format(text, key, tostring(t.error), ticks))
+    elseif key and t.status == "done" then
+      s.backoff[key] = nil
+    end
+  end)
+  if not open then
+    s.lab[cid] = nil
   end
-  local held_key = s.lab[cid]
-  if t and held_key and t.status == "failed" then
-    s.backoff[held_key] = game.tick + FAIL_BACKOFF_TICKS
-    log(
-      string.format(
-        "[ai-companion] [WHY] upkeep lab fill: the fill %s failed (%s) -- held off %d ticks",
-        held_key,
-        tostring(t.error),
-        FAIL_BACKOFF_TICKS
-      )
-    )
-  end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.lab[cid] = nil, nil
-  return nil
+  return open
 end
 
 -- What she holds of `pack` free: no other task reserved it and the controller does not hold it.
@@ -135,8 +123,7 @@ local function best_fill(s, c, cid, mine)
       local key = lab.unit_number .. "|" .. pack
       local free = free_of(cid, mine, pack)
       local room = free > 0 and inv.get_insertable_count(pack) or 0
-      local off = s.backoff[key]
-      if room > 0 and not (off and game.tick < off) then
+      if room > 0 and not BackOff.held(s.backoff, key) then
         local cand = {
           lab = lab,
           pack = pack,
@@ -152,15 +139,6 @@ local function best_fill(s, c, cid, mine)
     end
   end
   return best
-end
-
--- The held-off books past their time dropped.
-local function forget_backoffs(s)
-  for key, until_tick in pairs(s.backoff) do
-    if game.tick >= until_tick then
-      s.backoff[key] = nil
-    end
-  end
 end
 
 -- One fill task submitted (module header); a refused submit logged.
@@ -193,8 +171,7 @@ end
 -- The fill scan of one companion (module header).
 function M.scan(cid, c, _acting, _log_once)
   local s = M.init()
-  forget_backoffs(s)
-  local open = prune(s, cid)
+  local open = prune(s, cid, c)
   if open then
     open.priority = fill_priority(c, open.aged_from or game.tick, open.steps and open.steps[1])
     return
@@ -220,8 +197,7 @@ end
 
 -- Whether the companion has a lab fill task record (upkeep.tick: cleaned up while off).
 function M.has_tasks(cid)
-  local s = storage.upkeep and storage.upkeep.lab_fill
-  return s ~= nil and s.tasks[cid] ~= nil
+  return Part.has_tasks("lab_fill", cid)
 end
 
 -- Upkeep switched off: her open task cancelled unless being acted on (its record then kept until it
@@ -229,18 +205,9 @@ end
 function M.stop(cid, acting)
   local s = M.init()
   s.since[cid] = nil
-  local task_id = s.tasks[cid]
-  local t = task_id and storage.tasks[task_id]
-  if t and t.status == "active" and acting(task_id) then
-    return
+  if Part.cancel_or_forget(s.tasks, cid, acting, Part.SWITCHED_OFF) then
+    s.lab[cid] = nil
   end
-  if t and t.status == "active" then
-    ledger.cancel_task(task_id, "upkeep switched off")
-  end
-  if task_id then
-    storage.tasks[task_id] = nil
-  end
-  s.tasks[cid], s.lab[cid] = nil, nil
 end
 
 return M

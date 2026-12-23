@@ -41,6 +41,7 @@ M.start_craft = craft.start_craft
 M.tick_craft_queues = craft.tick_craft_queues
 M.get_craft_status = craft.get_craft_status
 M.stop_craft = craft.stop_craft
+M.queued_of = craft.queued_of
 
 function M.init()
   storage.harvest_queues = storage.harvest_queues or {}
