@@ -204,6 +204,7 @@ local wave_guard = require("commands.wave_guard")
 local targeting = require("commands.task_pool_targeting")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local nest_clear = require("commands.nest_clear")
+local gathered = require("commands.task_pool_ensure_gathered")
 
 local M = {}
 
@@ -346,7 +347,8 @@ local function hold_for_fight(cid, c, active, t, step)
   end
   drop_step(cid, c, active, t)
   local ordered = nest_clear.owns(cid) ~= nil -- (a clearing order's hold: not counted)
-  local refused = hold_refusal.why(c.entity, t, targeting.step_target_pos(t, step), ordered)
+  local place = targeting.step_target_pos(t, step)
+  local refused = hold_refusal.why(c.entity, t, place, ordered, hold_refusal.flight_cause(cid))
   if refused then
     local why = "a fight holds the step: " .. refused
     log("[ai-companion] [combat] #" .. cid .. " refuses task " .. active.task_id .. ": " .. why)
@@ -423,6 +425,7 @@ end
 -- ---- main scheduler tick ----
 function M.tick()
   fail_orphans()
+  gathered.sweep() -- (what a step gathers is its own before anyone reads her inventory)
   needs.refresh()
   for cid, active in pairs(storage.active_step) do
     tick_one(cid, active)

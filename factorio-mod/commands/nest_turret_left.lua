@@ -13,9 +13,10 @@
 --   (the backline's judge counts them);
 -- - adopt(units): the booked turrets of a nest one of whose structures `units` holds, handed to a
 --   new order on it (its placed list: {turret, placer}) and dropped from the book;
--- - sweep(): each booked turret gone is dropped; one whose nest is dead (or none) and that stands
---   off every seen nest's keep-off and every wave's area (combat_flight.in_danger: her walk to it
---   is no fight) becomes a pick-up task of her own ("remove": her mining, its magazines with it --
+-- - sweep(): each booked turret gone is dropped; one that stands off every seen nest's keep-off and
+--   every wave's area (combat_flight.in_danger: her walk to it is no fight) -- its nest dead or
+--   not: an order ended undone leaves none behind, the next order makes its own kit --
+--   becomes a pick-up task of her own ("remove": her mining, its magazines with it --
 --   task_pool_remove.lua) at the dismantling's priority, tried again RETRY_TICKS after one that
 --   ended with the turret still standing or was refused, at most TRIES times -- then a fault
 --   logged and the turret given up as lost (a stand's no longer marked short-lived: a guard of the
@@ -23,7 +24,6 @@
 local tools = require("commands.combat_tools")
 local turret_place = require("commands.turret_place")
 local flight_way = require("commands.combat_flight")
-local nest_book = require("commands.nest_book")
 -- (at load: the game allows require only while control.lua is parsed)
 local ledger = require("commands.task_pool_ledger")
 
@@ -55,17 +55,6 @@ end
 local function of_nest(rec, units)
   for unit in pairs(units_of(rec)) do
     if units[unit] then
-      return true
-    end
-  end
-  return false
-end
-
--- Whether a structure of a booked record's nest still stands.
-local function nest_stands(rec)
-  for unit in pairs(units_of(rec)) do
-    local part = nest_book.entity_of(unit)
-    if part and part.valid then
       return true
     end
   end
@@ -124,13 +113,13 @@ local function body(rec)
   return c and c.entity and c.entity.valid and c.entity or nil
 end
 
--- Whether a pick-up of `rec` is due now: its nest dead (a stand's: none), its place off every seen
--- nest's keep-off and wave's area for her body (none: the submit refuses it, counted as a try), no
--- task of it open and its retry passed.
+-- Whether a pick-up of `rec` is due now -- whether its nest stands or not: every end she survives
+-- brings her turrets back with her (P6) --: its place off every seen nest's keep-off and wave's
+-- area for her body (none: the submit refuses it, counted as a try), no task of it open and its
+-- retry passed.
 local function due(rec)
   local e = body(rec)
-  return not nest_stands(rec)
-    and not (e and flight_way.in_danger(e, rec.turret.position))
+  return not (e and flight_way.in_danger(e, rec.turret.position))
     and not open(rec)
     and game.tick >= (rec.retry or 0)
 end

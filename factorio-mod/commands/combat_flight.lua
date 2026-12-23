@@ -77,6 +77,11 @@
 --                               every seen nest; exposure(e, q, from): how much of it is not
 --   way_enters(e, points)    -- the seen structure the way through `points` comes nearer to within
 --                               its keep-off, or nil
+--   nest_on_leg(e, from, to, skip, sight_only) -- the seen structure (booked or in her sight;
+--                               `skip` aside; `sight_only`: in her sight alone) whose keep-off the
+--                               straight leg enters past its start, the first on it, or nil: the
+--                               one test her walk is planned by (walk_nest_way: booked and in
+--                               sight) and her flight looks ahead by (combat_unseen: in sight)
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local attack_book = require("commands.attack_book")
@@ -97,7 +102,7 @@ M.SPOT_PRECISION = 0.5 -- tiles: the step of the search for a free goal (a chara
 M.SAMPLE_STEP = ground.SAMPLE_STEP
 M.nest_danger, M.keep_off, M.in_danger = ground.nest_danger, ground.keep_off, ground.in_danger
 M.known_margin, M.known, M.way_clear = ground.known_margin, ground.known, ground.way_clear
-M.exposure, M.way_enters = ground.exposure, ground.way_enters
+M.exposure, M.way_enters, M.nest_on_leg = ground.exposure, ground.way_enters, ground.nest_on_leg
 local nest_at, samples, threat_to = ground.nest_at, ground.samples, ground.threat_to
 
 function M.escapes(e, group)

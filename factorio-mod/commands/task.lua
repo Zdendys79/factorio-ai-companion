@@ -11,6 +11,7 @@ local upkeep_status = require("commands.upkeep_status")
 local team = require("commands.team")
 local enemies = require("commands.enemies")
 local pick = require("commands.task_pool_pick")
+local task_resumes = require("commands.task_resumes")
 
 -- Usage: /fac_upkeep <id> [on|off|arms] -- the mod's own upkeep for the companion
 -- (commands/upkeep.lua: fuel, feed, stock): switched on / off / off but for her arms (the
@@ -273,7 +274,8 @@ end
 -- (commands/priority.lua). An optional "priority": p beside "kind" (kind build only; a
 -- finite number, clamped to [2, 2.9], commands/priority.lua build_request) raises a
 -- build above the plain build; anything else is refused. Echoed by fac_task_status. An optional
--- "makes": [item, ...] names what the build makes (keep_makes).
+-- "makes": [item, ...] names what the build makes (keep_makes); an optional "resumes": task_id the
+-- try it resumes, ended whatever its end -- cancelled, failed (task_resumes.keep).
 -- json_step_list is a JSON array of step objects, e.g.
 --   [{"type":"find_patch","resource":"iron-ore"},
 --    {"type":"verify_tile","resource":"iron-ore"},
@@ -336,6 +338,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     keep_name_anchor(result, name, anchor)
     keep_stock_owners(result, raw)
     keep_makes(result, raw)
+    task_resumes.keep(result, raw)
     keep_team_task(result, args[1] == team.WORD and not primary and not raw.stock_owners, surface)
     result.id = id
     u.json_response(result)
@@ -398,8 +401,9 @@ end)
 -- Usage: /fac_task_turn <task_id> [over] -- the task waited for its turn past its submitter's
 -- bound: her upkeep chores below it in the one order (priority.chore_below; `over`: it goes over
 -- every chore but a burner about to go dry -- P23's power and lab) go only when nothing else is
--- ready, until its step starts, and her running hand-mining chore below it is ended (what she
--- mined she keeps; task_pool_pick; factorio-ai build_queue_cancel). {turn_due = true, ended =
+-- ready, until its step starts, and her running chore below it is ended -- a hand-mining one, or
+-- any with `over` (what she carries she keeps; task_pool_pick.chore_to_end; factorio-ai
+-- build_queue_cancel). {turn_due = true, ended =
 -- the ended chore's id or nil}, or {turn_due = false} for a task that is not active.
 commands.add_command("fac_task_turn", nil, function(cmd)
   u.safe_command(function()
@@ -410,10 +414,10 @@ commands.add_command("fac_task_turn", nil, function(cmd)
       return
     end
     local due = pick.mark_turn_due(task_id, args[2] == "over")
-    local ended = due and pick.mining_chore_below(task_id) or nil
+    local ended = due and pick.chore_to_end(task_id) or nil
     if ended then
       task_pool.cancel_task(ended)
-      log("[ai-companion] [WHY] task turn: hand-mining chore " .. ended .. " ended for task " .. task_id)
+      log("[ai-companion] [WHY] task turn: upkeep chore " .. ended .. " ended for task " .. task_id)
     end
     u.json_response({ turn_due = due, ended = ended })
   end)

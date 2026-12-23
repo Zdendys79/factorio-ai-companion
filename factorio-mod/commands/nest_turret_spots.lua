@@ -18,7 +18,11 @@
 --   within SIDE_ANGLE of the point `toward` either way -- the half circle facing it (the backline
 --   stays on the gather point's side of the nest, its turrets side by side); the nearest window
 --   holding `count` spots, or nil;
+-- - places_along(off, count): the most places pick_along tests there (every window's);
 -- - blockers(surface, spot): the trees and rocks standing on a spot (her felling), {} when none;
+-- - fell_ticks(e, spot, look): the ticks she fells them in -- each one's mining time (its
+--   prototype's mineable_properties) at her mining speed (her prototype's, with the force's manual
+--   and her own modifiers), rounded up to her looks (`look` ticks: one is mined at a time);
 -- - state(surface, force, spot): "free", "fell" (only trees, rocks or a character on it) or nil.
 local u = require("commands.init")
 local tools = require("commands.combat_tools")
@@ -44,6 +48,17 @@ function M.blockers(surface, spot)
     end
   end
   return out
+end
+
+function M.fell_ticks(e, spot, look)
+  local speed = e.prototype.mining_speed
+    * (1 + e.force.manual_mining_speed_modifier + (e.character_mining_speed_modifier or 0))
+  local ticks = 0
+  for _, blocker in ipairs(M.blockers(e.surface, spot)) do
+    local mining = blocker.prototype.mineable_properties.mining_time * 60 / speed
+    ticks = ticks + math.ceil(mining / look) * look
+  end
+  return ticks
 end
 
 function M.state(surface, force, spot)
@@ -117,9 +132,20 @@ function M.pick(surface, force, centre, toward, off, count, taken, fits)
   return nil
 end
 
+-- The width of pick's window of `count` spots and the arc places to either side of the point
+-- `toward` pick_along slides it over, `off` tiles from the centre.
+local function window(off, count)
+  return M.TRIES * count, M.SIDE_ANGLE * off / M.SPOT_GAP
+end
+
+function M.places_along(off, count)
+  local width, span = window(off, count)
+  return (2 * math.floor(span / width) + 1) * width
+end
+
 function M.pick_along(surface, force, centre, toward, off, count, taken, fits)
   local dx, dy = heading(centre, toward)
-  local width, span = M.TRIES * count, M.SIDE_ANGLE * off / M.SPOT_GAP
+  local width, span = window(off, count)
   for shift = 0, span, width do
     for _, side in ipairs(shift == 0 and { 1 } or { 1, -1 }) do
       local vx, vy = turned(dx, dy, off, side * shift)

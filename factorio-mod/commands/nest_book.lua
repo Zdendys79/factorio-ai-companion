@@ -185,6 +185,8 @@ local function each_near(si, x, y, radius, visit)
   end
 end
 
+M.each_near = each_near
+
 -- The first seen structure (up to `radius` tiles away, NEAR by default) that point `p` on
 -- surface `si` lies within `reach(rec)` tiles of, or nil: the nearest, or the least
 -- `rank(rec, distance)` when given.

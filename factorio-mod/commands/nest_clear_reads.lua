@@ -7,8 +7,13 @@
 -- What: fighting(cid, stepping), fought_worm(cid, stepping) -- the one worm her technique's own
 -- step fights while that step moved her at her last look ({[unit] = true}; standing, or a
 -- neighbour's spit on her, is a threat: combat_worm_hit),
--- unroused(cid, e, group), backed(cid), lined(cid), luring(cid),
--- round(cid, e, reach), expects(cid, e, group, kit) -- each nil or false with no current order.
+-- unroused(cid, e, group) (also in the lure at the backline's home: units that stayed home), backed(cid),
+-- lined(cid), luring(cid),
+-- round(cid, e, reach), expects(cid, e, group, kit), expected(cid, group) -- each nil or false with
+-- no current order; camp_members(cid): the armed members of her camp order in its fight (the camp's
+-- one reckoning at her stand: combat_stand), else nil; reckoned(order): the most units the order
+-- reckoned with; overrun(order): why
+-- its backline meets more in the nest's area, or nil.
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
@@ -85,9 +90,63 @@ local function withstood(order, group)
   return safety.swarm_damage(group.dps or 0, seconds, #group.units) < safety.above_reserve(members, true)
 end
 
+-- The most units the order reckoned with: a camp's, else the reckoning made at the order and
+-- held to its end (order.reckoned: a spawner killed leaves its units in the fight), else -- an
+-- order of an older version -- the defenders of its spawners still standing and the units seen
+-- beyond them its backline was sized for (nest_backline: beyond).
+function M.reckoned(order)
+  if order.camp then
+    return order.camp.units
+  end
+  return order.reckoned or defenders(order) + (order.backline and order.backline.beyond or 0)
+end
+
+-- Why an order with a backline meets more units in the nest's area than it reckoned with
+-- ("units: ..."), or nil.
+function M.overrun(order)
+  local seen, holds = order.backline and #fight.units_of(order) or 0, M.reckoned(order)
+  return seen > holds and string.format("units: %d in the nest, it reckoned %d", seen, holds) or nil
+end
+
+function M.camp_members(cid)
+  local order = order_of(cid)
+  if not (order and order.camp and order.phase == "fight") then
+    return nil
+  end
+  local out = {}
+  for _, m in ipairs(safety.members()) do
+    if order.members[m.cid] and m.kit and m.nums then
+      out[#out + 1] = m
+    end
+  end
+  return out
+end
+
+function M.expected(cid, group)
+  local order = order_of(cid)
+  return order ~= nil and #group.units <= M.reckoned(order)
+end
+
+-- Whether no unit of `group` sees her `e` (each farther off than its prototype's vision_distance).
+local function unseen(e, group)
+  for _, one in ipairs(group.units) do
+    local unit = one.entity
+    if u.distance(e.position, unit.position) <= (prototypes.entity[unit.name].vision_distance or 0) then
+      return false
+    end
+  end
+  return true
+end
+
+-- Whether the nest's own units of `group` are no threat she flees or stands against (P28): before
+-- the fight her walk, gather and backline go on past them at home; in the lure, at her armed
+-- backline's home, units at home that do not see her there have not followed her -- the lure goes
+-- out again (its flight to the turrets is the plan, never a stand she must win there).
 function M.unroused(cid, e, group)
   local order = order_of(cid)
-  return order ~= nil and order.phase ~= "fight" and fight.at_home(order, e, group)
+  local lure = order ~= nil
+    and (order.phase ~= "fight" or (M.luring(cid) and place.at_backline(order, e) and unseen(e, group)))
+  return lure and M.expected(cid, group) and fight.at_home(order, e, group)
 end
 
 function M.backed(cid)
@@ -124,7 +183,7 @@ function M.expects(cid, e, group, kit)
     and not group.immune
     and group.rounds <= kit.rounds
     and e.health >= threat.RESERVE_SHARE * e.max_health
-    and #group.units <= (order.camp and order.camp.units or defenders(order))
+    and M.expected(cid, group)
     and withstood(order, group)
 end
 

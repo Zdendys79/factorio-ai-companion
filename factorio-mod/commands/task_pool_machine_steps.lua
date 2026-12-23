@@ -49,11 +49,11 @@ function M.run_fill(c, t, step)
     return false, err
   end
   local raw = c.entity.get_main_inventory().get_item_count(item)
-  local have, others = ledger.free_count(t, item, raw)
+  local have, others = ledger.givable_count(t, c, item, raw)
   if raw > 0 and have <= 0 then
     return false,
       string.format(
-        "fill: no %s free in inventory (%d held, %d reserved by " .. "other tasks)",
+        "fill: no %s free in inventory (%d held, %d reserved by " .. "other tasks, the rest her own arms)",
         item,
         raw,
         others

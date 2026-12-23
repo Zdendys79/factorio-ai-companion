@@ -4,20 +4,26 @@
 -- (the prototypes' min_pursue_time, the longest of the group) times ROAM_PURSUITS, round its
 -- centre by its spread plus her watch (combat_threat.WATCH: out of its sight). A group fled from
 -- again within a booked place's danger is the same group still there: its looks counted, its place
--- and units the newest; seen there CAMP_LOOKS times it is a camp -- a danger round its centre by
--- its spread plus its units' sight (the prototypes' vision_distance, the longest), for
--- CAMP_PURSUITS pursuit times from the last flight from it (that sight widened by its units' run
--- in one of her looks: names_of), cleared by the companions together
--- (commands/nest_clear.lua, a camp's order). A camp's danger is judged by every look whose watch
--- holds the whole of it: seen with no unit in it for EMPTY_PURSUITS of its units' pursuit times,
--- it is gone; a unit seen there renews it. A camp fought (fight) is never judged so: it ends when
--- no unit is left in its danger (cleared).
+-- and units the newest. A group on its way is no camp, however often it is fled from; one seen
+-- standing (`still`: it did not come on in its pursuit time), or met on a clearing's way (it stands
+-- where the order's walk leads again: commands/nest_clear.lua fled), is a camp -- a danger round
+-- its centre by its spread plus its units' sight (the prototypes' vision_distance, the longest;
+-- that sight widened by its units' run in one of her looks: names_of) until a look sees it gone --
+-- a camp no one looked at again may still stand there (P28: the map is what was seen) -- cleared by
+-- the companions together (commands/nest_clear.lua, a camp's order). A camp is judged by the
+-- ground its units stood on -- the map chunks (CHUNK tiles, the game's) its spread round its
+-- centre touches --, each chunk seen whole by a look's watch counted, adding up over looks: once
+-- every one was seen empty, for EMPTY_PURSUITS of its units' pursuit times from the first, with no
+-- unit in its danger, it is gone; a unit seen in its danger (drifted off its chunks too) renews
+-- it. A wave and a camp are two records: a group on its way noted in a camp's danger is booked
+-- apart, never moving the camp (note). A camp fought (fight) is never judged
+-- so: it ends when no unit is left in its danger (cleared).
 --   note(si, group, still) -- the group's place booked (a group with units; the newest RING kept,
---                        a danger no more dropped first); `still`: a camp at once (it did not come
---                        on in its pursuit time: combat_engage_rule.stays)
+--                        a danger no more dropped first); `still`: a camp from now on (it did not
+--                        come on in its pursuit time: combat_engage_rule.stays, combat_still)
 --   at(si, p)         -- the booked group whose danger holds point `p` on surface si now, or nil
 --   look(si, p, units) -- a look from `p` that sees the enemy units `units` (threat entries) in
---                        her watch: each camp whose whole place it sees counted empty or not
+--                        her watch: each camp's ground chunks it sees whole counted empty or not
 --   in_sight_along(si, way, margin, except) -- the booked group (but `except`) whose units' sight,
 --                        widened by `margin` tiles, a leg of `way` enters at any point, or nil: a
 --                        walk, a work area. `way` = {xs, ys, n, x1, y1, x2, y2}: its n points and
@@ -46,9 +52,11 @@
 --   units(surface, p) -- the units standing in that camp's danger now (none with no camp there):
 --                        a camp fight tracks them, its progress their deaths
 --   cleared(surface, p) -- whether that camp has no unit left in its danger (then dropped)
+--   names_of(group)   -- the unit counts of `group` by name and the reach its units see her at
+--                        before her next look (below)
 --   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
---                        that saw its whole place empty -- never one whose time ran out or that
---                        the full ring dropped: its units may still stand there), newest last:
+--                        that saw its whole place empty -- never one the full ring dropped:
+--                        its units may still stand there), newest last:
 --                        Python frees their ground (factorio-ai src/rl/ground_freed.py, P28)
 -- storage.roam_book = {{si, x, y, radius, ends, spread, looks, units, names, sight, pursue,
 -- empty_since, id, holds = {[cid] = {text, until_tick}}, past_holds = {[cid] = kind}}, ...};
@@ -61,9 +69,8 @@ local threat = require("commands.combat_threat")
 local M = {}
 
 M.ROAM_PURSUITS = 3 -- pursuit times a fled group's place stays a danger
-M.CAMP_PURSUITS = 30 -- pursuit times a camp stays a danger after the last flight from it
 M.RING = 32 -- groups kept
-M.CAMP_LOOKS = 2 -- flights from one place that make its group a camp
+M.CHUNK = 32 -- the game's map chunk, in tiles: the parts of a camp's ground a look sees
 M.EMPTY_PURSUITS = 1 -- pursuit times a camp's place is seen empty before it is gone
 M.GONE_KEPT = 32 -- destroyed camps' ids kept for Python's read (it reads them every 600 ticks)
 
@@ -87,19 +94,20 @@ local function destroyed(rec)
 end
 
 local function is_camp(rec)
-  return (rec.looks or 1) >= M.CAMP_LOOKS
+  return rec.still == true
 end
 
--- Whether the record `rec` is a danger now (within its life).
+-- Whether the record `rec` is a danger now: a camp until it is seen gone, a roaming group within
+-- its life.
 local function live(rec)
-  return rec.ends >= game.tick
+  return is_camp(rec) or rec.ends >= game.tick
 end
 
 -- The unit counts of `group` by name, and the longest reach at which its units see her before her
 -- next look: a unit's sight (vision_distance) plus its run in one look (speed x
 -- combat_threat.LOOK_TICKS) -- seen, she is caught (every biter outruns her, and a chase does not
 -- end while it gains on her), so her keep-off ends where no unit of it can see her by then.
-local function names_of(group)
+function M.names_of(group)
   local out, sight = {}, 0
   for _, one in ipairs(group.units) do
     local name = one.entity and one.entity.valid and one.entity.name
@@ -113,14 +121,21 @@ local function names_of(group)
   return out, sight
 end
 
-function M.at(si, p)
+-- The record a group noted at `p` is the same group as: one seen standing (`still`) any booked
+-- group whose danger holds it; one on its way only a roaming record (never a camp: a wave is not
+-- the camp it passes).
+local function booked_as(si, p, still)
   for i = #book(), 1, -1 do
     local rec = book()[i]
-    if rec.si == si and live(rec) and u.distance(rec, p) <= rec.radius then
+    if rec.si == si and live(rec) and (still or not is_camp(rec)) and u.distance(rec, p) <= rec.radius then
       return rec
     end
   end
   return nil
+end
+
+function M.at(si, p)
+  return booked_as(si, p, true)
 end
 
 -- Whether the point (px, py) lies within `reach` of the segment (ax, ay)-(bx, by) (squared
@@ -250,31 +265,54 @@ function M.note(si, group, still)
     return
   end
   local list = book()
-  local same = M.at(si, group)
+  local same = booked_as(si, group, still)
   local rec = same or { si = si, looks = 0 }
   rec.x, rec.y, rec.spread = group.x, group.y, group.spread or 0
-  rec.looks, rec.empty_since = (rec.looks or 1) + 1, nil
-  rec.looks = still and math.max(rec.looks, M.CAMP_LOOKS) or rec.looks
+  rec.looks, rec.empty_since, rec.seen = (rec.looks or 1) + 1, nil, nil
+  rec.still = rec.still or (still and true) or nil
   rec.units = #group.units
-  rec.names, rec.sight = names_of(group)
+  rec.names, rec.sight = M.names_of(group)
   local pursue = math.max(group.pursue_ticks or 0, 1)
   rec.pursue = pursue
-  if is_camp(rec) then
-    rec.radius = rec.spread + rec.sight
-    rec.ends = game.tick + M.CAMP_PURSUITS * pursue
-  else
-    rec.radius = rec.spread + threat.WATCH
-    rec.ends = game.tick + M.ROAM_PURSUITS * pursue
-  end
+  rec.ends = game.tick + M.ROAM_PURSUITS * pursue
+  rec.radius = rec.spread + (is_camp(rec) and rec.sight or threat.WATCH)
   if not same then
     list[#list + 1] = rec
   end
   trim(list)
 end
 
--- Whether one of `units` (threat entries) stands in the camp `rec`'s danger (its spread plus its
--- units' sight round its centre: the radius it was noted with -- a unit idling off the centre is
--- still the camp's).
+-- The keys and corners of the chunks the camp `rec`'s ground touches (its spread round its
+-- centre), as {key, x1, y1} -- the chunk's top-left corner.
+local function ground(rec)
+  local out, r = {}, rec.spread or 0
+  for cx = math.floor((rec.x - r) / M.CHUNK), math.floor((rec.x + r) / M.CHUNK) do
+    for cy = math.floor((rec.y - r) / M.CHUNK), math.floor((rec.y + r) / M.CHUNK) do
+      local x1, y1 = cx * M.CHUNK, cy * M.CHUNK
+      local nx = math.max(x1, math.min(rec.x, x1 + M.CHUNK))
+      local ny = math.max(y1, math.min(rec.y, y1 + M.CHUNK))
+      if u.distance({ x = nx, y = ny }, rec) <= r then
+        out[#out + 1] = { key = cx .. "," .. cy, x1 = x1, y1 = y1 }
+      end
+    end
+  end
+  return out
+end
+
+-- Whether the chunk {x1, y1} lies whole within her watch from `p`.
+local function seen_whole(chunk, p)
+  for _, dx in ipairs({ 0, M.CHUNK }) do
+    for _, dy in ipairs({ 0, M.CHUNK }) do
+      if u.distance({ x = chunk.x1 + dx, y = chunk.y1 + dy }, p) > threat.WATCH then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+-- Whether one of `units` (threat entries) stands in the camp `rec`'s danger: its own, drifted
+-- off its ground's chunks or not.
 local function occupied(rec, units)
   for _, one in ipairs(units) do
     local e = one.entity
@@ -285,23 +323,43 @@ local function occupied(rec, units)
   return false
 end
 
+-- The camp `rec` judged by a look from `p` seeing `units` (module header); true when it is gone.
+local function judged(rec, p, units)
+  local chunks, keys, seen_now = ground(rec), {}, {}
+  for _, chunk in ipairs(chunks) do
+    keys[chunk.key] = true
+    if seen_whole(chunk, p) then
+      seen_now[#seen_now + 1] = chunk.key
+    end
+  end
+  if #seen_now == 0 then
+    return false
+  end
+  if occupied(rec, units) then
+    rec.empty_since, rec.seen = nil, nil
+    return false
+  end
+  rec.seen = rec.seen or {}
+  for _, key in ipairs(seen_now) do
+    rec.seen[key] = true
+  end
+  rec.empty_since = rec.empty_since or game.tick
+  for key in pairs(keys) do
+    if not rec.seen[key] then
+      return false
+    end
+  end
+  return game.tick - rec.empty_since >= M.EMPTY_PURSUITS * (rec.pursue or 1)
+end
+
 function M.look(si, p, units)
   local list = book()
   for i = #list, 1, -1 do
     local rec = list[i]
-    -- (only a look whose watch holds the whole danger judges it; a camp fought is never judged:
-    -- it ends with its units, cleared)
-    local whole = u.distance(rec, p) + rec.radius <= threat.WATCH
-    if rec.si == si and is_camp(rec) and whole and not rec.fought then
-      if occupied(rec, units) then
-        rec.empty_since = nil
-      else
-        rec.empty_since = rec.empty_since or game.tick
-        if game.tick - rec.empty_since >= M.EMPTY_PURSUITS * (rec.pursue or 1) then
-          table.remove(list, i)
-          destroyed(rec)
-        end
-      end
+    -- (a camp fought is never judged: it ends with its units, cleared)
+    if rec.si == si and is_camp(rec) and not rec.fought and judged(rec, p, units) then
+      table.remove(list, i)
+      destroyed(rec)
     end
   end
 end

@@ -15,6 +15,7 @@
 -- upkeep). Dropped with the furnace (its surface's feed scan).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -75,13 +76,7 @@ local function smeltable(e, recipe)
   if not item_input(recipe) then
     return false
   end
-  local cats = e.prototype.crafting_categories or {}
-  for _, cat in pairs(recipe.categories or {}) do
-    if cats[cat] then
-      return true
-    end
-  end
-  return false
+  return Fit.in_categories(recipe, e.prototype.crafting_categories or {})
 end
 
 local WORDS = { [M.OWN] = true, [M.LOADING] = true, [M.RELEASE] = true }

@@ -93,6 +93,67 @@ function M.step_reach(entity, step)
   return M.WALK_REACH
 end
 
+-- The positions a wire step acts on -- a wire's inserter and its target, every link's two ends
+-- of a wire chain -- or nil for any other step (or one whose ends are not all numbers). Why: a
+-- wire is connected from anywhere all its ends lie within her reach (Zdendys), so where she may
+-- stand is judged by those ends, never by her distance to one spot (a spot the ground laid since
+-- Python read it may have left with no free tile near).
+function M.wire_ends(step)
+  local pairs_of = {}
+  if step.type == "wire" then
+    pairs_of = { { step.x, step.y }, { step.tx, step.ty } }
+  elseif step.type == "wire_chain" and type(step.links) == "table" then
+    for _, link in ipairs(step.links) do
+      pairs_of[#pairs_of + 1] = { link.fx, link.fy }
+      pairs_of[#pairs_of + 1] = { link.x, link.y }
+    end
+  end
+  if #pairs_of == 0 then
+    return nil
+  end
+  local ends = {}
+  for i, xy in ipairs(pairs_of) do
+    local x, y = tonumber(xy[1]), tonumber(xy[2])
+    if not (x and y) then
+      return nil
+    end
+    ends[i] = { x = x, y = y }
+  end
+  return ends
+end
+
+-- How near every end of a wire step her stand must lie: her reach, the bound the wiring itself
+-- checks to each end's entity (inserter_circuit.out_of_reach); where her walk stops round its
+-- goal is stand_spot.serves's own margin.
+local function wire_reach(entity)
+  return entity.reach_distance or 10
+end
+
+-- The one answer to where `step` may be done from: whether she acts on it from `at` without
+-- walking closer -- a wire step once every end of it lies within her reach of `at`
+-- (wire_ends); any other step within its step_reach of `pos`, its target (none: at once).
+-- Her walk's goal (stand_spot.fix_goal), her stop on the way (task_pool_walk_step), her step
+-- off a belt while acting (stand_spot.step_off) and the act's "Too far" (task_pool_act) all ask it.
+function M.in_reach(entity, step, pos, at)
+  local ends = M.wire_ends(step)
+  if not ends then
+    return not pos or math.sqrt((pos.x - at.x) ^ 2 + (pos.y - at.y) ^ 2) <= M.step_reach(entity, step)
+  end
+  local reach = wire_reach(entity)
+  for _, p in ipairs(ends) do
+    if math.sqrt((p.x - at.x) ^ 2 + (p.y - at.y) ^ 2) > reach then
+      return false
+    end
+  end
+  return true
+end
+
+-- How far from the step's target a spot `in_reach` may lie: a wire step's her reach (from its
+-- spot among its ends), any other step's step_reach -- the radius a stand is searched in.
+function M.stand_radius(entity, step)
+  return M.wire_ends(step) and wire_reach(entity) or M.step_reach(entity, step)
+end
+
 -- ---- step readiness + target position (for distance-priority scheduling) ----
 
 -- A step's position by its which= ("primary" / "secondary": the task's ctx.px/py or

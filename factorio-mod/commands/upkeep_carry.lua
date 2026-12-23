@@ -13,9 +13,10 @@
 --   the combat loop's shooting back -- factorio-ai docs/combat.md 3.7; fewer or none while she
 --   is armed, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden;
 --   one of each of her arms once its recipe is unlocked -- the submachine gun, light armour, heavy
---   armour, the best worn and wielded by the combat loop -- arms_keep.gear; the grenades, gun
---   turrets and repair packs a nest clearing's worm technique and backline need: no keep of
---   their own, only a clearing's ask -- arms_keep.asked);
+--   armour, the best worn and wielded by the combat loop, and her own gun turret with its load
+--   of magazines (P28: she sets it down and fights beside it) -- arms_keep.gear; the grenades,
+--   more gun turrets and the repair packs a nest clearing's worm technique and backline need: no
+--   keep of their own, only a clearing's ask -- arms_keep.asked);
 --   what she carries of an item counts her gun, ammo and armour slots too (carried), a top-up fills her
 --   main inventory to the keep less them;
 -- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
@@ -87,7 +88,7 @@ M.KEEP = {
   ["light-armor"] = 1,
   ["heavy-armor"] = 1,
   grenade = 0, -- (a worm technique's: arms_keep.item while a clearing waits for them)
-  ["gun-turret"] = 0, -- (the backline's, the same)
+  ["gun-turret"] = 1, -- (her own: arms_keep.gear; more only on a clearing's ask)
   ["repair-pack"] = 0, -- (the backline's repair, the same)
 }
 

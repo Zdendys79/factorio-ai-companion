@@ -11,7 +11,12 @@
 -- - known_margin(e), known(e, q): known ground;
 -- - samples(from, dx, dy, reach): the points of a straight way, SAMPLE_STEP apart at most;
 -- - threat_to(e, q, units, waves, from): the threat on her straight way to `q` (way_threat);
--- - way_clear(e, q, from), exposure(e, q, from), way_enters(e, points): a way's safety.
+-- - way_clear(e, q, from), exposure(e, q, from), way_enters(e, points): a way's safety;
+-- - leg_enters(from, to, s, radius): whether a straight leg enters the circle round `s` (past its
+--   start: leaving one she stands in is no entry);
+-- - nest_on_leg(e, from, to, skip, sight_only): the structure whose keep-off a straight leg enters
+--   -- the one test a walk is planned by (booked and in sight) and her flight looks ahead by (in
+--   sight only: a walk planned clear of more never meets it) -- exact, no sampling.
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local nest_book = require("commands.nest_book")
@@ -169,17 +174,66 @@ function M.exposure(e, q, from)
   return M.threat_to(e, q, nil, false, from)
 end
 
+-- Where the straight leg `from` -> `to` comes nearest to point `s`: its share t of the leg (0 at
+-- `from`) and that distance.
+local function closest(from, to, s)
+  local dx, dy = to.x - from.x, to.y - from.y
+  local length2 = dx * dx + dy * dy
+  local along = (s.x - from.x) * dx + (s.y - from.y) * dy
+  local t = length2 > 0 and math.max(0, math.min(1, along / length2)) or 0
+  return t, u.distance(s, { x = from.x + dx * t, y = from.y + dy * t })
+end
+
+-- Whether the leg `from` -> `to` enters the circle of `radius` round `s`: it comes within it past
+-- its start (leaving one she stands in is no entry), at share t of the leg.
+local function enters(from, to, s, radius)
+  local t, nearest = closest(from, to, s)
+  return t > 0 and nearest <= radius, t
+end
+M.leg_enters = enters
+
+function M.nest_on_leg(e, from, to, skip, sight_only)
+  local best, first = nil, math.huge
+  local function weigh(x, y, name, unit)
+    if skip and unit and skip[unit] then
+      return
+    end
+    local s = { x = x, y = y }
+    local hit, t = enters(from, to, s, threat.structure_reach(name, e))
+    if hit and t < first then
+      best, first = { x = x, y = y, name = name, unit = unit }, t
+    end
+  end
+  if not sight_only then
+    local mid = { x = (from.x + to.x) / 2, y = (from.y + to.y) / 2 }
+    local span = u.distance(from, to) / 2 + threat.widest_reach(e)
+    nest_book.each_near(e.surface.index, mid.x, mid.y, span, function(rec)
+      weigh(rec.x, rec.y, rec.name, rec.unit)
+    end)
+  end
+  for _, s in pairs(in_sight(e)) do
+    if s.valid then
+      weigh(s.position.x, s.position.y, s.name, s.unit_number)
+    end
+  end
+  return best
+end
+
 -- The seen structure or camp the way through `points` comes nearer to within its keep-off for
--- her body `e` (keep_off; leaving one she stands in is no approach), or nil -- looked at every
--- SAMPLE_STEP tiles of each leg.
+-- her body `e` (leaving one she stands in is no approach), or nil -- a structure by nest_on_leg,
+-- a camp's danger (roam_book) looked at every SAMPLE_STEP tiles of each leg.
 function M.way_enters(e, points)
   local prev = points[1]
   for i = 2, #points do
     local from, to = points[i - 1], points[i]
+    local nest = M.nest_on_leg(e, from, to)
+    if nest then
+      return nest
+    end
     local count = math.max(1, math.ceil(u.distance(from, to) / M.SAMPLE_STEP))
     for k = 1, count do
       local q = { x = from.x + (to.x - from.x) * k / count, y = from.y + (to.y - from.y) * k / count }
-      local rec = M.keep_off(e, q)
+      local rec = M.camp_danger(e, q)
       if rec and u.distance(q, rec) < u.distance(prev, rec) then
         return rec
       end

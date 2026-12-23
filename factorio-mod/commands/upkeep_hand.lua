@@ -60,8 +60,39 @@ function M.note(cid, key, t)
   }
 end
 
--- The report for /fac_upkeep: [{at "x,y", fills, item, tick, supply}] of her current
--- surface -- an entry past KEEP_TICKS or whose spot holds nothing any more is dropped.
+-- Whether the device served at `h` on `surface` is out of fuel now: a burner with nothing burning
+-- and nothing in its fuel slots, a fuel chest empty -- what only her hand would end (the clearing
+-- waits for it: factorio-ai src/rl/clear_base_hold.py).
+local function out_of_fuel(surface, h)
+  local types = h.fills == "insert" and "container" or TYPES
+  local found = surface.find_entities_filtered({ position = { h.x, h.y }, radius = 0.6, type = types })
+  for _, e in pairs(found) do
+    if h.fills == "insert" then
+      local chest = e.get_inventory(defines.inventory.chest)
+      return chest ~= nil and chest.is_empty()
+    end
+    if e.burner then
+      return e.burner.inventory.is_empty() and e.burner.remaining_burning_fuel <= 0
+    end
+  end
+  return false
+end
+
+-- Whether a companion's upkeep has a fuel task open for the device `key`: its scan judged that
+-- she must feed it by hand now and can reach it (a device whose supply works again, or that
+-- her walk could not reach -- held off: upkeep.lua hold_off --, gets no task).
+local function tasked(key)
+  for _, mine in pairs(storage.upkeep and storage.upkeep.tasks or {}) do
+    if mine[key] then
+      return true
+    end
+  end
+  return false
+end
+
+-- The report for /fac_upkeep: [{at "x,y", fills, item, tick, supply, empty}] of her current
+-- surface -- `empty`: out of fuel (out_of_fuel) while a companion must and can feed it (tasked);
+-- an entry past KEEP_TICKS or whose spot holds nothing any more is dropped.
 function M.status(cid)
   local out = {}
   local c = storage.companions and storage.companions[cid]
@@ -88,6 +119,7 @@ function M.status(cid)
         item = h.item,
         tick = h.tick,
         supply = h.supply,
+        empty = tasked(key) and out_of_fuel(surface, h),
       }
     end
   end

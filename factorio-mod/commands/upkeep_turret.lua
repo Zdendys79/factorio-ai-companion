@@ -22,14 +22,18 @@
 -- - kept_magazines(): the magazines the base keeps -- the companions' keeps and the hand fill of
 --   the turrets no belt feeds (the production plan's demand and the magazine store's size, read by
 --   the controller through fac_companions.watch);
--- - any_dry(e): whether a turret wants a fill she can give now (the other fills yield to the arms
---   then);
+-- - a fight's own turret (clearing_turrets: a clearing's backline, a stand's) is no guard of the
+--   base: its placer fills it, it is neither filled here nor counted;
+-- - any_dry(e): whether a turret wants a fill she can give now -- one not held off (the other
+--   fills yield to the arms then);
 -- - status(cid), stop(cid, acting), has_tasks(cid): the upkeep's part interface.
 local ledger = require("commands.task_pool_ledger")
 local base_map = require("commands.base_map")
 local Carry = require("commands.upkeep_carry")
 local ArmsKeep = require("commands.arms_keep")
+local ArmsKept = require("commands.arms_kept")
 local Feeds = require("commands.upkeep_feeds")
+local ClearingTurrets = require("commands.clearing_turrets")
 
 local M = {}
 
@@ -203,10 +207,12 @@ local function wanting(s, cid, c)
   local busy = taken(s, cid)
   local turrets = base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })
   forget_gone(s, turrets)
+  local fights = ClearingTurrets.units()
   local best, best_d
   for _, turret in ipairs(turrets) do
     local off = s.backoff[turret.unit_number]
-    local free = not busy[turret.unit_number] and not (off and game.tick < off.until_tick)
+    local free = not busy[turret.unit_number] and not fights[turret.unit_number]
+      and not (off and game.tick < off.until_tick)
     local fed = belted(s, turret) -- (every turret: kept_magazines counts the unfed ones)
     if free and not fed and held(turret) < M.LOW_SHARE * M.KEEP then
       local d = (turret.position.x - e.position.x) ^ 2 + (turret.position.y - e.position.y) ^ 2
@@ -241,15 +247,18 @@ function M.scan(cid, c, _acting, _log_once)
   s.tasks[cid], s.turret[cid] = r.task_id, turret.unit_number
 end
 
--- Whether `e` can arm a turret now: she holds a magazine or can hand-craft one from what she holds.
+-- Whether `e` can arm a turret now: she holds a magazine she may give (her own arms kept:
+-- arms_kept.givable) or can hand-craft one from what she holds.
 local function can_arm(e)
   local inv = e.get_main_inventory()
-  return (inv and inv.get_item_count(M.AMMO) or 0) > 0 or e.get_craftable_count(M.AMMO) > 0
+  local have = inv and inv.get_item_count(M.AMMO) or 0
+  return ArmsKept.givable({ entity = e }, M.AMMO, have) > 0 or e.get_craftable_count(M.AMMO) > 0
 end
 
 -- Whether a turret of `e`'s force on its surface wants a fill she can give now: an open fill task
--- of any companion, or a turret no belt feeds holding under LOW_SHARE of KEEP (the last scan's
--- s.belted) -- the other upkeep fills rank below the arms then (upkeep_lab_fill). With no magazine
+-- of any companion, or a turret of the base no belt feeds (the last scan's s.belted), not held off
+-- after a failed fill, holding under LOW_SHARE of KEEP -- the other upkeep fills rank below the arms
+-- then (upkeep_lab_fill). With no magazine
 -- she holds or can craft, no fill goes, and nothing yields to one that cannot.
 function M.any_dry(e)
   if not can_arm(e) then
@@ -259,9 +268,12 @@ function M.any_dry(e)
   if s and next(s.tasks) then
     return true
   end
-  local fed = s and s.belted or {}
+  local fed, off = s and s.belted or {}, s and s.backoff or {}
+  local fights = ClearingTurrets.units()
   for _, turret in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })) do
-    if not fed[turret.unit_number] and held(turret) < M.LOW_SHARE * M.KEEP then
+    local unit = turret.unit_number
+    local held_off = off[unit] and game.tick < off[unit].until_tick
+    if not (fed[unit] or fights[unit] or held_off) and held(turret) < M.LOW_SHARE * M.KEEP then
       return true
     end
   end
@@ -282,9 +294,11 @@ function M.kept_magazines()
     end
   end
   local fed = storage.upkeep and storage.upkeep.turret and storage.upkeep.turret.belted or {}
+  local fights = ClearingTurrets.units()
   for _, e in pairs(surfaces) do
     for _, turret in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })) do
-      n = n + (fed[turret.unit_number] and 0 or M.KEEP)
+      local unit = turret.unit_number
+      n = n + ((fed[unit] or fights[unit]) and 0 or M.KEEP)
     end
   end
   return n

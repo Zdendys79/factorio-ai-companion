@@ -19,13 +19,15 @@
 --   her share, the new turrets' whole magazines and the top-up of a placed turret below its share
 --   -- within her rounds less one magazine (its margin: magazine_size from the prototype); the units' swarm
 --   (nest_safety.swarm_damage: every unit in touch until its turn) shared evenly by her and the
---   turrets, so that her share leaves her above RESERVE_SHARE and each turret's share leaves it
---   standing.
+--   turrets, so that her share leaves her above RESERVE_SHARE -- above nothing when the units
+--   outrun her (combat_flight.escapes: no flight succeeds, the stand is where she loses least) --
+--   and each turret's share leaves it standing.
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local safety = require("commands.nest_safety")
 local backline = require("commands.nest_backline")
+local flight_way = require("commands.combat_flight")
 
 local M = {}
 
@@ -110,12 +112,17 @@ function M.judge(e, group, kit, nums, turret, stand)
   end
   local share = 1 / (1 + guns)
   local on_her = safety.swarm_damage(fight.on_her, fight.seconds, count) * share
-  local above = math.max(0, e.health - threat.RESERVE_SHARE * e.max_health)
+  -- (units that outrun her: no flight succeeds, the stand is where she loses least -- her whole
+  -- health its bar, not her reserve)
+  local outrun = not flight_way.escapes(e, group)
+  local floor = outrun and 0 or threat.RESERVE_SHARE * e.max_health
+  local above = math.max(0, e.health - floor)
   if on_her >= above then
     return false,
       string.format(
-        "strong: %d units take her below her reserve beside %d turret(s) (%.0f damage, %.0f HP above it)",
+        "strong: %d units take her below her %s beside %d turret(s) (%.0f damage, %.0f HP above it)",
         count,
+        outrun and "health" or "reserve",
         guns,
         on_her,
         above

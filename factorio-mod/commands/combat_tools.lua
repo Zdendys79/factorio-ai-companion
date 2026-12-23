@@ -10,6 +10,12 @@
 --   turret(force, ammo)   -- {item, range, rate, round = {[type] = amount}, health, resistances,
 --                            magazine} of one gun turret firing `ammo`, or nil
 --   per_hit(damage, proto) -- the damage `damage` does to enemy prototype `proto` (its resistances)
+--   lifts(force, ammo)    -- what would lift a refusal of the fight with `ammo` (B1: a refusal names
+--                            it): " -- lifted by: " the force's researches it can start now that
+--                            raise that ammo's damage or the gun turret's (an "ammo-damage" effect
+--                            of its category, a "turret-attack" one of the gun turret) and the
+--                            magazines of its category whose turret shot does more damage; ""
+--                            when none
 --   enabled(force, item)  -- whether the force's recipe of `item` is unlocked
 --   worm_stream(name)     -- {lead, speed, radius} of worm `name`'s spit (the speed its aim leads
 --                            for, its stream's speed a tick, its splash radius -- data-final-fixes
@@ -83,6 +89,62 @@ end
 
 function M.per_hit(damage, proto)
   return numbers.hit_against(damage, proto.resistances)
+end
+
+-- Whether research `tech` raises the damage of ammo `category` or the gun turret's attack.
+local function raises(tech, category)
+  for _, effect in ipairs(tech.prototype.effects or {}) do
+    if (effect.type == "ammo-damage" and effect.ammo_category == category)
+      or (effect.type == "turret-attack" and effect.turret_id == M.TURRET) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether the force can start research `tech` now: not researched, enabled, every prerequisite
+-- researched.
+local function startable(tech)
+  if tech.researched or not tech.enabled then
+    return false
+  end
+  for _, before in pairs(tech.prerequisites) do
+    if not before.researched then
+      return false
+    end
+  end
+  return true
+end
+
+-- The total damage one turret shot of ammo item `item` does (no resistance, no bonus).
+local function shot_total(item)
+  local total = 0
+  for _, amount in pairs(numbers.shot_damage(item.get_ammo_type("turret"), 1).damage) do
+    total = total + amount
+  end
+  return total
+end
+
+function M.lifts(force, ammo_name)
+  local ammo = prototypes.item[ammo_name]
+  local category = ammo and ammo.type == "ammo" and ammo.ammo_category.name
+  if not category then
+    return ""
+  end
+  local names = {}
+  for name, tech in pairs(force.technologies) do
+    if startable(tech) and raises(tech, category) then
+      names[#names + 1] = name .. " research"
+    end
+  end
+  local own = shot_total(ammo)
+  for name, item in pairs(prototypes.get_item_filtered({ { filter = "type", type = "ammo" } })) do
+    if item.ammo_category.name == category and shot_total(item) > own then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  return #names > 0 and " -- lifted by: " .. table.concat(names, ", ") or ""
 end
 
 function M.worm_stream(name)

@@ -90,7 +90,7 @@ local function defend_errand(cid, e, nums, loop, guard)
     return false -- (home reached: a place, not a fight -- she is free for her tasks)
   end
   if not wave.home and u.distance(e.position, wave) <= wave.spread + u.ARRIVE then
-    defend.refuse(cid, wave.id) -- (at its area with no unit in sight: nothing left to answer)
+    defend.answered(cid, wave) -- (at its area with no unit in sight: nothing left to answer)
     return false
   end
   local order, refused = way_to(cid, e, wave)
@@ -103,7 +103,7 @@ local function defend_errand(cid, e, nums, loop, guard)
   if not move then
     return false -- (no safe way from here: looked at again as she moves)
   end
-  local about = wave.home and wave.id or string.format("attack=%d", wave.id)
+  local about = wave.home and wave.id or string.format("attack=%s", tostring(wave.id))
   local why = wave.home and wave.why or "the base attacked"
   local rec = loop.enter(cid, e, "defend", wave.deadline, about, why)
   rec.wave, rec.target, rec.step, rec.deadline = wave.id, nil, nil, wave.deadline
@@ -169,10 +169,10 @@ function M.run(cid, c, e, rec, nums, loop)
   if rec and not (rec.state == "defend" or rec.state == "clear") then
     return false
   end
-  -- (the defence is a guard's own, the controller's home call any member's; a clearing is every
-  -- member's -- the group's trip first)
+  -- (the defence is a guard's own, the controller's home call and a companion's call to her
+  -- fight any member's; a clearing is every member's -- the group's trip first)
   local guard = loop.guards(c)
-  local home_bound = (guard or defend.called(cid)) and not nest_clear.owns(cid)
+  local home_bound = (guard or defend.called(cid) or defend.helps(cid)) and not nest_clear.owns(cid)
   if not home_bound then
     stranded.clear(cid) -- (the call ended, or a clearing owns her: no stranding of hers stands)
   end

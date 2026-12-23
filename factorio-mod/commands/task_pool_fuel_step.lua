@@ -111,7 +111,7 @@ function M.run(c, t, step)
   -- what she holds free: her task's own reservation and what no other task
   -- reserved (ledger.free_count -- an optional fuel step runs without its full
   -- reservation since 0.16.173, review)
-  local have = ledger.free_count(t, step.item, inv.get_item_count(step.item))
+  local have = ledger.givable_count(t, c, step.item, inv.get_item_count(step.item))
   -- NIL-POS CRASH (2026-07-28, live-caught: this exact step permanently wedged
   -- storage.active_step[cid] for the rest of a live episode -- `pos` reaching
   -- here nil, then flowing unguarded into the table.sort comparator added by

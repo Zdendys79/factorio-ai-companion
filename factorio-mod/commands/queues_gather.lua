@@ -196,6 +196,7 @@ function M.get_gather_status(cid, peek)
       mining_state_mining = mining,
       run_start_tick = q.run_start_tick,
       run_end_tick = q.run_end_tick,
+      none_why = q.none_why, -- (why the search found no usable tile, when it ended so)
     }
   end
   return {

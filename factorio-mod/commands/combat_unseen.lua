@@ -11,8 +11,9 @@
 --                                  -- what she sees now, booked or not; but
 --                                  those `skip` holds by unit number) whose keep-off
 --                                  (combat_threat.structure_reach: the one keep-off, plus her
---                                  run till her next look) -- she
---                                  stands in or her walk's straight way enters within her sight;
+--                                  run till her next look) she stands in, else the structure
+--                                  whose keep-off her walk's straight way enters within her sight
+--                                  (combat_flight.nest_on_leg, the test her walk is planned by);
 --                                  else, `hit` while she stands at an acid puddle or fire
 --                                  (combat_dodge.acid_at), that puddle: a short step off it;
 --                                  else, `hit` and none of `skip` in her watch, the place just
@@ -39,14 +40,6 @@ function M.hit(cid, e, units)
   return type(last) == "table" and last.units == 0 and units == 0 and e.health < last.health and not spat
 end
 
--- The distance from `q` to the straight way from `a` to `b`.
-local function to_way(q, a, b)
-  local dx, dy = b.x - a.x, b.y - a.y
-  local length2 = dx * dx + dy * dy
-  local t = length2 > 0 and math.max(0, math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / length2)) or 0
-  return u.distance(q, { x = a.x + dx * t, y = a.y + dy * t })
-end
-
 -- Her walk's target cut at her sight (nil: she does not walk).
 local function way_end(cid, p)
   local walk = storage.walking_queues and storage.walking_queues[cid]
@@ -66,25 +59,29 @@ end
 
 local STRUCTURES = { turret = true, ["unit-spawner"] = true }
 
+-- The structure of `found` she stands in the keep-off of, the nearest, else the one in her sight
+-- whose keep-off her walk's way ahead enters (flight_way.nest_on_leg: the test her walk was
+-- planned by, over the booked ones too -- a walk planned clear never makes her flee), as a
+-- flight's threat; and whether a structure of `skip` is in her watch.
 local function structure_ahead(cid, e, skip, found)
   local p = e.position
-  local b = way_end(cid, p) or p
   local best, best_distance, owned = nil, math.huge, false
   for _, s in pairs(found) do
     -- (a structure killed this tick is read no further)
     local live = s.valid
-    owned = owned or (live and skip ~= nil and skip[s.unit_number] ~= nil)
-    local radius = live and threat.structure_reach(s.name, e)
-    local distance = live and u.distance(p, s.position)
-    if
-      live
-      and STRUCTURES[s.type]
-      and not (skip and skip[s.unit_number])
-      and to_way(s.position, p, b) <= radius
-      and distance < best_distance
-    then
-      best, best_distance = from_point(s.position.x, s.position.y, radius, "nest"), distance
+    local skipped = live and skip ~= nil and skip[s.unit_number] ~= nil
+    owned = owned or skipped
+    if live and STRUCTURES[s.type] and not skipped then
+      local radius, distance = threat.structure_reach(s.name, e), u.distance(p, s.position)
+      if distance <= radius and distance < best_distance then
+        best, best_distance = from_point(s.position.x, s.position.y, radius, "nest"), distance
+      end
     end
+  end
+  local b = not best and way_end(cid, p)
+  local ahead = b and flight_way.nest_on_leg(e, p, b, skip, true)
+  if ahead then
+    best = from_point(ahead.x, ahead.y, threat.structure_reach(ahead.name, e), "nest")
   end
   return best, owned
 end

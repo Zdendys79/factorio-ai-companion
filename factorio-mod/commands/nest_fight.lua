@@ -10,12 +10,14 @@
 -- - stage(order): "units" while a live unit stands in the nest's area (nest_gather.nest_area) and
 --   the order has a backline; else "worms" while a worm stands, else "spawners"; nil once none;
 -- - move(order, cid, e, nums): her next move in the fight phase of nest_clear's step --
---   below the reserve (or what leaving the standing worms' reach costs her) she flees; with no
---   structure standing she picks up her turrets (nest_backline_place.pickup), else stands;
---   "units": the lure -- her walk to her gun's range of the live unit nearest the backline, on its
---   line towards the backline's home and off every standing worm's keep-off; her combat loop then
---   shoots and flees to the backline's turrets (combat_loop decide: `luring`); a unit she cannot
---   reach so is passed, none reachable: the worms' stage meanwhile;
+--   with no structure standing she picks up her turrets (nest_backline_place.pickup), else stands;
+--   below the reserve (or what leaving the standing worms' reach costs her) she flees;
+--   "units": the lure -- healed first (HEAL_SHARE, at the backline's home; not healed within
+--   combat_threat.heal_ticks, the order ends: the units keep her from healing); her walk to her
+--   gun's range of the live unit nearest the backline, on its line towards the backline's home
+--   and off every standing worm's keep-off; her combat loop then shoots and flees to the
+--   backline's turrets (combat_loop decide: `luring`); a unit she cannot reach so is passed, none
+--   reachable: the worms' stage meanwhile;
 --   between the rounds -- no unit live -- her turrets inside the nest placed first
 --   (nest_backline_place, forward: a spot that fails is dropped, never the order's end), then a
 --   damaged backline turret off every danger repaired by a member holding a pack
@@ -165,6 +167,32 @@ local function lure(order, e, nums)
   return nil
 end
 
+-- Her move while the lure waits for her heal (module header): not healed (HEAL_SHARE, as before she
+-- walks into a structure's reach), back at the backline's home to heal there; healed, nil (and her
+-- heal's start forgotten). Not healed within her heal's time (combat_threat.heal_ticks: the units
+-- keep her from it) over an unbroken run of her looks -- a look passed without this move (a flight,
+-- another stage) starts it afresh --, false and why: the order cannot go on.
+local function lure_heal(order, cid, e)
+  order.unhealed = order.unhealed or {}
+  if e.health >= threat.HEAL_SHARE * e.max_health then
+    order.unhealed[cid] = nil
+    return nil
+  end
+  local mark = order.unhealed[cid]
+  if not (type(mark) == "table" and game.tick - mark.last <= threat.LOOK_TICKS) then
+    mark = { since = game.tick }
+  end
+  mark.last = game.tick
+  order.unhealed[cid] = mark
+  local since = mark.since
+  if game.tick - since > threat.heal_ticks(e) then
+    return false, string.format("the units keep #%d from healing (%d %% of her health after %d ticks)",
+      cid, math.floor(100 * e.health / e.max_health), game.tick - since)
+  end
+  local home = order.backline.home
+  return u.distance(e.position, home) <= u.ARRIVE and { stand = true } or { walk = home }
+end
+
 -- The health she spends leaving the reach of the order's standing worms that hold her: their
 -- damage a second to her (nums.by_name) over her run out of the farthest of those reaches.
 local function exit_damage(order, e, nums)
@@ -234,15 +262,22 @@ function M.move(order, cid, e, nums)
   order.technique_step = order.technique_step or {}
   order.technique_step[cid] = nil
   local target = M.target(order, e)
-  local reserve = math.max(threat.RESERVE_SHARE * e.max_health, exit_damage(order, e, nums))
-  if target and e.health < reserve then
-    return { flee = target.entity.position }
-  end
   if not target then
     return place.pickup(order, cid, e) or { stand = true } -- (every structure killed)
   end
   local units = M.stage(order) == "units"
-  local move = units and lure(order, e, nums)
+  local move, why
+  if units then
+    move, why = lure_heal(order, cid, e) -- (her heal first: the lure's own flight ends at home)
+  end
+  if move ~= nil then
+    return move, why
+  end
+  local reserve = math.max(threat.RESERVE_SHARE * e.max_health, exit_damage(order, e, nums))
+  if e.health < reserve then
+    return { flee = target.entity.position }
+  end
+  move = units and lure(order, e, nums)
   if move then
     return move
   end

@@ -10,6 +10,7 @@ local escape = require("commands.escape")
 local rail_parts = require("commands.rail_parts")
 local lane_check = require("commands.lane_check")
 local tick_common = require("commands.task_pool_tick_common")
+local ArmsKept = require("commands.arms_kept")
 
 local M = {}
 
@@ -153,6 +154,13 @@ function M.run(cid, c, active, t, step)
   if lane then
     step.lane_refusal = lane
     tick_common.fail_step(cid, active, lane_check.reason(lane))
+    return true
+  end
+  -- (her own arms are placed by no build: arms_kept.givable -- the piece waits for its own item)
+  local item, count = rail_parts.item_of(step.entity)
+  local held = c.entity.get_main_inventory().get_item_count(item)
+  if held >= count and ArmsKept.givable(c, item, held, t.steps) < count then
+    tick_common.fail_step(cid, active, "place: no " .. item .. " to give but her own arms")
     return true
   end
   -- (the whole plan's bounds: a piece must not close her in them -- escape.lua, rule 93)

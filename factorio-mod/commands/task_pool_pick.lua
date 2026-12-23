@@ -209,18 +209,27 @@ function M.mark_turn_due(task_id, over_chores)
 end
 
 -- Why: a fetch by hand-mining runs long (each chunk mined, then the next), and a task waiting
--- for its turn past its bound must get her then. What: the id of her running step's task when it
--- is an upkeep chore mining by hand (an ensure_item step with `raw`) that goes below the task
--- `task_id` whose turn is due (priority.chore_below) -- the caller ends it -- or nil.
-function M.mining_chore_below(task_id)
+-- for its turn past its bound must get her then; a task marked over the chores (the plant's
+-- power, its lab, the restart of a plate or fuel with no living maker: P23, P25) gets her at once
+-- -- a round of her upkeep run to its end held such a restart for thousands of ticks. What: the
+-- id of her running step's task when it is an upkeep chore that goes below the task `task_id`
+-- whose turn is due (priority.chore_below: never a burner about to go dry) and is mining by hand
+-- (an ensure_item step with `raw`) or the due task goes over every chore -- the caller ends it,
+-- the due task notes it (t.chore_ended: priority.chore_below) -- or nil.
+function M.chore_to_end(task_id)
   local due = storage.tasks[task_id]
   local active = due and storage.active_step[due.cid]
   local chore = active and active.task_id ~= task_id and storage.tasks[active.task_id]
   local step = chore and chore.steps[chore.cursor]
-  if not (step and step.type == "ensure_item" and step.raw) then
+  if not step then
     return nil
   end
-  return priority.chore_below(chore, due) and active.task_id or nil
+  local mining = step.type == "ensure_item" and step.raw
+  if not (mining or due.turn_over_chores) or not priority.chore_below(chore, due) then
+    return nil
+  end
+  due.chore_ended = true
+  return active.task_id
 end
 
 -- A ready task of `cid` that makes `item` (its submit's "makes": a dead plate's restart), of

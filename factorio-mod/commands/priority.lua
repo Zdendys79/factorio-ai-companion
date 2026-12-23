@@ -97,6 +97,18 @@ function M.task_rank(t)
   return t.priority or M.base(t.kind) or 0
 end
 
+-- Whether the burners the chore `chore` feeds run dry (chore.dry_tick: upkeep_need.dry_tick)
+-- within the steps the task `due` has left, at its own pace so far (its ticks since its submit a
+-- step done, its first step's time when none is done).
+function M.runs_dry_within(chore, due)
+  if not chore.dry_tick then
+    return false
+  end
+  local cursor = due.cursor or 1
+  local pace = (game.tick - (due.created_tick or game.tick)) / math.max(1, cursor - 1)
+  return chore.dry_tick <= game.tick + pace * (#due.steps - cursor + 1)
+end
+
 -- The one order of her upkeep chores against a task whose turn is due (/fac_task_turn: it waited
 -- for its turn past its submitter's bound; factorio-ai src/rl/power_first.py): first a burner
 -- about to go dry (t.comes_first "dry", P25) -- never held; then a task marked over the chores
@@ -104,8 +116,11 @@ end
 -- first lab, the coal line that ends her hand-mining for the plant); then the plant's own fuel
 -- (t.comes_first "plant", P15) -- served first until such a task's wait reached its bound, one
 -- window of her time: past it a hand-mining that cannot keep the boilers up would hold the lab
--- and the coal line, the real remedy, for good; then by base priority (task_rank). Whether
--- `chore` is an upkeep chore that goes below the due task `due`.
+-- and the coal line, the real remedy, for good -- but once a chore was ended for such a task
+-- (due.chore_ended), one whose burners would run dry within the task's steps left (runs_dry_within)
+-- goes before its next step: a restart of many steps would end the boilers' fuelling at each turn
+-- until the power failed; then by base priority (task_rank). Whether `chore` is an upkeep chore
+-- that goes below the due task `due`.
 -- @param chore table the chore's task
 -- @param due table the task whose turn is due
 -- @return boolean
@@ -114,7 +129,7 @@ function M.chore_below(chore, due)
     return false
   end
   if due.turn_over_chores == true then
-    return true
+    return not (due.chore_ended and M.runs_dry_within(chore, due))
   end
   return not chore.comes_first and M.task_rank(chore) < M.task_rank(due)
 end

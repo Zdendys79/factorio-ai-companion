@@ -23,6 +23,7 @@
 local base_map = require("commands.base_map")
 local Stores = require("commands.supply_stores")
 local FeedNeed = require("commands.upkeep_feed_need")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -31,12 +32,7 @@ local HAND_CRAFTABLE_CATEGORIES = { ["crafting"] = true, ["hand-crafting"] = tru
 
 -- (module header)
 function M.hand_craftable(recipe)
-  for _, category in ipairs(recipe.categories or { "crafting" }) do
-    if HAND_CRAFTABLE_CATEGORIES[category] then
-      return true
-    end
-  end
-  return false
+  return Fit.in_categories(recipe, HAND_CRAFTABLE_CATEGORIES, { "crafting" })
 end
 
 -- storage.stock_surplus = {[cid] = {[item] = available}}, dropped at her pass
@@ -61,16 +57,6 @@ local function recipe_of(e)
   return e.get_recipe()
 end
 
--- Whether `recipe` has `item` among its products.
-local function makes(recipe, item)
-  for _, product in pairs(recipe.products) do
-    if product.name == item then
-      return true
-    end
-  end
-  return false
-end
-
 local judge
 
 -- Whether every item ingredient of `recipe` is available (`seen`: the items on the way down).
@@ -89,7 +75,7 @@ local function machine_makes(cid, c, item, seen)
   local mine = { surface = c.entity.surface, force = c.entity.force, type = MAKERS }
   for _, e in ipairs(base_map.find(mine)) do
     local recipe = e.valid and e.products_finished > 0 and recipe_of(e)
-    if recipe and makes(recipe, item) and inputs_available(cid, c, recipe, seen) then
+    if recipe and Fit.makes(recipe, item) and inputs_available(cid, c, recipe, seen) then
       return true
     end
   end

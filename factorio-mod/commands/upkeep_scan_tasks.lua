@@ -123,6 +123,7 @@ local function submit(cfg, s, n, amount, item, swap)
     -- (one that comes first is never ranked below a build whose turn is due:
     -- task_pool_pick.below_due)
     storage.tasks[r.task_id].comes_first = Need.comes_first(n)
+    storage.tasks[r.task_id].dry_tick = Need.dry_tick(n)
     -- (a burner given less than its room, a fuel chest less than its 4 stacks -- her
     -- coal or wood short: the fill goes on past the low mark until full -- reviews of
     -- 0.16.177)
@@ -246,6 +247,7 @@ local function refresh_open(s)
     if s.by_key[key] and t then
       t.priority = s.by_key[key].p
       t.comes_first = Need.comes_first(s.by_key[key])
+      t.dry_tick = Need.dry_tick(s.by_key[key])
     elseif not s.acting(task_id) then
       ledger.cancel_task(task_id, "upkeep: no longer needed")
       storage.tasks[task_id] = nil

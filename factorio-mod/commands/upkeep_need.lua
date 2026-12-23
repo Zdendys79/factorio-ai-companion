@@ -65,6 +65,16 @@ function M.comes_first(n)
   return (n.t or math.huge) <= M.URGENT_FUEL_S and priority.FIRST_DRY or nil
 end
 
+-- The tick the burners of need `n` ({t}: their fuel's seconds left) run dry, or nil (none known):
+-- an ended chore's own (priority.runs_dry_within).
+function M.dry_tick(n)
+  local t = n.t
+  if not t or t == math.huge then
+    return nil
+  end
+  return game.tick + math.floor(t * 60)
+end
+
 -- The comes_first of a fetch serving the needs `short` (upkeep_batch.short_entry): FIRST_DRY
 -- when any of them is a burner about to go dry (it is never held), else FIRST_PLANT when any
 -- is the plant's, else nil.

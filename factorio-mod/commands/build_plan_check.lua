@@ -6,6 +6,7 @@
 local splitter_settings = require("commands.splitter_settings")
 local inserter_filter = require("commands.inserter_filter")
 local chest_roles = require("commands.chest_roles")
+local Fit = require("commands.recipe_fit")
 local replace_check = require("commands.replace_check")
 local build_area = require("commands.build_area")
 local rail_parts = require("commands.rail_parts")
@@ -46,13 +47,7 @@ local function recipe_problem(p, force)
   if e.type ~= "assembling-machine" then
     return p.entity .. " takes no recipe (not an assembling machine)"
   end
-  local cats, fits = e.crafting_categories or {}, false
-  for _, cat in ipairs(r.categories or {}) do
-    if cats[cat] then
-      fits = true
-    end
-  end
-  if not fits then
+  if not Fit.in_categories(r, e.crafting_categories or {}) then
     return p.entity .. " cannot make " .. p.recipe
   end
   if force and not (force.recipes[p.recipe] and force.recipes[p.recipe].enabled) then

@@ -502,6 +502,9 @@ local function walk_one(cid, q)
   if dist < u.ARRIVE and stand_spot.walk_on(q, e) then
     -- (arrived but on a belt or a rail: on toward the free goal itself)
     walk_on(cid, q, e, dist)
+  elseif q.no_stand then
+    -- (at its goal, out of the step's reach and no closer to come: stand_spot.walk_on)
+    walk_end.no_stand(cid, q, e)
   elseif dist < u.ARRIVE then
     walk_end.arrive(cid, q, e)
   else

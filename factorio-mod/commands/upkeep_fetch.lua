@@ -37,15 +37,17 @@
 --   (room for the builds) -- yet always the need's S, a starving burner first; a fetch is
 --   made only for burners and fuel chests she serves by hand, so its load is that mode's;
 --   from up to MAX_STORES stores in one trip, walked nearest first, each emptied of its
---   store share; mining, at most max(min(the most urgent need's coal, MINE_CHUNK) + what
---   keeps her coal floor, MINE_CHUNK) at a time (the burners' tasks wait while she mines).
+--   store share; mining (P3: by hand only what a task needs, never her stock), what the needs
+--   burn up to their targets less her free coal, at most MINE_CHUNK at a time (the burners'
+--   tasks wait while she mines) -- no floor of hers and no chunk's rounding up.
 --   No new fetch while one of her open upkeep tasks holds coal reserved and the scheduler
 --   would pick it before the fetch (its effective priority from where she stands at least
 --   the fetch's p): that delivery comes first.
--- - One fetch task per companion (kind "upkeep"); its priority kept up to date while
---   she is short; withdrawn (unless being acted on) once she is not. A failed take
---   leaves its store out BAD_STORE_TICKS (the next fetch goes to another store); a
---   failed mining holds fetching off FAIL_BACKOFF_TICKS.
+-- - One fetch task per companion (kind "upkeep"); what the other companions' open fetches
+--   bring counts against her shortage (the base's burners are everyone's: no two walk for
+--   one shortage); its priority kept up to date while she is short; withdrawn (unless being
+--   acted on) once she is not. A failed take leaves its store out BAD_STORE_TICKS (the next
+--   fetch goes to another store); a failed mining holds fetching off FAIL_BACKOFF_TICKS.
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
@@ -64,7 +66,7 @@ M.CARRY_SHARE = 0.75
 M.FREE_SHARE = 0.25
 -- stores emptied in one fetch at most (one take step each)
 M.MAX_STORES = 4
--- coal she mines by hand in one fetch at most (unless more is short): ~50 s of hand
+-- coal she mines by hand in one fetch at most: ~50 s of hand
 -- mining -- the burners' tasks wait while she mines (a smoke: 80-100 coal, ~200 s, the
 -- tasks waiting); a next fetch follows while she is still short
 M.MINE_CHUNK = 25
@@ -188,11 +190,11 @@ end
 -- The fetch task's steps for `amount` of `item` (she holds `have`): a take at the
 -- store nearest_store picks (`need`: the shortage a store should cover; at most its
 -- share), else -- only while no drill of it stands
--- (`mine_ok`) -- mining to hold `have + mined`, `mined` = min(amount,
--- max(least_mined, MINE_CHUNK)); and how ("take at x,y" / "mine"), and the amount
+-- (`mine_ok`) -- mining to hold `have + mined`, `mined` = min(amount, to_mine); and how
+-- ("take at x,y" / "mine"), and the amount
 -- fetched; nil when there is no store and no mining ("left out" second when a store
 -- holding enough is only left out now).
-local function fetch_steps(c, item, amount, least_mined, least, need, have, fills, bad, mine_ok)
+local function fetch_steps(c, item, amount, to_mine, least, need, have, fills, bad, mine_ok)
   local store, share, left_out, cands = nearest_store(c, item, least, need, fills, bad)
   if store then
     local n = math.min(amount, share)
@@ -221,7 +223,7 @@ local function fetch_steps(c, item, amount, least_mined, least, need, have, fill
   if not mine_ok then
     return nil, left_out and "left out" or nil
   end
-  local mined = math.min(amount, math.max(least_mined, M.MINE_CHUNK))
+  local mined = math.min(amount, to_mine)
   return { { type = "ensure_item", item = item, count = have + mined, no_pull = true, raw = true } },
     "mine",
     mined
@@ -346,18 +348,18 @@ local function withdraw(b, t, item, acting)
 end
 
 -- The needs summed and the most urgent one (the least time left against its own
--- target): want, t_min, urgent (its coal), target.
+-- target): want, t_min, target.
 local function most_urgent(short, target_s)
-  local want, t_min, urgent, target, worst = 0, math.huge, 0, target_s, math.huge
+  local want, t_min, target, worst = 0, math.huge, target_s, math.huge
   for _, n in ipairs(short) do
     want = want + n.want
     local nt = n.target or target_s
     local rel = n.t / math.max(1, nt)
     if rel < worst then
-      worst, t_min, urgent, target = rel, n.t, n.want, nt
+      worst, t_min, target = rel, n.t, nt
     end
   end
-  return want, t_min, urgent, target
+  return want, t_min, target
 end
 
 -- Whether the fetch is held off this scan (a search that found no store, a failure).
@@ -414,6 +416,7 @@ local function submit_fetch(b, cid, item, steps, how, got, S, t_min, p, first)
     b.task_id, b.got = r.task_id, got
     -- (the fuel that comes first, first in the one order: priority.chore_below)
     storage.tasks[r.task_id].comes_first = first
+    storage.tasks[r.task_id].dry_tick = Need.dry_tick({ t = t_min })
     -- (mining by hand -- no drill of it to be had: a shortage Python is told of too)
     if how == "mine" then
       b.mined = { item = item, short = S, tick = game.tick }
@@ -436,6 +439,20 @@ local function submit_fetch(b, cid, item, steps, how, got, S, t_min, p, first)
   end
 end
 
+-- What the other companions' open fetches of `item` bring (their books' `got`, each once): the
+-- base's shortage they are under way for is covered for companion cid.
+local function on_way(cid, item)
+  local n = 0
+  for other, b in pairs(storage.upkeep.fetch or {}) do
+    local t = other ~= cid and b.task_id and storage.tasks[b.task_id]
+    local step = t and t.status == "active" and t.steps and t.steps[1]
+    if step and step.item == item then
+      n = n + (b.got or 0)
+    end
+  end
+  return n
+end
+
 -- One scan's getting material for companion cid.
 -- short: the needs she had no free coal for ({want = coal wanted, t = seconds left,
 -- target = its own target in seconds -- min(T, what its full slot / chest lasts):
@@ -456,7 +473,7 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     return
   end
   -- (the most urgent need: the least time left against its own target)
-  local want, t_min, urgent, target = most_urgent(short, target_s)
+  local want, t_min, target = most_urgent(short, target_s)
   -- (her coal under the floor counts too -- review: a take of 7 left her short again at
   -- once, a trip every few seconds)
   local S = math.max(1, want - free)
@@ -469,6 +486,13 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
   if held_off(b) then
     return
   end
+  -- (the shortage less what the other companions' fetches bring: none walks for coal on its way)
+  local coming = on_way(cid, item)
+  local lacks = want - math.max(0, free) - coming
+  if lacks < 1 then
+    return
+  end
+  S = math.max(1, S - coming)
   -- what she carries for an open upkeep task the scheduler would pick first is delivered
   -- first (review: a fetch has no position, its full priority beat every far fuel task
   -- -- chunk after chunk mined while the burners waited)
@@ -488,17 +512,14 @@ function M.update(cid, c, item, short, free, fills, acting, log_once, target_s)
     )
     return
   end
-  -- mining: the most urgent need's coal (a chunk of it at most -- an upkeep task takes a
-  -- part too; review: a boiler's whole slot room was ~50) and what keeps her coal floor
-  -- (free below 0), at least MINE_CHUNK (review: the whole shortage of several boilers
-  -- was ~100 again)
-  local least_mined = math.min(urgent, M.MINE_CHUNK) + math.max(0, -free)
+  -- mining: what the needs burn up to their targets less her free coal, a chunk at most
+  local to_mine = math.min(M.MINE_CHUNK, lacks)
   local least = (t_min < target / 2) and math.min(S, M.MIN_TAKE) or math.min(amount, M.CALM_TAKE)
   local steps, how, got = fetch_steps(
     c,
     item,
     amount,
-    least_mined,
+    to_mine,
     least,
     math.max(S, least),
     have,

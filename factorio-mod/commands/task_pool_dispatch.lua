@@ -14,6 +14,7 @@ local ledger = require("commands.task_pool_ledger")
 local stand_spot = require("commands.stand_spot")
 local wave_guard = require("commands.wave_guard")
 local camp_hold = require("commands.camp_hold")
+local nest_way = require("commands.walk_nest_way")
 local priority = require("commands.priority")
 
 local M = {}
@@ -98,10 +99,14 @@ end
 
 -- The step of task `task_id` started for `c`: a walk to its target first when it is out
 -- of the step's reach or she stands where she may not stop (a belt, a rail: stand_spot) -- the
--- walk's stop within the step's reach of its target --, else acted on at once. False when its
+-- walk's stop within the step's reach of its target, a wire step's anywhere within her reach of
+-- all its ends (targeting.in_reach) --, else acted on at once. False when its
 -- place or her way to it lies in a wave at the base (not started: she waits off it); past a
--- camp's hold her walk goes round its sight where a way round was found (camp_hold.routed), else
--- the step is refused (failed with its cause: never walked into that camp's sight).
+-- camp's hold her walk goes round its sight where a way round was found (camp_hold.round), else
+-- the step is refused (failed with its cause: never walked into that camp's sight); her walk
+-- goes round a seen nest's keep-off it would enter, planned by the test her flight looks ahead by
+-- and kept out of the camps' sight (walk_nest_way: a walk planned clear never makes her flee),
+-- else the step is refused at once as a step a fight held, naming that nest.
 local function start_step(cid, c, task_id)
   local t = storage.tasks[task_id]
   local step = t.steps[t.cursor]
@@ -115,8 +120,15 @@ local function start_step(cid, c, task_id)
   if wave then
     return false
   end
-  if pos and (u.distance(c.entity.position, pos) > reach or not stand_spot.may_stop(c.entity)) then
-    storage.walking_queues[cid] = camp_hold.routed(cid, stand_spot.walk(pos, reach))
+  local here = c.entity.position
+  if pos and (not targeting.in_reach(c.entity, step, pos, here) or not stand_spot.may_stop(c.entity)) then
+    local ways, refused = nest_way.plan(c.entity, pos, camp_hold.round(cid))
+    if not ways then
+      log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, refused))
+      ledger.step_failed(task_id, refused, game.tick, activity.walked(cid))
+      return false
+    end
+    storage.walking_queues[cid] = nest_way.routed(ways, stand_spot.walk_step(pos, step))
     -- approach_deadline (2026-07-08/09, live-caught: run_reactive's own new
     -- async-pending stale-exemption -- added specifically to stop penalizing
     -- LEGITIMATE in-flight task-pool work -- immediately started firing its
@@ -134,7 +146,7 @@ local function start_step(cid, c, task_id)
     -- tick_gather_queues' own q.approach_deadline (25 ticks/tile, floor 1800)
     -- for consistency with the rest of the codebase's convention.
     local from = c.entity.position
-    local walk_deadline = u.approach_deadline(from, pos, camp_hold.length(cid, from, pos)) -- (planned)
+    local walk_deadline = u.approach_deadline(from, pos, nest_way.length(from, ways, pos))
     -- step_start_tick (2026-07-28, action-timing instrumentation): stamped
     -- once here, when the step FIRST enters active_step -- covers the
     -- walking phase too, so the eventual step_ticks entry (see M.tick's own

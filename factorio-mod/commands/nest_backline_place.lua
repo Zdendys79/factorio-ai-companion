@@ -9,14 +9,26 @@
 -- of the base's plates).
 -- What:
 -- - place_move(order, cid, e, forward): member `cid`'s next move placing her spots of the backline
---   (`forward` false) or inside the nest (true): her walk to her reach of the spot (off it to the
---   backline's home when she stands on it), the trees and rocks on it felled (P7), another member
---   standing on it waited for, the turret placed from her inventory and filled with its magazines
+--   (`forward` false) or inside the nest (true): her walk to her reach of the spot -- a backline
+--   spot's from behind it, round the arc, never across its inside (nest_backline_way; a walk that
+--   does not move her told) -- (off it to the backline's home when she stands on it), the trees
+--   and rocks on it felled (P7) -- every backline
+--   spot's of every member before any turret is set, and none set while a seen unit is within a
+--   unit's sight of a spot -- the whole backline moved, spots and home, by the judge's own tests
+--   with the units seen then (set_hold, nest_backline.resite; the order breaks off only when no
+--   place is left; P28, all placed and filled in one go before anything rouses the nest) --,
+--   another member
+--   standing on it waited for (every wait told once a cause: "backline: #N at (x,y) waits: ..."),
+--   the turret placed from her inventory and filled with its magazines
 --   from her main inventory and her ammo slots, as the judge counts them (turret_place.place:
 --   taken first, given back when it cannot stand; only what went in taken); a spot where it
 --   cannot stand given up for the next one on its arc (false and why once TRIES x the spots were
 --   given up; at once when she holds no turret; a spot inside the nest dropped instead); nil once
 --   she has none left;
+-- - deadline(order, e): the tick the placing ends by -- WALK_SLACK x every spot not yet placed: her
+--   run to it (from the gather point, spot to spot), its trees and rocks felled
+--   (nest_turret_spots.fell_ticks) and a look each for its turret set and for its fill; set when
+--   the backline phase begins (nest_clear) and again, never earlier, when the backline is moved;
 -- - placed(order, forward): whether every spot of that kind had its turret placed; unready(order):
 --   why the backline cannot take the lure yet -- a spot not placed, or a standing backline turret
 --   short of its magazines (each member fills her own from what she carries: place_move, once her
@@ -39,11 +51,13 @@
 --   pick-up checked (the order's end); book(order): the turrets still standing booked for a pick-up
 --   of their own or a later order on the nest (commands/nest_turret_left.lua);
 -- - adopted(order): an earlier order's turrets the order adopted (order.placed) marked as the
---   backline judged them (nest_backline.adopted): a kept one stands as a backline turret, a moving
+--   backline judged them (nest_backline_adopt.standing): a kept one stands as a backline turret, a moving
 --   one is picked up by its placer before she places her spots (place_move), its turret set again;
+--   any other (`left`: nearer the nest) stands where it is, no turret of the backline (neither
+--   filled nor her refuge), picked up once the nest is done;
 -- - on_died(ev): a turret under a member's pick-up destroyed (on_entity_died): her check logs it
 --   as lost, not as a pick-up that gave nothing back;
--- - order.placed = {{turret, spot, placer, move}}; order.picking[cid] = her pick-up under way.
+-- - order.placed = {{turret, spot, placer, move, left}}; order.picking[cid] = her pick-up under way.
 local u = require("commands.init")
 local tools = require("commands.combat_tools")
 local spots = require("commands.nest_turret_spots")
@@ -51,7 +65,14 @@ local turret_place = require("commands.turret_place")
 local turrets_left = require("commands.nest_turret_left")
 local dodge = require("commands.combat_dodge")
 local repair = require("commands.nest_backline_repair")
-local HOME_BACK = require("commands.nest_backline").HOME_BACK
+local seen_map = require("commands.seen_map")
+local backline_of = require("commands.nest_backline")
+local safety = require("commands.nest_safety")
+local threat = require("commands.combat_threat")
+local way = require("commands.nest_backline_way")
+local HOME_BACK = backline_of.HOME_BACK
+local MOVED = 0.5 -- tiles: a smaller change of her place while she walks is no move
+local STALL_TICKS = 600 -- ticks: a walk that has not moved her this long holds her (told)
 
 local M = {}
 
@@ -100,6 +121,81 @@ local function next_spot(order, e, i)
   return true
 end
 
+-- Why: the arc is judged before she sees the nest's resting units, and those by their nest are
+-- expected -- they end no order (what ends it is a unit coming for her, or more units than the
+-- order reckoned with: nest_clear); her placing in their sight would rouse them. What: the whole
+-- backline moved -- its spots and home sited anew by the judge's own tests, the units seen now
+-- among them (nest_backline.resite) -- at most TRIES times: "wait" (she walks on; its search
+-- carried on: the next look goes on with it), or the refusal when no place is left.
+local function out_of_sight(order, e, spot, seen)
+  local backline, group = order.backline, {}
+  for _, m in ipairs(safety.members()) do
+    group[#group + 1] = order.members[m.cid] and m or nil
+  end
+  backline.resited = (backline.resited or 0) + 1
+  local evo = game.forces.enemy.get_evolution_factor(e.surface)
+  local moved, why, carried = false, "moved " .. spots.TRIES .. " times", false
+  if backline.resited <= spots.TRIES then
+    moved, why, carried = backline_of.resite(group, order.parts, evo, order.gather, backline, order.placed)
+  end
+  if moved then
+    M.adopted(order) -- (its adopted turrets judged anew: one off the new arc is set again)
+    order.deadline = math.max(order.deadline, M.deadline(order, e)) -- (the moved spots' own placing)
+  end
+  if moved or carried then
+    return "wait", string.format("%d unit(s) in sight of the spot at (%.0f,%.0f): the backline %s",
+      #seen, spot.x, spot.y, moved and "moved" or "searched on")
+  end
+  local text = "turret: %d unit(s) in sight of the backline's spot at (%.0f,%.0f), the nearest at "
+    .. "(%.0f,%.0f): nothing set -- %s"
+  return string.format(text, #seen, spot.x, spot.y, seen[1].position.x, seen[1].position.y, why)
+end
+
+-- Why the backline is not set yet (P28: every turret placed and filled in one go, before anything
+-- rouses the nest): a backline spot of the order -- any member's -- still holding trees or rocks,
+-- or an earlier order's turret still to be picked up and set again ("wait" and what it waits for:
+-- they come first), or seen units within a unit's sight of a spot (out_of_sight: the backline
+-- moved, "wait" and why; no place left: its refusal); nil once its first turret may stand -- kept
+-- for the order (order.setting): the rest follow at once.
+local function set_hold(order, e)
+  if order.setting then
+    return nil
+  end
+  for _, rec in ipairs(order.placed or {}) do
+    if rec.move and rec.turret.valid then
+      local p = rec.turret.position
+      return "wait", string.format("#%d's turret at (%.0f,%.0f) to be set again first", rec.placer, p.x, p.y)
+    end
+  end
+  local backline = order.backline
+  for i, spot in ipairs(backline.spots) do
+    if not spot.forward and not done_at(order, i) then
+      if #spots.blockers(e.surface, spot) > 0 then
+        return "wait", string.format("the trees or rocks on #%d's spot at (%.0f,%.0f) first",
+          spot.placer or 0, spot.x, spot.y)
+      end
+      local seen = seen_map.seen_units(e.surface, spot, backline.sight or 0)
+      if #seen > 0 then
+        return out_of_sight(order, e, spot, seen)
+      end
+    end
+  end
+  order.setting = true
+  return nil
+end
+
+-- Her stand at the backline while she waits for `why` (B1: every hold of the placing named),
+-- told once a cause (order.waits[cid]).
+local function waits(order, cid, e, why)
+  order.waits = order.waits or {}
+  if order.waits[cid] ~= why then
+    order.waits[cid] = why
+    local p = e.position
+    log(string.format("[ai-companion] backline: #%d at (%.1f,%.1f) waits: %s", cid, p.x, p.y, why))
+  end
+  return { stand = true }
+end
+
 -- Her move at spot `i` within her reach (module header); nil once its turret stands.
 local function at_spot(order, cid, e, i)
   local backline = order.backline
@@ -113,10 +209,19 @@ local function at_spot(order, cid, e, i)
   end
   local ready = spots.state(e.surface, e.force, spot)
   if ready == "fell" then
-    return { stand = true } -- (a member on it: she moves on at her next look)
+    return waits(order, cid, e, string.format("a member stands on the spot at (%.0f,%.0f)", spot.x, spot.y))
   end
   if e.get_main_inventory().get_item_count(tools.TURRET) < 1 then
     return false, "turret: none left in her inventory" -- (no spot's fault: the order cannot go on)
+  end
+  local hold, cause = nil, nil
+  if not spot.forward then
+    hold, cause = set_hold(order, e)
+  end
+  if hold == "wait" then
+    return waits(order, cid, e, cause) -- (another spot's trees or turret first: hers with the rest)
+  elseif hold then
+    return false, hold
   end
   local turret, why
   if ready then
@@ -134,11 +239,25 @@ local function at_spot(order, cid, e, i)
   return nil
 end
 
+-- Her walk to `stand` round the arc (nest_backline_way.toward: never across its inside); a walk
+-- that has not moved her for STALL_TICKS is told as her hold (waits).
+local function walk_to(order, cid, e, stand)
+  order.walking = order.walking or {}
+  local last, p = order.walking[cid], e.position
+  if not last or u.distance(last, p) > MOVED then
+    order.walking[cid] = { x = p.x, y = p.y, since = game.tick }
+  elseif game.tick - last.since >= STALL_TICKS then
+    waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her for %d ticks",
+      stand.x, stand.y, game.tick - last.since))
+  end
+  return { walk = way.toward(order.backline, p, stand) }
+end
+
 -- The magazines a standing backline turret (not one inside the nest, not one to be moved) lacks
 -- of its `each`; 0 for any other.
 local function short_of(order, rec)
   local spot = rec.spot and order.backline.spots[rec.spot]
-  if not rec.turret.valid or (spot and spot.forward) or rec.move then
+  if not rec.turret.valid or (spot and spot.forward) or rec.move or rec.left then
     return 0
   end
   return math.max(0, order.backline.each - rec.turret.get_item_count(order.backline.ammo))
@@ -156,13 +275,24 @@ local function arm(order, cid, e)
   for _, rec in ipairs(order.placed or {}) do
     local short = rec.placer == cid and short_of(order, rec) or 0
     if short > 0 and u.distance(e.position, rec.turret.position) > reach then
-      return { walk = u.toward(rec.turret.position, e.position, reach - u.ARRIVE) }
+      return walk_to(order, cid, e, way.stand(order.backline, e, rec.turret.position, reach))
     elseif short > 0 then
       turret_place.fill(sources, rec.turret, ammo, short)
       return { stand = true }
     end
   end
   return nil
+end
+
+function M.deadline(order, e)
+  local run, from, look = 0, order.gather, threat.LOOK_TICKS
+  for i, spot in ipairs(order.backline.spots) do
+    if not done_at(order, i) then
+      local walk = u.distance(from, spot) / threat.run_speed(e)
+      run, from = run + walk + spots.fell_ticks(e, spot, look) + 2 * look, spot
+    end
+  end
+  return game.tick + math.ceil(threat.WALK_SLACK * run)
 end
 
 function M.unready(order)
@@ -182,26 +312,46 @@ end
 
 function M.adopted(order)
   local moving = order.backline and order.backline.moving or {}
+  local kept = order.backline and order.backline.kept or {}
   for _, rec in ipairs(order.placed or {}) do
-    rec.move = moving[rec.turret.unit_number] or nil
+    local unit = rec.turret.valid and rec.turret.unit_number -- (one picked up: gone)
+    rec.move = unit and moving[unit] or nil
+    rec.left = unit and rec.spot == nil and not (moving[unit] or kept[unit]) or nil
   end
+end
+
+-- Her spots of that kind not yet placed, by index: those still holding trees or rocks first (all
+-- felled before any is set: set_hold), then the rest in order.
+local function due_spots(order, cid, e, forward)
+  local felling, rest = {}, {}
+  for i, spot in ipairs(order.backline and order.backline.spots or {}) do
+    if spot.placer == cid and (spot.forward or false) == forward and not done_at(order, i) then
+      local list = #spots.blockers(e.surface, spot) > 0 and felling or rest
+      list[#list + 1] = i
+    end
+  end
+  for _, i in ipairs(rest) do
+    felling[#felling + 1] = i
+  end
+  return felling
 end
 
 -- Her move at the next spot of hers of that kind not yet placed (place_move), nil with none.
 local function spot_move(order, cid, e, forward)
   local reach = (e.reach_distance or 10) - 0.5
-  for i, spot in ipairs(order.backline and order.backline.spots or {}) do
-    if spot.placer == cid and (spot.forward or false) == forward and not done_at(order, i) then
-      if u.distance(e.position, spot) > reach then
-        return { walk = u.toward(spot, e.position, reach - u.ARRIVE) }
-      end
-      local move, why = at_spot(order, cid, e, i)
-      if move == false and forward then
-        spot.dropped = true -- (a turret inside the nest is optional: never the order's end)
-        log(string.format("[ai-companion] backline: #%d's spot inside the nest dropped: %s", cid, why))
-      elseif move ~= nil then
-        return move, why
-      end
+  for _, i in ipairs(due_spots(order, cid, e, forward)) do
+    local spot = order.backline.spots[i]
+    if u.distance(e.position, spot) > reach and forward then
+      return { walk = u.toward(spot, e.position, reach - u.ARRIVE) } -- (inside the nest: the fight's)
+    elseif u.distance(e.position, spot) > reach then
+      return walk_to(order, cid, e, way.stand(order.backline, e, spot, reach))
+    end
+    local move, why = at_spot(order, cid, e, i)
+    if move == false and forward then
+      spot.dropped = true -- (a turret inside the nest is optional: never the order's end)
+      log(string.format("[ai-companion] backline: #%d's spot inside the nest dropped: %s", cid, why))
+    elseif move ~= nil then
+      return move, why
     end
   end
   return nil
@@ -233,7 +383,7 @@ end
 -- inventory reads).
 local function armed_one(backline, rec)
   local spot = rec.spot and backline.spots[rec.spot] -- (none: one adopted from an earlier order)
-  if not rec.turret.valid or (spot and spot.forward) or rec.move then
+  if not rec.turret.valid or (spot and spot.forward) or rec.move or rec.left then
     return false
   end
   return rec.turret.get_item_count(backline.ammo) > 0 or rec.turret.shooting_target ~= nil

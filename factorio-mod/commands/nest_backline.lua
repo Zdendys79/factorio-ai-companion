@@ -10,14 +10,19 @@
 -- - centre(parts): the nest's box centre (the arc's centre);
 -- - home(centre, middle): where a member returns to and runs round: behind the middle of the
 --   backline's spots by HOME_BACK tiles, away from the nest's centre -- the judge takes the nearest
---   point behind it where her body stands and that is as sound as a spot (home_at; none: "home: no
---   place for the backline's home behind (x,y)");
+--   point behind it where her body stands and that is as sound as a spot; none: "home: no place
+--   for the backline's home behind (x,y)"); home_at(e, centre, middle, sound): that point -- behind
+--   `middle` (M.home, then farther back and to either side along the arc by a spot's gap), her
+--   body placeable there (no water, cliff or building) and `sound(point)` true -- or nil;
+-- - near(group, parts, evo): the units seen near the nest (nest_units_judge.near) within a unit's
+--   sight of the arc's clearance (a unit there sees a spot);
 -- - judge(group, parts, evo, gather): the backline the group places, or nil and why not; nil, nil
 --   when the nest needs none (no spawner) or the group can have none (the gun turret neither
 --   researched nor held: the guns alone are judged then, nest_safety). The turrets' count: the
---   fewest, at least MIN_TURRETS, with which the nest's defenders all at once neither take the
---   group below its reserve nor destroy a turret while the turrets and the guns kill them
---   (nest_units_judge.defenders_why), none: "gun: ..." the last count's cause; a home farther
+--   fewest, at least MIN_TURRETS, with which every unit the fight meets -- the nest's defenders or
+--   the units seen near it, whichever more, and the camps booked there (near) -- all at once
+--   neither take the group below its reserve nor destroy a turret while the turrets and the guns
+--   kill them (nest_units_judge.defenders_why), none: "gun: ..." the last count's cause; a home farther
 --   from the lure's stand than a defender lets her run (its pursuit, or -- faster than her -- the
 --   run before it closes her gun's range): "lure: the backline's home lies N tiles from the lure,
 --   NAME wins past L (why)"; each turret's magazines its share of the rounds they fire; their
@@ -32,30 +37,32 @@
 --   off the nest; arc places off: TEST COUNT, ...)" -- the arc's centre, the nest's parts, the
 --   radii tried, the clearance off every part, the places
 --   tried, counted by the first test each failed (near the nest, another structure's keep-off,
---   a worm's reach, units in sight, ground); each
+--   a worm's reach, units in sight, ground) -- ", the search past its bound of K orders" after
+--   the radii when it ended there (nest_arc_search.bound); a search past nest_arc_search.BUDGET
+--   places carried on to the next order: "turret: the backline's arc searched to radius R, C off
+--   the nest (N places this order; carried on)"; each
 --   spot given to the member who places it, by what she holds (cid order); short of turrets:
 --   "turret: #cid needs N gun turrets, holds H" -- each member's share, her keep raised to it
 --   (arms_keep.for_items) -- and the magazines are her ammo (nest_safety's ammo rule counts them);
 --   with the repair packs usable (nest_backline_repair: the recipe unlocked or one held), the packs
 --   the kept turrets' missing health and the damage the judge counts on each turret take; short:
 --   "repair: #cid needs N repair packs, holds H" (each member's share, her keep raised);
---   {spots = {{x, y, placer}}, each, ammo, count, home, centre, radius, kept, moving, packs};
+--   {spots = {{x, y, placer}}, each, ammo, count, home, centre, radius, kept, moving, packs,
+--   sight (the defenders' vision: nest_backline_place.set_hold), beyond (the units it was sized
+--   for past the spawners' defenders: nest_clear_reads.expected)};
 -- - usable(group): whether the group may have gun turrets (the recipe unlocked, or one held);
--- - camp_kit(group, per_member): why the group lacks `per_member` gun turrets each for a camp's
---   stands ("turret: #cid needs N gun turrets, holds H", her keep raised), or nil;
--- - adopted(group, own, plan, sound): the turrets an earlier order left standing at the nest
---   (nest_turret_left.standing of its structures `own`): one within a spot's gap of the arc, its
---   place as sound as a new spot's (`sound`) and holding its share of magazines is a backline
---   turret where it stands (kept: unit -> true, up to
---   the count; the new spots fewer by them, kept apart from them); every other one of a member
---   of the group is hers to pick up and set again (moving: unit -> its record) -- the group's
---   turrets counted with them, so a kit makes only the shortfall; a judge changes nothing; also
---   the kept turrets themselves (their missing health);
--- - forward(group, parts, backline, spare): his "with enough turrets, more inside the nest, out of
---   the worms' range": each member's turrets beyond her backline spots, while her magazines beyond
---   the fight's need (`spare`: cid -> magazines) fill them, set round the nest at the turret's
---   range from its centre less her arrival, off every worm's keep-off; added to backline.spots
---   (forward = true);
+-- - free_turrets(m): the gun turrets member `m` holds that no other task of hers reserved (a
+--   defence group's: task_pool_ledger.free_count) -- what a camp's stand may set down (the order,
+--   its kit and her stand count these alone);
+-- - camp_kit(group, count): why the group lacks the `count` gun turrets a camp's fight takes
+--   (nest_safety.judge_camp), shared out over its members' stands -- at most STAND_TURRETS a
+--   member ("turret: #cid needs N gun turrets, holds H", her keep raised) --, or nil;
+-- - the turrets an earlier order left standing at the nest: nest_backline_adopt (kept, moving);
+-- - resite(group, parts, evo, gather, backline, placed): the backline moved whole before any
+--   turret stands, by the judge's own tests (site) for its whole count -- the turrets the order
+--   adopted (`placed`, nest_clear's order.placed) judged anew on the new arc (kept, moving), the
+--   new spots given as the judge gives them, the forward spots' turrets kept for them; true, or
+--   false, why and whether its search carried on;
 -- - magazines(backline, cid): the magazines member `cid` loads into her spots.
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
@@ -65,8 +72,10 @@ local units = require("commands.nest_units_judge")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local ArmsKeep = require("commands.arms_keep")
-local turrets_left = require("commands.nest_turret_left")
+local ledger = require("commands.task_pool_ledger")
+local adopting = require("commands.nest_backline_adopt")
 local repair = require("commands.nest_backline_repair")
+local arc_search = require("commands.nest_arc_search")
 
 local M = {}
 
@@ -117,14 +126,15 @@ function M.usable(group)
   return false
 end
 
--- The fewest turrets (at least MIN_TURRETS) that win the defenders' fight beside the group, the
--- rounds they fire and the damage each takes; or nil and the last count's cause.
-local function sized(group, parts, evo, turret)
+-- The fewest turrets (at least MIN_TURRETS) that win the fight of every unit it meets beside the
+-- group (`near`: nest_units_judge.near), the rounds they fire and the damage each takes; or nil and
+-- the last count's cause.
+local function sized(group, parts, evo, turret, near)
   local beside = { turret = turret, on_turret = units.on_turret(turret) }
   local last
-  for count = M.MIN_TURRETS, M.MIN_TURRETS + units.defenders(parts) do
+  for count = M.MIN_TURRETS, M.MIN_TURRETS + units.fought(parts, near) do
     beside.count = count
-    local why, rounds, on_each = units.defenders_why(group, parts, evo, beside)
+    local why, rounds, on_each = units.defenders_why(group, parts, evo, beside, near)
     if not why then
       return count, rounds, on_each
     end
@@ -232,6 +242,19 @@ local function sight(parts, evo)
   return most
 end
 
+-- The arc's clearance off every part: no unit at a part sees a spot (its sight), none there is in
+-- a turret's range (+ ARRIVE: her placing).
+local function clearance(parts, evo, turret)
+  return math.max(sight(parts, evo), turret.range + u.ARRIVE)
+end
+
+function M.near(group, parts, evo)
+  local e = group[1].e
+  local turret = tools.turret(e.force, group[1].kit.ammo)
+  local reach = turret and clearance(parts, evo, turret) or 0
+  return units.near(e.surface, parts, reach + sight(parts, evo))
+end
+
 -- Why a place of the backline (a turret's spot, a standing turret adopted, its home) is not
 -- sound, or nil when it is: within `clear` tiles of a part of the nest ("near the nest"), in
 -- another seen structure's keep-off (off_others: "another structure's keep-off") or in the
@@ -260,32 +283,20 @@ local FIT = "fit, too few side by side"
 -- Whether a new spot fits: sound (unsound_at), out of the sight `seen` of every enemy unit seen
 -- there now (seen_map.seen_units: her placing rouses none; what no one sees is not read) and on
 -- ground a turret stands on once she fells its trees and rocks (nest_turret_spots.state); each
--- place counted in `tally` by its first failed test, or as FIT -- the refusal of an arc with no
--- place names them (B1: why nothing is placed).
-local function fitting(e, unsound, seen, tally)
+-- place counted in the search's tally by its first failed test, or as FIT -- the refusal of an
+-- arc with no place names them (B1: why nothing is placed) -- and in its `tested`
+-- (nest_arc_search.BUDGET).
+local function fitting(e, unsound, seen, search)
+  local tally = search.tally
   return function(spot)
     local why = unsound(spot)
       or (#seen_map.seen_units(e.surface, spot, seen) > 0 and "units in sight")
       or (not spots.state(e.surface, e.force, spot) and "ground")
     local key = why or FIT
     tally[key] = (tally[key] or 0) + 1
+    search.tested = search.tested + 1
     return not why
   end
-end
-
--- The arc places a tally counted, by test, the most first: "near the nest 12, ground 3".
-local function told(tally)
-  local list = {}
-  for why, count in pairs(tally) do
-    list[#list + 1] = { why = why, count = count }
-  end
-  table.sort(list, function(a, b)
-    return a.count > b.count or (a.count == b.count and a.why < b.why)
-  end)
-  for i, rec in ipairs(list) do
-    list[i] = string.format("%s %d", rec.why, rec.count)
-  end
-  return table.concat(list, ", ")
 end
 
 -- The backline's arc (P28 by the game's numbers, docs/combat.md "The backline's geometry"):
@@ -293,38 +304,47 @@ end
 -- each spot past every part -- measured from the part, never the centre: a nest's far side sets
 -- no distance on the near one -- by the defenders' sight and by the turret's range + ARRIVE (her
 -- placing rouses no unit, its turrets fire at nothing of the nest before the lure, and the lure's
--- run back is short), from that clearance itself (a part on the far side sets no distance on the
--- near one) stepping out by a spot's gap to the gather point's radius, the lure's catch radius
--- (catch_radius) or the clearance past the nest's spread -- where every place is off every part,
--- whatever the turret's range (a mod's may be far past the gather point) --, whichever is
--- farthest; a home there the lure cannot reach is the judge's own refusal (lost_run, "lure:
--- ..."); at each radius the spots side by side
--- anywhere within the half circle facing the gather point (spots.pick_along); its spots
--- (nil: none fit), the adopted turrets (adopted), the places' tally and the radii tried.
-local function arc(group, own, parts, evo, plan, gather, turret)
+-- run back is short), from that clearance stepping out by a spot's gap to the gather point's
+-- radius, the lure's catch radius (catch_radius) or the clearance past the nest's spread -- where
+-- every place is off every part, whatever the turret's range (a mod's may be far past the gather
+-- point) --, whichever is farthest; a home there the lure cannot reach is the judge's own refusal
+-- (lost_run, "lure: ..."); at each radius the spots side by side anywhere within the half circle
+-- facing the gather point (spots.pick_along). The search runs on over orders (nest_arc_search:
+-- at most its BUDGET of places per order, the gather point and the outer radius of its start,
+-- ended at its bound); every search that ends is forgotten, the next plan starts afresh.
+-- Its spots (nil: none fit, or the search carried on), the adopted turrets (adopted) and the
+-- search (its tally, radii, `carried` when it stopped short).
+local function arc(group, own, parts, evo, plan, gather, turret, left)
   local e, centre, seen = group[1].e, plan.centre, sight(parts, evo)
-  local clear = math.max(seen, turret.range + u.ARRIVE)
-  local unsound, tally = unsound_at(e, own, parts, clear), {}
+  local clear = clearance(parts, evo, turret)
+  local unsound = unsound_at(e, own, parts, clear)
   local function sound(spot)
     return unsound(spot) == nil
   end
-  local fits, last = fitting(e, unsound, seen, tally), u.distance(centre, gather)
-  local spread = spread_of(parts, centre)
-  local outer = math.max(last, catch_radius(group, parts, evo, centre), clear + spread)
-  plan.radius = clear
-  local radii = { first = plan.radius, clear = clear }
+  local outer = math.max(u.distance(centre, gather), catch_radius(group, parts, evo, centre),
+    clear + spread_of(parts, centre))
+  local search = arc_search.resume(centre, parts, arc_search.key(parts, plan.count, clear, seen), {
+    radius = clear, first = clear, clear = clear, tally = {}, gather = gather, outer = outer,
+  })
+  search.carried, search.bound = nil, arc_search.bound(search, plan.count)
+  plan.radius = search.radius
+  local fits = fitting(e, unsound, seen, search)
   while true do
-    local kept, moving, taken, kept_turrets = M.adopted(group, own, plan, sound)
+    local kept, moving, taken, kept_turrets = adopting.standing(group, left, plan, sound)
     local at = {}
     if plan.count > #taken then
       local need = plan.count - #taken
-      at = spots.pick_along(e.surface, e.force, centre, gather, plan.radius, need, taken, fits)
+      at = spots.pick_along(e.surface, e.force, centre, search.gather, plan.radius, need, taken, fits)
     end
-    if at or plan.radius >= outer then
-      radii.last = plan.radius
-      return at, kept, moving, taken, kept_turrets, sound, tally, radii
+    if at or plan.radius >= search.outer or search.orders >= search.bound then
+      search.last = plan.radius
+      return at, kept, moving, taken, kept_turrets, sound, search
     end
-    plan.radius = math.min(plan.radius + spots.SPOT_GAP, outer)
+    plan.radius = math.min(plan.radius + spots.SPOT_GAP, search.outer)
+    if search.tested >= arc_search.BUDGET then
+      search.radius, search.carried = plan.radius, true
+      return nil, kept, moving, taken, kept_turrets, sound, search
+    end
   end
 end
 
@@ -339,11 +359,7 @@ local function middle_of(at, taken)
   return { x = x / n, y = y / n }
 end
 
--- The backline's home: the nearest point behind the middle of its spots `middle` (M.home, then
--- farther back and to either side along the arc by a spot's gap) where her body stands -- no
--- water, cliff or building (LuaSurface.can_place_entity of her character) -- and that is sound
--- (unsound_at); nil when none is.
-local function home_at(e, centre, middle, sound)
+function M.home_at(e, centre, middle, sound)
   local first = M.home(centre, middle)
   local length = math.max(u.distance(centre, first), 1e-6)
   local bx, by = (first.x - centre.x) / length, (first.y - centre.y) / length
@@ -382,11 +398,15 @@ local function short(group, item, count, has, text)
   return why
 end
 
-function M.camp_kit(group, per_member)
-  local function holds(m)
-    return held(m, tools.TURRET)
+function M.free_turrets(m)
+  return math.max(0, (ledger.free_count({ cid = m.cid }, tools.TURRET, held(m, tools.TURRET))))
+end
+
+function M.camp_kit(group, count)
+  local function holds(m) -- (her stand sets down at most STAND_TURRETS: camp_stand.shares)
+    return math.min(M.free_turrets(m), M.STAND_TURRETS)
   end
-  return short(group, tools.TURRET, per_member * #group, holds, "turret: #%d needs %d gun turrets, holds %d")
+  return short(group, tools.TURRET, count, holds, "turret: #%d needs %d gun turrets, holds %d")
 end
 
 -- The repair packs the backline takes (module header): the kept turrets' missing health and the
@@ -418,6 +438,104 @@ local function assign(group, list, taken, moving)
   end
 end
 
+-- Why an arc has no place: its search carried on to the next order ("turret: the backline's arc
+-- searched to radius R ..."), or -- it ran out, or past its bound (nest_arc_search.bound) --
+-- "turret: no place for N gun turrets of the backline ...".
+local function no_arc(search, missing, centre, part_count)
+  if search.carried then
+    arc_search.keep(search)
+    local text = "turret: the backline's arc searched to radius %.0f, %.0f off the nest (%d places"
+      .. " this order; carried on)"
+    return string.format(text, search.radius, search.clear, search.tested)
+  end
+  arc_search.forget(search)
+  local head = string.format("turret: no place for %d gun turrets of the backline at (%.0f,%.0f)",
+    missing, search.gather.x, search.gather.y)
+  local arc_text = string.format("arc round (%.0f,%.0f) of %d parts, radius %.0f-%.0f, %.0f off the nest",
+    centre.x, centre.y, part_count, search.first, search.last, search.clear)
+  if search.last < search.outer then
+    arc_text = string.format("%s, the search past its bound of %d orders", arc_text, search.bound)
+  end
+  return string.format("%s (%s; arc places off: %s)", head, arc_text, arc_search.told(search.tally))
+end
+
+-- The nest's structures as the backline's own (unit -> true): its keep-off is no other's.
+local function owned(parts)
+  local own = {}
+  for _, rec in ipairs(parts) do
+    own[rec.unit] = true
+  end
+  return own
+end
+
+-- The backline's place for `plan` -- its spots on the arc (arc), the home behind them (home_at),
+-- the lure's run back to it (lost_run): every test of the judge and of resite --: the spots and
+-- the adopted turrets (plan.home, plan.radius set), or nil, why and whether its search carried on.
+local function site(group, own, parts, evo, plan, gather, turret, left)
+  local at, kept, moving, taken, kept_turrets, sound, search =
+    arc(group, own, parts, evo, plan, gather, turret, left)
+  if not at then
+    return nil, no_arc(search, plan.count - #taken, plan.centre, #parts), search.carried
+  end
+  arc_search.forget(search)
+  local middle = middle_of(at, taken)
+  plan.home = M.home_at(group[1].e, plan.centre, middle, sound)
+  if not plan.home then
+    return nil, string.format("home: no place for the backline's home behind (%.0f,%.0f)", middle.x, middle.y)
+  end
+  local far = lost_run(group, parts, evo, plan.home)
+  if far then
+    return nil, far
+  end
+  return at, kept, moving, taken, kept_turrets
+end
+
+-- The members who place the spots `at` given (assign): each by the gun turrets she holds and the
+-- standing ones of hers she picks up (`moving`), past `given` (cid -> her spots given already);
+-- why the group is short of them ("turret: ..."), or nil.
+local function give_spots(group, at, moving, given)
+  local by_cid = {}
+  for _, rec in pairs(moving) do
+    by_cid[rec.holder] = (by_cid[rec.holder] or 0) + 1
+  end
+  local function turrets_has(m)
+    return turrets_of(m, by_cid) - (given[m.cid] or 0)
+  end
+  local why = short(group, tools.TURRET, #at, turrets_has, "turret: #%d needs %d gun turrets, holds %d")
+  if not why then
+    assign(group, at, given, by_cid)
+  end
+  return why
+end
+
+function M.resite(group, parts, evo, gather, backline, placed)
+  local forward, given = {}, {}
+  for _, spot in ipairs(backline.spots) do
+    if spot.forward then
+      forward[#forward + 1] = spot
+      given[spot.placer] = (given[spot.placer] or 0) + 1
+    end
+  end
+  local plan = { count = backline.count, centre = backline.centre, sight = backline.sight,
+    ammo = backline.ammo, each = backline.each }
+  local turret = tools.turret(group[1].e.force, backline.ammo)
+  local own = owned(parts)
+  local at, kept, moving = site(group, own, parts, evo, plan, gather, turret, adopting.of_order(placed))
+  if not at then
+    return false, kept, moving
+  end
+  local why = give_spots(group, at, moving, given)
+  if why then
+    return false, why, false
+  end
+  for _, spot in ipairs(forward) do
+    at[#at + 1] = spot
+  end
+  backline.spots, backline.home, backline.radius = at, plan.home, plan.radius
+  adopting.mark(backline, kept, moving)
+  return true
+end
+
 function M.judge(group, parts, evo, gather)
   local spawners = units.defenders(parts) > 0
   if not (spawners and M.usable(group)) then
@@ -428,42 +546,21 @@ function M.judge(group, parts, evo, gather)
   if not turret then
     return nil, "turret: no gun turret fires " .. ammo
   end
-  local count, rounds, on_each = sized(group, parts, evo, turret)
+  local near = M.near(group, parts, evo)
+  local count, rounds, on_each = sized(group, parts, evo, turret, near)
   if not count then
-    return nil, rounds
-  end
-  local centre, own = M.centre(parts), {}
-  for _, rec in ipairs(parts) do
-    own[rec.unit] = true
+    return nil, rounds .. tools.lifts(e.force, ammo) -- (the refusal names what lifts it, B1)
   end
   local each = math.max(1, math.ceil(rounds / count / turret.magazine - 1e-9))
-  local plan = { each = each, ammo = ammo, count = count, centre = centre }
-  local at, kept, moving, taken, kept_turrets, sound, tally, radii =
-    arc(group, own, parts, evo, plan, gather, turret)
+  local plan = { each = each, ammo = ammo, count = count, centre = M.centre(parts), sight = sight(parts, evo),
+    beyond = units.fought(parts, near) - units.defenders(parts) }
+  local own = owned(parts)
+  local at, kept, moving, _, kept_turrets =
+    site(group, own, parts, evo, plan, gather, turret, adopting.left_at(own))
   if not at then
-    local head = string.format("turret: no place for %d gun turrets of the backline at (%.0f,%.0f)",
-      count - #taken, gather.x, gather.y)
-    local arc_text = string.format("arc round (%.0f,%.0f) of %d parts, radius %.0f-%.0f, %.0f off the nest",
-      centre.x, centre.y, #parts, radii.first, radii.last, radii.clear)
-    return nil, string.format("%s (%s; arc places off: %s)", head, arc_text, told(tally))
+    return nil, kept
   end
-  local middle = middle_of(at, taken)
-  plan.home = home_at(e, centre, middle, sound)
-  if not plan.home then
-    return nil, string.format("home: no place for the backline's home behind (%.0f,%.0f)", middle.x, middle.y)
-  end
-  local far = lost_run(group, parts, evo, plan.home)
-  if far then
-    return nil, far
-  end
-  local by_cid = {}
-  for _, rec in pairs(moving) do
-    by_cid[rec.holder] = (by_cid[rec.holder] or 0) + 1
-  end
-  local function turrets_has(m)
-    return turrets_of(m, by_cid)
-  end
-  local why = short(group, tools.TURRET, #at, turrets_has, "turret: #%d needs %d gun turrets, holds %d")
+  local why = give_spots(group, at, moving, {})
   if why then
     return nil, why
   end
@@ -475,76 +572,9 @@ function M.judge(group, parts, evo, gather)
   if why then
     return nil, why
   end
-  assign(group, at, {}, by_cid)
-  plan.spots, plan.kept, plan.moving = at, kept, {}
-  for unit in pairs(moving) do
-    plan.moving[unit] = true
-  end
+  plan.spots = at
+  adopting.mark(plan, kept, moving)
   return plan
-end
-
--- Whether a standing turret `turret` serves the backline `plan` where it stands: within a spot's
--- gap of the arc, its place sound (`sound`: the spots' own checks), holding its share of
--- magazines; any other is picked up (moving).
-local function in_band(turret, plan, sound)
-  local off = math.abs(u.distance(plan.centre, turret.position) - plan.radius)
-  return off <= spots.SPOT_GAP and sound(turret.position) and turret.get_item_count(plan.ammo) >= plan.each
-end
-
-function M.adopted(group, own, plan, sound)
-  local members = {}
-  for _, m in ipairs(group) do
-    members[m.cid] = true
-  end
-  local kept, moving, taken, kept_turrets = {}, {}, {}, {}
-  for _, rec in ipairs(turrets_left.standing(own)) do
-    local turret = rec.turret
-    if #taken < plan.count and in_band(turret, plan, sound) then
-      kept[turret.unit_number], taken[#taken + 1] = true, turret.position
-      kept_turrets[#kept_turrets + 1] = turret
-    elseif members[rec.holder] then
-      moving[turret.unit_number] = rec
-    end
-  end
-  return kept, moving, taken, kept_turrets
-end
-
--- Whether `spot` lies off every worm's keep-off of `parts` for her body `e`, on ground a turret
--- stands on (nest_turret_spots.state: pick leaves the ground to a test it is given).
-local function off_worms(e, parts)
-  local worms = {}
-  for _, rec in ipairs(parts) do
-    worms[#worms + 1] = rec.type == "turret" and rec or nil
-  end
-  return function(spot)
-    return threat.off_worms(e, spot, worms) and spots.state(e.surface, e.force, spot) ~= nil
-  end
-end
-
-function M.forward(group, parts, backline, spare)
-  local given, rooms, extra = {}, {}, 0
-  for _, spot in ipairs(backline.spots) do
-    given[spot.placer] = (given[spot.placer] or 0) + 1
-  end
-  for _, m in ipairs(group) do
-    local turrets = held(m, tools.TURRET) - (given[m.cid] or 0)
-    local n = math.max(0, math.min(turrets, math.floor((spare[m.cid] or 0) / backline.each)))
-    rooms[#rooms + 1] = { cid = m.cid, n = n }
-    extra = extra + n
-  end
-  local e = group[1].e
-  local range = tools.turret(e.force, backline.ammo).range - u.ARRIVE
-  local centre, home = backline.centre, backline.home
-  local at = extra > 0
-    and spots.pick(e.surface, e.force, centre, home, range, extra, backline.spots, off_worms(e, parts))
-  local i = 1
-  for _, room in ipairs(at and rooms or {}) do
-    for _ = 1, room.n do
-      local spot = at[i]
-      spot.forward, spot.placer, i = true, room.cid, i + 1
-      backline.spots[#backline.spots + 1] = spot
-    end
-  end
 end
 
 function M.magazines(backline, cid)

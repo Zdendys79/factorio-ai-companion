@@ -4,9 +4,11 @@
 -- the line that feeds it, a wrong item jamming its output.
 local u = require("commands.init")
 local R = require("commands.reservations")
+local ArmsKept = require("commands.arms_kept")
 local lines = require("commands.upkeep_lines")
 local N = require("commands.upkeep_need")
 local Regs = require("commands.upkeep_feed_regs")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -80,30 +82,21 @@ local function input_of(recipe)
   return nil
 end
 
--- Whether `item` is one of the recipe's products.
-local function makes(recipe, item)
-  for _, p in pairs(recipe.products) do
-    if p.name == item then
-      return true
-    end
-  end
-  return false
-end
-
 -- A wrong item in a furnace's output: name, count -- or nil.
 local function wrong_output(e, recipe)
   local inv = e.get_inventory(defines.inventory.crafter_output)
   for _, it in pairs((inv and inv.get_contents()) or {}) do
-    if not makes(recipe, it.name) then
+    if not Fit.makes(recipe, it.name) then
       return it.name, it.count
     end
   end
   return nil
 end
 
--- Her unreserved count of `item`.
+-- Her unreserved count of `item` she may give (her own arms kept: arms_kept.givable).
 function M.free_of(c, item)
-  return c.entity.get_main_inventory().get_item_count(item) - R.get_of(c.entity, item)
+  local free = c.entity.get_main_inventory().get_item_count(item) - R.get_of(c.entity, item)
+  return free > 0 and ArmsKept.givable(c, item, free) or free
 end
 
 -- A furnace recipe's seconds per craft in `e` and its target seconds of input:

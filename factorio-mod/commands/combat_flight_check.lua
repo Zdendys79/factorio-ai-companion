@@ -9,8 +9,16 @@
 --   stalled(cid, e, flight) -- a walk that left her in place STALL_TICKS: a fault, path asked again
 --   refuge_of(e, rec, flight, group, backed) -- a flight's refuge from units (P28): her backline
 --                               (`backed`), else our armed turret -- any in reach once a flight
---                               was renewed; none for a flight off a place (a nest's reach, acid:
---                               its goal is off it)
+--                               was renewed --, each only away from the units (farther from their
+--                               centre than she stands: a flight's goal leads off the danger);
+--                               none for a flight off a place (a nest's reach, acid: its goal is
+--                               off it)
+--   refuge_lost(e, flight, group, backed, stand_tiles) -- whether her flight's refuge from units
+--                               (refuge_of's: flight.armed_refuge) is one no more: no armed turret
+--                               of hers holds it (her backline no
+--                               longer armed, `backed`; its turret emptied or destroyed), or -- she
+--                               not yet at it -- it lies toward the units (combat_loop: a flight
+--                               away instead, never on into them)
 --   at_haven(cid, e, rec, flight, group, stand_tiles, bound) -- at her refuge from units that do
 --                               not catch her: "circle" (she runs round it, units in her watch,
 --                               at most `bound` ticks a fight -- rec.refuge_since, kept across
@@ -37,8 +45,18 @@
 --                               her backline's home (`home`), an armed guard she may join (`may`)
 --                               or a gun turret -- there she fights, whatever the units' speed
 --                               (P28: the turrets kill them)
---   hold_goal(cid, e, rec, group, may, ours) -- a held flight's refuge, its way off, and whether
---                               the units outrun her (module body)
+--   off_units(e, q, group) -- `q` when it is a flight's goal away from the units of `group` (her
+--                               way to it never draws nearer their centre than she stands; no
+--                               centre: any), else nil -- the one rule of every goal of a flight
+--   flight_of(cid, e, group, why, turn, bounds) -- a new flight's record from `group` (`bounds`:
+--                               its limit, her health at the fight's first flight, the fight's
+--                               failed goals, `may` her join test): bounded from where it begins;
+--                               a group she cannot outrun and no turn: her refuge (combat_flight
+--                               .refuge: a gun turret or an armed guard, to fight there) while it
+--                               leads off the units (off_units)
+--   hold_goal(cid, e, rec, group, may, ours) -- a held flight's refuge (only one that leads
+--                               off the units, as every flight's goal), its way off, and
+--                               whether the units outrun her (module body)
 --   standing(rec, group, e)  -- whether she stands held (the hold found no haven and no escape
 --                               spot: rec.held.stand) and nothing changed since -- the same count
 --                               of units in her watch, her place within ARRIVE, no health lost --
@@ -131,12 +149,52 @@ function M.stalled(cid, e, flight)
   storage.walking_queues[cid] = queue
 end
 
+-- Whether her way to `refuge` leads away from the units of `group`: it never draws nearer their
+-- centre than she stands -- its first step not toward them (a flight's goal leads off the
+-- danger, never past or into the units she flees).
+local function leads_off(e, refuge, group)
+  if not group.x then
+    return true
+  end
+  local p = e.position
+  return (refuge.x - p.x) * (group.x - p.x) + (refuge.y - p.y) * (group.y - p.y) <= 0
+end
+
+function M.off_units(e, q, group)
+  return q and leads_off(e, q, group) and q or nil
+end
+local off_units = M.off_units
+
 function M.refuge_of(e, rec, flight, group, backed)
   if not (group.units and #group.units > 0) then
     return nil
   end
   local turret = rec.renewals and flight_way.turret_refuge(e, flight.limit)
-  return backed or turret or flight_way.caught_refuge(e, group, flight.limit)
+  flight.armed_refuge = off_units(e, backed, group) or off_units(e, turret, group)
+    or off_units(e, flight_way.caught_refuge(e, group, flight.limit), group)
+  return flight.armed_refuge
+end
+
+-- Whether an armed gun turret of hers stands within ARRIVE of `p` (a turret refuge's place).
+local function armed_at(e, p)
+  local found = e.surface.find_entities_filtered({ position = p, radius = u.ARRIVE, force = e.force,
+    type = "ammo-turret" })
+  for _, turret in pairs(found) do
+    local ammo = turret.get_inventory(defines.inventory.turret_ammo)
+    if ammo and not ammo.is_empty() then
+      return true
+    end
+  end
+  return false
+end
+
+function M.refuge_lost(e, flight, group, backed, stand_tiles)
+  local refuge, armed = flight.refuge, flight.armed_refuge
+  if not (refuge and armed and u.distance(refuge, armed) < 0.01 and group.units and #group.units > 0) then
+    return false -- (a haven of a hold -- her base, a guard -- is no turret's refuge)
+  end
+  local held = (backed and u.distance(backed, refuge) <= u.ARRIVE) or armed_at(e, refuge)
+  return not held or (u.distance(e.position, refuge) > stand_tiles and not leads_off(e, refuge, group))
 end
 
 -- At her flight's refuge (within `stand_tiles`) from units that do not catch her: "circle" -- she
@@ -271,12 +329,33 @@ function M.at_refuge(cid, e, home, stand, may)
     or (flight_way.refuge(cid, e, stand, may) or flight_way.turret_refuge(e, stand)) ~= nil
 end
 
+function M.flight_of(cid, e, group, why, turn, bounds)
+  local limit = bounds.limit
+  local caught = group.units ~= nil and not flight_way.escapes(e, group)
+  local refuge = not turn and caught and flight_way.refuge(cid, e, limit, bounds.may)
+  return {
+    from = { x = e.position.x, y = e.position.y },
+    threat = threat.units_fled(group, why), -- (whose units: nest_gather.unsafe)
+    source = threat.fled_from(group),
+    started = game.tick,
+    limit = limit,
+    distance = math.min(group.pursue_distance or 0, limit),
+    ticks = group.pursue_ticks or 0,
+    health = bounds.health, -- (her bites since the fight's first flight: doomed)
+    why = why,
+    turn = turn,
+    failed = bounds.failed,
+    refuge = off_units(e, refuge or nil, group),
+  }
+end
+
 function M.hold_goal(cid, e, rec, group, may, ours)
   local flight = rec.flight
   local outrun = not (flight.unarmed or rec.disengaged) and faster(e, group)
-  local haven = ours or flight_way.turret_refuge(e, flight.limit)
+  -- (every goal of a flight by the one rule: away from the units, never toward them)
+  local haven = off_units(e, ours, group) or off_units(e, flight_way.turret_refuge(e, flight.limit), group)
   if not (haven or outrun) then
-    haven = flight_way.haven(cid, e, flight.limit, may, group.units, rec.failed)
+    haven = off_units(e, flight_way.haven(cid, e, flight.limit, may, group.units, rec.failed), group)
   end
   local far = haven and u.distance(e.position, haven) > u.ARRIVE and haven or nil
   local away = not (far or outrun) and flight_way.off_mass(e, group.units, flight.limit) or nil

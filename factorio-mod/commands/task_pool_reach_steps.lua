@@ -59,9 +59,9 @@ end
 
 -- {type="wire_chain", x=, y=, reach=R, links={{fx, fy, from_belt, x, y, signal, comparator,
 -- constant}, ...}}: a part of the mall's circuit chain laid where she stands -- the pool walks her
--- to within R of (x, y) first, every link's two ends within her reach from there
--- (inserter_circuit.chain). Result {wired = n links}; the first link that fails fails the step
--- with its own reason.
+-- toward (x, y) until every link's two ends lie within her reach (targeting.in_reach), then
+-- lays them (inserter_circuit.chain). Result {wired = n links}; the first link that fails fails
+-- the step with its own reason.
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_wire_chain(c, _t, step)
   if type(step.links) ~= "table" or #step.links == 0 then

@@ -399,7 +399,7 @@ end
 -- just do `q.approach_deadline = u.approach_deadline(c.entity.position, target_pos)`
 -- (or assign the return value to whatever deadline field they use, e.g.
 -- step_away_deadline) instead of repeating the math.max/math.floor expression. `length`: the
--- planned walk's length where it is no straight line (a way round: camp_hold.length).
+-- planned walk's length where it is no straight line (a way round: walk_nest_way.length).
 M.APPROACH_TICKS_PER_TILE = 25
 -- Tiles from a walking queue's goal within which she has arrived (control.lua's walking queues).
 M.ARRIVE = 2
@@ -466,15 +466,22 @@ local function angle_direction(dx, dy)
   return defines.direction.east
 end
 
+-- The walker's dead zone: she stops once her goal lies within it on both axes -- anywhere in
+-- the goal's tile, up to 0.71 from its centre (stand_spot.serves).
+M.WALK_DEAD = 0.5
+-- The ticks between two steerings of a walk (control.lua's on_nth_tick(5)): she covers this many
+-- ticks of her running speed before her direction is looked at again (stand_spot.serves).
+M.WALK_UPDATE_TICKS = 5
+
 -- The 8-way walking direction from `from` toward `to`, or nil when `to` lies within
--- `dead` (default 0.5) on both axes. A walker steering onto a precise spot passes a
+-- `dead` (default WALK_DEAD) on both axes. A walker steering onto a precise spot passes a
 -- smaller `dead` (control.lua: the shifted walk start, which can lie under 0.5 away).
 -- With `lateral` (control.lua: a tight waypoint) an axis counts only when `to` lies more
 -- than `lateral` off on it: a goal 0.4 aside and 2 ahead is a diagonal (she squares up
 -- before a gap), one 0.2 aside is straight on.
 function M.get_direction(from, to, dead, lateral)
   local dx, dy = to.x - from.x, to.y - from.y
-  local dz = dead or 0.5
+  local dz = dead or M.WALK_DEAD
   if math.abs(dx) < dz and math.abs(dy) < dz then
     return nil
   end

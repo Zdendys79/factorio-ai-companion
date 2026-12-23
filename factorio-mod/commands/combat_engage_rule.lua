@@ -8,6 +8,10 @@
 --                                       from a stalemate or a worm)
 --   cornered(rec, e, group, kit, nums) -- whether units that outrun her, once she fled the fight,
 --                                       are fought (stands_ground; combat_loop's decide)
+--   judged(cid, rec, e, group, kit, nums) -- whether she fights `group`, its seconds and why:
+--                                       "killable" alone, else taken's reason; false with none
+--                                       (her own turrets, then the companions who reach her
+--                                       fight in time, are combat_loop's decide's next asks)
 --   taken(cid, rec, e, group, kit, nums) -- why she fights a group she does not kill above her reserve:
 --                                       "cornered" (cornered), "doomed" (doomed: her flight is sure
 --                                       death, and the fight it turned into goes on), "expected"
@@ -45,11 +49,12 @@
 --                                       one look's run (on a clearing's walk a fight starts
 --                                       only there)
 --   walks_on(cid, e, rec, group, nums, can, look_ticks) -- whether her clearing's walk goes on past
---                                       `group` out of her reach: one she kills (`can`), any
---                                       while she walks to lure the nest's units to its backline
+--                                       `group` out of her reach: one she kills (`can`), one no
+--                                       larger than her order reckoned (nest_clear.expected) while
+--                                       she walks to lure the nest's units to its backline
 --                                       (nest_clear.luring), or -- her errand not yet begun too --
---                                       before the fight the nest's own units at home
---                                       (nest_clear.unroused)
+--                                       before the fight, or in the lure at her backline's home,
+--                                       the nest's own units at home (nest_clear.unroused, as large)
 --   skipped(cid, rec) / fought_worm(cid, rec) -- the clearing's structures her look skips / the
 --                       worm whose spit is her technique's fire
 --   mill_here(cid, e) -- her step milling where she stands (a fixed centre: storage.mill_at)
@@ -172,6 +177,15 @@ function M.doomed(e, flight, group, kit)
     and flight_way.turret_refuge(e, flight_way.reach(e, group)) == nil
 end
 
+function M.judged(cid, rec, e, group, kit, nums)
+  local can, seconds = M.killable(e, group, kit, nums)
+  if can then
+    return true, seconds, "killable"
+  end
+  local why = M.taken(cid, rec, e, group, kit, nums)
+  return why ~= nil, why and group.rounds / nums.rate, why
+end
+
 function M.taken(cid, rec, e, group, kit, nums)
   if not (kit and nums) then
     return nil -- (no usable gun: no fight to take -- she flees)
@@ -261,8 +275,10 @@ function M.stays(cid, e, group, kit, nums, refuge, stand_tiles, look_ticks)
   end
   -- (a stand of her own turrets, once set beside her, is fought on: each look's judge only tops it
   -- up or adds a turret -- its refusal, the one-magazine margin too, never ends the fight and
-  -- leaves the turrets behind; only her reserve or a doomed turn does)
-  local set = stand.standing(cid, e, stand_tiles) and e.health >= threat.RESERVE_SHARE * e.max_health
+  -- leaves the turrets behind; only her reserve or a doomed turn does -- and the reserve not
+  -- against units that outrun her: no flight succeeds, the stand is where she loses least)
+  local kept = e.health >= threat.RESERVE_SHARE * e.max_health or not flight_way.escapes(e, group)
+  local set = stand.standing(cid, e, stand_tiles) and kept
   return (stand.ready(cid, e, group, kit, nums, stand_tiles) or set) and "fight" or nil
 end
 
@@ -282,7 +298,8 @@ function M.in_reach(e, group, nums, look_ticks)
 end
 
 function M.walks_on(cid, e, rec, group, nums, can, look_ticks)
-  local walking = rec ~= nil and rec.state == "clear" and (can or nest_clear.luring(cid))
+  local walking = rec ~= nil and rec.state == "clear"
+    and (can or (nest_clear.luring(cid) and nest_clear.expected(cid, group)))
   if not (walking or (nums and nest_clear.unroused(cid, e, group))) then
     return false
   end

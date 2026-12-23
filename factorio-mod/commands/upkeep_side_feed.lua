@@ -25,7 +25,8 @@
 --   is filled on purpose only while it holds under one stack -- then she fells the nearest
 --   trees (an ensure_item step with no_pull, bounded in trees by task_pool_ensure_item and in
 --   time by FELL_MAX_TICKS) for what it lacks of FELL_STACKS stacks (one trip per stack used),
---   less her own wood above her keep (the put-away brings that), and inserts it; a felling that
+--   less her own free wood above her keep (the put-away brings that; what her tasks reserve --
+--   a build step's felled wood too -- is not hers to give), and inserts it; a felling that
 --   ended short holds the chest off like any failure (the wood it brought goes in by the
 --   put-away), only one that reached its target ends the back-off; one task
 --   per companion at a time, a chest under another companion's task left to her; a failed or
@@ -38,6 +39,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
+local R = require("commands.reservations")
 local roles = require("commands.chest_roles")
 local F = require("commands.upkeep_feeds")
 local FuelKeep = require("commands.upkeep_fuel_keep")
@@ -226,11 +228,12 @@ local function submit(s, cid, c, low, steps)
 end
 
 -- Why the pole cell's low wood chest `low` gets no felling now, or nil with its steps (module
--- header): the nearest trees felled for what it lacks of a stack, less her own wood above her
--- keep, and that put in.
-local function fell_plan(c, low)
+-- header): the nearest trees felled for what it lacks of a stack, less her own free wood above
+-- her keep, and that put in.
+local function fell_plan(cid, c, low)
   local inv = c.entity.get_main_inventory()
-  local have = inv.get_item_count(M.WOOD)
+  -- (her free wood: what her tasks reserve -- a build step's felled wood too -- is theirs)
+  local have = math.max(0, inv.get_item_count(M.WOOD) - R.get(cid, M.WOOD))
   local above_keep = math.max(0, have - FuelKeep.wood_keep(c))
   local chest_room = low.entity.get_inventory(defines.inventory.chest).get_insertable_count(M.WOOD)
   local her_room = inv.get_insertable_count(M.WOOD)
@@ -259,9 +262,9 @@ local function fell_plan(c, low)
 end
 
 -- Why the low chest `low` gets no task now, or nil with its steps.
-local function plan_for(c, low)
+local function plan_for(cid, c, low)
   if low.item == M.WOOD then
-    return fell_plan(c, low)
+    return fell_plan(cid, c, low)
   end
   local store, share = nearest_store(c, low.item, low.entity.position)
   if not store then
@@ -282,7 +285,7 @@ end
 local function judge(s, cid, c, log_once)
   local waits, chosen = {}, false
   for _, low in ipairs(low_chests(s, c)) do
-    local why, steps = plan_for(c, low)
+    local why, steps = plan_for(cid, c, low)
     if why then
       waits[low.item] = waits[low.item] or why
     elseif not chosen then

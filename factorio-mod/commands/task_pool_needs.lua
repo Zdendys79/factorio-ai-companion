@@ -3,6 +3,7 @@
 -- and a task whose needs stay unmet too long failed.
 local u = require("commands.init")
 local R = require("commands.reservations")
+local ArmsKept = require("commands.arms_kept")
 local ledger = require("commands.task_pool_ledger")
 local targeting = require("commands.task_pool_targeting")
 local priority = require("commands.priority")
@@ -126,11 +127,12 @@ local function still_active(ids)
 end
 
 -- The task's needs reserved from what her inventory holds free.
-local function reserve(t, inv)
+local function reserve(t, c, inv)
   for item, deficit in pairs(t.needs) do
     local have = inv.get_item_count(item)
     local already_reserved = R.get(t.cid, item)
-    local available = math.max(0, have - already_reserved)
+    -- (her own arms are no task's: arms_kept.givable)
+    local available = ArmsKept.givable(c, item, math.max(0, have - already_reserved), t.steps)
     local take = math.min(available, deficit)
     if take > 0 then
       R.add(t.cid, item, take)
@@ -160,7 +162,7 @@ local function reserve_all(ids, epoch_changed)
         storage.inv_count_cache[t.cid] = total
       end
       if changed[t.cid] or epoch_changed then
-        reserve(t, inv)
+        reserve(t, c, inv)
       end
     end
   end

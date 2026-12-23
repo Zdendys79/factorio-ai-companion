@@ -198,6 +198,7 @@ local function none_found(cid, q, why)
     return
   end
   u.log_error(why, "gather_queue")
+  q.none_why = why -- (the step that asked for it names it in its failure)
   q.run_end_tick = game.tick
   if q.walk and storage.walking_queues[cid] == q.walk then
     storage.walking_queues[cid] = nil -- (its own walk ends with it)

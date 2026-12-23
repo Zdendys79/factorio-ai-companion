@@ -14,10 +14,13 @@
 --   the tick her packs first found such a lab and never reset while they do: it wins over every other
 --   step within a bound (PRIORITY 3, below the arms' fill, is past a starving burner's need in two
 --   doublings, past a dark plant's in three), kept up to date on every scan -- but while a wave hits
---   her surface (attack_book.hot) or a turret wants ammo she holds or can craft (upkeep_turret.any_dry)
---   it stays at PRIORITY, below the arms (upkeep_carry.ARMS_PRIORITY): the base is defended first;
+--   her surface (attack_book.hot) it stays at PRIORITY, below the arms (upkeep_carry.ARMS_PRIORITY):
+--   the base is defended first (P28); with no wave, a turret that wants ammo she holds or can craft
+--   (upkeep_turret.any_dry) holds it there only DRY_BOUND_TICKS from that tick, and never while she
+--   stands within NEAR tiles of the lab (the packs in her hands go in on her way: one step);
 -- - a task that failed holds its lab off FAIL_BACKOFF_TICKS for that pack, logged with [WHY];
 -- - status(cid), stop(cid, acting), has_tasks(cid): the upkeep's part interface.
+local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
 local base_map = require("commands.base_map")
 local R = require("commands.reservations")
@@ -31,6 +34,10 @@ local priority = require("commands.priority")
 local M = {}
 
 M.PRIORITY = Carry.ARMS_PRIORITY - 1 -- (below the arms' fill: the base is defended first)
+-- the longest a dry turret holds the fill back with no wave at the base: a turret fill's craft of its
+-- magazines and its walk (arms_ready.BOUND_TICKS, the same span her keep may hold an errand)
+M.DRY_BOUND_TICKS = 7200
+M.NEAR = 10 -- tiles: her reach, within which the packs go in with no walk worth yielding
 local FAIL_BACKOFF_TICKS = 3600
 
 function M.init()
@@ -45,11 +52,16 @@ function M.init()
   return s
 end
 
--- The fill's priority for her packs that first found a lab at tick `since` (module header): held
--- at PRIORITY while the base needs its arms first.
-local function fill_priority(c, since)
+-- The fill's priority for her packs that first found a lab at tick `since`, the lab at `at` (module
+-- header): held at PRIORITY while a wave hits, or for a bounded span while a turret is dry and she is
+-- not near the lab.
+local function fill_priority(c, since, at)
   local e = c.entity
-  if attack_book.hot(e.surface.index) or Turret.any_dry(e) then
+  if attack_book.hot(e.surface.index) then
+    return M.PRIORITY
+  end
+  local near = at and u.distance(e.position, at) <= M.NEAR
+  if not near and game.tick - since < M.DRY_BOUND_TICKS and Turret.any_dry(e) then
     return M.PRIORITY
   end
   return priority.doubled(M.PRIORITY, since, Surplus.DOUBLING_TICKS)
@@ -157,14 +169,14 @@ local function submit(s, cid, c, fill)
   local since = s.since[cid]
   local r = ledger.submit_task(cid, {
     { type = "insert", x = p.x, y = p.y, entity = fill.lab.name, item = fill.pack, count = fill.count },
-  }, "upkeep", fill_priority(c, since))
+  }, "upkeep", fill_priority(c, since, p))
   if not r.task_id then
     log("[ai-companion] upkeep lab fill: not submitted: " .. tostring(r.error))
     return
   end
   local t = storage.tasks[r.task_id]
   t.aged_from = since
-  t.priority = fill_priority(c, since)
+  t.priority = fill_priority(c, since, p)
   s.tasks[cid], s.lab[cid] = r.task_id, fill.key
   log(
     string.format(
@@ -184,7 +196,7 @@ function M.scan(cid, c, _acting, _log_once)
   forget_backoffs(s)
   local open = prune(s, cid)
   if open then
-    open.priority = fill_priority(c, open.aged_from or game.tick)
+    open.priority = fill_priority(c, open.aged_from or game.tick, open.steps and open.steps[1])
     return
   end
   local inv = c.entity.get_main_inventory()

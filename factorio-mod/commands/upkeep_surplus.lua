@@ -48,6 +48,7 @@
 -- hers is ready -- into a chest anywhere on the surface when none within RADIUS has room.
 local u = require("commands.init")
 local R = require("commands.reservations")
+local ArmsKept = require("commands.arms_kept")
 local ledger = require("commands.task_pool_ledger")
 local Stock = require("commands.upkeep_stock")
 local Ask = require("commands.upkeep_surplus_ask")
@@ -209,7 +210,7 @@ end
 -- The surplus scan of one companion (module header). `acting(task_id)`: whether that
 -- task is her current step; `log_once(book, cid, key, every, msg)`: the upkeep's books.
 -- What she holds of `item` above what tasks reserved (this part's own open task's unused
--- reservation counted back) and what the controller holds.
+-- reservation counted back), what the controller holds and her own arms.
 local function free_of(k, item)
   -- (what OTHER open tasks reserved is theirs, not a surplus -- the ledger's
   -- storage.reserved less this part's own open task's unused reservation (review:
@@ -221,7 +222,9 @@ local function free_of(k, item)
     own = (t.reserved[item] or 0) - ((t.consumed and t.consumed[item]) or 0)
   end
   local cid = k.cid
-  return k.inv.get_item_count(item) - R.get(cid, item) + own - Hold.held(cid, item)
+  local free = k.inv.get_item_count(item) - R.get(cid, item) + own - Hold.held(cid, item)
+  -- (her own arms are no surplus: arms_kept.givable)
+  return free > 0 and ArmsKept.givable(k.c, item, free) or free
 end
 
 -- A fuel's keep (in stacks; nil: none of it put away now) and its target (in items).

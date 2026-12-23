@@ -136,6 +136,7 @@ local function death_of(cid, ev)
     force = ev.force and ev.force.name or "unknown",
     damage_type = ev.damage_type and ev.damage_type.name or "unknown",
     state = fight and fight.state or "idle",
+    move = fight and fight.move or "none", -- (her last fight move: kite, close, circle, round)
     step = step_of(cid),
   }
 end
@@ -169,7 +170,8 @@ local function nest_part_died(ev)
   return true
 end
 
--- Her death booked and logged: who killed her, where, her fight's state and her step; a nest
+-- Her death booked and logged: who killed her, where, her fight's state, her last fight move and
+-- her task pool's step (not a move: "none" is no task step under way); a nest
 -- structure's death told (nest_part_died).
 function M.on_died(ev)
   if nest_part_died(ev) then
@@ -184,7 +186,7 @@ function M.on_died(ev)
   storage.dead_companions = storage.dead_companions or {}
   storage.dead_companions[cid] = death
   local by = "killed by " .. death.cause .. " (" .. death.force .. ")"
-  M.change(cid, entity, "death", by, death.state .. ", step " .. death.step)
+  M.change(cid, entity, "death", by, death.state .. ", move " .. death.move .. ", task step " .. death.step)
 end
 
 -- The fights and the deaths for Python (string keys: a JSON object); her waits for magazines

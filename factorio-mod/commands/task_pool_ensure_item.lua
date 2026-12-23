@@ -7,6 +7,7 @@
 
 local R = require("commands.reservations")
 local Hold = require("commands.controller_hold")
+local Gathered = require("commands.task_pool_ensure_gathered")
 local wood_pick = require("commands.task_pool_wood_pick")
 local queues = require("commands.queues")
 local fetch = require("commands.task_pool_fetch")
@@ -15,6 +16,8 @@ local Policy = require("commands.hand_craft_policy")
 local Waits = require("commands.task_pool_ensure_waits")
 local Surplus = require("commands.stock_surplus")
 local Claims = require("commands.task_pool_claims")
+local ArmsKept = require("commands.arms_kept")
+local Makers = require("commands.smelt_makers")
 
 local M = {}
 
@@ -50,6 +53,9 @@ M.NO_MINE_REASON = NO_MINE_REASON
 M.STOCK_REASON = "stock: none taken of "
 -- an arms step's failure where it would wait (option `arms`: task_pool_ensure_step.act)
 M.ARMS_REASON = "arms: no wait for "
+-- the start of a step's failure where it would wait for a smelt no machine of ours makes now
+-- (smelt_makers.working)
+M.NO_MAKER_REASON = "no maker of "
 -- the start of a step's failure where it found no store and a drill of it stands
 -- (task_pool_ensure_waits)
 M.DRILL_WAIT_REASON = Waits.DRILL_WAIT_REASON
@@ -112,7 +118,7 @@ end
 -- 6000-tick give-up); used by every check of start_ensure_item_action (the raw gather's
 -- deficit, the smelt pull, the craft's ingredients -- a second review: the first fix
 -- covered only this first check)
-local function held_counter(inv, t, need)
+local function held_counter(c, inv, t, need)
   return function(item)
     -- raw (the step's option -- the upkeep's getting material): the item counts as all
     -- she holds of it (review: reservations made while she mined moved the target, and
@@ -121,12 +127,15 @@ local function held_counter(inv, t, need)
       return inv.get_item_count(item)
     end
     -- this task's own part of storage.reserved: its reservation less what its steps
-    -- used up already (ledger.consume took that out of storage.reserved)
-    local others = R.get(t.cid, item) - R.own_unused(t, item)
-    return inv.get_item_count(item)
+    -- used up already (ledger.consume took that out of storage.reserved), and what its
+    -- step gathered (task_pool_ensure_gathered)
+    local others = R.get(t.cid, item) - R.own_unused(t, item) - Gathered.own(t, item)
+    local free = inv.get_item_count(item)
       - math.max(0, others)
       - Hold.held_stock(t.cid, item, t.stock_owners, t.priority)
       - Claims.above(t, item, inv)
+    -- (her own arms are no build's: arms_kept.givable -- an arms step list's own count them)
+    return free > 0 and ArmsKept.givable(c, item, free, t.steps) or free
   end
 end
 
@@ -167,6 +176,43 @@ local function ensure_wood(c, t, need, held)
   return "chop"
 end
 
+-- A raw material no store gives now (see raw_from_stores; `barred`: the refusal when every
+-- store holding it lies beyond a seen nest): what to return, or nil, nil when she is to mine it
+-- by hand.
+-- @return string|nil kind, string|nil err
+local function raw_without_store(c, cid, t, need, deficit, barred)
+  -- (stock: her own stock's top-up -- upkeep_carry -- takes a raw material from the stores
+  -- alone: never mined, no drill awaited, no shortage reported; P3: by hand she mines only what
+  -- a task needs, never to stock her inventory)
+  if need.stock then
+    return nil, barred or (M.STOCK_REASON .. need.item .. " (no store holds it)")
+  end
+  if Stores.can_be_had(cid, c, need.item) then
+    -- (no_wait: a pick from what the stores hold now, never a wait for the drills -- the
+    -- controller's coal rescue: its upkeep burns the coal the drills bring meanwhile, and
+    -- the controller builds more drills instead)
+    if need.no_wait then
+      Stores.report(cid, need.item, deficit)
+      return nil,
+        Waits.DRILL_WAIT_REASON .. need.item .. " holds it now; no_wait: a pick only, the drills not awaited"
+    end
+    return Waits.raw_drill_wait(cid, t, need, deficit)
+  end
+  if barred then
+    return nil, barred
+  end
+  -- (no_mine: the controller mines itself while no drill of it can be had -- its
+  -- own patch choice, e.g. away from its drills' ore; the step only fetches; "never":
+  -- the furnace feed's, nobody mines -- the shortage reported as not mined)
+  if need.no_mine then
+    -- (the controller's hand mining is a shortage too -- review: it was unseen)
+    Stores.report(cid, need.item, deficit, need.no_mine ~= "never")
+    return nil, NO_MINE_REASON .. need.item .. " (no store holds it, no drill of it " .. "with a chest)"
+  end
+  Stores.report(cid, need.item, deficit, true)
+  return nil, nil
+end
+
 -- A raw material from the stores (see ensure_raw): what to return, or nil, nil when she
 -- is to mine it by hand.
 -- @return string|nil kind, string|nil err
@@ -185,6 +231,10 @@ local function raw_from_stores(c, cid, t, need, held, inv, deficit)
     return nil, no_path
   end
   local fetched, got = fetch.start(c, t, need.item, deficit)
+  -- (every store holding it beyond a seen nest: as no store -- the safe drills' wait goes on as
+  -- without it; where the step would fail or mine by hand instead, the refusal is its failure: a
+  -- step a fight held)
+  local barred = fetched == "barred" and got or nil
   -- (only a take starts the wait anew -- here, or a fetch walk's, task_pool_fetch.poll:
   -- review, a walk to an unreachable chest that reset it kept the wait for ever)
   if fetched == "fetch" then
@@ -197,33 +247,7 @@ local function raw_from_stores(c, cid, t, need, held, inv, deficit)
     end
     return "push" -- (the rest from the next place: judged again next tick)
   end
-  -- (stock: her own stock's top-up -- upkeep_carry -- takes a raw material from the stores
-  -- alone: never mined, no drill awaited, no shortage reported; P3: by hand she mines only what
-  -- a task needs, never to stock her inventory)
-  if need.stock then
-    return nil, M.STOCK_REASON .. need.item .. " (no store holds it)"
-  end
-  if Stores.can_be_had(cid, c, need.item) then
-    -- (no_wait: a pick from what the stores hold now, never a wait for the drills -- the
-    -- controller's coal rescue: its upkeep burns the coal the drills bring meanwhile, and
-    -- the controller builds more drills instead)
-    if need.no_wait then
-      Stores.report(cid, need.item, deficit)
-      return nil,
-        Waits.DRILL_WAIT_REASON .. need.item .. " holds it now; no_wait: a pick only, the drills not awaited"
-    end
-    return Waits.raw_drill_wait(cid, t, need, deficit)
-  end
-  -- (no_mine: the controller mines itself while no drill of it can be had -- its
-  -- own patch choice, e.g. away from its drills' ore; the step only fetches; "never":
-  -- the furnace feed's, nobody mines -- the shortage reported as not mined)
-  if need.no_mine then
-    -- (the controller's hand mining is a shortage too -- review: it was unseen)
-    Stores.report(cid, need.item, deficit, need.no_mine ~= "never")
-    return nil, NO_MINE_REASON .. need.item .. " (no store holds it, no drill of it " .. "with a chest)"
-  end
-  Stores.report(cid, need.item, deficit, true)
-  return nil, nil
+  return raw_without_store(c, cid, t, need, deficit, barred)
 end
 
 -- A raw/minable resource (ore/coal/stone, no recipe): from the stores, else gathered.
@@ -264,12 +288,16 @@ local function ensure_raw(c, cid, t, need, held, inv)
   t.ctx.gather_attempts = t.ctx.gather_attempts or {}
   t.ctx.gather_attempts[need.item] = (t.ctx.gather_attempts[need.item] or 0) + 1
   if t.ctx.gather_attempts[need.item] > ENSURE_ITEM_GATHER_MAX_ATTEMPTS then
+    -- (the last search's own reason when it found no usable tile -- every tile in a danger,
+    -- near a spawner, built on --, else the tiles were reached but gave too little)
     return nil,
       "could not gather enough "
         .. need.item
         .. " after "
         .. ENSURE_ITEM_GATHER_MAX_ATTEMPTS
-        .. " attempts (likely scarce/unreachable)"
+        .. " attempts ("
+        .. (t.ctx.gather_none_why or "the tiles reached gave too little")
+        .. ")"
   end
   -- (what is hand-mined, for which task: the log that tells a hand mining beside a working
   -- production what asked for it)
@@ -328,6 +356,11 @@ local function ensure_smelted(c, t, need, held)
   -- ahead, P8)
   if need.stock then
     return nil, M.STOCK_REASON .. need.item .. " (no place holds it; no furnace awaited)"
+  end
+  -- (arms: any wait of it fails at once with its shortfall named -- task_pool_ensure_step.act --,
+  -- a message its controller reads)
+  if not need.arms and not Makers.working(c.entity.force, c.entity.surface, need.item) then
+    return nil, M.NO_MAKER_REASON .. need.item .. ": no place holds it and no machine of ours makes it now"
   end
   t.ctx.smelt_wait_deadline = t.ctx.smelt_wait_deadline or {}
   local deadline = t.ctx.smelt_wait_deadline[need.item]
@@ -527,7 +560,7 @@ function M.start_ensure_item_action(c, cid, t)
     return nil, "ensure_item: step.item (string) and step.count (number) required"
   end
   local inv = c.entity.get_main_inventory()
-  local held = held_counter(inv, t, need)
+  local held = held_counter(c, inv, t, need)
   if held(need.item) >= need.count then
     -- (a build shortage it reported is over -- review: it stayed listed KEEP_TICKS; its
     -- own wait first, so that it does not count as one still waiting)

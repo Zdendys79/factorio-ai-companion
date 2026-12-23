@@ -85,7 +85,7 @@ end
 -- reset by each bypass round; bypass = the samples left in the current round;
 -- tries = the bypass rounds of this stuck spell), the ticks she has not reached
 -- the next waypoint, the walk's age.
-local function give_up(cid, c, active, walk_pos)
+local function give_up(cid, c, active, walk_pos, step)
   local q = storage.walking_queues[cid] or {}
   local pos = c.entity.position
   local left = walk_pos and string.format("%.1f", u.distance(pos, walk_pos)) or "?"
@@ -108,7 +108,9 @@ local function give_up(cid, c, active, walk_pos)
   if blocked then
     why = why .. "; " .. blocked
   end
-  u.log_error(why, "task_pool")
+  if walk_pos and not targeting.in_reach(c.entity, step, walk_pos, pos) then
+    why = why .. "; not where the step may be done from (task_pool_targeting.in_reach)"
+  end
   u.log_error(why, "task_pool")
   clearing.release(cid, c) -- (the walk's obstacle mining stops with it)
   ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
@@ -124,14 +126,14 @@ local function preempt(cid, c)
   storage.walk_preempts[cid] = (storage.walk_preempts[cid] or 0) + 1
 end
 
--- Whether she may act on the step from where she stands: within its reach of `walk_pos` (none:
--- a step with no target) and off every belt and rail.
+-- Whether she may act on the step from where she stands: within its reach of `walk_pos` (a wire
+-- step: every end of it within her reach -- targeting.in_reach; none: a step with no target) and
+-- off every belt and rail.
 local function may_act(c, step, walk_pos)
   if not walk_pos then
     return true
   end
-  return u.distance(c.entity.position, walk_pos) <= targeting.step_reach(c.entity, step)
-    and stand_spot.may_stop(c.entity)
+  return targeting.in_reach(c.entity, step, walk_pos, c.entity.position) and stand_spot.may_stop(c.entity)
 end
 
 -- The step fails with `why`: her walk is over, she cannot act on it.
@@ -157,13 +159,13 @@ local function walk_over(cid, c, active, step, walk_pos)
     active,
     no_stand
       or string.format(
-        "the walk to (%.1f,%.1f) for the %s step ended at (%.1f,%.1f): out of its reach of %.1f or on %s",
+        "the walk to (%.1f,%.1f) for the %s step ended at (%.1f,%.1f): out of its reach (%.1f) or on %s",
         walk_pos.x,
         walk_pos.y,
         step.type,
         pos.x,
         pos.y,
-        targeting.step_reach(c.entity, step),
+        targeting.stand_radius(c.entity, step),
         stand_spot.why_not(c.entity.surface, pos) or "nothing"
       )
   )
@@ -189,7 +191,7 @@ function M.tick(cid, c, active, t, step)
     (active.approach_deadline and game.tick >= active.approach_deadline + u.clearing_grace(cid))
     or walk_blocked(cid, c, active)
   then
-    give_up(cid, c, active, walk_pos)
+    give_up(cid, c, active, walk_pos, step)
   elseif game.tick % pick.PREEMPT_CHECK_TICKS == 0 and pick.walk_preempted(cid, c, active, t) then
     preempt(cid, c)
   end

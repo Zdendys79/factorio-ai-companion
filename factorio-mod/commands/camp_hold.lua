@@ -21,9 +21,8 @@
 --   a camp that refuses her (holds base work, no end: its clearing first) lasts until her way
 --   round is found -- that ends her fault mark too; another companion's way round ends neither;
 -- - free(cid): no group holds her step now (her hold's start kept for a re-booking);
--- - round(cid): the way round found for her step this tick, or nil; routed(cid, q): her new walk
---   `q` led by it first (a walk to it whose arrival hands over `q`: then_walk, walk_end.arrive);
---   length(cid, from, pos): the length of her planned walk from `from` to `pos` (by the way round);
+-- - round(cid): the way round found for her step this tick, or nil (her walk planned by it with
+--   the nests' keep-off: walk_nest_way.plan);
 -- - refusal(cid): the cause of her step's refusal, in the words of a step a fight held (Python's
 --   build_queue_retry: its long wait, freed with the camp);
 -- - goes_on(cid, group): whether `group`'s hold of her is past its bound with a way round (it
@@ -155,16 +154,6 @@ end
 function M.round(cid)
   local h = holds_of()[cid]
   return h and h.at == game.tick and h.round or nil
-end
-
-function M.length(cid, from, pos)
-  local w = M.round(cid)
-  return w and u.distance(from, w) + u.distance(w, pos) or u.distance(from, pos)
-end
-
-function M.routed(cid, q)
-  local w = M.round(cid)
-  return w and { target = w, then_walk = q } or q
 end
 
 function M.goes_on(cid, group)

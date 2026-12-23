@@ -15,6 +15,8 @@ local events = require("commands.events")
 local activity = require("commands.activity")
 local journal = require("commands.task_journal")
 local Hold = require("commands.controller_hold")
+local Gathered = require("commands.task_pool_ensure_gathered")
+local ArmsKept = require("commands.arms_kept")
 
 local M = {}
 
@@ -131,6 +133,7 @@ local function release_reservations(t)
   for item in pairs(t.reserved or {}) do
     R.add(t.cid, item, -own_unused(t, item))
   end
+  Gathered.release(t)
   t.reserved = {}
   t.consumed = {}
   -- reservation_epoch (2026-07-09, root-caused via careful live log re-analysis, task
@@ -242,11 +245,13 @@ end
 -- inventory, reserved now: (reserved item -> count, still needed item -> count). Only what is
 -- genuinely UNCLAIMED by another active task can be reserved (Zdendys: "it calculates what
 -- it needs... it must not count amounts already reserved").
-local function reserve_needs(cid, c, needs)
+local function reserve_needs(cid, c, needs, steps)
   local inv = c.entity.get_main_inventory()
   local reserved, remaining = {}, {}
   for item, count in pairs(needs) do
-    local available = math.max(0, inv.get_item_count(item) - R.get(cid, item))
+    -- (her own arms are no task's: arms_kept.givable)
+    local free = math.max(0, inv.get_item_count(item) - R.get(cid, item))
+    local available = ArmsKept.givable(c, item, free, steps)
     local take = math.min(available, count)
     if take > 0 then
       R.add(cid, item, take)
@@ -284,7 +289,7 @@ function M.move_task(task_id, cid)
   release_reservations(t)
   Hold.move_owners(t.cid, cid, sole_owners(task_id, t))
   t.cid = cid
-  t.reserved, t.needs = reserve_needs(cid, c, derive_needs(t.steps))
+  t.reserved, t.needs = reserve_needs(cid, c, derive_needs(t.steps), t.steps)
   t.consumed = {}
   -- (no event: the mod's events end a job on the Python side, and the task goes on)
   t.moves = (t.moves or 0) + 1
@@ -321,7 +326,7 @@ function M.submit_task(cid, steps, kind, p)
     return { error = "Unknown task kind: " .. tostring(kind) }
   end
 
-  local task_reserved, remaining_needs = reserve_needs(cid, c, derive_needs(steps))
+  local task_reserved, remaining_needs = reserve_needs(cid, c, derive_needs(steps), steps)
 
   local task_id = storage.next_task_id
   storage.next_task_id = task_id + 1
@@ -404,7 +409,8 @@ end
 -- (task_pool_fetch: a later step judges the places afresh -- a refilled furnace stayed
 -- "tried"). One place for both ends (0.16.173 review: a failed optional ensure, now in
 -- every plan's fills, kept its fetch books). The gather attempts and the wood chop count and
--- its bound (gather_attempts, wood_chop_count, wood_chop_max) are cleared too (0.16.187): each
+-- its bound (gather_attempts, wood_chop_count, wood_chop_max) and the last search's reason
+-- (gather_none_why) are cleared too (0.16.187): each
 -- ensure step gets its own bound -- a plan ensures each part twice (before and after its
 -- removals), and the second pass had only what the first left of the attempts (factorio-ai
 -- STATUS item 8h). The trees found unreachable (wood_tried) stay excluded for the whole task.
@@ -412,6 +418,7 @@ local function clear_ensure_ctx(t)
   t.ctx.ensure_stack = nil
   t.ctx.ensure_since = nil
   t.ctx.gather_attempts, t.ctx.wood_chop_count, t.ctx.wood_chop_max = nil, nil, nil
+  t.ctx.gather_none_why = nil
   t.ctx.smelt_wait_deadline, t.ctx.raw_wait_deadline = nil, nil
   t.ctx.room_wait_deadline = nil
   t.ctx.fetch, t.ctx.fetch_tried, t.ctx.fetch_next_scan = nil, nil, nil
@@ -462,6 +469,7 @@ local function step_failed(task_id, reason, start_tick, walked_from)
   if step and step.optional then
     t.step_errors = t.step_errors or {}
     t.step_errors[#t.step_errors + 1] = { step = t.cursor, error = tostring(reason) }
+    Gathered.hand_over(t) -- (the step ended: what it gathered to the steps ahead)
     clear_ensure_ctx(t)
     step_record(t, step, start_tick, walked_from, true)
     t.cursor = t.cursor + 1
@@ -488,6 +496,15 @@ local function free_count(t, item, held)
   local own = own_unused(t, item)
   local others = math.max(0, R.get(t.cid, item) - own)
   return held - others, others
+end
+
+-- What of `item` the step of task `t` (a pseudo-task {cid} for a command's fill) may give
+-- away of the `held` companion `c` holds: free_count less her own arms (arms_kept.givable --
+-- the insert, fuel, fill and module steps and the machine commands ask it; her own stand asks
+-- free_count, its turret hers). Returns (count, reserved by other tasks).
+local function givable_count(t, c, item, held)
+  local free, others = free_count(t, item, held)
+  return ArmsKept.givable(c, item, math.max(0, free), t.steps), others
 end
 
 -- The steps of `t` from its cursor on (what is still ahead).
@@ -553,6 +570,7 @@ end
 M.derive_needs = derive_needs
 M.clear_ensure_ctx = clear_ensure_ctx
 M.free_count = free_count
+M.givable_count = givable_count
 M.step_passed = step_passed
 M.required_missing = required_missing
 M.unreserve = unreserve

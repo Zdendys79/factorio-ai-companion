@@ -5,6 +5,7 @@ local requests = require("commands.controller_requests")
 local carry = require("commands.inventory_carry")
 local combat_loop = require("commands.combat_loop")
 local roam_book = require("commands.roam_book")
+local R = require("commands.reservations")
 
 commands.add_command("fac_companion_list", nil, function(_cmd)
   u.safe_command(function()
@@ -553,6 +554,7 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
         empty_stacks = inv.count_empty_stacks(),
         crafting_queue_size = c.entity.crafting_queue_size,
         crafting = crafting_of(c.entity),
+        reserved = R.of(id, items), -- (what her open tasks hold of it: not free)
       })
     end
   end)

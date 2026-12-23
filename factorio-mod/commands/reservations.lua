@@ -41,6 +41,20 @@ function M.get(cid, item)
   return (b and b[item]) or 0
 end
 
+-- What helper `cid`'s open tasks hold of each of `items` ({name, ...} entries: her inventory's
+-- contents), item -> count, the items none holds left out: her inventory read with what is not
+-- free in it (/fac_companion_inventory; factorio-ai build_parts.PartReach: no part counts them).
+function M.of(cid, items)
+  local held = {}
+  for _, item in pairs(items) do
+    local n = M.get(cid, item.name)
+    if n > 0 then
+      held[item.name] = n
+    end
+  end
+  return held
+end
+
 -- Hold (n > 0) or give back (n < 0) `n` of `item` for helper `cid`; never below 0.
 function M.add(cid, item, n)
   local by = book()

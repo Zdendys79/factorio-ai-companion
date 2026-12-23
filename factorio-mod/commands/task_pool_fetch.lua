@@ -9,8 +9,10 @@
 -- partner's keep -- upkeep_feeds.store_share)
 -- nor a furnace the controller loads itself (upkeep_feed_regs "own" / "loading"). The
 -- raw materials of a build come so too (task_pool_ensure_item.lua). Within
--- FETCH_REACH of her it is taken at once; farther she walks there (a bounded walk) and
--- the place is judged again on arrival. A place she could not reach or take from is
+-- FETCH_REACH of her it is taken at once; farther she walks there (a bounded walk, planned off
+-- the seen nests and camps: walk_nest_way -- a place no way so reaches is given up like one
+-- that gave nothing and the next taken; with none left a raw material's step is refused as one
+-- a fight held) and the place is judged again on arrival. A place she could not reach or take from is
 -- not tried again by that step for that item for TRIED_TICKS (t.ctx.fetch_tried,
 -- cleared with the other
 -- fetch books when the step ends -- task_pool_ledger.clear_ensure_ctx, done or a failed
@@ -32,6 +34,7 @@ local inv_watch = require("commands.inventory_watch")
 local Policy = require("commands.hand_craft_policy")
 local stand_spot = require("commands.stand_spot")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local nest_way = require("commands.walk_nest_way")
 
 local M = {}
 
@@ -245,10 +248,50 @@ local function none_open(c, t, item, want)
   end
 end
 
+-- Give up on the place `e` for `item` for TRIED_TICKS (this step), logged with why.
+local function give_up(t, e, item, why)
+  t.ctx.fetch_tried[tried_key(e, item)] = game.tick + M.TRIED_TICKS
+  log(string.format("[ai-companion] ensure_item: %s at %s for %s: %s -- not tried again for %d ticks",
+    e.name, pos_key(e), item, why, M.TRIED_TICKS))
+end
+
+-- The place to take `item` from (pick's; `far_deficit`, the whole shortfall when far places may
+-- be left for a craft, and a far one: "far", hand_craft_policy.is_far),
+-- its distance and the waypoints of her walk there: a place beyond FETCH_REACH that no way
+-- reaches clear of the seen nests and camps (walk_nest_way) given up by the step and the next
+-- picked; with none left, nil and the last such refusal.
+local function reachable(c, t, item, want, far_deficit)
+  local refused
+  while true do
+    local e, some, some_d = pick(c, item, want, t.ctx.fetch_tried)
+    if not e then
+      return nil, nil, nil, refused
+    end
+    local d = u.distance(c.entity.position, e.position)
+    if far_deficit and Policy.is_far(far_deficit, d) then
+      -- (a nearer place holding part of it: from there rather than a craft of it all)
+      if not (some and not Policy.is_far(far_deficit, some_d)) then
+        return "far"
+      end
+      e, d = some, some_d
+    end
+    if d <= M.FETCH_REACH then
+      return e, d, {}
+    end
+    local ways, why = nest_way.plan(c.entity, e.position)
+    if ways then
+      return e, d, ways
+    end
+    refused = why
+    give_up(t, e, item, why)
+  end
+end
+
 -- The step's shortfall of `item` (`want`): taken from a place within reach ("taken",
 -- with the count), or a walk to a farther one set up in t.ctx.fetch ("fetch"), or nil
--- (no place holds it). far_ok: a shortfall small enough whose nearest place lies far
--- (hand_craft_policy.is_far) is not walked to -- "far" (she crafts it on the spot).
+-- (no place holds it), or "barred" with the refusal (every place holding it lies beyond a seen
+-- structure's keep-off: a step a fight held). far_ok: a shortfall small enough whose nearest
+-- place lies far (hand_craft_policy.is_far) is not walked to -- "far" (she crafts it on the spot).
 function M.start(c, t, item, want, far_ok)
   t.ctx.fetch_tried = t.ctx.fetch_tried or {}
   -- (per item: a step's ingredients are fetched one after another)
@@ -267,35 +310,22 @@ function M.start(c, t, item, want, far_ok)
     t.ctx.fetch_next_scan = { item = item, tick = game.tick + M.RESCAN_TICKS }
     return nil
   end
-  local e, some, some_d = pick(c, item, want, t.ctx.fetch_tried)
+  local e, d, ways, refused = reachable(c, t, item, want, far_ok and deficit)
+  if e == "far" then
+    return "far"
+  end
   if not e then
     none_open(c, t, item, want)
+    if refused then
+      return "barred", refused
+    end
     return nil
   end
   t.ctx.fetch_next_scan = nil
-  local d = u.distance(c.entity.position, e.position)
-  if far_ok and Policy.is_far(deficit, d) then
-    -- (a nearer place holding part of it: from there rather than a craft of it all)
-    if not (some and not Policy.is_far(deficit, some_d)) then
-      return "far"
-    end
-    e, d = some, some_d
-  end
   if d <= M.FETCH_REACH then
     local got = take(c, e, item, want)
     if got <= 0 then
-      t.ctx.fetch_tried[tried_key(e, item)] = game.tick + M.TRIED_TICKS
-      log(
-        "[ai-companion] ensure_item: nothing of "
-          .. item
-          .. " could be taken from the "
-          .. e.name
-          .. " at "
-          .. pos_key(e)
-          .. " -- not tried again for "
-          .. M.TRIED_TICKS
-          .. " ticks"
-      )
+      give_up(t, e, item, "nothing could be taken")
       return nil
     end
     note_take(t, pos_key(e))
@@ -308,6 +338,7 @@ function M.start(c, t, item, want, far_ok)
     place = pos_key(e),
     item = item,
     want = want,
+    ways = ways, -- (her walk's waypoints round the seen nests and camps: begin_walk)
   }
   return "fetch"
 end
@@ -344,14 +375,16 @@ function M.take_near(c, item, want)
 end
 
 -- Start the walk to the place in t.ctx.fetch (the step's state "ensuring", kind
--- "fetch_walk", a bounded approach deadline).
+-- "fetch_walk", a bounded approach deadline) by the waypoints M.start planned round the seen
+-- nests and camps (walk_nest_way).
 function M.begin_walk(c, cid, active, t)
   local f = t.ctx.fetch
+  local spot, from, ways = { x = f.x, y = f.y }, c.entity.position, f.ways or {}
   -- (her walk: dropped with the step if the task ends meanwhile -- task_pool.lua)
-  storage.walking_queues[cid] = stand_spot.walk({ x = f.x, y = f.y }, M.FETCH_REACH)
+  storage.walking_queues[cid] = nest_way.routed(ways, stand_spot.walk(spot, M.FETCH_REACH))
   active.state = "ensuring"
   active.ensuring_kind = "fetch_walk"
-  active.fetch_deadline = u.approach_deadline(c.entity.position, { x = f.x, y = f.y })
+  active.fetch_deadline = u.approach_deadline(from, spot, nest_way.length(from, ways, spot))
 end
 
 -- The take on arrival: from the place nearest the fetch's spot (never the first match).

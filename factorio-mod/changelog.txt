@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.355
+  Changes:
+    - Each companion keeps one gun turret and 10 magazines once the turret is unlocked; against units that outrun
+      her she stands by turrets, and a second companion who can come in time is called to the fight.
+    - Flights lead away from the units; a way home planned before a flight is planned anew round them.
+    - Clearings: strength is reckoned from all units seen; the backline's turrets are placed together, the placing
+      time counts felling, setting and filling, and turrets left at a nest are picked up again.
+    - A companion's stand is any reachable free tile; walks end where the next step is really in reach.
+    - Walks on base work keep away from nests.
+    - Incoming plates are reserved for waiting requests by rank, one belt join at a time.
+    - Recipes are matched by Factorio 2.1's recipe categories.
+    - A camp stays booked until its ground is seen empty; a wave on its way is no camp; a camp in the base that
+      bars a restart is attacked first, also with the companions' own turrets.
+    - The backline is placed from behind, walking round its arc; units met meanwhile end the order; the lure heals
+      before she goes out again; a failed order is not repeated against the same units.
+    - The restart of a dead maker goes before upkeep's chores; a failed gather names why no tile was usable.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.354
   Changes:
     - The nest backline works at any turret range: its arc's radii run from the clearance plus the nest's

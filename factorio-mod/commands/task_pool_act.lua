@@ -91,22 +91,27 @@ end
 -- within her reach: the walk also ends when the walker gives it up (its queue
 -- dropped -- an entity across water), and the step would then reach from any
 -- distance (independent review: a pick-up mined from tens of tiles away). Out
--- of reach it fails "Too far".
+-- of reach it fails "Too far". Where it may be done from is targeting.in_reach's answer, the
+-- same its walk's goal asks (a wire step: every end within her reach).
 -- The "Too far" reason of a step out of her reach, or nil.
 local function too_far(c, active, t, step)
   local reach_pos = REACH_STEPS[step.type] and step_target_pos(t, step)
+  local here = c.entity.position
   local far = reach_pos
     and not active.remove_result
-    and u.distance(c.entity.position, reach_pos) > targeting.step_reach(c.entity, step)
+    and not targeting.in_reach(c.entity, step, reach_pos, here)
   if not far then
     return nil
   end
   return string.format(
-    "Too far: %s target (%.1f,%.1f) is %.1f tiles from her",
+    "Too far: %s target (%.1f,%.1f) is %.1f tiles from her at (%.1f,%.1f)%s",
     step.type,
     reach_pos.x,
     reach_pos.y,
-    u.distance(c.entity.position, reach_pos)
+    u.distance(here, reach_pos),
+    here.x,
+    here.y,
+    targeting.wire_ends(step) and ", an end of the wire beyond her reach" or ""
   )
 end
 

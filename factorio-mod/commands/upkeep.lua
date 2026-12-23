@@ -88,7 +88,8 @@ local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
 local ScanBurners = require("commands.upkeep_scan_burners")
 local ScanTasks = require("commands.upkeep_scan_tasks")
-local roam_book = require("commands.roam_book")
+local hold_refusal = require("commands.task_pool_hold_refusal")
+local StandIn = require("commands.upkeep_stand_in")
 
 local M = {}
 
@@ -209,7 +210,8 @@ for _, part in pairs({ Feed, Stock, Surplus, Relief, Fetch, SideFeed, Carry }) d
 end
 
 -- the errors of a task that failed because she could not get to its burner: her walk did not
--- reach it, or a fight refused its step (a camp's sight: camp_hold, task_pool_hold_refusal)
+-- reach it, or a fight refused its step (a camp's sight: camp_hold; a nest's keep-off:
+-- walk_nest_way; task_pool_hold_refusal)
 local UNREACHABLE = { "could not reach", "a fight holds the step" }
 
 -- Whether task `t` failed because she could not get to its burner (UNREACHABLE).
@@ -239,18 +241,31 @@ local function backoff_ticks(n)
   return FAIL_BACKOFF_TICKS * 2 ^ math.min(n - 1, 4)
 end
 
+-- The place of the danger a fight-held refusal names last ("at (x,y)": a camp's, a nest's, a
+-- worm's -- the words of camp_hold, walk_nest_way and task_pool_hold_refusal; Python's
+-- build_queue_retry.named_at reads the same), or nil.
+local function danger_named(err)
+  local text = tostring(err)
+  if not text:find("a fight holds the step", 1, true) then
+    return nil
+  end
+  local x, y
+  for mx, my in text:gmatch("at %((%-?[%d.]+),(%-?[%d.]+)%)") do
+    x, y = mx, my
+  end
+  return x and { x = tonumber(x), y = tonumber(y) } or nil
+end
+
 -- A task that failed because she could not reach its burner: the burner held off,
 -- doubled while it repeats (a hold that ended longer ago than it lasted is no repeat: the
--- count starts afresh), and the hold logged; a camp's refusal keeps the camp's place, the
--- hold ending with the camp's booking (release_camps).
+-- count starts afresh), and the hold logged; a fight's refusal keeps the place of the danger
+-- it names, the hold ending with that danger (release_dangers).
 local function hold_off(cid, off, key, t)
   local prev = off[key]
   local repeats = prev and game.tick - prev.until_tick <= backoff_ticks(prev.n)
   local n = (repeats and prev.n or 0) + 1
   local ticks = backoff_ticks(n)
-  local cx, cy = tostring(t.error):match("camp of %d+ units at %((%-?%d+),(%-?%d+)%)")
-  local camp = cx and { x = tonumber(cx), y = tonumber(cy) } or nil
-  off[key] = { until_tick = game.tick + ticks, n = n, camp = camp }
+  off[key] = { until_tick = game.tick + ticks, n = n, danger = danger_named(t.error) }
   -- (where she stands now: a walk that timed out is diagnosed from it -- the
   -- slow-line smoke's 28 timeouts at two furnaces could not be replayed)
   local c = u.get_companion(cid)
@@ -269,19 +284,20 @@ local function hold_off(cid, off, key, t)
   )
 end
 
--- The burners a camp's refusal held off released once that camp's booking ended (destroyed or
--- run out: roam_book.at finds no danger at its place) -- the burner is fuelled again at once.
-local function release_camps(off, si)
+-- The burners a fight's refusal held off released once its danger is gone -- the camp's booking
+-- ended, the nest or worm dead: no danger left at its place (task_pool_hold_refusal.point_danger)
+-- -- the burner is fuelled again at once.
+local function release_dangers(off, si)
   for key, held in pairs(off) do
-    if held.camp and not roam_book.at(si, held.camp) then
+    if held.danger and not hold_refusal.point_danger(si, held.danger) then
       off[key] = nil
     end
   end
 end
 
 -- Forget the ended tasks: their keys freed, removed from the pool (nothing polls them); one
--- that failed because she could not reach its burner, or a fight refused its step (a camp sees
--- it), holds that burner off (hold_off) so the next scan does not send her straight back to
+-- that failed because she could not reach its burner, or a fight refused its step (a camp or a
+-- nest bars it), holds that burner off (hold_off) so the next scan does not send her straight back to
 -- it; any other failure -- her coal taken meanwhile, the slot filled by someone else -- holds
 -- nothing off: the next scan judges it afresh.
 local function prune(cid, mine)
@@ -354,7 +370,7 @@ local function scan(cid, c)
   prune(cid, storage.upkeep.tasks[cid])
   Logs.prune(cid, LOG_BOOKS)
   local off = storage.upkeep.backoff[cid]
-  release_camps(off, c.entity.surface.index)
+  release_dangers(off, c.entity.surface.index)
   local active = storage.active_step and storage.active_step[cid]
   local function acting(task_id)
     return active and active.task_id == task_id
@@ -393,13 +409,19 @@ local function acting_of(cid)
   end
 end
 
+-- Whether companion `cid` serves the base's upkeep now: hers is on, or she stands in for it
+-- (upkeep_stand_in).
+local function serving(cid)
+  return storage.upkeep.enabled[cid] or StandIn.on(cid)
+end
+
 -- The tasks of the part `name` stopped for every companion whose upkeep is off -- her arms'
 -- top-ups kept while her upkeep keeps only her arms (set_arms_only).
 local function stop_part(name, part)
   local book = storage.upkeep[name]
   for cid in pairs((book and book.tasks) or {}) do
     local kept = name == "carry" and (storage.upkeep.arms_only or {})[cid]
-    if not storage.upkeep.enabled[cid] and not kept and part.has_tasks(cid) then
+    if not serving(cid) and not kept and part.has_tasks(cid) then
       part.stop(cid, acting_of(cid))
     end
   end
@@ -411,7 +433,7 @@ local function stop_disabled()
   -- switched off while one of its tasks was being acted on: that task's record is
   -- cleared once it ended (review: it stayed until upkeep came on again)
   for cid, mine in pairs(storage.upkeep.tasks) do
-    if not storage.upkeep.enabled[cid] and next(mine) then
+    if not serving(cid) and next(mine) then
       prune(cid, mine)
     end
   end
@@ -420,7 +442,7 @@ local function stop_disabled()
     stop_part(name, part)
   end
   for cid, b in pairs(storage.upkeep.fetch or {}) do
-    if not storage.upkeep.enabled[cid] and b.task_id then
+    if not serving(cid) and b.task_id then
       Fetch.cancel(cid, acting_of(cid))
     end
   end
@@ -447,6 +469,73 @@ local function scan_arms(cid, c)
   guarded("carry", Carry.scan, cid, c, acting_of(cid), log_once, true)
 end
 
+-- Her upkeep's tasks stopped (those being acted on kept) and its books dropped: her upkeep
+-- switched off (set_enabled), or her stand-in ended (upkeep_stand_in).
+local function switch_off(cid)
+  -- (its books are not left to grow while it is off -- review)
+  if storage.upkeep.down then
+    storage.upkeep.down[cid] = nil
+  end
+  -- (the burner cursor's kept needs, judged afresh when it is on again)
+  if storage.upkeep.cursor then
+    storage.upkeep.cursor[cid] = nil
+  end
+  Logs.prune(cid, LOG_BOOKS)
+  local active = storage.active_step and storage.active_step[cid]
+  Fetch.cancel(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  Feed.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  Stock.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  Surplus.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  Relief.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  SideFeed.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  Carry.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  Turret.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  LabFill.stop(cid, function(task_id)
+    return active and active.task_id == task_id
+  end)
+  for key, task_id in pairs(storage.upkeep.tasks[cid] or {}) do
+    local t = storage.tasks[task_id]
+    if t and t.status == "active" and not (active and active.task_id == task_id) then
+      ledger.cancel_task(task_id, "upkeep switched off")
+      storage.tasks[task_id] = nil
+      storage.upkeep.tasks[cid][key] = nil
+    elseif not t or t.status ~= "active" then
+      storage.tasks[task_id] = nil
+      storage.upkeep.tasks[cid][key] = nil
+    end
+  end
+end
+
+-- The scan of a companion whose upkeep keeps only her arms: the whole one while she stands in for
+-- the companions with upkeep on (upkeep_stand_in), else her arms' alone -- her stand-in's tasks
+-- stopped once it ends.
+local function scan_kept(cid, c)
+  if StandIn.due(cid) then
+    scan(cid, c)
+    return
+  end
+  if StandIn.ended(cid) then
+    switch_off(cid)
+  end
+  scan_arms(cid, c)
+end
+
 -- The tick handler (control.lua's on_nth_tick(5), after the task pool's own tick so
 -- its reservations come first): each enabled companion's scan every SCAN_TICKS.
 -- Reads game.tick itself (guard_tick calls it with no argument).
@@ -464,8 +553,9 @@ function M.tick()
   -- (an arms-only mode of a companion gone is dropped: a new one under the id starts without)
   local arms_only = storage.upkeep.arms_only or {}
   for cid in pairs(arms_only) do
-    if not scan_due(cid, now, scan_arms) then
+    if not scan_due(cid, now, scan_kept) then
       arms_only[cid] = nil
+      StandIn.forget(cid)
     end
   end
 end
@@ -480,54 +570,7 @@ function M.set_enabled(cid, on)
   -- upkeep_feed_regs.lua "loading", hers only)
   Regs.drop_loading(cid)
   if not on then
-    -- (its books are not left to grow while it is off -- review)
-    if storage.upkeep.down then
-      storage.upkeep.down[cid] = nil
-    end
-    -- (the burner cursor's kept needs, judged afresh when it is on again)
-    if storage.upkeep.cursor then
-      storage.upkeep.cursor[cid] = nil
-    end
-    Logs.prune(cid, LOG_BOOKS)
-    local active = storage.active_step and storage.active_step[cid]
-    Fetch.cancel(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    Feed.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    Stock.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    Surplus.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    Relief.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    SideFeed.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    Carry.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    Turret.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    LabFill.stop(cid, function(task_id)
-      return active and active.task_id == task_id
-    end)
-    for key, task_id in pairs(storage.upkeep.tasks[cid] or {}) do
-      local t = storage.tasks[task_id]
-      if t and t.status == "active" and not (active and active.task_id == task_id) then
-        ledger.cancel_task(task_id, "upkeep switched off")
-        storage.tasks[task_id] = nil
-        storage.upkeep.tasks[cid][key] = nil
-      elseif not t or t.status ~= "active" then
-        storage.tasks[task_id] = nil
-        storage.upkeep.tasks[cid][key] = nil
-      end
-    end
+    switch_off(cid)
   end
 end
 

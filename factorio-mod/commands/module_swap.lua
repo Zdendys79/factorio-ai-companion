@@ -156,7 +156,7 @@ function M.run(c, t, step)
     return false, "module_swap: she holds no " .. item
   end
   local held = inv.get_item_count { name = item, quality = quality.name }
-  local free = math.min(held, ledger.free_count(t, item, inv.get_item_count(item)))
+  local free = math.min(held, (ledger.givable_count(t, c, item, inv.get_item_count(item))))
   local most = math.min(math.floor(tonumber(step.count) or 1), free)
   local want = { lower = lower, item = item, quality = quality }
   local swapped, out = swap_lower(c, inv, modules, want, most)

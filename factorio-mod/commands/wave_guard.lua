@@ -83,7 +83,7 @@ local function add(way, x, y)
 end
 
 -- The next AHEAD tiles of her walk to `pos`: from her place along the walk `q` (its known path
--- from its next waypoint; a way round's point, where one leads the walk: camp_hold.routed),
+-- from its next waypoint; a way round's point, where one leads the walk: walk_nest_way.routed),
 -- else straight, to `pos`.
 local function walk_way(e, pos, q)
   local p = e.position

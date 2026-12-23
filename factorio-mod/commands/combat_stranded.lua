@@ -14,17 +14,28 @@
 --   the least exposed way (cheapest: straight, or round the danger it enters by up to
 --   nest_gather.DETOUR_STEPS widths of her watch either side; combat_flight.exposure summed over
 --   the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks);
+--   A way met by units she flees from is no way on: at the flight (fled) the units' place is kept
+--   (their centre, their spread plus their sight: roam_book.names_of) and her way dropped,
+--   planned again from where she stands once the flight is over (their place booked meanwhile,
+--   roam_book: its exposure counted) -- never a way whose leg enters a kept place; units fled
+--   from again within a kept place are told once as a [HOLD FAULT] (the same units again:
+--   another way taken); with no way left she stands off their sight, told once as a [HOLD FAULT]
+--   (no way on), the blocking camp or nest the controller's clearing target -- never the same walk
+--   into them again;
 -- - walking(cid): whether she walks that way now (no flight from a structure ahead on it);
+-- - fled(cid, e, group): a flight of hers from `group` begins (above);
 -- - clear(cid): the stranding over (a safe way found, home reached, the home call ended, or a
 --   clearing owns her).
 -- storage.combat_stranded[cid] = {cid, since, bound (tick), x, y, name (the structure her straight
--- way home enters first, when one does), ways = {points}} -- read by /fac_nests (nest_book.lua) for
--- the controller ("walking" once her ways are taken): the hold on its [WHY] path until she walks,
--- the blocking nest a clearing target (P28).
+-- way home enters first, when one does), ways = {points}, fled = {points}, told = {[kind] = true}}
+-- -- read by /fac_nests (nest_book.lua) for the controller ("walking" once her ways are taken):
+-- the hold on its [WHY] path until she walks, the blocking nest a clearing target (P28).
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
+local ground = require("commands.combat_flight_ground")
+local roam_book = require("commands.roam_book")
 
 local M = {}
 
@@ -39,12 +50,33 @@ local function records()
   return storage.combat_stranded
 end
 
--- The waypoints of her least exposed way from where she stands to `goal`, `goal` last.
-local function cheapest(e, goal)
+-- Whether a leg of `way` (from `p`) enters a place of `fled`.
+local function meets_fled(p, way, fled)
+  local from = p
+  for _, to in ipairs(way) do
+    for _, at in ipairs(fled) do
+      if ground.leg_enters(from, to, at, at.radius) then
+        return true
+      end
+    end
+    from = to
+  end
+  return false
+end
+
+-- The waypoints of her least exposed way from where she stands to `goal`, `goal` last -- off
+-- every place of `fled` (module header) -- or nil with none.
+local function cheapest(e, goal, fled)
   local p = e.position
-  local best, least = { goal }, flight_way.exposure(e, goal, p)
-  local rec = flight_way.way_enters(e, { p, goal })
+  local best, least = nil, math.huge
+  local function weigh(way, cost)
+    if cost < least and not meets_fled(p, way, fled) then
+      best, least = way, cost
+    end
+  end
+  weigh({ goal }, flight_way.exposure(e, goal, p))
   local length = u.distance(p, goal)
+  local rec = flight_way.way_enters(e, { p, goal }) or (#fled > 0 and fled[#fled])
   if not rec or length == 0 then
     return best
   end
@@ -53,17 +85,25 @@ local function cheapest(e, goal)
     for _, side in ipairs({ 1, -1 }) do
       local off = side * k * threat.WATCH
       local w = { x = rec.x + nx * off, y = rec.y + ny * off }
-      local cost = flight_way.exposure(e, w, p) + flight_way.exposure(e, goal, w)
-      if cost < least then
-        best, least = { w, goal }, cost
-      end
+      weigh({ w, goal }, flight_way.exposure(e, w, p) + flight_way.exposure(e, goal, w))
     end
   end
   return best
 end
 
 -- One stranding line: what holds her, where, and until when.
-local function tell(cid, e, kind, text, why)
+local tell
+
+-- A [HOLD FAULT] of the stranding `rec` of kind `kind`, told once.
+local function fault(rec, e, kind, text)
+  rec.told = rec.told or {}
+  if not rec.told[kind] then
+    rec.told[kind] = true
+    tell(rec.cid, e, "HOLD FAULT", text, "units she fled from on her way home")
+  end
+end
+
+tell = function(cid, e, kind, text, why)
   log(
     string.format(
       "[ai-companion] [%s] stranded: #%d at (%.0f,%.0f) %s (%s)",
@@ -92,8 +132,19 @@ function M.move(cid, e, goal, why)
     return nil
   end
   if not rec.ways then
-    rec.ways = cheapest(e, goal)
-    tell(cid, e, "WHY", "past its bound: the least exposed way home taken, armed", why)
+    if rec.none_at and u.distance(rec.none_at, e.position) <= u.ARRIVE then
+      return nil -- (no way from here: looked for again once she stands elsewhere)
+    end
+    rec.ways = cheapest(e, goal, rec.fled or {})
+    if not rec.ways then
+      rec.none_at = { x = e.position.x, y = e.position.y }
+      fault(rec, e, "none", "no way on: every way home meets units she fled from; she stands off their sight")
+      return nil
+    end
+    if not rec.walked then
+      rec.walked = true
+      tell(cid, e, "WHY", "past its bound: the least exposed way home taken, armed", why)
+    end
   end
   while #rec.ways > 1 and u.distance(e.position, rec.ways[1]) <= u.ARRIVE do
     table.remove(rec.ways, 1)
@@ -106,6 +157,22 @@ end
 function M.walking(cid)
   local rec = storage.combat_stranded and storage.combat_stranded[cid]
   return rec ~= nil and rec.ways ~= nil
+end
+
+function M.fled(cid, e, group)
+  local rec = records()[cid]
+  if not (rec and rec.ways and group.x and group.units and #group.units > 0) then
+    return
+  end
+  rec.fled = rec.fled or {}
+  for _, at in ipairs(rec.fled) do
+    if u.distance(at, group) <= at.radius then
+      fault(rec, e, "again", "fled again from the same units on her way home: another way taken")
+    end
+  end
+  local _, sight = roam_book.names_of(group)
+  rec.fled[#rec.fled + 1] = { x = group.x, y = group.y, radius = (group.spread or 0) + sight }
+  rec.ways = nil
 end
 
 function M.clear(cid)

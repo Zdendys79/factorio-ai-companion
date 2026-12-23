@@ -134,11 +134,11 @@ function M.run_insert(c, t, step)
   -- what she holds less what OTHER tasks reserved (ledger.free_count): an optional
   -- insert runs without its own full reservation since 0.16.173 and must not take
   -- another task's (review: an upkeep fuel task's coal went into a plan's fill)
-  local have, others = ledger.free_count(t, step.item, raw)
+  local have, others = ledger.givable_count(t, c, step.item, raw)
   if have <= 0 then
     return false,
       string.format(
-        "no %s free in inventory (%d held, %d reserved by other " .. "tasks)",
+        "no %s free in inventory (%d held, %d reserved by other " .. "tasks, the rest her own arms)",
         step.item,
         raw,
         others

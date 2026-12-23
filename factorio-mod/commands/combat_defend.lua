@@ -22,21 +22,26 @@
 -- building of ours within her watch, threat.WATCH -- or at the goal itself) and off the danger
 -- that called her, she is home (`at_home`) and free for her tasks (the clearing's kit first);
 -- only a threat makes her fight, and a task that takes her out of the base calls her back.
---   goal(cid, e, nums, guard) -- the attack a guard answers now ({x, y, spread, id, deadline}),
+--   goal(cid, e, nums, guard) -- the fight of a companion she is called to (combat_allies.call_of:
+--                         any member armed, guard or not), else the attack a guard answers now
+--                         ({x, y, spread, id, deadline}),
 --                         else her home ({..., home = true, why}: a camp in the base, a wave she
 --                         does not answer, her charting bound home or the controller's call), or nil
 --   called(cid)        -- whether the controller calls her home
+--   helps(cid)         -- whether a companion's call to her fight stands (combat_allies.call_of)
 --   storage.combat_home_call[cid] = true while the controller calls her home
 --   in_base(e)         -- whether `e` stands in the base (above), read live
 --   camp_in_base(e)    -- whether a camp sits in the base on `e`'s surface (its spiral holds for it)
 --   at_home(e, goal)   -- whether she is home for the home goal `goal` (above), read live
 --   refuse(cid, id)    -- attack `id` not answered again by her
+--   answered(cid, wave) -- her goal reached with nothing left there: a call released, an attack refused
 --   storage.combat_defend_off[cid] = id; storage.combat_defend_until[cid] = {id, deadline}
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
 local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
 local roam_book = require("commands.roam_book")
+local allies = require("commands.combat_allies")
 
 local M = {}
 
@@ -132,6 +137,12 @@ function M.called(cid)
   return storage.combat_home_call ~= nil and storage.combat_home_call[cid] == true
 end
 
+-- Whether a companion's call to her fight stands for `cid` (combat_allies.call_of): it brings her
+-- from any work, as the controller's home call does.
+function M.helps(cid)
+  return allies.call_of(cid) ~= nil
+end
+
 -- Her home goal while a camp sits in the base, a wave she does not answer is at it, her charting
 -- is bound home or the controller calls her (module header), or nil.
 local function home(cid, e, rec)
@@ -158,6 +169,10 @@ local function home(cid, e, rec)
 end
 
 function M.goal(cid, e, nums, guard)
+  local help = nums and allies.call_of(cid)
+  if help then
+    return help -- (a companion's fight she was called to: any member, guard or not)
+  end
   if not guard then
     return M.called(cid) and home(cid, e, nil) or nil
   end
@@ -203,6 +218,16 @@ end
 function M.refuse(cid, id)
   storage.combat_defend_off = storage.combat_defend_off or {}
   storage.combat_defend_off[cid] = id
+end
+
+-- Her goal `wave` reached with nothing left to answer there: a companion's call released (the
+-- attack she refused stays refused), an attack refused.
+function M.answered(cid, wave)
+  if wave.help then
+    allies.release(cid)
+    return
+  end
+  M.refuse(cid, wave.id)
 end
 
 commands.add_command("fac_home_call", nil, function(cmd)

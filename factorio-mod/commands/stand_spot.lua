@@ -9,6 +9,7 @@
 local u = require("commands.init")
 local build_area = require("commands.build_area")
 local targeting = require("commands.task_pool_targeting")
+local body_speed = require("commands.body_speed")
 
 local M = {}
 
@@ -140,6 +141,17 @@ function M.walk(target, within, origin)
   }
 end
 
+-- A walk to `target` for the task pool's `step`: its goal, when moved off what she may not stop
+-- on, any free spot the step may be done from (targeting.in_reach, fix_goal) -- a wire's
+-- anywhere within her reach of all its ends, never only near one spot.
+function M.walk_step(target, step)
+  return {
+    target = { x = target.x, y = target.y },
+    stand_origin = { x = target.x, y = target.y },
+    stand_step = step,
+  }
+end
+
 -- The reason the last walk of hers ended with no spot to stop on, taken once (nil: none); a new
 -- walk forgets it (fix_goal).
 function M.no_stand_of(cid)
@@ -157,32 +169,123 @@ function M.note_no_stand(cid, why)
   storage.no_stand_why[cid] = { why = why, tick = game.tick }
 end
 
+-- How far from its goal on each axis her walk may stop: the walker's dead zone (u.WALK_DEAD),
+-- or half the way she runs between two steerings when that is more -- an update's step longer
+-- than the dead zone can carry her over it and back, half a step either side (exoskeletons;
+-- body_speed.run_speed).
+local function stop_margin(e)
+  return math.max(u.WALK_DEAD, u.WALK_UPDATE_TICKS * body_speed.run_speed(e) / 2)
+end
+
+-- Whether `step` (target `origin`) may be done from wherever within `margin` of `goal` on each
+-- axis she stops: from every corner of that square (the step's reach is round, so its corners
+-- stand for all of it).
+local function serves(e, step, origin, goal, margin)
+  for _, sign in ipairs({ { -1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 } }) do
+    local corner = { x = goal.x + sign[1] * margin, y = goal.y + sign[2] * margin }
+    if not targeting.in_reach(e, step, origin, corner) then
+      return false
+    end
+  end
+  return true
+end
+
+-- The room a goal leaves her stop: the widest square round it, up to stop_margin, from all of
+-- which the step may be done (halved ROOM_STEPS times); -1 when not even from the goal itself.
+local ROOM_STEPS = 8
+local function room(e, step, origin, goal)
+  if not targeting.in_reach(e, step, origin, goal) then
+    return -1
+  end
+  local low, high = 0, stop_margin(e)
+  if serves(e, step, origin, goal, high) then
+    return high
+  end
+  for _ = 1, ROOM_STEPS do
+    local mid = (low + high) / 2
+    if serves(e, step, origin, goal, mid) then
+      low = mid
+    else
+      high = mid
+    end
+  end
+  return low
+end
+
+-- A pool step's goal (walk_step): the nearest free tile within `within` of `origin` that serves
+-- the step from its whole stop square (room = stop_margin); with none, the one -- the goal kept
+-- first -- that leaves the most room, the step served at least from it itself (her walk on to
+-- where it is served, walk_on: ended at once when she can come no closer); nil when no free
+-- tile serves at all.
+local function step_goal(e, q, origin, within)
+  local full = stop_margin(e)
+  local best, most = nil, -1
+  local function weigh(c)
+    local r = room(e, q.stand_step, origin, c)
+    if r > most then
+      best, most = c, r
+    end
+    return r >= full
+  end
+  if not M.why_not(e.surface, q.target) and weigh(q.target) then
+    return q.target
+  end
+  return M.free(e.surface, origin, within, weigh, e) or best
+end
+
+-- Why the walk's goal is no end for it: on what she may not stop on, or -- a pool step's walk
+-- (walk_step) -- the step may not be done from wherever round it she stops (serves; Python's
+-- spot or a goal moved off a building by control.lua's walkable check); nil when it is one.
+local function goal_unfit(q, e)
+  local why = M.why_not(e.surface, q.target)
+  if why then
+    return "on " .. why
+  end
+  if q.stand_step and not serves(e, q.stand_step, q.stand_origin, q.target, stop_margin(e)) then
+    return "short of the step's reach round it"
+  end
+  return nil
+end
+
 -- A walk's goal (control.lua's check_target, once per walk) moved off what she may not stop
 -- on: to the nearest free spot within q.stand_within of q.stand_origin (her work's reach of its
--- spot); a walk with no such bound searches from `radius` round its goal, widened up to
--- SEARCH_CAP. q.stand_ok once the goal is one she may stop on, else q.no_stand the reason
--- (logged; the walk ends with it at once -- walk_end.no_stand) -- never a goal on a belt or rail.
+-- spot), a pool step's walk (walk_step) -- its goal also when the step may not be done from all
+-- round it -- to step_goal's; a walk with no such bound searches from `radius` round its goal,
+-- widened up to SEARCH_CAP. q.stand_ok once the goal is one she may stop on, else q.no_stand
+-- the reason (logged; the walk ends with it at once -- walk_end.no_stand) -- never a goal on a
+-- belt or rail.
 function M.fix_goal(cid, q, e, radius)
   if storage.no_stand_why then
     storage.no_stand_why[cid] = nil
   end
-  local why = M.why_not(e.surface, q.target)
+  local why = goal_unfit(q, e)
   if not why then
     q.stand_ok = true
     return
   end
   local origin = q.stand_origin or q.target
-  local spot, within
-  if q.stand_within then
-    within = q.stand_within
+  local spot, within, near
+  if q.stand_step then
+    -- (a step with no reach limit searches no farther than any goal: SEARCH_CAP)
+    within = math.min(targeting.stand_radius(e, q.stand_step), M.SEARCH_CAP)
+    near = "the step may be done from within"
+    spot = step_goal(e, q, origin, within)
+    if spot == q.target then
+      q.stand_ok = true
+      return
+    end
+  elseif q.stand_within then
+    within, near = q.stand_within, "within"
     spot = M.free(e.surface, origin, within, nil, e)
   else
+    near = "within"
     spot, within = free_widening(e.surface, origin, radius, nil, e)
   end
   if not spot then
     q.no_stand = string.format(
-      "no spot to stop on within %.1f of (%.1f,%.1f): the goal is on %s and every free tile near "
+      "no spot to stop on %s %.1f of (%.1f,%.1f): the goal is %s and every free tile near "
         .. "it is a belt, a rail or blocked",
+      near,
       within,
       origin.x,
       origin.y,
@@ -193,7 +296,7 @@ function M.fix_goal(cid, q, e, radius)
   end
   u.log_error(
     string.format(
-      "companion %d: walk goal (%.1f,%.1f) is on %s -- moved to (%.1f,%.1f)",
+      "companion %d: walk goal (%.1f,%.1f) is %s -- moved to (%.1f,%.1f)",
       cid,
       q.target.x,
       q.target.y,
@@ -240,12 +343,33 @@ end
 
 -- Whether a walk within its arrival distance must go on to its goal itself: its goal is one she
 -- may stop on (q.stand_ok) and where she is now is not, or lies beyond her work's reach of its
--- spot (q.stand_within of q.stand_origin -- the goal lies within it).
+-- spot (q.stand_within of q.stand_origin -- the goal lies within it), or -- a pool step's walk
+-- (walk_step) -- is not where its step may be done from (targeting.in_reach; fix_goal made the
+-- goal one). Bounded by the step's walk deadline (task_pool_walk_step). A pool step's walk that
+-- stands within the walker's dead zone of its goal (no direction left to steer her by) and still
+-- out of the step's reach can come no closer: she is stopped, the walk ends at once with that
+-- cause (q.no_stand, walk_end.no_stand) -- a goal with almost no room never holds her until the
+-- deadline.
 function M.walk_on(q, e)
   if q.stand_ok ~= true then
     return false
   end
   local beyond = q.stand_within and u.distance(e.position, q.stand_origin) > q.stand_within
+  if q.stand_step then
+    beyond = not targeting.in_reach(e, q.stand_step, q.stand_origin, e.position)
+    if beyond and not u.get_direction(e.position, q.target) then
+      e.walking_state = { walking = false }
+      q.no_stand = string.format(
+        "stopped at (%.1f,%.1f), within the walker's dead zone of its goal (%.1f,%.1f), still out "
+          .. "of the step's reach: not where the step may be done from (task_pool_targeting.in_reach)",
+        e.position.x,
+        e.position.y,
+        q.target.x,
+        q.target.y
+      )
+      return false
+    end
+  end
   return beyond or not M.may_stop(e)
 end
 
@@ -278,10 +402,10 @@ end
 
 -- Her stand checked while she is not walking (her work, a craft's wait, a step acted on from
 -- within its reach, her mining): on a spot she may not stop on, her mining stops and her walk to
--- the nearest free one within `within` tiles of `anchor` (nil: any) starts, the search widened up
--- to SEARCH_CAP, logged with `what` (her current work). Off one, her hold ends. True when she
--- was sent off.
-function M.step_off(cid, c, anchor, within, what)
+-- the nearest free one within `within` tiles of `anchor` (nil: any; a pool `step`: one it may be
+-- done from, targeting.in_reach) starts, the search widened up to SEARCH_CAP, logged with `what`
+-- (her current work). Off one, her hold ends. True when she was sent off.
+function M.step_off(cid, c, anchor, within, what, step)
   local e = c.entity
   local why = M.why_not(e.surface, e.position)
   if not why then
@@ -294,6 +418,9 @@ function M.step_off(cid, c, anchor, within, what)
     return false
   end
   local ok = anchor and function(s)
+    if step then
+      return targeting.in_reach(e, step, anchor, s)
+    end
     return u.distance(s, anchor) <= within
   end
   local spot = free_widening(e.surface, e.position, M.SEARCH_RADIUS, ok, e)
@@ -331,8 +458,9 @@ function M.step_off(cid, c, anchor, within, what)
   return true
 end
 
--- Her work now: the pool step's target and reach, the build's spot and her build distance, or
--- her gather's ore tile and its reach -- (anchor, within, what); no work: nil, nil, "no work".
+-- Her work now: the pool step's target and stand radius (and the step), the build's spot and her
+-- build distance, or her gather's ore tile and its reach -- (anchor, within, what, step); no
+-- work: nil, nil, "no work".
 local function work_of(cid, c)
   local active = storage.active_step and storage.active_step[cid]
   local t = active and storage.tasks and storage.tasks[active.task_id]
@@ -340,7 +468,7 @@ local function work_of(cid, c)
   if step then
     local pos = targeting.step_target_pos(t, step)
     local what = string.format("the %s step of task %s", step.type, tostring(active.task_id))
-    return pos, pos and targeting.step_reach(c.entity, step), what
+    return pos, pos and targeting.stand_radius(c.entity, step), what, step
   end
   local build = storage.build_queues and storage.build_queues[cid]
   if build and build.position then
@@ -382,8 +510,8 @@ function M.tick()
       and not c.entity.walking_state.walking
       and not (storage.combat_loop and storage.combat_loop[cid])
     if still then
-      local anchor, within, what = work_of(cid, c)
-      M.step_off(cid, c, anchor, within, what)
+      local anchor, within, what, step = work_of(cid, c)
+      M.step_off(cid, c, anchor, within, what, step)
     end
   end
 end

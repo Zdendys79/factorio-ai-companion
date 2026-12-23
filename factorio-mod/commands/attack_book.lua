@@ -17,14 +17,14 @@
 --                               controller holds open: always answered; gone: those asked the
 --                               book no longer keeps, past RING); over: GAP passed since its
 --                               last hit; ruins: those not standing again; turrets: the players'
---                               ammo turrets within GUARD_RADIUS of its first hit (a stand's
+--                               ammo turrets within a gun turret's range of its first hit (a stand's
 --                               short-lived ones left out: turret_place.marked_near); base: the
 --                               players' force's spawn;
 --                               polluted_nests: the seen nests' chunks of surface 1 the pollution
 --                               reaches or nears within FRONT tiles (a wave is coming); fronts:
 --                               one {x, y, ex, ey, turrets} each -- the nest, the base's building
 --                               nearest it (ex, ey: the edge a wave comes at) and the players' ammo
---                               turrets within GUARD_RADIUS of that edge (a stand's left out)
+--                               turrets within a gun turret's range of that edge (a stand's left out)
 --
 -- wave_at(si, p, margin)        -> of the attacks with a hit within HOT_TICKS whose area plus
 --                                  `margin` holds point p on surface si, the one whose centre is
@@ -45,7 +45,6 @@ M.HOT_TICKS = 1200 -- a wave is at the base while its last hit is this recent
 M.WAY_STEP = 16 -- tiles between the points of a way looked at
 M.REPLY_MAX = 20 -- attacks one /fac_threats reply carries (RCON's reply stays small)
 M.FRONT = 64 -- tiles: a nest this near the pollution's edge (two chunks) is reached within minutes
-M.GUARD_RADIUS = 24 -- tiles round an attack's first hit a turret guards (docs/combat.md 3.6: 6-10 out)
 local ENEMY = "enemy"
 -- types no attack on the base hits (the enemies' own, trees and rocks): left out of
 -- on_entity_damaged by the game itself (base_map.keeps judges the rest); a character's damage
@@ -264,16 +263,22 @@ function M.ruin(e)
   }
 end
 
--- The players' ammo turrets within GUARD_RADIUS of `p` -- a stand's short-lived ones left out (they
--- are picked up after her fight: no guard).
+-- The tiles round a place a gun turret guards: its range, the prototype's the game loaded.
+local function guard_radius()
+  return prototypes.entity["gun-turret"].attack_parameters.range
+end
+
+-- The players' ammo turrets that reach `p` (guard_radius) -- a stand's short-lived ones left out
+-- (they are picked up after her fight: no guard).
 local function guards_at(surface, p)
+  local radius = guard_radius()
   local count = surface.count_entities_filtered({
     type = "ammo-turret",
     force = "player",
     position = { x = p.x, y = p.y },
-    radius = M.GUARD_RADIUS,
+    radius = radius,
   })
-  return count - turret_place.marked_near(surface, p, M.GUARD_RADIUS)
+  return count - turret_place.marked_near(surface, p, radius)
 end
 
 -- The ruins of the attack `rec` not standing again, and the players' ammo turrets guarding it.

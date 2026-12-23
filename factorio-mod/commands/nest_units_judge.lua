@@ -17,16 +17,26 @@
 --   (count + 1) / (2 count));
 -- - above_reserve(group, health): the weakest member's HP above RESERVE_SHARE -- of her max
 --   health, or (`health`) of her health now (the units may all go for one member);
--- - defenders_why(group, parts, evo, beside): why every defender of the nest at once (each kind
---   its spawners spawn) takes the group below its reserve or destroys a turret `beside` it (the
---   swarm shared by the turrets and the member), or nil, the rounds the turrets fire and the
---   damage each of them takes (the backline's repair packs);
+-- - near(surface, parts, radius): the units seen near the nest -- within `radius` of a part: those
+--   in sight now (`live`, seen_map.seen_units) and the booked camps there out of sight now
+--   (`booked`, roam_book.camps: their units counted, unseen) -- and their kinds (`names`);
+-- - fought(parts, near): the units the fight meets -- the spawners' defenders (what they keep and
+--   send again) or the units seen there now, whichever is more, and the booked camps near;
+-- - defenders_why(group, parts, evo, beside, near): why every unit the fight meets (fought) at
+--   once -- each kind its spawners spawn or seen near it -- takes the group below its reserve (of
+--   her max health; `near.now`: of her health now -- a fight met at once, no heal before it) or
+--   destroys a turret `beside` it (the pack at the turret it reaches, less those killed on its way
+--   in from beyond the turret's range: the units' speed and attack range), or nil, the
+--   rounds the turrets fire and the damage each of them takes (the backline's repair packs);
 -- - on_turret(turret): a unit or worm kind's damage a second to the gun turret (its resistances);
 -- - cooldown(proto, evo), owned_of(proto), defenders(parts): a spawner's spawn cooldown at `evo`,
 --   the units it keeps (owned and owned defensive), the nest's sum of them.
+local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
+local seen_map = require("commands.seen_map")
+local roam_book = require("commands.roam_book")
 
 local M = {}
 
@@ -114,23 +124,33 @@ function M.above_reserve(group, health)
   return least or 0
 end
 
--- Why the turrets `beside` the fight fall to `count` units of `name` while the fight's `seconds`
--- (each turret's share of their swarm, as the stand's judge shares it), or nil and that share.
+-- Why a gun turret `beside` the fight falls to `count` units of `name` -- killed one by one every
+-- `seconds` by the turrets and the guns --, or nil and the damage it takes: the pack comes at it
+-- together from beyond its range (the prototypes': the unit's speed, its attack's range, the
+-- turret's range); those killed on the way bite nothing, the rest bite the turret they reach
+-- first, all of them on it (no turret repairs itself), until each one's turn.
 local function turret_falls(beside, name, count, seconds)
-  local dps = beside.on_turret({ name = name }) * count
-  local on_each = M.swarm_damage(dps, seconds * count, count) / (1 + beside.count)
-  if on_each < beside.turret.health then
-    return nil, on_each
+  local proto = prototypes.entity[name]
+  local speed = proto and proto.speed or 0
+  local reach = proto and proto.attack_parameters and proto.attack_parameters.range or 0
+  local way = math.max(0, beside.turret.range - reach)
+  local before = speed > 0 and math.min(count, math.floor(way / (speed * 60) / seconds)) or count
+  local left = count - before
+  local on_one = M.swarm_damage(beside.on_turret({ name = name }) * left, seconds * left, left)
+  if on_one < beside.turret.health then
+    return nil, on_one
   end
-  local text = "gun: %d %s destroy a gun turret of the backline (%.0f damage, %.0f HP)"
-  return string.format(text, count, name, on_each, beside.turret.health)
+  local text = "gun: %d %s destroy a gun turret of the backline (%d killed on their way in, %.0f "
+    .. "damage, %.0f HP)"
+  return string.format(text, count, name, before, on_one, beside.turret.health)
 end
 
 -- Why `count` defenders of kind `name` -- all at once, in touch from the first second (kiting
 -- outruns no biter: they run faster than her) -- take the group below its reserve while its guns
 -- (and the turrets `beside` it, sharing the swarm) kill them one by one, or nil, the fight's
--- seconds against them and the damage each turret beside it takes.
-local function kind_too_strong(group, name, count, beside)
+-- seconds against them and the damage each turret beside it takes; `now`: the reserve from her
+-- health now (above_reserve).
+local function kind_too_strong(group, name, count, beside, now)
   local seconds, why = M.seconds_to_kill(group, name, nil, beside)
   if not seconds then
     return why
@@ -141,7 +161,7 @@ local function kind_too_strong(group, name, count, beside)
   end
   local share = beside and 1 / (1 + beside.count) or 1
   local damage = M.swarm_damage(dps * count, seconds * count, count) * share
-  local hp = M.above_reserve(group)
+  local hp = M.above_reserve(group, now)
   if damage >= hp then
     local text = "gun: %d %s kill the group first (%.0f damage in %.1f s, %.0f HP above the reserve)"
     return string.format(text, count, name, damage, seconds * count, hp)
@@ -153,21 +173,73 @@ local function kind_too_strong(group, name, count, beside)
   return falls, seconds, on_each
 end
 
--- Why the nest's defenders of the kinds its spawners spawn -- all of them (M.defenders) at once --
--- are too strong for the group and the turrets `beside` it (kind_too_strong), or nil; the
--- rounds the turrets fire and the damage each takes (the dearest kind's).
-function M.defenders_why(group, parts, evo, beside)
-  local count, turret_seconds, on_each = M.defenders(parts), 0, 0
-  for _, rec in ipairs(parts) do
-    for _, name in ipairs(rec.type == "unit-spawner" and M.spawned(rec.name, evo) or {}) do
-      local why, seconds, damage = kind_too_strong(group, name, count, beside)
-      if why then
-        return why
-      end
-      turret_seconds, on_each = math.max(turret_seconds, count * seconds), math.max(on_each, damage)
+-- The kinds the fight meets: each kind the nest's spawners spawn at `evo` and each kind of the
+-- units seen near it (`near.names`), once each.
+local function kinds_of(parts, evo, near)
+  local out, seen = {}, {}
+  local function add(name)
+    if not seen[name] then
+      seen[name], out[#out + 1] = true, name
     end
   end
+  for _, rec in ipairs(parts) do
+    for _, name in ipairs(rec.type == "unit-spawner" and M.spawned(rec.name, evo) or {}) do
+      add(name)
+    end
+  end
+  for _, name in ipairs(near and near.names or {}) do
+    add(name)
+  end
+  return out
+end
+
+function M.fought(parts, near)
+  local live = near and near.live or 0
+  return math.max(M.defenders(parts), live) + (near and near.booked or 0)
+end
+
+function M.defenders_why(group, parts, evo, beside, near)
+  local count, turret_seconds, on_each = M.fought(parts, near), 0, 0
+  for _, name in ipairs(kinds_of(parts, evo, near)) do
+    local why, seconds, damage = kind_too_strong(group, name, count, beside, near and near.now)
+    if why then
+      return why
+    end
+    turret_seconds, on_each = math.max(turret_seconds, count * seconds), math.max(on_each, damage)
+  end
   return nil, beside and turret_seconds * beside.count * beside.turret.rate or 0, on_each
+end
+
+-- Whether `p` lies within `radius` of a part of the nest.
+local function near_parts(parts, p, radius)
+  for _, rec in ipairs(parts) do
+    if u.distance(rec, p) <= radius then
+      return true
+    end
+  end
+  return false
+end
+
+function M.near(surface, parts, radius)
+  local live, names, counted = {}, {}, {}
+  for _, rec in ipairs(parts) do
+    for _, unit in ipairs(seen_map.seen_units(surface, rec, radius)) do
+      if not counted[unit.unit_number] then
+        counted[unit.unit_number], live[#live + 1] = true, unit
+        names[#names + 1] = unit.name
+      end
+    end
+  end
+  local booked = 0
+  for _, camp in ipairs(roam_book.camps(surface.index)) do
+    if near_parts(parts, camp, radius) and not seen_map.in_sight(surface, camp.x, camp.y) then
+      booked = booked + camp.units
+      for name in pairs(camp.names) do -- (name -> count: roam_book's)
+        names[#names + 1] = name
+      end
+    end
+  end
+  return { live = #live, booked = booked, names = names }
 end
 
 -- A spawner's spawn cooldown (ticks) at evolution `evo`: its prototype's, linear from min at 0 to

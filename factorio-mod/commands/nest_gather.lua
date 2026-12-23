@@ -9,6 +9,9 @@
 --   reroute(order, group)              -- the order's ways renewed to its moved gather point
 --   ways(group, base, gather)         -- each member's way to the gather point (straight, round
 --                                        one danger, or home first), who has none, and why
+--   detour_off(e, a, b, rec, clear)    -- a known waypoint off the danger `rec` on the leg a -> b
+--                                        from which both legs are `clear` (a member's gather way,
+--                                        a pool step's walk: walk_nest_way), or nil
 --   way_back(cid, e, from, to)         -- whether her way from `from` to `to` is straight or
 --                                        round one danger, off every seen keep-off
 --                                        (every one of them named, joined by M.ALSO)
@@ -129,9 +132,10 @@ local function leg_why(m, a, b, far)
   return nil
 end
 
--- A waypoint off the danger `rec` on the leg `a` -> `b` from which both legs are clear: tried
--- across the leg on both sides of `rec`, her watch farther each step; or nil.
-local function detour(m, a, b, rec, far)
+-- A known waypoint off the danger `rec` on the leg `a` -> `b` for her body `e` from which both
+-- legs are clear (`clear(from, to)`): tried across the leg on both sides of `rec`, her watch
+-- farther each step; or nil.
+function M.detour_off(e, a, b, rec, clear)
   local dx, dy = b.x - a.x, b.y - a.y
   local length = math.sqrt(dx * dx + dy * dy)
   if length == 0 then
@@ -142,12 +146,19 @@ local function detour(m, a, b, rec, far)
     for _, side in ipairs({ 1, -1 }) do
       local off = side * k * threat.WATCH
       local w = { x = rec.x + nx * off, y = rec.y + ny * off }
-      if flight_way.known(m.e, w) and not leg_why(m, a, w, far) and not leg_why(m, w, b, far) then
+      if flight_way.known(e, w) and clear(a, w) and clear(w, b) then
         return w
       end
     end
   end
   return nil
+end
+
+-- The detour of member `m` (detour_off, each leg clear by leg_why).
+local function detour(m, a, b, rec, far)
+  return M.detour_off(m.e, a, b, rec, function(from, to)
+    return not leg_why(m, from, to, far)
+  end)
 end
 
 -- The waypoints of member `m`'s way from `a` to `b`: none (the straight leg is clear), one off

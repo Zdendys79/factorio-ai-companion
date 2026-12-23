@@ -16,6 +16,8 @@
 --                        units of her watch within a spawner's call for help, which join a
 --                        fight that near; the structures `skip` holds by unit number (a nest
 --                        clearing's: commands/nest_clear.lua) left out
+--   fled_from(group)       -- the place of what a flight flees ({x, y}: a structure's, a group's
+--                             centre), or nil (task_pool_hold_refusal.flight_cause)
 --   units_fled(group, why) -- the centre {x, y}, count `units` and entities `members` of the
 --                        units a flight for `why` flees from (a
 --                        flight from units: FROM_UNITS, with units in the group), else nil (a
@@ -39,6 +41,7 @@
 local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
 local seen_map = require("commands.seen_map")
+local body_speed = require("commands.body_speed")
 
 local M = {}
 
@@ -256,6 +259,10 @@ end
 -- The flights whose cause is the units of their group (combat_loop's whys).
 local FROM_UNITS = { outnumbered = true, unarmed = true, stalemate = true }
 
+function M.fled_from(group)
+  return group.x and { x = group.x, y = group.y } or nil
+end
+
 function M.units_fled(group, why)
   if not (FROM_UNITS[why] and group.units and #group.units > 0) then
     return nil
@@ -404,15 +411,17 @@ function M.keep(e, threat, gun_range, look_ticks)
   return math.max((row.range or 0) + M.KEEP_MARGIN, gun_range - (row.speed or 0) * look_ticks)
 end
 
--- Her body `e`'s running speed now (tiles a tick: her modifiers, exoskeletons, the tile and
--- stickers in it); the prototype's while a slowdown holds her still.
-function M.run_speed(e)
-  local live = e.character_running_speed
-  return live > 0 and live or prototypes.entity[e.name].running_speed
-end
+M.run_speed = body_speed.run_speed
 
 function M.look_run(e)
   return M.run_speed(e) * M.LOOK_TICKS
+end
+
+-- The ticks a heal of her body `e` is given: twice a heal from nothing to full at its prototype's
+-- healing_per_tick (0 when it does not heal).
+function M.heal_ticks(e)
+  local per_tick = prototypes.entity[e.name].healing_per_tick or 0
+  return per_tick > 0 and math.ceil(2 * e.max_health / per_tick) or 0
 end
 
 -- Whether the nearest unit of `group` (read's) stands within her SIGHT.

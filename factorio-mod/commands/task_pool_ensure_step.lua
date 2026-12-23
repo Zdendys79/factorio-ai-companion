@@ -10,6 +10,7 @@ local ensure_item = require("commands.task_pool_ensure_item")
 local fetch = require("commands.task_pool_fetch")
 local pick = require("commands.task_pool_pick")
 local common = require("commands.task_pool_tick_common")
+local Gathered = require("commands.task_pool_ensure_gathered")
 
 local M = {}
 
@@ -40,6 +41,7 @@ local function begin_chop(c, active, t)
   active.ensuring_kind = "chop"
   active.chop_st = {}
   active.chop_wood_before = c.entity.get_main_inventory().get_item_count("wood")
+  Gathered.start(active, "wood", c.entity.get_main_inventory()) -- (what it fells is the step's)
   active.chop_tree = nearest_tree(c.entity.surface, t.ctx.wood_target)
 end
 
@@ -121,6 +123,9 @@ end
 local function on_satisfied(cid, active, t, step)
   table.remove(t.ctx.ensure_stack)
   if #t.ctx.ensure_stack == 0 then
+    -- (the step ended: what it gathered goes to the task's steps ahead, the rest given back --
+    -- not at a fight's hold, which clears its ctx too: the held step keeps it)
+    Gathered.hand_over(t)
     -- the step's shared ctx state cleared (ledger.clear_ensure_ctx): its
     -- ensure stack to nil, not just an empty table (2026-07-17, live-caught
     -- crash: t.ctx is shared across ALL steps of this task, and a task can have
@@ -198,6 +203,10 @@ function M.act(cid, c, active, t, step)
   elseif kind == "gather" or kind == "craft" then
     active.state = "ensuring"
     active.ensuring_kind = kind
+    if kind == "gather" then -- (what it mines is the step's: task_pool_ensure_gathered)
+      local top = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+      Gathered.start(active, top.item, c.entity.get_main_inventory())
+    end
   elseif kind == "fetch" then
     -- a walk to the place holding the item (task_pool_fetch.lua)
     fetch.begin_walk(c, cid, active, t)
@@ -240,6 +249,7 @@ local function chop(cid, c, active, t)
   -- (the tree is down, or left standing: not reached, not mined in time, or gone
   -- to another before she came -- a tree that gave no wood is not tried again)
   local inv = c.entity.get_main_inventory()
+  Gathered.finish(active, t, inv)
   if inv.get_item_count("wood") > active.chop_wood_before then
     t.ctx.wood_chop_count = (t.ctx.wood_chop_count or 0) + 1
   else
@@ -258,7 +268,10 @@ end
 function M.poll(cid, c, active, t)
   local kind = active.ensuring_kind
   if kind == "gather" then
-    if not queues.get_gather_status(cid).active then
+    local st = queues.get_gather_status(cid)
+    if not st.active then
+      Gathered.finish(active, t, c.entity.get_main_inventory())
+      t.ctx.gather_none_why = st.none_why -- (ensure_item's failure names the last one)
       active.state = "acting"
     end
   elseif kind == "craft" then
