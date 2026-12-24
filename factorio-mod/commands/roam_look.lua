@@ -17,6 +17,7 @@
 --   (roam_book.note), where they stand then;
 -- - sees_more(rec, p, off): whether a look from any point within `off` tiles of `p` sees a cell left;
 -- - waits(rec): whether every cell was seen empty and only that time is not over: no look tells more;
+-- - whole_circle(rec, at, p): whether a look from `p` holds the whole circle of the group `rec` at `at`;
 -- - moved_on(rec, at, p, units): the same of a group that is no camp, believed at `at` now: one look
 --   that sees its whole place and no unit in its danger is enough -- it is not where it was thought.
 local u = require("commands.init")
@@ -30,7 +31,7 @@ M.EMPTY_PURSUITS = 1 -- pursuit times a camp's place is seen empty before it is 
 local ROUND = M.CELL / math.sqrt(2) -- the circle round a cell's middle that holds the cell
 
 -- Whether the circle of the group `rec` at `at` lies whole within her watch from `p`.
-local function whole_circle(rec, at, p)
+function M.whole_circle(rec, at, p)
   return u.distance(at, p) + (rec.spread or 0) <= threat.WATCH
 end
 
@@ -83,7 +84,7 @@ local function occupied(rec, at, units)
 end
 
 function M.moved_on(rec, at, p, units)
-  return whole_circle(rec, at, p) and not occupied(rec, at, units)
+  return M.whole_circle(rec, at, p) and not occupied(rec, at, units)
 end
 
 -- Whether the camp `rec`, seen empty first at rec.empty_since, has been so for its time.
@@ -107,7 +108,7 @@ end
 -- The cells of `rec`'s ground still not seen after a look from `p`, and whether it saw any.
 local function rest_after(rec, p)
   local rest, before = {}, rec.left or ground(rec)
-  if whole_circle(rec, rec, p) then
+  if M.whole_circle(rec, rec, p) then
     return rest, true
   end
   for _, middle in ipairs(before) do

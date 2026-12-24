@@ -24,10 +24,8 @@ local STALL_WINDOWS = 10
 local WINDOW_TICKS = 60
 local WINDOW_MOVE = 0.3
 
--- How the controller's walk ended (`result`, `why`), kept for its next poll (the table made here
--- too: a save loaded without a version change never ran init).
+-- How the controller's walk ended (`result`, `why`), kept for its next poll.
 function M.book_outcome(cid, result, why)
-  storage.walk_last_outcome = storage.walk_last_outcome or {}
   storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why }
 end
 
@@ -50,8 +48,6 @@ local function tell_controller(cid, status)
   if storage.controller_walk_open then
     storage.controller_walk_open[cid] = nil
   end
-  -- (made here too: a save loaded without a version change never ran init)
-  storage.controller_walk_end = storage.controller_walk_end or {}
   storage.controller_walk_end[cid] = game.tick
 end
 

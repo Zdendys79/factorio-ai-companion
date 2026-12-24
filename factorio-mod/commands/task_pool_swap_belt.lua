@@ -7,8 +7,8 @@
 -- last tile on its spot, so the cell's supply inserter goes from the chest to the belt at once.
 --
 -- {type="swap_belt", x=, y=, belt=NAME, dir=0..3}: the chest of her force on (x, y) (any kind:
--- wooden, iron or steel -- P5 upgrades it) is picked up with real mining time (the "remove"
--- pick-up, task_pool_remove.lua: its contents and the chest go into her inventory); then the
+-- wooden, iron or steel -- P5 upgrades it --, or a logistic one) is picked up with real mining time
+-- (the "remove" pick-up, task_pool_remove.lua: its contents and the chest go into her inventory); then the
 -- belt NAME is placed on its spot facing `dir` (north, east, south, west) from her inventory.
 -- When the belt cannot stand there, the chest is put back on its spot with the contents it held
 -- and its role and feed mark (chest_roles), and the step fails with the reason. Nothing is touched when she
@@ -21,6 +21,7 @@ local base_map = require("commands.base_map")
 local entity_at = require("commands.entity_at")
 local piece_place = require("commands.piece_place")
 local u = require("commands.init")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -32,7 +33,7 @@ local SAME_SPOT = 0.15
 -- The chest of her force standing on `pos` -- the nearest, never the first match -- or nil (a
 -- player's build is never taken: P6).
 local function chest_on(surf, force, pos)
-  return base_map.nearest(surf, pos, SAME_SPOT, "container", force, function(chest)
+  return base_map.nearest(surf, pos, SAME_SPOT, kinds.CHESTS, force, function(chest)
     return not entity_at.player_built(chest)
   end)
 end

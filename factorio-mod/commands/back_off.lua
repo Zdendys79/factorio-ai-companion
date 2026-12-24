@@ -4,8 +4,8 @@
 -- Why: each module that spaced its tries kept its own counter, its own doubling and its own shape
 -- of the entry, and the copies disagreed on when a failure repeats and how long it may wait. It
 -- requires no module, so every module may ask it.
--- What: an entry of a book is {until_tick, n}: the tick its wait ends and the failures in a row; an
--- entry of another shape (an older save's) counts as none. A `rule` is {base, doublings, tries}:
+-- What: an entry of a book is {until_tick, n}: the tick its wait ends and the failures in a row.
+-- A `rule` is {base, doublings, tries}:
 -- the ticks of the first wait, how often it doubles while the failure repeats (nil: never), and the
 -- tries after which it is given up (nil: never).
 -- - hold_off(book, key, rule): one more failure of `key` booked and its wait begun; its entry. A
@@ -18,8 +18,7 @@
 local M = {}
 
 local function entry_of(book, key)
-  local entry = book and book[key]
-  return type(entry) == "table" and entry.until_tick and entry.n and entry or nil
+  return book and book[key]
 end
 
 local function ticks_of(rule, n)

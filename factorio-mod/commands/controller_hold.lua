@@ -17,9 +17,8 @@
 -- A hold that ends or shrinks frees stock a task may be waiting for while her inventory stays the
 -- same: the needy tasks look again (reservations.look_again).
 --
--- storage.upkeep.surplus.hold = {[cid] = {[item] = {[owner] = {count, until, set, rank}}}} (the
--- surplus book's part since before this module; an entry of the older shape {count,
--- until} is the owner DEFAULT_OWNER's).
+-- storage.upkeep.surplus.hold = {[cid] = {[item] = {[owner] = {count, until, set, rank}}}} (a
+-- part of the surplus book).
 local R = require("commands.reservations")
 
 local M = {}
@@ -40,15 +39,10 @@ local function book(cid)
   return s.hold[cid]
 end
 
--- The owners' holds of `item` for `cid` ({[owner] = {count, until}}), an older entry
--- converted in place.
+-- The owners' holds of `item` for `cid` ({[owner] = {count, until, set, rank}}).
 local function owners_of(cid, item)
   local mine = book(cid)
-  local holds = mine[item]
-  if holds and holds.count then
-    holds = { [M.DEFAULT_OWNER] = holds }
-  end
-  mine[item] = holds or {}
+  mine[item] = mine[item] or {}
   return mine[item]
 end
 
@@ -163,14 +157,13 @@ end
 -- names only the owners no other open task names) ended: their holds of every item given
 -- before the task began (`began`, its created tick) dropped, logged -- what is left of the
 -- stock is surplus now (P8: once the task a stock was taken for is done, the rest goes into a
--- chest). A hold given after it began is its build's own retry hold and stays; a hold from an
--- older save (no `set` tick) stays to its deadline.
+-- chest). A hold given after it began is its build's own retry hold and stays.
 function M.release_owners(cid, owners, task_id, began)
   for item in pairs(book(cid)) do
     local holds = owners_of(cid, item)
     for _, owner in ipairs(owners) do
       local h = holds[owner]
-      if h and h.set and h.set <= began then
+      if h and h.set <= began then
         drop(holds, owner)
         log(
           string.format(

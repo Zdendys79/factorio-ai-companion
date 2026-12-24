@@ -16,7 +16,7 @@
 --                               walker asks another: walk_steer.lua; without one it asks again at its
 --                               own pace: walk_path.lua)
 --   at_haven(cid, e, rec, flight, group, stand_tiles, bound) -- at her refuge from units that do
---                               not catch her: "circle" (she runs round it, units in her watch,
+--                               not catch her, or unarmed: "circle" (she runs round it, units in her watch,
 --                               at most `bound` ticks a fight -- rec.refuge_since, kept across
 --                               its flights --: past it a [HOLD FAULT] and "fight", her
 --                               engagement there) or "land" (no unit sees her, escaped); off it,
@@ -111,7 +111,7 @@ function M.route_told(cid, e, rec)
   end
   rec.route_told = true
   local goal = string.format("goal=(%.1f,%.1f)", walk.target.x, walk.target.y)
-  local answer = ANSWERS[walk.route_answer] or ANSWERS.found -- (a walk of an older save names none)
+  local answer = ANSWERS[walk.route_answer]
   local why = string.format("its route request %s after %d ticks", answer, walk.route_wait)
   combat_log.change(cid, e, "flee-route", goal, why)
 end
@@ -146,7 +146,8 @@ function M.stalled(cid, e, flight)
   flight.still = nil
 end
 
--- At her flight's refuge (within `stand_tiles`) from units that do not catch her: "circle" -- she
+-- At her flight's refuge (within `stand_tiles`) from units that do not catch her -- or from any,
+-- unarmed: she has no turn to fight there, and never stands --: "circle" -- she
 -- runs round the refuge at a turret spot's gap, never a new goal off it (P28: at our turrets she
 -- stays, moving) -- while a unit in her watch sees her, at most `bound` ticks from the flight's start
 -- (B2: past it a [HOLD FAULT], logged once, and "fight": the flight ends in an engagement there,
@@ -160,7 +161,7 @@ function M.at_haven(cid, e, rec, flight, group, stand_tiles, bound)
   if not refuge or u.distance(e.position, refuge) > stand_tiles then
     return breakout.move(cid, e, rec, flight, group)
   end
-  if #group.units > 0 and not flight_way.escapes(e, group) then
+  if #group.units > 0 and not (flight.unarmed or flight_way.escapes(e, group)) then
     return nil
   end
   if not still.sees_her(group) or flight_way.escaped(e, flight, group) then

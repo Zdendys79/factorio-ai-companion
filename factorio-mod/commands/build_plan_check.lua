@@ -11,6 +11,7 @@ local replace_check = require("commands.replace_check")
 local build_area = require("commands.build_area")
 local rail_parts = require("commands.rail_parts")
 local u = require("commands.init")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -185,7 +186,7 @@ local function check_chest(i, p)
     return "piece " .. i .. ": " .. why
   end
   local e = prototypes.entity[p.entity]
-  if e.type ~= "container" and e.type ~= "logistic-container" then
+  if not kinds.IS_CHEST[e.type] then
     return "piece " .. i .. ": " .. p.entity .. " is no chest"
   end
   return nil

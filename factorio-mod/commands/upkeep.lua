@@ -161,8 +161,7 @@ function M.init()
   --   supplies (found through their burners), their burners read at tick,
   --   feeds_seen = {[cid] = {[key] = {tick, kind, chest}}}: what feeds a burner whose
   --   fuel is not urgent ("other" / "chest" -- its nearest fuel chest -- / "none"), kept
-  --   FEEDS_RECHECK_TICKS (a "chest" record without a valid chest -- 0.16.177's first
-  --   form -- is dropped),
+  --   FEEDS_RECHECK_TICKS (a "chest" record whose chest is gone is dropped),
   --   hand_served (commands/upkeep_hand.lua),
   --   belt_fed = {["surface|place"] = {si, x, y}}: the boiler places a belt has fed (made by
   --   the scan)}
@@ -176,10 +175,7 @@ function M.init()
   storage.upkeep.filling = storage.upkeep.filling or {}
   storage.upkeep.feeds_seen = storage.upkeep.feeds_seen or {}
   storage.upkeep.chests = storage.upkeep.chests or {}
-  -- (the books of 0.16.154 and before, at the top level: dropped)
-  storage.upkeep.underfed, storage.upkeep.short, storage.upkeep.blocked = nil, nil, nil
-  Hand.init()
-  -- (the parts' records set up -- and migrated -- with it, before any status read)
+  -- (the parts' records set up with it, before any status read)
   for _, part in ipairs(PARTS) do
     part[2].init()
   end
@@ -368,7 +364,7 @@ end
 local function stop_part(name, part)
   local book = storage.upkeep[name]
   for cid in pairs((book and book.tasks) or {}) do
-    local kept = name == "carry" and (storage.upkeep.arms_only or {})[cid]
+    local kept = name == "carry" and storage.upkeep.arms_only[cid]
     if not serving(cid) and not kept and part.has_tasks(cid) then
       part.stop(cid, acting_of(cid))
     end
@@ -378,7 +374,7 @@ end
 -- Whether `cid` is a scout her upkeep keeps only the arms of: her yield is put away by
 -- scout_surplus.lua; a rover's and a stand-in's by the surplus part.
 local function scouts(cid)
-  local c = (storage.upkeep.arms_only or {})[cid] and not StandIn.on(cid) and u.get_companion(cid)
+  local c = storage.upkeep.arms_only[cid] and not StandIn.on(cid) and u.get_companion(cid)
   return c and c.role == "scout" or false
 end
 
@@ -492,7 +488,7 @@ function M.tick()
     end
   end
   -- (an arms-only mode of a companion gone is dropped: a new one under the id starts without)
-  local arms_only = storage.upkeep.arms_only or {}
+  local arms_only = storage.upkeep.arms_only
   for cid in pairs(arms_only) do
     if not scan_due(cid, now, scan_kept) then
       arms_only[cid] = nil

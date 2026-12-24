@@ -1,4 +1,40 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.364
+  Changes:
+    - A flight goes to turrets of ours only where she lives through what follows her there, a lone turret in a wave's way
+      being none; when more units come than that she leaves again, and she never stands at the place she fled to.
+    - A walk whose goal was built over while she came, or to which no direction is left while she stands on a belt or out of
+      her work's reach, goes on to a free tile beside it or ends with why; it no longer stands there for good.
+    - Beside a belt that stands full of plates, steel or bricks she fills her stock from it instead of walking to a
+      farther furnace or chest.
+    - Of two builds of one rank the one whose turn was asked for (/fac_task_turn) goes first; the other waits for it.
+    - Each wave is booked to the nest it came from with the most units seen of it, to the nearest seen nest until its own
+      is seen, and waits while none is seen; a side needs turrets against 140 % of the largest wave of a nest it faces too,
+      not only against the crowd standing there. /fac_threats tells no need where nothing is known, where it told 0 before.
+    - Where a nest's wave struck the base is a front of that nest too, beside the building nearest it; each front tells
+      how many waves its nest sent (/fac_threats fronts: waves).
+    - A gun turret is loaded with the magazine the sides it guards are reckoned with, whatever nest lies nearest to it.
+    - A clearing that meets more units than it reckoned loads its turrets with more magazines before the fight, in a time
+      of its own, and fights only once they hold them; what a companion lacks for it is told as her need of magazines
+      (/fac_clear status last: need), one a flight ended too. Of the turrets meant for inside the nest only those are set
+      that the magazines left to her then fill.
+    - Each turret of a side is counted by the magazine in it: one with plain rounds beside others with piercing ones is one
+      weaker guard. /fac_threats tells beside needs how many turrets the side takes once all fire the magazine asked for
+      (least).
+    - An idle furnace's recipe is told by its name in /fac_map_entity, the last one it worked.
+    - Only a fuel their burners burn counts as fuel for furnaces, drills, boilers and inserters: a nuclear fuel cell or
+      nutrients on a belt, in a chest or in an inserter's hand are none.
+    - A belt swapped for another takes a logistic side chest along like a plain one.
+    - The events file tells no more that a companion's inventory is tight (kind "inventory"): nothing read it.
+    - A companion called home is no longer turned back at the base's edge on her way between two parts of the base; work out
+      of the base waits for the call's end or goes to a partner instead of being begun and broken off again and again.
+    - A camp is judged by all the units she sees standing there, not only by those that saw her: a crowd she cannot beat
+      is no longer set out for again and again, and one that has shrunk is hers again. Units that run after her are still
+      the camp's: no other companion is sent at the few left behind.
+    - A step held by a camp waits once more, for a bounded time, while a companion who beats that camp goes to clear it or a
+      clearing order fights it; it is refused only when nobody does. A step refused after both waits is told as one fault.
+    - Records of games saved with a version before 0.16.363 are no longer carried over.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.363
   Changes:
     - Beside her own turrets a companion circles them for the whole fight; she leaves only when the group is too strong or

@@ -40,9 +40,7 @@ local M = {}
 -- Her book, new when the last look is too old to be the one before this.
 local function book(cid)
   storage.threat_course = storage.threat_course or {}
-  local st = storage.threat_course[cid] or { tick = 0, at = {}, passed = {} }
-  st.left = st.left or {} -- (a book of an older save has none)
-  return st
+  return storage.threat_course[cid] or { tick = 0, at = {}, passed = {}, left = {} }
 end
 
 function M.note(cid, units)

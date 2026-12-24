@@ -9,7 +9,10 @@
 --   none a task of hers reserved) beyond her backline spots, while
 --   her magazines beyond the fight's need (`spare`: cid -> magazines) fill them, set round the
 --   nest at the turret's range from its centre less her arrival, off every worm's keep-off and on
---   ground a turret stands on; added to backline.spots (forward = true).
+--   ground a turret stands on; added to backline.spots (forward = true);
+-- - keep_filled(backline, spare): the backline's turrets are to hold more, and so are these: of each member's
+--   spots here only as many kept as her `spare` magazines now fill, the others dropped -- a help that takes
+--   her gun's rounds is none.
 local u = require("commands.init")
 local tools = require("commands.combat_tools")
 local spots = require("commands.nest_turret_spots")
@@ -52,6 +55,16 @@ function M.forward(group, parts, backline, spare)
       local spot = at[i]
       spot.forward, spot.placer, i = true, room.cid, i + 1
       backline.spots[#backline.spots + 1] = spot
+    end
+  end
+end
+
+function M.keep_filled(backline, spare)
+  local filled = {}
+  for _, spot in ipairs(backline.spots) do
+    if spot.forward and not spot.dropped then
+      filled[spot.placer] = (filled[spot.placer] or 0) + backline.each
+      spot.dropped = filled[spot.placer] > (spare[spot.placer] or 0) or nil
     end
   end
 end

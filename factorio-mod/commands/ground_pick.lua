@@ -5,7 +5,7 @@
 -- M.take is the one way a lying item gets into her inventory: what lies near her as she
 -- walks (commands/walk_tick.lua) or clears a backline's spot (commands/nest_backline_fell.lua), both
 -- by M.pick_near, a clearing's loose item (commands/clearing.lua) and what /fac_item_pick asks for
--- (commands/item.lua). Each caller reports the gain itself (commands/inventory_watch.lua).
+-- (commands/item.lua).
 --
 -- The game's own picking (picking_state) reaches only item_pickup_distance (1 tile) and
 -- picks nothing 1 tile off her walk, so the walk picks what lies within PICK_R of her itself.

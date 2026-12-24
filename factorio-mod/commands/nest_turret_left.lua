@@ -49,14 +49,9 @@ function M.book(placed, units, holder)
   end
 end
 
--- The nest's structures of a booked record (one an older version booked by its worm: that worm).
-local function units_of(rec)
-  return rec.units or (rec.worm and { [rec.worm] = true }) or {}
-end
-
--- Whether a booked record's nest shares a structure with `units`.
+-- Whether a booked record's nest (a stand's turret has none) shares a structure with `units`.
 local function of_nest(rec, units)
-  for unit in pairs(units_of(rec)) do
+  for unit in pairs(rec.units or {}) do
     if units[unit] then
       return true
     end

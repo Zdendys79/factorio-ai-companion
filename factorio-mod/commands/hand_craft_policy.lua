@@ -40,16 +40,13 @@ local VERDICTS = { build_first = true, stands = true, waits = true }
 
 -- storage.hand_policy = {rule = {[item] = verdict}, short = {[item] = {pieces, tick,
 --   logged_tick, logged_pieces}}, far = {[item] = {pieces, tick}}}; created on first use
---   (older saves have none; an entry without the logged fields logs at its next craft;
---   an older save's book of crafts with no room and its exemption flag are dropped)
+--   (an entry without the logged fields logs at its next craft)
 local function book()
   storage.hand_policy = storage.hand_policy or {}
   local b = storage.hand_policy
   b.rule = b.rule or {}
   b.short = b.short or {}
   b.far = b.far or {}
-  b.noroom = nil
-  b.exempt_all = nil
   return b
 end
 

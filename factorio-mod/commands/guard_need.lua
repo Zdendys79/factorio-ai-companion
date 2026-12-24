@@ -1,41 +1,55 @@
--- How many gun turrets a side of the base needs, and which magazine they fire (factorio-ai docs/combat.md
--- 3.6; P28: at least three gun turrets, more for more units).
+-- How many gun turrets a side of the base has and needs, and which magazine they fire (factorio-ai
+-- docs/combat.md 3.6; P28: at least three gun turrets, more for more units).
 --
 -- Why: the next wave leaves from the crowd standing at the nest that faces the side; a row of turrets
--- counted enough whatever stands there falls to the first wave larger than it kills. The last wave seen
--- says it one attack too late. Units whose resistance swallows a plain shot are no matter of more turrets:
--- twice the turrets do hardly more to them, a stronger magazine in the same ones does.
+-- counted enough whatever stands there falls to the first wave larger than it kills. The crowd says it
+-- before the attack, the waves the nest sent say it once the crowd has left or was never in sight. Units
+-- whose resistance swallows a plain shot are no matter of more turrets: twice the turrets do hardly more to
+-- them, a stronger magazine in the same ones does.
 -- What:
--- - of_nest(surface, at, fired): the need against the crowd last seen round the nest at `at` (nest_crowd,
---   within the nest's own units' area): {turrets, magazine, research}. turrets: the fewest gun turrets that
---   lose none of them to it (turrets_alone: no companion beside them), each kind of it in its own number,
---   firing `fired`, the magazine the turrets there hold (nil: none loaded yet, the plain one) -- fewer do
---   with a stronger one only once it is in them; 0 with no unit known there. Never more than stand side
---   by side (combat_tools.side_by_side): one farther off does not reach what comes at the others.
+-- - of_nest(surface, at, fired): the need against the nest at `at`: {turrets, magazine, research}.
+--   turrets: the fewest gun turrets that lose none of them (turrets_alone: no companion beside them) to, of
+--   each kind, the larger of the number last seen round the nest (nest_crowd, within the nest's own units'
+--   area) and GROWTH of the most one of its waves showed (nest_waves), all firing `fired` (nil: the plain
+--   magazine). With no unit known: nil, the need is unknown, or 0 when the nest's ground is in sight and
+--   empty. Never more than stand side by side (combat_tools.side_by_side): one farther off does not reach
+--   what comes at the others.
 --   magazine: the one they are to fire (magazine_against), nil with no unit known. research: the damage
 --   researches to be started now (combat_tools.damage_techs) while even that one's shot is swallowed by a
 --   kind of the crowd, else nil;
+-- - of_wave(surface, wave, fired): the same for the nest the wave (nest_waves) came from; while no nest is
+--   seen, the need against GROWTH of that wave itself;
+-- - guard_of(surface, p, reckon): the guards of the place `p` (guards_at's count) and its need by
+--   `reckon(fired)`, the need with turrets that all fire `fired`: {turrets, least, magazine, research}.
+--   turrets: each guard gives its share of the need with the rounds in it (the plain ones while it has none),
+--   and as many such guards are needed as make the shares one: a single one loaded with weaker rounds is
+--   one weaker guard, not a whole side of them. least: the turrets needed even once each fires `magazine`,
+--   0 while no magazine hurts the units: further ones only stand in for rounds the packs bring;
+-- - stronger(magazine, other): the stronger of two magazines, either may be nil;
+-- - reach(): the tiles from which a gun turret guards a place, its range;
 -- - guards_at(surface, p): the one count of the base's guards: the players' ammo turrets that reach `p` but
---   the fights' own (clearing_turrets.units: they are picked up again); and the weakest magazine one of
---   them holds, nil while none is loaded;
--- - facing(surface, p, fired): of_nest's answer for the seen nest nearest to `p`, a place of the
---   base; a need of none when no nest was seen on that surface.
--- Who loads that magazine: commands/upkeep_turret.lua; who has the research done: factorio-ai
--- defence_sides.py.
--- Every attack and front of one /fac_threats asks it, most of them of one nest: each nest is reckoned
--- once a tick for each magazine fired.
-local kept = require("commands.arms_kept")
+--   the fights' own (clearing_turrets.units: they are picked up again); and how many of them hold each
+--   magazine ({[magazine] = turrets}, none for an empty one);
+-- - loaded_at(surface, p): what a fight at `p` is fought beside: the loaded ones of the turrets that reach
+--   it, the fights' own too -- how many, the rounds in them, their weakest magazine (nil: none);
+--   a turret's load is read by arms_kept.loaded alone, a magazine kind it does not know is none.
+-- What a place of the base needs against every nest it faces: commands/base_fronts.lua (asked_at).
+-- Every attack and front of one /fac_threats asks it, most of them of one nest: each nest and wave is
+-- reckoned once a tick for each magazine fired.
 local clearing_turrets = require("commands.clearing_turrets")
+local kept = require("commands.arms_kept")
 local crowds = require("commands.nest_crowd")
 local nest_book = require("commands.nest_book")
+local nest_waves = require("commands.nest_waves")
+local seen_map = require("commands.seen_map")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local units = require("commands.nest_units_judge")
 
 local M = {}
 
-local NONE = { turrets = 0 }
-local reckoned = { tick = nil, by_nest = {} } -- (this tick's answers, by surface, nest and magazine fired)
+M.GROWTH = 1.4 -- of a wave seen, what the next is met with: the base plans for 140 % of a need (P26)
+local reckoned = { tick = nil, needs = {} } -- (this tick's answers, by nest or wave and magazine fired)
 
 -- Whether the shot of `turret` hurts every kind of the units `crowd` (name -> count).
 local function hurts_all(turret, crowd)
@@ -59,13 +73,18 @@ local function magazine_against(force, crowd)
   return strongest, tools.damage_techs(force, strongest)
 end
 
-local function reckon(surface, at, fired)
-  local parts = nest_book.members(surface.index, at) or { at }
-  local _, centre = nest_book.extent(parts)
-  local radius = nest_book.spread(parts, centre) + threat.WATCH
-  local crowd = crowds.last_seen(surface, { x = centre.x, y = centre.y, radius = radius })
+-- `crowd` (name -> count) with, of each kind, no fewer than GROWTH of what the wave `showed`.
+local function grown(crowd, showed)
+  for name, count in pairs(showed) do
+    crowd[name] = math.max(crowd[name] or 0, math.ceil(M.GROWTH * count))
+  end
+  return crowd
+end
+
+-- The need of turrets firing `fired` against the units `crowd` (module header), empty for no unit.
+local function against(crowd, fired)
   if next(crowd) == nil then
-    return NONE
+    return {}
   end
   local force = game.forces.player
   local magazine, research = magazine_against(force, crowd)
@@ -74,48 +93,126 @@ local function reckon(surface, at, fired)
   return { turrets = count, magazine = magazine, research = research }
 end
 
-function M.of_nest(surface, at, fired)
+-- This tick's need booked as `key` for turrets firing `fired` (nil: the plain magazine): `reckon(fired)`'s,
+-- asked once.
+local function once_a_tick(key, fired, reckon)
   if reckoned.tick ~= game.tick then
-    reckoned = { tick = game.tick, by_nest = {} }
+    reckoned = { tick = game.tick, needs = {} }
   end
   fired = fired or kept.AMMO
-  local key = string.format("%d:%.1f,%.1f:%s", surface.index, at.x, at.y, fired)
-  local need = reckoned.by_nest[key] or reckon(surface, at, fired)
-  reckoned.by_nest[key] = need
-  return need
+  key = key .. ":" .. fired
+  reckoned.needs[key] = reckoned.needs[key] or reckon(fired)
+  return reckoned.needs[key]
 end
 
--- The tiles round a place a gun turret guards: its range, the prototype's the game loaded.
-local function guard_radius()
-  return prototypes.entity["gun-turret"].attack_parameters.range
+function M.of_nest(surface, at, fired)
+  local key = string.format("nest:%d:%.1f,%.1f", surface.index, at.x, at.y)
+  return once_a_tick(key, fired, function(magazine)
+    local parts = nest_book.members(surface.index, at) or { at }
+    local _, centre = nest_book.extent(parts)
+    local radius = nest_book.spread(parts, centre) + threat.WATCH
+    local known = crowds.last_seen(surface, { x = centre.x, y = centre.y, radius = radius })
+    local need = against(grown(known, nest_waves.crowd(surface.index, parts)), magazine)
+    if not need.turrets and seen_map.in_sight(surface, centre.x, centre.y) then
+      need.turrets = 0
+    end
+    return need
+  end)
 end
 
-function M.guards_at(surface, p)
-  local fights, count, fired = clearing_turrets.units(), 0, {}
-  local reaching = surface.find_entities_filtered({
+function M.of_wave(surface, wave, fired)
+  local nest = nest_waves.nest_of(wave)
+  if nest then
+    return M.of_nest(surface, nest, fired)
+  end
+  return once_a_tick("wave:" .. wave.id, fired, function(magazine)
+    return against(grown({}, wave.crowd), magazine)
+  end)
+end
+
+function M.stronger(magazine, other)
+  for i = #kept.MAGAZINES, 1, -1 do
+    local one = kept.MAGAZINES[i]
+    if one == magazine or one == other then
+      return one
+    end
+  end
+  return nil
+end
+
+function M.reach()
+  return prototypes.entity[tools.TURRET].attack_parameters.range
+end
+
+-- The players' ammo turrets that reach `p`.
+local function reaching(surface, p)
+  return surface.find_entities_filtered({
     type = "ammo-turret",
     force = "player",
     position = { x = p.x, y = p.y },
-    radius = guard_radius(),
+    radius = M.reach(),
   })
-  for _, turret in ipairs(reaching) do
-    if not fights[turret.unit_number] then
-      count = count + 1
-      local _, magazine = kept.loaded(turret)
-      fired[magazine or ""] = true
-    end
-  end
-  for _, magazine in ipairs(kept.MAGAZINES) do
-    if fired[magazine] then
-      return count, magazine
-    end
-  end
-  return count, nil
 end
 
-function M.facing(surface, p, fired)
-  local nest = nest_book.closest(surface.index, p)
-  return nest and M.of_nest(surface, nest, fired) or NONE
+-- What `turrets` are loaded with: how many of them hold each kind of magazine, and how many of it.
+local function loads_of(turrets)
+  local holders, magazines = {}, {}
+  for _, turret in ipairs(turrets) do
+    local held, magazine = kept.loaded(turret)
+    if magazine then
+      holders[magazine] = (holders[magazine] or 0) + 1
+      magazines[magazine] = (magazines[magazine] or 0) + held
+    end
+  end
+  return holders, magazines
+end
+
+function M.guards_at(surface, p)
+  local fights, guards = clearing_turrets.units(), {}
+  for _, turret in ipairs(reaching(surface, p)) do
+    if not fights[turret.unit_number] then
+      guards[#guards + 1] = turret
+    end
+  end
+  return #guards, (loads_of(guards))
+end
+
+-- The part of its need that `count` guards give, `holders` of them with each magazine (guard_of).
+local function share_given(count, holders, reckon)
+  local share, empty = 0, count
+  for _, magazine in ipairs(kept.MAGAZINES) do
+    local turrets = holders[magazine] or 0
+    if turrets > 0 then
+      share, empty = share + turrets / reckon(magazine).turrets, empty - turrets
+    end
+  end
+  return empty > 0 and share + empty / reckon(kept.AMMO).turrets or share
+end
+
+function M.guard_of(surface, p, reckon)
+  local count, holders = M.guards_at(surface, p)
+  local plain = reckon(kept.AMMO)
+  local need = { turrets = plain.turrets, magazine = plain.magazine, research = plain.research }
+  if not need.magazine then -- (no unit known: nothing to share)
+    return count, need
+  end
+  need.least = need.research and 0 or reckon(need.magazine).turrets
+  if count > 0 then
+    need.turrets = math.ceil(count / share_given(count, holders, reckon) - 1e-6)
+  end
+  return count, need
+end
+
+function M.loaded_at(surface, p)
+  local holders, magazines = loads_of(reaching(surface, p))
+  local count, rounds, weakest = 0, 0, nil
+  for _, magazine in ipairs(kept.MAGAZINES) do
+    if holders[magazine] then
+      count, weakest = count + holders[magazine], weakest or magazine
+      rounds = rounds + magazines[magazine] * prototypes.item[magazine].magazine_size
+    end
+  end
+  return count, rounds, weakest
 end
 
 return M

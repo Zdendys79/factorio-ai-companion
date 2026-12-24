@@ -6,7 +6,6 @@
 -- her) mines nothing: its stuck steps are the steering's bypass and re-path.
 local u = require("commands.init")
 local queues_core = require("commands.queues_core")
-local inv_watch = require("commands.inventory_watch")
 local felling = require("commands.felling")
 local obstacles = require("commands.walk_obstacles")
 
@@ -38,7 +37,6 @@ local function drop_finished_target(q, e)
     local since = q.clearing_clock and q.clearing_clock.since or game.tick
     q.clearing_ticks = (q.clearing_ticks or 0) + game.tick - since
     drop_target(q) -- (fully mined, or otherwise removed)
-    inv_watch.gained(e) -- (its wood or stone came into her inventory)
   end
   -- Stale-but-still-valid target guard (cubic-dev-ai bot, 2026-07-05): a target only
   -- ever got cleared above when the ENTITY itself became invalid -- not when the

@@ -8,6 +8,7 @@
 -- - watch(cid, units): the units (threat entries) of her look noted: where each has kept its place
 --   (within MOVED) and since when, and its run since her last look -- once a look;
 -- - run_of(cid, one): the unit's run {x, y} since her last look, nil when that look had it not;
+-- - stands(cid, one): whether the unit kept its place (within MOVED) between her last two looks;
 -- - stood(cid, part): whether every unit of the knot `part` has kept its place for its pursuit time
 --   (its prototype's min_pursue_time): a wave that pauses has not;
 -- - heading(cid, part): the mean run per tick {x, y} of a knot on its way -- most of its units ran
@@ -57,6 +58,11 @@ end
 function M.run_of(cid, one)
   local place = noted(cid, one)
   return place and place.run
+end
+
+function M.stands(cid, one)
+  local run = M.run_of(cid, one)
+  return run ~= nil and u.distance(run, { x = 0, y = 0 }) <= M.MOVED
 end
 
 function M.stood(cid, part)

@@ -3,7 +3,8 @@
 -- hold_for_fight). Its cause, or nil (held):
 -- - its place lies in a seen nest's danger (the siting rule's, nest_book.danger_at) or a camp's
 --   (roam_book.camp_at): at once -- the camp a refusal names marked as holding base work
---   while it is booked (roam_marks.lua), so its clearing takes it first (P28);
+--   while it is booked (roam_marks.lua), so its clearing takes it first (P28); in the danger of a
+--   camp being cleared now (`cleared`(camp)) it is held instead, for that fight;
 -- - a flight from one structure held it again where a flight from that same structure held it
 --   before (within u.ARRIVE; `cause`, `source`: flight_cause's -- the same nest or worm, never any fight: two
 --   waves at one place are no repeat; B2, a fault): at once, logged [FAULT], the structure named
@@ -16,8 +17,8 @@
 --   attack_book.wave_of; a camp in the base: errand_fight) counts once, however often she sets
 --   out for it anew. A hold by the group's clearing order (`ordered`: commands/nest_clear.lua) is
 --   not counted: the order holds every step she has, none of them met a danger on its way.
---   why(e, t, place, ordered, cause, source) -- the cause in words and as its record (step_cause.lua), the
---                                 hold counted when none
+--   why(e, t, place, ordered, cause, source, cleared) -- the cause in words and as its record
+--                                 (step_cause.lua), the hold counted when none
 --   flight_cause(cid)          -- her flight's structure (combat_threat.FLIGHT_FROM) and why
 --                                 ("nest at (x,y)") and its centre, or nil: a flight from units or a
 --                                 wave
@@ -194,7 +195,6 @@ end
 -- Whether the holds' record `holds` counted the fight `fight` already (nil: a fight of its own,
 -- never counted before); counted from now on.
 local function counted(holds, fight)
-  holds.fights = holds.fights or {} -- (a record of an older save has none)
   if not fight or holds.fights[fight] then
     return fight ~= nil
   end
@@ -214,13 +214,13 @@ local function held_too_often(si, t, holds, place)
   return why .. " on its way, in " .. met_in, step_cause.danger(step_cause.ON_WAY, place, danger)
 end
 
-function M.why(e, t, place, ordered, cause, source)
+function M.why(e, t, place, ordered, cause, source, cleared)
   local si = e.surface.index
   local lies_in, danger, camp = nil, nil, nil
   if place then
     lies_in, danger, camp = M.place_danger(si, place)
   end
-  if lies_in then
+  if lies_in and not (camp and cleared and cleared(camp)) then
     mark(camp, t, place)
     return string.format("its place (%.0f,%.0f) lies in %s", place.x, place.y, lies_in),
       step_cause.danger(step_cause.IN_IT, place, danger)
@@ -229,7 +229,7 @@ function M.why(e, t, place, ordered, cause, source)
     return nil
   end
   t.fight_holds = t.fight_holds or {}
-  local holds = t.fight_holds[t.cursor] or { count = 0, places = {} }
+  local holds = t.fight_holds[t.cursor] or { count = 0, places = {}, fights = {} }
   t.fight_holds[t.cursor] = holds
   if counted(holds, errand_fight(t.cid)) then
     return nil

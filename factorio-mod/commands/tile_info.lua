@@ -15,6 +15,9 @@
 -- areas: a line, a block, a corridor -- docs/dashboard.md, "Areas").
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local belt_contents = require("commands.belt_contents")
+local kinds = require("commands.entity_kinds")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -33,11 +36,11 @@ for name, v in pairs(defines.entity_status) do
   STATUS[v] = name
 end
 
--- [{name, count}] of a LuaInventory or a transport line (2.x get_contents: an array of
+-- [{name, count}] of what an inventory or a lane holds (`held`: its get_contents, an array of
 -- {name, count, quality}).
-local function contents(src)
+local function contents(held)
   local out = {}
-  for _, it in pairs(src.get_contents()) do
+  for _, it in pairs(held) do
     out[#out + 1] = { name = it.name, count = it.count }
   end
   return out
@@ -155,13 +158,9 @@ local function describe(e, memo)
     end)
     return r
   end
-  if e.type == "assembling-machine" or e.type == "furnace" then
+  if kinds.IS_MAKER[e.type] then
     part(e, r, "recipe", function(en, t)
-      local recipe = en.get_recipe()
-      if not recipe and en.type == "furnace" and en.previous_recipe then
-        local n = en.previous_recipe.name -- (2.x: a recipe prototype, or its name)
-        recipe = type(n) == "string" and prototypes.recipe[n] or n
-      end
+      local recipe = Fit.of_machine(en)
       if recipe then
         t.recipe = recipe.name
         t.crafting_speed = en.crafting_speed
@@ -213,15 +212,15 @@ local function describe(e, memo)
       if inv and not inv.is_empty() then
         t.inventories = t.inventories or {}
         local name = en.get_inventory_name(i) or tostring(i)
-        t.inventories[name] = contents(inv)
+        t.inventories[name] = contents(inv.get_contents())
       end
     end
   end)
-  if e.type == "transport-belt" or e.type == "underground-belt" or e.type == "splitter" then
+  if kinds.IS_BELT[e.type] then
     part(e, r, "lanes", function(en, t)
       t.lanes = {}
-      for i = 1, en.get_max_transport_line_index() do
-        t.lanes[i] = contents(en.get_transport_line(i))
+      for i, held in ipairs(belt_contents.by_lane(en)) do
+        t.lanes[i] = contents(held)
       end
     end)
   end

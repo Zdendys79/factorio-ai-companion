@@ -14,10 +14,13 @@
 -- (types: a comma list of entity types; the reply shapes are in docs/mod_base_map.md)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local belt_contents = require("commands.belt_contents")
 local belt_steps = require("commands.belt_steps")
 local roles = require("commands.chest_roles")
 local entity_at = require("commands.entity_at")
 local machine_links = require("commands.machine_links")
+local kinds = require("commands.entity_kinds")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -71,29 +74,11 @@ local function types_of(text)
   return out
 end
 
--- {item = count} of one inventory, or nil when it is empty.
-local function counts(inv)
-  if not inv or inv.is_empty() then
-    return nil
-  end
+-- {item = count} of what an inventory or a lane holds (`contents`: its {name, count} rows).
+local function counts(contents)
   local out = {}
-  for _, it in pairs(inv.get_contents()) do
+  for _, it in pairs(contents) do
     out[it.name] = (out[it.name] or 0) + it.count
-  end
-  return out
-end
-
--- the belt pieces: what both lanes carry is their content ("belt")
-local BELTS = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
-
--- {item = count} on every lane of the belt piece `e`, or nil when it carries nothing.
-local function belt_counts(e)
-  local out
-  for i = 1, e.get_max_transport_line_index() do
-    for _, it in pairs(e.get_transport_line(i).get_contents()) do
-      out = out or {}
-      out[it.name] = (out[it.name] or 0) + it.count
-    end
   end
   return out
 end
@@ -128,16 +113,16 @@ end
 -- "belt"; its module slots: "modules"), or nil (an electric machine has no fuel inventory:
 -- get_inventory gives nil).
 local function contents_of(e)
-  if BELTS[e.type] then
-    local held = belt_counts(e)
-    return held and { belt = held }
+  if kinds.IS_BELT[e.type] then
+    local held = belt_contents.counts(e)
+    return next(held) and { belt = held }
   end
   local out
   for _, pair in ipairs(INVENTORIES[e.type] or {}) do
-    local held = counts(e.get_inventory(pair[2]))
-    if held then
+    local inv = e.get_inventory(pair[2])
+    if inv and not inv.is_empty() then
       out = out or {}
-      out[pair[1]] = held
+      out[pair[1]] = counts(inv.get_contents())
     end
   end
   local modules = module_inventory(e)
@@ -253,12 +238,8 @@ end
 -- {{item = count}, ...}: what each lane of the belt piece `e` carries (an empty lane: {}).
 local function lane_counts(e)
   local lanes = {}
-  for i = 1, e.get_max_transport_line_index() do
-    local lane = {}
-    for _, it in pairs(e.get_transport_line(i).get_contents()) do
-      lane[it.name] = (lane[it.name] or 0) + it.count
-    end
-    lanes[i] = lane
+  for i, contents in ipairs(belt_contents.by_lane(e)) do
+    lanes[i] = counts(contents)
   end
   return lanes
 end
@@ -297,7 +278,7 @@ end
 -- inserter's pickup and drop spots, a drill's drop spot and ore, and whether an electric
 -- building has power.
 local function add_links(e, out)
-  if BELTS[e.type] then
+  if kinds.IS_BELT[e.type] then
     out.lanes = lane_counts(e)
   elseif e.type == "inserter" then
     out.pickup, out.drop = xy(e.pickup_position), xy(e.drop_position)
@@ -321,8 +302,8 @@ function M.entity(e)
     status = M.status_of(e),
     inv = contents_of(e),
   }
-  if e.type == "assembling-machine" or e.type == "furnace" then
-    local recipe = e.get_recipe() or (e.type == "furnace" and e.previous_recipe)
+  if kinds.IS_MAKER[e.type] then
+    local recipe = Fit.of_machine(e)
     out.recipe = recipe and recipe.name
   end
   add_links(e, out)
@@ -377,10 +358,8 @@ function M.carries(belt, item)
   while i <= #queue and i <= M.CARRY_WALK do
     local b = queue[i]
     i = i + 1
-    for line = 1, b.get_max_transport_line_index() do
-      if b.get_transport_line(line).get_item_count(item) > 0 then
-        return true
-      end
+    if belt_contents.carries(b, item) then
+      return true
     end
     for _, up in ipairs(belt_steps.prev_belts(b)) do
       if up.valid and not seen[up.unit_number] then

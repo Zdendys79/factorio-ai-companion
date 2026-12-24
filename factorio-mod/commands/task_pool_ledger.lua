@@ -243,7 +243,8 @@ end
 -- Whether task `t` may pass to another helper (P2, P25: an idle helper gets the next build):
 -- a team task given to no body in particular (t.shared), not started (its first step never
 -- ran, nothing placed) and nothing of it in its helper's hands (in_hand) -- or, its helper called
--- home or stranded (home_recall.away), nothing of it placed; a task moves at most once in its life.
+-- home or stranded (home_recall.away) or passing it over for a call (task_book.passed_over), nothing
+-- of it placed; a task moves at most once in its life.
 function M.movable(task_id, t)
   if not (t.status == "active" and t.shared and t.cursor == 1 and (t.moves or 0) == 0) then
     return false
@@ -253,7 +254,7 @@ function M.movable(task_id, t)
   end
   -- (her helper called home or stranded: a step begun and held by her fight goes with the task --
   -- its needs reserved anew from the partner, M.move_task)
-  if in_hand(t) and not recall.away(t.cid) then
+  if in_hand(t) and not (recall.away(t.cid) or task_book.passed_over(t)) then
     return false
   end
   local active = storage.active_step and storage.active_step[t.cid]
@@ -280,7 +281,7 @@ function M.move_task(task_id, cid)
   if t.ctx then
     M.clear_ensure_ctx(t) -- (defined below)
   end
-  task_book.unpark(t) -- (the new helper has not looked at its items yet)
+  task_book.taken_up(t) -- (the new helper has not looked at its items yet)
   t.cid = cid
   t.reserved, t.needs = reserve_needs(t, c, derive_needs(t.steps))
   -- (no event: the mod's events end a job on the Python side, and the task goes on)
@@ -326,7 +327,7 @@ function M.submit_task(cid, steps, kind, p, claim)
   local task_id = storage.next_task_id
   storage.next_task_id = task_id + 1
   local t = {
-    id = task_id, -- (its steps know their own task by it; nil: a task of an older save)
+    id = task_id, -- (its steps know their own task by it)
     cid = cid,
     steps = steps,
     cursor = 1,
@@ -379,25 +380,24 @@ function M.get_task_status(task_id)
     total_steps = t.steps and #t.steps or t.total_steps,
     needs = Gathered.open_needs(t),
     ctx = t.ctx, -- px/py/sx/sy/dir: useful for diagnosing placement failures externally
-    -- when it was made and ended, and each step's record (step_record; nil: a task from an
-    -- older save, or one ended long ago)
+    -- when it was made and ended, and each step's record (step_record; nil: a task ended long ago)
     created_tick = t.created_tick,
     done_tick = t.done_tick,
     step_ticks = t.step_ticks,
-    -- its kind and base priority (commands/priority.lua; nil: a task from an older save)
+    -- its kind and base priority (commands/priority.lua)
     kind = t.kind,
     priority = t.priority,
     -- the optional steps that failed, [{step = index, error = reason, cause}] (step_failed;
-    -- nil: none failed, or a task from an older save)
+    -- nil: none failed)
     step_errors = t.step_errors,
     -- a build plan's name (commands/build_plan.lua; nil: a plain step list)
     name = t.name,
     -- the pieces its place steps put down, [{entity, x, y}] at their real positions (a
-    -- task that did not finish: what to pick up again; nil: a task from an older save)
+    -- task that did not finish: what to pick up again)
     placed = build_plan.placed(t),
     -- what the steps moved, [{step = index, ...}] (a fill's inserted / item / into, a
     -- take_out's extracted / item;
-    -- nil: none, or a task from an older save or ended long ago)
+    -- nil: none, or a task ended long ago)
     step_results = t.step_results,
   }
 end

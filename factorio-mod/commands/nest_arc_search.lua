@@ -54,16 +54,12 @@ local function standing(units)
   return true
 end
 
--- The book of carried searches (nest -> search), every one of a nest with a part gone dropped (a
--- single search of an older version: started afresh).
+-- The book of carried searches (nest -> search), every one of a nest with a part gone dropped.
 local function book()
+  storage.nest_arc_search = storage.nest_arc_search or {}
   local entries = storage.nest_arc_search
-  if type(entries) ~= "table" or type(entries.nest) == "string" then
-    entries = {}
-    storage.nest_arc_search = entries
-  end
   for nest, search in pairs(entries) do
-    if not standing(search.units or {}) then
+    if not standing(search.units) then
       entries[nest] = nil
     end
   end
@@ -79,7 +75,7 @@ local function shared(entries, parts)
   end
   local found
   for nest, search in pairs(entries) do
-    for _, unit in ipairs(search.units or {}) do
+    for _, unit in ipairs(search.units) do
       if own[unit] then
         if found then
           entries[nest] = nil

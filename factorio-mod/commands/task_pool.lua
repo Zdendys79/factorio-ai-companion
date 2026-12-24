@@ -182,6 +182,9 @@ local combat_loop = require("commands.combat_loop")
 local walk_guard = require("commands.task_pool_walk_guard")
 local targeting = require("commands.task_pool_targeting")
 local hold_refusal = require("commands.task_pool_hold_refusal")
+local camp_hold = require("commands.camp_hold")
+local defend = require("commands.combat_defend")
+local marks = require("commands.roam_marks")
 local nest_clear = require("commands.nest_clear")
 local gathered = require("commands.task_pool_ensure_gathered")
 
@@ -197,7 +200,6 @@ local M = {}
 function M.init()
   storage.tasks = storage.tasks or {}
   storage.next_task_id = storage.next_task_id or 1
-  task_book.reset()
   -- storage.active_step[cid] = {task_id=, state="walking"|"acting"} -- at most ONE step
   -- in flight per companion at a time (single physical entity, can only do one thing).
   storage.active_step = storage.active_step or {}
@@ -257,6 +259,16 @@ function M.fail_orphans()
   end
 end
 
+-- Whether companion `cid`'s step at `place`, in the danger of the camp `camp`, waits for the fight with it
+-- (combat_defend.goes_for): the camp marked as holding it then, so that its fight is due.
+local function waits_for_fight(cid, e, camp, place)
+  if not defend.goes_for(e.surface, camp) then
+    return false
+  end
+  marks.hold_work(camp, cid, marks.step_words(cid, place), game.tick + camp_hold.BOUND_TICKS)
+  return true
+end
+
 -- A fight of hers (commands/combat_loop.lua; docs/combat.md 3.7) holds her step: it stops, the
 -- task keeps its cursor and the step starts afresh once she is idle again, before any other
 -- (the dispatch waits for that: task_pool_dispatch.busy_elsewhere, then .hold's resume) -- its
@@ -266,7 +278,8 @@ end
 -- is booked by its own poll first (placed: consumed and the step done -- never placed twice;
 -- failed: the step fails with the build's own reason).
 -- A step whose place lies in a seen nest's danger, or one fights held HOLD_LIMIT times, is
--- refused with that cause (commands/task_pool_hold_refusal.lua; a clearing order's hold not counted).
+-- refused with that cause (commands/task_pool_hold_refusal.lua; a clearing order's hold not counted); one in
+-- the danger of a camp being cleared waits for that fight (waits_for_fight).
 local function hold_for_fight(cid, c, active, t, step)
   if active.state == "building" and act.poll_building(cid, active, t, step) then
     return
@@ -275,7 +288,10 @@ local function hold_for_fight(cid, c, active, t, step)
   -- (a clearing order's hold, or her few steps out of a group's way: not counted)
   local ordered = nest_clear.owns(cid) ~= nil or combat_loop.state(cid) == "aside"
   local place = targeting.step_target_pos(t, step)
-  local refused, cause = hold_refusal.why(c.entity, t, place, ordered, hold_refusal.flight_cause(cid))
+  local from, source = hold_refusal.flight_cause(cid)
+  local refused, cause = hold_refusal.why(c.entity, t, place, ordered, from, source, function(camp)
+    return waits_for_fight(cid, c.entity, camp, place)
+  end)
   if refused then
     local why = "a fight holds the step: " .. refused
     log("[ai-companion] [combat] #" .. cid .. " refuses task " .. active.task_id .. ": " .. why)

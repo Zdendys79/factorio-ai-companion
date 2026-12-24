@@ -4,8 +4,6 @@
 
 local u = require("commands.init")
 local core = require("commands.queues_core")
-local activity = require("commands.activity")
-local inv_watch = require("commands.inventory_watch")
 local clearing = require("commands.clearing")
 local body_collision = require("commands.body_collision")
 local build_area = require("commands.build_area")
@@ -241,14 +239,6 @@ end
 
 -- APPROACHING: wait until character is within build reach of target
 local function approaching(cid, q, c, _surf, reach)
-  -- Nil-safe heal for a build_queues entry persisted by an OLDER mod version
-  -- (before approach_deadline existed): give it a fresh deadline instead of
-  -- either failing it instantly (bare "or 0" would make game.tick>=0 true on
-  -- the very next check) or leaving it to hang forever (mirrors the identical
-  -- fix already applied to belt_connect's own walking-with-deadline entries).
-  if not q.approach_deadline then
-    q.approach_deadline = u.approach_deadline(c.entity.position, q.position)
-  end
   if no_stand_failed(cid, q, c) then
     return
   end
@@ -268,7 +258,6 @@ end
 -- The clearing is done: her body off the footprint first, then the BUILDING state.
 local function cleared(cid, q, c)
   q.clear = nil
-  inv_watch.gained(c.entity)
   -- (the clearing walked her onto the footprint: off it before the placement -- free
   -- while the clearing worked on something there, within q.free_step_offs; else
   -- counted, the building state below failing the build once they are spent)
@@ -338,19 +327,6 @@ local STATES = {
 local function approach_afresh(cid, q, c)
   q.clear = nil
   spots.reapproach(cid, c, q, c.entity.build_distance or 10)
-end
-
--- Why: an older version steered a build's last steps aside itself, with no walk kept of them; such a
--- save's build would read as at the end of its step aside where she stands, one of its few moves lost.
--- What: the walk of each step aside that has none starts now; a fight's companion starts afresh after it.
-function M.migrate()
-  for cid, q in pairs(storage.build_queues or {}) do
-    local c = valid_companion(cid)
-    local aside = q.state == "escaping" or q.state == "stepping_away"
-    if c and aside and not walks.get(cid) and not activity.fighting(cid) then
-      spots.step_to(cid, c, q, q.step_away_target, q.state)
-    end
-  end
 end
 
 function M.tick_build_queues()

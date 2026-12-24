@@ -59,7 +59,7 @@ end
 -- @param q table|nil the entry
 -- @return boolean
 function M.running(q)
-  return type(q) == "table" and not ENDED[q.state]
+  return q ~= nil and not ENDED[q.state]
 end
 
 -- Whether a fight holds companion `cid` (commands/combat_loop.lua): her walk and her hands are the

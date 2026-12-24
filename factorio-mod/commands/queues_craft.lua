@@ -31,16 +31,6 @@ function M.queued_of(c, recipe)
   return n
 end
 
--- Her runs by recipe, or nil; an older save's single record is read as her one run.
-local function runs_of(cid)
-  local runs = storage.craft_queues[cid]
-  if runs and type(runs.recipe) == "string" then
-    runs = { [runs.recipe] = runs }
-    storage.craft_queues[cid] = runs
-  end
-  return runs
-end
-
 -- What is made of `run` read from her queue (first in, first out: what is left of the recipe is
 -- the newest, this run's). Kept on the run, so it is known when she has no body any more.
 local function see(c, run)
@@ -98,7 +88,7 @@ function M.start_craft(cid, recipe, count)
     return { error = why }
   end
 
-  local runs = runs_of(cid) or {}
+  local runs = storage.craft_queues[cid] or {}
   local run = runs[recipe] or { recipe = recipe, target = 0 }
   see(c, run)
   book(cid, run) -- (what an earlier run of the recipe made; its rest is this run's too)
@@ -120,7 +110,7 @@ end
 -- has no body -- booked for what was made by then.
 local function advance(cid)
   local c = core.valid_companion(cid)
-  local runs = runs_of(cid)
+  local runs = storage.craft_queues[cid]
   for recipe, run in pairs(runs) do
     if c then
       see(c, run)
@@ -154,7 +144,7 @@ end
 
 -- How her run of `recipe` stands (nil: her newest run); not active once it ended or is overdue.
 function M.get_craft_status(cid, recipe)
-  local runs = runs_of(cid) or {}
+  local runs = storage.craft_queues[cid] or {}
   local run = runs[recipe]
   if recipe == nil then
     run = newest(runs)
@@ -184,7 +174,7 @@ end
 
 -- Every run of hers ended: what was made booked, the rest cancelled. {stopped, crafted}.
 function M.stop_craft(cid)
-  local runs = runs_of(cid)
+  local runs = storage.craft_queues[cid]
   if not runs then
     return { stopped = false }
   end

@@ -14,18 +14,25 @@
 -- no current order; refused(cid, group): why the order's own judge refuses the fight with `group`
 -- as she sees it (a camp's: nest_safety.judge_camp again, the units seen by name and every armed
 -- member of the order -- one unit more than it counted is no reason by itself; a nest's: more
--- units than it reckoned with and not won when judged anew: beyond), or nil; beyond(order, seen,
+-- units than it reckoned with and not won when judged anew: beyond) and what a member lacks for it
+-- (step_cause.need; nil: none), or nil; beyond(order, seen,
 -- names): why the order no longer wins once `seen` units (`names`: name -> count) pass its reckoning --
 -- judged anew by the judge that gave it (nest_units_judge.defenders_why: its armed members beside
 -- its backline as it stands -- the planned turrets and magazines before the fight, the armed
--- placed ones and the rounds they hold in it, at least nest_backline.MIN_TURRETS), nil when
+-- placed ones and the rounds they hold in it, at least nest_backline.MIN_TURRETS; turrets that win but
+-- fire more than they hold are loaded with more before the fight while the members carry it (the backline
+-- phase's deadline moved on by that loading), else the
+-- cause is the member's need of magazines, as at the order: her kit, no fight lost) and that need's
+-- record (step_cause.need; nil: none), nil when
 -- still won (the reckoning raised to `seen`: no pause and no new judge for it); one judge per
--- seen count (order.judged[seen] = why or false: a nest spawns all the time); flight_why(cid, why,
+-- seen count (order.judged[seen] = why or false, order.needs[seen] = its need: a nest spawns all the
+-- time); flight_why(cid, why,
 -- group, own): a flight's reason with both numbers and that judge's word (on its own units only:
--- nest_gather.its_units);
+-- nest_gather.its_units), and refused's need;
 -- camp_members(cid): the armed members of her camp order in its fight (the camp's one reckoning
 -- at her stand: combat_stand), else nil; reckoned(order): the most units the order reckoned with;
--- overrun(order): why its backline meets more in the nest's area than it wins (beyond), or nil;
+-- overrun(order): why its backline meets more in the nest's area than it wins (beyond) and what a member
+-- lacks for it, or nil;
 -- paused(cid, group): whether her flight from `group` is a pause of her order's backline method
 -- (past its gather) -- never one from units it does not win (refused).
 local u = require("commands.init")
@@ -33,6 +40,8 @@ local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local safety = require("commands.nest_safety")
+local backline_load = require("commands.nest_backline_load")
+local forward_rule = require("commands.nest_backline_forward")
 local place = require("commands.nest_backline_place")
 local fight = require("commands.nest_fight")
 local roam_book = require("commands.roam_book")
@@ -42,13 +51,9 @@ local backline_rule = require("commands.nest_backline")
 
 local M = {}
 
--- The open order of companion `cid` in the shape this version writes, or nil.
+-- The open order of companion `cid`, or nil.
 local function order_of(cid)
-  local order = storage.nest_clear and storage.nest_clear[cid]
-  if type(order) == "table" and type(order.members) == "table" and order.phase ~= nil then
-    return order
-  end
-  return nil
+  return storage.nest_clear and storage.nest_clear[cid]
 end
 
 -- Whether the technique step `step` ({unit, x, y, off}) stands in worm `rec`'s range: its target,
@@ -79,13 +84,13 @@ function M.fighting(cid, stepping)
   return out
 end
 
--- The order's parts still standing, as the judge reads them ({type, name}).
+-- The order's parts still standing, as the judge reads them ({type, name, unit}).
 local function live_parts(order)
   local parts = {}
   for unit in pairs(order.units) do
     local part = nest_book.entity_of(unit)
     if part and part.valid then
-      parts[#parts + 1] = { type = part.type, name = part.name }
+      parts[#parts + 1] = { type = part.type, name = part.name, unit = unit }
     end
   end
   return parts
@@ -109,9 +114,9 @@ local function withstood(order, group)
 end
 
 -- The most units the order reckoned with: a camp's, else the reckoning made at the order and
--- held to its end (order.reckoned: a spawner killed leaves its units in the fight), else -- an
--- order of an older version -- the defenders of its spawners still standing and the units seen
--- beyond them its backline was sized for (nest_backline: beyond).
+-- held to its end (order.reckoned: a spawner killed leaves its units in the fight), else --
+-- that reckoning itself -- the defenders of its spawners standing and the units seen beyond them its
+-- backline was sized for (nest_backline: beyond).
 function M.reckoned(order)
   if order.camp then
     return order.camp.units
@@ -147,7 +152,8 @@ local function backline_now(order, turret)
   return count, rounds
 end
 
--- Why the order's fight of `seen` units (`names`: name -> count) is not won now (beyond), or nil.
+-- Why the order's fight of `seen` units (`names`: name -> count) is not won now and what a member lacks for
+-- it (beyond), or nil.
 local function judged_anew(order, seen, names)
   local group = armed(order)
   local turret = #group > 0 and order.backline and tools.turret(group[1].e.force, order.backline.ammo)
@@ -165,29 +171,39 @@ local function judged_anew(order, seen, names)
   if why or rounds <= loaded then
     return why
   end
-  return string.format("ammo: its %d turrets fire %d rounds, hold %d", count, math.ceil(rounds), loaded)
+  local each = math.ceil(rounds / count / turret.magazine)
+  local left = backline_load.left(order, each)
+  local short, words, need, spare = safety.reload_short(group, live_parts(order), evo, left)
+  if short or order.phase == "fight" then
+    return words, need -- (in the fight nobody loads: the next order's judge counts these units)
+  end
+  order.backline.each = each
+  forward_rule.keep_filled(order.backline, spare)
+  if order.phase == "backline" then
+    order.deadline = math.max(order.deadline, place.deadline(order, group[1].e))
+  end
+  return nil
 end
 
 function M.beyond(order, seen, names)
   if seen <= M.reckoned(order) then
     return nil
   end
-  order.judged = order.judged or {}
-  local why = order.judged[seen]
-  if why == nil then
-    why = judged_anew(order, seen, names) or false
-    order.judged[seen] = why
+  order.judged, order.needs = order.judged or {}, order.needs or {}
+  if order.judged[seen] == nil then
+    local why, need = judged_anew(order, seen, names)
+    order.judged[seen], order.needs[seen] = why or false, need
     order.reckoned = not why and seen or order.reckoned
   end
-  return why or nil
+  return order.judged[seen] or nil, order.needs[seen]
 end
 
 function M.overrun(order)
   local seen = order.backline and fight.units_of(order) or {}
   local holds = M.reckoned(order)
-  local why = M.beyond(order, #seen, units_judge.counted(seen))
+  local why, need = M.beyond(order, #seen, units_judge.counted(seen))
   local text = "units: %d in the nest, it reckoned %d; judged anew: %s"
-  return why and string.format(text, #seen, holds, why) or nil
+  return why and string.format(text, #seen, holds, why) or nil, need
 end
 
 function M.camp_members(cid)
@@ -203,8 +219,8 @@ function M.refused(cid, group)
     return safety.judge_camp(armed(order), (roam_book.names_of(group)))
   end
   local reckoned, seen = M.reckoned(order), #group.units
-  local why = M.beyond(order, seen, (roam_book.names_of(group)))
-  return why and string.format("%d units, it reckoned %d; judged anew: %s", seen, reckoned, why) or nil
+  local why, need = M.beyond(order, seen, (roam_book.names_of(group)))
+  return why and string.format("%d units, it reckoned %d; judged anew: %s", seen, reckoned, why) or nil, need
 end
 
 function M.expected(cid, group)
@@ -222,9 +238,18 @@ function M.flight_why(cid, why, group, own)
   if not (order and group and group.units) then
     return why
   end
-  local word = own and (M.refused(cid, group) or "a fight") or "not its units -- met on its way"
   local text = "%s: %d units seen, the order counted %d; its judge: %s"
-  return string.format(text, why, #group.units, M.reckoned(order), word)
+  local function told(word)
+    return string.format(text, why, #group.units, M.reckoned(order), word)
+  end
+  if not own then
+    return told("not its units -- met on its way")
+  end
+  local refusal, need = M.refused(cid, group)
+  if not refusal then
+    return told("a fight")
+  end
+  return told(refusal), need
 end
 
 -- Whether no unit of `group` sees her `e` (combat_threat.sees).

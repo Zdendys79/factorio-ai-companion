@@ -36,10 +36,16 @@
 --   destroys a turret `beside` it (the pack at the turret it reaches, less those killed on its way
 --   in from beyond the turret's range: the units' speed and attack range), or nil, the
 --   rounds the turrets fire and the damage each of them takes (the backline's repair packs);
--- - turrets_alone(turret, crowd, most): the fewest gun turrets that, with no companion beside them, lose
+-- - hold_alone(turret, crowd, count): whether `count` gun turrets, with no companion beside them, lose
 --   none to the units `crowd` (name -> count) coming at once, each kind in its own number (the same
---   pack_damage): what a side of the base needs (commands/guard_need.lua); `most` when fewer do not
---   (a kind their ammo cannot hurt is held by none);
+--   pack_damage; a kind their ammo cannot hurt is held by none) --, and the rounds the fight takes: a
+--   place an unarmed flight may end at (commands/combat_stand.lua saves_at);
+-- - turrets_alone(turret, crowd, most): the fewest gun turrets that hold alone (hold_alone): what a side
+--   of the base needs (commands/guard_need.lua); `most` when fewer do not;
+-- - survives_beside(member, crowd, beside): whether `member` lives when the units `crowd` (name -> count)
+--   come at once at her and the turrets `beside` her -- her share of the pack's bites (the same
+--   pack_damage: those killed on their way in under the fire bite nothing) --, and the rounds the
+--   fight takes: a place a flight may end at (commands/combat_stand.lua saves_at);
 -- - on_turret(turret): a unit or worm kind's damage a second to the gun turret (its resistances);
 -- - cooldown(proto, evo), owned_of(proto), defenders(parts): a spawner's spawn cooldown at `evo`,
 --   the units it keeps (owned and owned defensive), the nest's sum of them.
@@ -161,16 +167,22 @@ local function killed_on_way(beside, kind, total)
   return math.min(kind.count, math.floor(seconds * kind.count / total))
 end
 
+-- The seconds the units of the pack `pack` take to be killed one after the other (pack_damage).
+local function seconds_of(pack)
+  local total = 0
+  for _, kind in ipairs(pack) do
+    total = total + kind.count * kind.seconds
+  end
+  return total
+end
+
 -- The damage a gun turret `beside` the fight takes from the pack `pack` -- a list of its kinds, {name,
 -- count, seconds}: each unit of it killed in `seconds` by the turrets and the guns, one after the other
 -- --, and how many are killed on their way in: the pack comes at it together; those killed on the way
 -- bite nothing, the rest bite the turret they reach first, all of them on it (no turret repairs
 -- itself), until each one's turn.
 local function pack_damage(beside, pack)
-  local total = 0
-  for _, kind in ipairs(pack) do
-    total = total + kind.count * kind.seconds
-  end
+  local total = seconds_of(pack)
   local left, dps, seconds, killed = 0, 0, 0, 0
   for _, kind in ipairs(pack) do
     local before = killed_on_way(beside, kind, total)
@@ -194,31 +206,53 @@ local function turret_falls(beside, name, count, seconds)
   return string.format(text, count, name, before, on_one, beside.turret.health)
 end
 
--- Whether `beside.count` turrets alone lose none to the units `crowd` (pack_damage).
-local function hold_alone(beside, crowd)
+-- The units `crowd` (name -> count) as pack_damage's pack, killed by the guns of `group` and the turrets
+-- `beside` it; nil when nothing there hurts one of them.
+local function pack_of(group, crowd, beside)
   local pack = {}
   for name, count in pairs(crowd) do
-    local seconds = M.seconds_to_kill({}, name, nil, beside)
+    local seconds = M.seconds_to_kill(group, name, nil, beside)
     if not seconds then
-      return false
+      return nil
     end
     pack[#pack + 1] = { name = name, count = count, seconds = seconds }
   end
-  return pack_damage(beside, pack) < beside.turret.health
+  return pack
+end
+
+-- The rounds fired until the pack `pack` is dead: by guns of `rate` rounds a second and `count` gun
+-- turrets `turret` beside them.
+local function rounds_for(pack, rate, turret, count)
+  return seconds_of(pack) * (rate + count * turret.rate)
+end
+
+function M.hold_alone(turret, crowd, count)
+  local beside = { turret = turret, count = count, on_turret = M.on_turret(turret) }
+  local pack = pack_of({}, crowd, beside)
+  if not pack then
+    return false, 0
+  end
+  return pack_damage(beside, pack) < turret.health, rounds_for(pack, 0, turret, count)
+end
+
+function M.survives_beside(member, crowd, beside)
+  local pack = pack_of({ member }, crowd, beside)
+  if not pack then
+    return false, 0
+  end
+  local bites = pack_damage({ turret = beside.turret, on_turret = function(unit)
+    return (member.nums.by_name[unit.name] or {}).dps or 0
+  end }, pack) / (1 + beside.count)
+  return bites < member.e.health, rounds_for(pack, member.nums.rate, beside.turret, beside.count)
 end
 
 -- The fewest by halving: more turrets kill each unit sooner, so a number that holds is held by every
 -- larger one.
 function M.turrets_alone(turret, crowd, most)
-  local beside = { turret = turret, on_turret = M.on_turret(turret) }
-  local function holds(turrets)
-    beside.count = turrets
-    return hold_alone(beside, crowd)
-  end
   local too_few, enough = 0, most
   while enough - too_few > 1 do
     local middle = math.floor((too_few + enough) / 2)
-    if holds(middle) then
+    if M.hold_alone(turret, crowd, middle) then
       enough = middle
     else
       too_few = middle

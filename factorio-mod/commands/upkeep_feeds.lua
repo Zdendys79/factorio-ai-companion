@@ -3,13 +3,15 @@
 -- supplies a production or a chest no belt with that material reaches yet).
 local u = require("commands.init")
 local roles = require("commands.chest_roles")
+local belt_contents = require("commands.belt_contents")
 local links = require("commands.machine_links")
+local kinds = require("commands.entity_kinds")
+local Fuel = require("commands.fuel_items")
 
 local M = {}
 
--- the chests she fills: plain containers (logistic chests are the robots' to supply)
-local CHEST_TYPES = { container = true }
--- the other chests an inserter may pick from: judged by what they hold, never hers
+-- the chests beside the plain ones (entity_kinds.PLAIN_CHESTS: hers to fill) an inserter may pick
+-- from: judged by what they hold, never hers
 -- (review: a logistic plate buffer counted as a fuel line)
 local OTHER_STORES = {
   ["logistic-container"] = true,
@@ -31,20 +33,14 @@ local BELT_TYPES = {
 -- a supply line keeps a burner at 5 fuel items (live); under this many it falls behind
 M.LINE_MIN_ITEMS = 4
 
--- Whether an item is a fuel (its prototype has a fuel value).
-local function is_fuel(name)
-  local proto = prototypes.item[name]
-  return proto ~= nil and (proto.fuel_value or 0) > 0
-end
-
--- Whether a mining drill mines a fuel (its resource's product has a fuel value): a coal
+-- Whether a mining drill mines a fuel (its resource's product is one): a coal
 -- drill dropping into a burner feeds its fuel, an iron drill dropping into a furnace
 -- only its ore.
 function M.mines_fuel(drill)
   local res = drill.mining_target
   local mineable = res and res.valid and res.prototype.mineable_properties
   for _, product in pairs((mineable and mineable.products) or {}) do
-    if product.type == "item" and is_fuel(product.name) then
+    if product.type == "item" and Fuel.is_chemical(product.name) then
       return true
     end
   end
@@ -74,7 +70,7 @@ local function makes_fuel(machine)
     return false
   end
   for _, product in pairs(recipe.products or {}) do
-    if product.type == "item" and is_fuel(product.name) then
+    if product.type == "item" and Fuel.is_chemical(product.name) then
       return true
     end
   end
@@ -96,12 +92,12 @@ local function chest_filled_by(chest)
   return ore and "ore" or nil
 end
 
--- What a list of contents ({name, count} entries) holds: "fuel" (a fuel among them),
--- "other" (only items that are no fuel) or "empty".
-local function contents_kind(contents)
+-- What the items `held` ({name = count}) are: "fuel" (a fuel among them), "other" (only items
+-- that are no fuel) or "empty".
+local function contents_kind(held)
   local kind = "empty"
-  for _, item in pairs(contents) do
-    if is_fuel(item.name) then
+  for name in pairs(held) do
+    if Fuel.is_chemical(name) then
       return "fuel"
     end
     kind = "other"
@@ -111,23 +107,21 @@ end
 
 -- What the belt an inserter picks from carries, all its lanes: contents_kind.
 local function belt_kind(belt)
-  local kind = "empty"
-  for i = 1, belt.get_max_transport_line_index() do
-    local k = contents_kind(belt.get_transport_line(i).get_contents())
-    if k == "fuel" then
-      return "fuel"
-    end
-    if k == "other" then
-      kind = "other"
-    end
+  return contents_kind(belt_contents.counts(belt))
+end
+
+-- What the inventory `inv` holds (nil: none, "empty"): contents_kind.
+local function inventory_kind(inv)
+  local held = {}
+  for _, item in pairs((inv and inv.get_contents()) or {}) do
+    held[item.name] = item.count
   end
-  return kind
+  return contents_kind(held)
 end
 
 -- What a chest holds: contents_kind.
 local function chest_kind(chest)
-  local inv = chest.get_inventory(defines.inventory.chest)
-  return inv and contents_kind(inv.get_contents()) or "empty"
+  return inventory_kind(chest.get_inventory(defines.inventory.chest))
 end
 
 -- Whether a chest is a fuel chest: empty, or holding only fuels (review: an ore chest
@@ -140,7 +134,7 @@ local function fuel_chest(chest)
     return false
   end
   for _, item in pairs(inv.get_contents()) do
-    if not is_fuel(item.name) then
+    if not Fuel.is_chemical(item.name) then
       return false
     end
   end
@@ -151,7 +145,7 @@ end
 -- a gap at its pickup -- review: an "empty" belt then counted as a coal line).
 local function holds_no_fuel(ins)
   local held = ins.held_stack
-  return held ~= nil and held.valid_for_read and not is_fuel(held.name)
+  return held ~= nil and held.valid_for_read and not Fuel.is_chemical(held.name)
 end
 
 -- A source's status name ("?" when unknown) -- for the logs.
@@ -178,22 +172,7 @@ local function supplying(src)
     or s == defines.entity_status.waiting_for_space_in_destination
 end
 
--- Whether an inserter from a fuel chest waits only for the burner's slot to empty: it
--- waits for source items, the burner's slot holds a fuel, and none of the chest's
--- fuels fits it (live: a chest of wood for a slot of coal -- the inserter takes the
--- wood the moment the slot runs empty, the burner never stops; served by hand as a
--- feed down, its slot was topped up with coal again and again, the wood never used).
--- Only a fuel the burner burns and the inserter may move counts as waiting (review: a
--- coal-filtered inserter or a fuel of another category would never deliver it).
-local function burns(e, name)
-  local cats = e.burner.fuel_categories
-  for _, c in ipairs(prototypes.item[name].fuel_categories or {}) do
-    if cats[c] then
-      return true
-    end
-  end
-  return false
-end
+-- Whether the filters of the inserter `ins` let it move `name`.
 local function moves(ins, name)
   if not ins.use_filters then
     return true
@@ -210,6 +189,14 @@ local function moves(ins, name)
   end
   return listed
 end
+
+-- Whether an inserter from a fuel chest waits only for the burner's slot to empty: it
+-- waits for source items, the burner's slot holds a fuel, and none of the chest's
+-- fuels fits it (live: a chest of wood for a slot of coal -- the inserter takes the
+-- wood the moment the slot runs empty, the burner never stops; served by hand as a
+-- feed down, its slot was topped up with coal again and again, the wood never used).
+-- Only a fuel the burner burns and the inserter may move counts as waiting (review: a
+-- coal-filtered inserter or a fuel of another category would never deliver it).
 local function waits_for_slot(ins, chest, e)
   if ins.status ~= defines.entity_status.waiting_for_source_items then
     return false
@@ -221,7 +208,7 @@ local function waits_for_slot(ins, chest, e)
   local inv = chest.get_inventory(defines.inventory.chest)
   local any = false
   for _, item in pairs(inv.get_contents()) do
-    if is_fuel(item.name) and burns(e, item.name) and moves(ins, item.name) then
+    if Fuel.burns(e, item.name) and moves(ins, item.name) then
       any = true
       if slot.get_insertable_count({ name = item.name, quality = item.quality }) > 0 then
         return false
@@ -268,7 +255,7 @@ end
 
 -- Whether `from` is a machine (furnace, assembler) making a fuel; nil when no machine.
 local function machine_makes_fuel(from)
-  if from.type == "furnace" or from.type == "assembling-machine" then
+  if kinds.IS_MAKER[from.type] then
     return makes_fuel(from) == true
   end
   return nil
@@ -278,7 +265,7 @@ end
 -- picks up from.
 local function judge_inserter(f, seen, src, e)
   local from = links.source_of(src)
-  local chest = from and CHEST_TYPES[from.type]
+  local chest = from and kinds.IS_PLAIN_CHEST[from.type]
   -- (a chest a drill mining no fuel fills is an ore buffer: no fuel feed)
   local filled = chest and chest_filled_by(from)
   local store = filled == "fuel" or (from and OTHER_STORES[from.type])
@@ -307,7 +294,7 @@ local function drill_feeds(drill, burner)
     return true
   end
   local chest = links.target_of(drill)
-  for _, ins in ipairs(chest and CHEST_TYPES[chest.type] and links.out_of(chest) or {}) do
+  for _, ins in ipairs(chest and kinds.IS_PLAIN_CHEST[chest.type] and links.out_of(chest) or {}) do
     if links.target_of(ins) == burner then
       return true
     end
@@ -321,7 +308,7 @@ local function drills_behind(src)
     return { src }
   end
   local from = links.source_of(src)
-  return from and CHEST_TYPES[from.type] and links.into(from) or {}
+  return from and kinds.IS_PLAIN_CHEST[from.type] and links.into(from) or {}
 end
 
 -- The partner of the coal drill `e` in a pair, or nil: the coal drill among its fuel's `sources` that
@@ -411,7 +398,7 @@ end
 -- belt's gap made it look unfed and hand-fed at once, the task cancelled next scan).
 function M.inserter_self_fed(ins)
   local held = ins.held_stack
-  if held and held.valid_for_read and is_fuel(held.name) then
+  if held and held.valid_for_read and Fuel.is_chemical(held.name) then
     return true
   end
   local from = links.source_of(ins)
@@ -421,13 +408,12 @@ function M.inserter_self_fed(ins)
   local kind
   if BELT_TYPES[from.type] then
     kind = belt_kind(from)
-  elseif CHEST_TYPES[from.type] or OTHER_STORES[from.type] then
+  elseif kinds.IS_PLAIN_CHEST[from.type] or OTHER_STORES[from.type] then
     kind = chest_kind(from)
   elseif VEHICLE_STORES[from.type] then
     -- (unloading a wagon / a car -- review: one carrying coal feeds itself too)
-    local inv = from.get_inventory(VEHICLE_STORES[from.type])
-    kind = inv and contents_kind(inv.get_contents()) or "empty"
-  elseif from.type == "furnace" or from.type == "assembling-machine" then
+    kind = inventory_kind(from.get_inventory(VEHICLE_STORES[from.type]))
+  elseif kinds.IS_MAKER[from.type] then
     return makes_fuel(from) == true
   else
     return false
@@ -478,7 +464,7 @@ function M.store_share(chest, item)
   local by_role = roles.share(chest, item, n)
   -- (a fuel drill's output chest keeps its partner's DRILL_CHEST_KEEP even as a store --
   -- Zdendys: a coal pair's chest is the coal's store, its partner fed from it first)
-  if by_role and by_role > 0 and is_fuel(item) and drill_fills(chest, item) then
+  if by_role and by_role > 0 and Fuel.is_chemical(item) and drill_fills(chest, item) then
     return math.max(0, by_role - M.DRILL_CHEST_KEEP)
   end
   if by_role then
@@ -487,7 +473,7 @@ function M.store_share(chest, item)
   if not links.picked_from(chest) then
     return n
   end
-  if is_fuel(item) and drill_fills(chest, item) then
+  if Fuel.is_chemical(item) and drill_fills(chest, item) then
     return math.max(0, n - M.DRILL_CHEST_KEEP)
   end
   return 0
@@ -503,17 +489,7 @@ function M.is_store(chest, item)
   if not links.picked_from(chest) then
     return true
   end
-  return is_fuel(item) and drill_fills(chest, item)
-end
-
--- The fuel energy (joules) an inventory holds.
-function M.inventory_fuel(inv)
-  local energy = 0
-  for _, item in pairs((inv and inv.get_contents()) or {}) do
-    local proto = prototypes.item[item.name]
-    energy = energy + (proto and proto.fuel_value or 0) * item.count
-  end
-  return energy
+  return Fuel.is_chemical(item) and drill_fills(chest, item)
 end
 
 -- (shared with the feed upkeep's input lines, commands/upkeep_lines.lua)

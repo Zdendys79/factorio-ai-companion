@@ -28,8 +28,7 @@
 -- - tidy_holds(off, si, stands): of a back-off book and of the books by companion or surface
 --   within it, the holds of a danger on the surface `si` that is gone (stands(si, place) false:
 --   task_pool_hold_refusal.refusal_stands) ended -- what a fight refused is hers again at once --,
---   and what is not worth keeping dropped: a count that would start afresh (back_off.over), an
---   entry of an older save's shape.
+--   and what is not worth keeping dropped: a count that would start afresh (back_off.over).
 -- Whether a key waits now is back_off.held(off, key).
 local ledger = require("commands.task_pool_ledger")
 local BackOff = require("commands.back_off")
@@ -168,9 +167,7 @@ end
 function M.tidy_holds(off, si, stands)
   for key, entry in pairs(off) do
     local gone
-    if type(entry) ~= "table" then
-      gone = true
-    elseif entry.until_tick then
+    if entry.until_tick then
       gone = BackOff.over(off, key, M.RULE) or danger_gone(entry, si, stands)
     else
       M.tidy_holds(entry, si, stands)

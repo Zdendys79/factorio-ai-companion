@@ -9,11 +9,11 @@ local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
 local machine_fill = require("commands.machine_fill")
 local machine_empty = require("commands.machine_empty")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
--- the belts an item may be stuck on, and how far round its spot they are asked for
-local PURGE_TYPES = { "transport-belt", "underground-belt", "splitter" }
+-- how far round its spot the belts an item may be stuck on are asked for
 local PURGE_HALF = 0.3
 -- how far a belt's last tile may lie from the spot she takes from
 local BELT_END_RADIUS = 1.5
@@ -97,7 +97,7 @@ end
 -- Up to `count` of `item` off every lane of the belts covering `pos`. Returns how many.
 local function purge(c, pos, item, count)
   local got = 0
-  local covering = base_map.covering(c.entity.surface, pos, PURGE_HALF, PURGE_TYPES, c.entity.force)
+  local covering = base_map.covering(c.entity.surface, pos, PURGE_HALF, kinds.BELTS, c.entity.force)
   for _, b in ipairs(nearest_first(covering, pos)) do
     for i = 1, b.get_max_transport_line_index() do
       if got < count then

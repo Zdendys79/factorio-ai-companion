@@ -31,7 +31,6 @@
 --
 -- /fac_chest_role <x> <y> <store|surplus|none> [item] [at] -- set (or clear) the role
 --   of the chest at (x, y) -> {role, kind, item, at, unit} or {error}
--- /fac_chests -- {count, chests = [{x, y, role, kind, item, at, name, count, slots, stack}]}
 -- /fac_store_target <item> <count> -- every store of `item` sized to hold `count` pieces (the
 --   next growth's need, factorio-ai store_size_ops; game rule 74, P9: "every building the next
 --   growth needs gets a store sized to that growth"), 0 back to BUFFER_SLOTS
@@ -39,6 +38,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local links = require("commands.machine_links")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -72,13 +72,13 @@ M.BULK = {
 local SURPLUS_AT = { consumer = true, belt = true, central = true }
 
 local function book()
-  storage.chest_roles = storage.chest_roles or {} -- (lazily: no init without a version change)
+  storage.chest_roles = storage.chest_roles or {} -- (made on first use)
   return storage.chest_roles
 end
 
 -- item -> the pieces its stores are to hold (the next growth's need; /fac_store_target)
 local function targets()
-  storage.store_targets = storage.store_targets or {} -- (lazily, as book)
+  storage.store_targets = storage.store_targets or {} -- (made on first use)
   return storage.store_targets
 end
 
@@ -105,20 +105,6 @@ function M.store_slots(item)
   local stack = proto and proto.stack_size or 1
   local share = want / math.max(store_count(item), 1)
   return math.max(M.BUFFER_SLOTS, math.ceil(share / stack))
-end
-
--- An entry of an older save brought to the two roles in place: the roles "buffer" and "central"
--- of 0.16.214/0.16.215 meant a surplus chest, a surplus chest had no place, a store could have one
--- ("machine").
-local OLD = { buffer = "consumer", central = "central" }
-local function convert_old(r)
-  if OLD[r.role] then
-    r.at, r.role = OLD[r.role], "surplus"
-  elseif r.role == "surplus" and not r.at then
-    r.at = "belt"
-  elseif r.role == "store" then
-    r.at = nil
-  end
 end
 
 -- The role entry of the chest with the unit number `unit`, or nil: none, or the chest is gone.
@@ -168,13 +154,11 @@ function M.entries(surface, force)
   return out
 end
 
-local BELT_TYPES = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
-
 -- Whether an inserter drops into `chest` what it picks from a belt.
 local function filled_from_belt(chest)
   for _, source in ipairs(links.into(chest)) do
     local from = source.type == "inserter" and links.source_of(source)
-    if from and BELT_TYPES[from.type] then
+    if from and kinds.IS_BELT[from.type] then
       return true
     end
   end
@@ -249,31 +233,12 @@ function M.rebar(item)
   end
 end
 
--- The side feeds of an older save, kept in a book of their own (storage.upkeep.side_feed.chests =
--- {[unit] = {entity, item}}), brought to the marks of this register once.
-local function convert_old_feeds()
-  local side_feed = storage.upkeep and storage.upkeep.side_feed
-  if not (side_feed and side_feed.chests) then
-    return
-  end
-  for _, r in pairs(side_feed.chests) do
-    if r.entity and r.entity.valid then
-      local _, err = M.feed(r.entity, r.item)
-      if err then
-        u.log_error("chest roles: a side feed of an older save not taken over: " .. err, "chest_roles")
-      end
-    end
-  end
-  side_feed.chests = nil
-end
-
--- on_configuration_changed: every entry of the save brought to the current roles once, an older
--- save's side feeds to their marks, and every store's bar set again by the current rule (a save made
--- with an older mod keeps the bars of its rule otherwise).
+-- on_configuration_changed: every store's bar set again by the rule of the version loaded (its slots
+-- or the materials without a limit may differ from those the save's bars were set by), and the
+-- entries of chests gone dropped.
 function M.reapply_store_bars()
   for unit, r in pairs(storage.chest_roles or {}) do
     if r.entity and r.entity.valid then
-      convert_old(r)
       if GIVING[r.role] then
         store_bar(r.entity, r.item)
       end
@@ -281,7 +246,6 @@ function M.reapply_store_bars()
       storage.chest_roles[unit] = nil
     end
   end
-  convert_old_feeds()
 end
 
 -- Why no chest can have `role` for `item` standing `at`, or nil: the one test of a role, for a
@@ -308,7 +272,7 @@ function M.set(chest, role, item, at)
   if not (chest and chest.valid and chest.unit_number) then
     return nil, "no chest"
   end
-  if chest.type ~= "container" and chest.type ~= "logistic-container" then
+  if not kinds.IS_CHEST[chest.type] then
     return nil, "not a chest: " .. chest.name
   end
   local roles = book()
@@ -423,6 +387,46 @@ function M.target_rank(chest, item)
   return r.at == "central" and 3 or 2
 end
 
+-- What `chest` takes of `item` beside its own: {item, rank, room}, or nil when the put-away brings
+-- none there now.
+local function also_takes(chest, inv, item, rank_of)
+  local rank = inv and rank_of(chest, item)
+  return rank and { item = item, rank = rank, room = inv.get_insertable_count(item) } or nil
+end
+
+-- The register as Python reads it (/fac_chests, surplus_target.lua): a row a chest with a role, its
+-- `rank` as `rank_of(chest, item)` tells it -- the put-away's order, which stands on this register and
+-- so is handed in --, `slots` what it may hold under its bar, `room` how many of its item still go in.
+-- `guest`: the item the put-away brings into chests of another's too; a row of such a chest tells its
+-- place there as `also` (also_takes). A role whose chest is gone is dropped.
+function M.rows(rank_of, guest)
+  local out = {}
+  for unit, r in pairs(book()) do
+    local chest = r.entity
+    if chest and chest.valid then
+      local inv = chest.get_inventory(defines.inventory.chest)
+      out[#out + 1] = {
+        x = chest.position.x,
+        y = chest.position.y,
+        role = r.role,
+        kind = M.kind_of(r),
+        item = r.item,
+        at = r.at,
+        name = chest.name,
+        count = chest.get_item_count(r.item),
+        slots = inv and inv.get_bar() - 1,
+        stack = prototypes.item[r.item] and prototypes.item[r.item].stack_size,
+        room = inv and inv.get_insertable_count(r.item),
+        rank = rank_of(chest, r.item),
+        also = r.item ~= guest and also_takes(chest, inv, guest, rank_of) or nil,
+      }
+    else
+      storage.chest_roles[unit] = nil
+    end
+  end
+  return out
+end
+
 commands.add_command("fac_chest_role", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%-?%d+%.?%d*)%s+(%-?%d+%.?%d*)%s+(%S+)%s*(%S*)%s*(%S*)$", cmd.parameter)
@@ -454,35 +458,6 @@ commands.add_command("fac_store_target", nil, function(cmd)
     local args = u.parse_args("^(%S+)%s+(%d+)$", cmd.parameter)
     local r, err = M.set_target(args[1], tonumber(args[2]))
     u.json_response(r or { error = err })
-  end)
-end)
-
-commands.add_command("fac_chests", nil, function(_cmd)
-  u.safe_command(function()
-    local out = {}
-    for unit, r in pairs(book()) do
-      if r.entity and r.entity.valid then
-        -- (slots: what the chest may hold under its bar -- a store barred to BUFFER_SLOTS
-        -- holds 2 stacks, however many slots its kind has; store_bar)
-        local inv = r.entity.get_inventory(defines.inventory.chest)
-        out[#out + 1] = {
-          x = r.entity.position.x,
-          y = r.entity.position.y,
-          role = r.role,
-          kind = M.kind_of(r),
-          item = r.item,
-          at = r.at,
-          name = r.entity.name,
-          count = r.entity.get_item_count(r.item),
-          slots = inv and inv.get_bar() - 1,
-          stack = prototypes.item[r.item] and prototypes.item[r.item].stack_size,
-        }
-      else
-        storage.chest_roles[unit] = nil
-      end
-    end
-    -- (count too: an empty list encodes as {} -- review)
-    u.json_response({ count = #out, chests = out })
   end)
 end)
 

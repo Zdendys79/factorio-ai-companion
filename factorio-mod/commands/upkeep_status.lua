@@ -45,7 +45,7 @@ function M.status(cid)
   local recent = upkeep.SHORT_LOG_TICKS
   local out = { enabled = (up.enabled and up.enabled[cid]) or false }
   -- (off but for her arms: upkeep.set_arms_only, the scout)
-  out.arms_only = (up.arms_only and up.arms_only[cid]) or false
+  out.arms_only = up.arms_only[cid] or false
   out.tasks = open_tasks(up, cid)
   local logs = up.logs or {}
   out.short = short_keys(logs, cid, recent)

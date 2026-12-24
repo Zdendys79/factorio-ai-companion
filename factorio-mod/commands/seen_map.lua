@@ -16,7 +16,6 @@
 -- game keeps a chart only while a player is connected, so the record is charted in batches
 -- whenever someone is, and a player who joins later gets the whole of it -- and a chunk charted
 -- round a connected player is booked seen.
--- A save made before the record gets the chunks of what the force built booked once.
 -- Each chunk newly booked is also queued in storage.seen_new ({surface index, "cx,cy"}) for the
 -- readers that look into a chunk once, when it is first seen (commands/nest_book.lua).
 -- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)),
@@ -110,22 +109,6 @@ local function radars()
   end
   storage.radar_scan = keep
   return list
-end
-
--- a save made before the record: what the force built stands where it was seen (its chunks
--- booked once)
-local function seed_from_buildings()
-  storage.seen_seeded = true
-  for _, s in pairs(game.surfaces) do
-    local seen = book(s.index)
-    for _, e in pairs(s.find_entities_filtered { force = "player" }) do
-      local k = chunk_key(e.position.x, e.position.y)
-      if not seen[k] then
-        note_seen(seen, s.index, k)
-      end
-    end
-  end
-  storage.seen_chart_dirty = true
 end
 
 -- the chunks of the record not yet charted for the players' map, up to a batch (a chunk charted
@@ -229,12 +212,9 @@ function M.tick()
   if game.tick % M.EVERY ~= 0 then
     return
   end
-  if not storage.seen_seeded then
-    seed_from_buildings()
-  end
   if storage.seen_chart_dirty == nil then
-    storage.seen_chart_dirty = true
-  end -- (a save made before this)
+    storage.seen_chart_dirty = true -- (the game's first look: nothing is charted yet)
+  end
   see_round_companions()
   for _, pl in pairs(game.connected_players) do
     if pl.valid and pl.surface then

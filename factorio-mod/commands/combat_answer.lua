@@ -23,7 +23,6 @@
 --                                a threat read's group with her numbers
 --   refuse(cid, id)           -- attack `id` not answered again by her
 --   walk_ticks(e, place)      -- the ticks her run to `place` may take
---   migrate()                 -- an older version's records dropped
 -- storage.combat_defend_answer[cid] = {id, deadline, refused = {[id] = true}}: the attack she
 --   answered last and until when (nil: none yet), and those she refused (of the book's last RING)
 local u = require("commands.init")
@@ -153,11 +152,6 @@ function M.refuse(cid, id)
       refused[known] = nil -- (the book keeps it no longer)
     end
   end
-end
-
-function M.migrate()
-  storage.combat_defend_off, storage.combat_defend_until = nil, nil
-  storage.combat_defend_answer = nil
 end
 
 return M

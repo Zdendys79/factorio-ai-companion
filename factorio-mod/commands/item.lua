@@ -2,7 +2,6 @@
 local u = require("commands.init")
 local command_args = require("commands.command_args")
 local queues = require("commands.queues")
-local inv_watch = require("commands.inventory_watch")
 local fetch = require("commands.task_pool_fetch")
 local Policy = require("commands.hand_craft_policy")
 local Fit = require("commands.recipe_fit")
@@ -127,9 +126,6 @@ commands.add_command("fac_item_pick", nil, function(cmd)
           picked[#picked + 1] = { name = name, count = moved }
         end
       end
-    end
-    if #picked > 0 then
-      inv_watch.gained(c.entity)
     end
     u.json_response({ id = id, picked = picked })
   end)

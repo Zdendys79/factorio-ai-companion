@@ -18,11 +18,11 @@
 -- - refusal(rec): of the steps refused past a hold's bound {text, ended} with the first such end, or nil;
 -- - past(rec, cid): whether the bound of `rec`'s hold of companion `cid` ended -- kept while `rec` is
 --   booked; pass(rec, cid, kind): it ended now: how a step of hers goes on is `kind`, "round" (a way
---   round its sight) or "fault" (none: refused); whether that is the first of its kind (told once);
--- - forget(cid): companion `cid`'s holds, lasting and ended, dropped from every group (she is removed);
--- - migrate(): the records of an older version carried over (on_configuration_changed).
+--   round its sight), "fight" (it waits for the camp's clearing) or "fault" (none: refused); whether that
+--   is the first of its kind (told once);
+-- - forget(cid): companion `cid`'s holds, lasting and ended, dropped from every group (she is removed).
 -- rec.holds = {[cid] = {text, until_tick}}, rec.refused = {[place words] = {cid, text, ended}},
--- rec.past_holds = {[cid] = {round, fault}}
+-- rec.past_holds = {[cid] = {round, fight, fault}}
 local M = {}
 
 local REFUSED = " (refused)" -- what the text of a refused step's mark ends with
@@ -118,41 +118,6 @@ function M.forget(cid)
   for _, rec in ipairs(storage.roam_book or {}) do
     for _, book in ipairs({ rec.holds or {}, rec.past_holds or {} }) do
       book[cid] = nil
-    end
-  end
-end
-
--- The one mark a group of an older version had, as its companion's.
-local function carry_mark(rec)
-  local cid = rec.holds_work and tonumber(rec.holds_work:match("^#(%d+)'s"))
-  if cid and (rec.holds_until or 0) >= game.tick then
-    rec.holds = rec.holds or {}
-    rec.holds[cid] = rec.holds[cid] or { text = rec.holds_work, until_tick = rec.holds_until }
-  end
-  rec.holds_work, rec.holds_until = nil, nil
-end
-
--- The refused steps an older version kept among the holds, with no end: each a mark of its own.
-local function carry_refused(rec)
-  for cid, mark in pairs(rec.holds or {}) do
-    if mark.until_tick == math.huge then
-      local x, y = mark.text:match("%((%-?%d+),(%-?%d+)%)")
-      if x then
-        M.refuse(rec, cid, { x = tonumber(x), y = tonumber(y) }, mark.ended)
-      end
-      rec.holds[cid] = nil
-    end
-  end
-end
-
-function M.migrate()
-  for _, rec in ipairs(storage.roam_book or {}) do
-    carry_mark(rec)
-    carry_refused(rec)
-    for cid, kind in pairs(rec.past_holds or {}) do
-      if type(kind) == "string" then
-        rec.past_holds[cid] = { [kind] = true }
-      end
     end
   end
 end

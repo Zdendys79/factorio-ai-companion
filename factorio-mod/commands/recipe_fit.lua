@@ -1,9 +1,10 @@
--- AI Companion -- the mod's one reading of a recipe prototype: whether it belongs to a set of
--- crafting categories (Factorio 2.1: LuaRecipePrototype.categories, an array of names -- the
--- prototype has no `category`, and reading a field it lacks raises; a machine prototype's
--- crafting_categories is a {name = true} dictionary), whether it makes an item and
--- how many, and what an item is made of.
+-- AI Companion -- the mod's one reading of a recipe: which one a machine works by, whether it belongs
+-- to a set of crafting categories (Factorio 2.1: LuaRecipePrototype.categories, an array of names --
+-- the prototype has no `category`, and reading a field it lacks raises; a machine prototype's
+-- crafting_categories is a {name = true} dictionary), whether it makes an item and how many, and
+-- what an item is made of.
 --
+--   of_machine(e) -> the recipe crafting machine `e` works or, a furnace, last worked, or nil
 --   in_categories(recipe, cats, default) -> boolean
 --   hand_craftable(recipe) -> whether she crafts it by hand
 --   makes(recipe, item) -> boolean
@@ -13,6 +14,19 @@
 local M = {}
 
 local HAND_CATEGORIES = { ["crafting"] = true, ["hand-crafting"] = true }
+
+-- The recipe the crafting machine `e` works by (LuaRecipe), else the one a furnace worked last (its
+-- prototype: an idle furnace has no recipe set, only previous_recipe, whose `name` is the prototype
+-- or its name), or nil.
+function M.of_machine(e)
+  local recipe = e.get_recipe()
+  if recipe or e.type ~= "furnace" then
+    return recipe
+  end
+  local last = e.previous_recipe
+  local named = last and last.name
+  return type(named) == "string" and prototypes.recipe[named] or named
+end
 
 -- Whether one of `recipe`'s categories is in `cats` ({name = true}); `default`: the categories of a
 -- recipe that names none.

@@ -115,16 +115,18 @@ local function ground_open(t)
   return false
 end
 
--- Whether the build `t` ranks below the task `due` and goes after it. Not while `due` rests after its
--- wait gave her away: it waits for its items then, and `t` may be what makes them (factorio-ai P25).
--- Never the restart of an item nobody makes (t.restarts: dead_restart), the first failing link, nor a
--- build in the middle of a take-down (ground_open).
+-- Whether the build `t` goes after the task `due`: it ranks below it, or as high with no turn due itself
+-- (of two of one rank the one that waited past its bound). Not while `due` rests after its wait gave her
+-- away: it waits for its items then, and `t` may be what makes them (factorio-ai P25). Never the restart
+-- of an item nobody makes (t.restarts: dead_restart), the first failing link, nor a build in the middle
+-- of a take-down (ground_open).
 local function build_below(t, due)
-  return (t.kind or priority.DEFAULT_KIND) == priority.DEFAULT_KIND
-    and t.restarts == nil
-    and not task_book.resting(due)
-    and priority.task_rank(t) < priority.task_rank(due)
-    and not ground_open(t)
+  if (t.kind or priority.DEFAULT_KIND) ~= priority.DEFAULT_KIND or t.restarts ~= nil then
+    return false
+  end
+  local rank, due_rank = priority.task_rank(t), priority.task_rank(due)
+  local after = rank < due_rank or (rank == due_rank and not turn_due(t))
+  return after and not task_book.resting(due) and not ground_open(t)
 end
 
 -- Why: her upkeep's chores and the submitted tasks share one order (priority.chore_below), and a
@@ -301,7 +303,7 @@ end
 
 -- Task `task_id`'s turn marked due (/fac_task_turn: its submitter found it waiting for its turn
 -- past its bound, or a turret group in an attack at once) until its step starts or its cursor moves:
--- the chores and the builds below it wait for it (below_due); `over_chores`: it goes over her
+-- the chores and the builds not above it wait for it (below_due); `over_chores`: it goes over her
 -- upkeep chores whatever their rank (priority.chore_below), the restart of an item nobody makes
 -- (t.restarts: dead_restart) over a dry burner that does not feed it too. Never marked while a chore
 -- that does not go below it holds her: a mark would renew its submitter's wait for nothing -- but

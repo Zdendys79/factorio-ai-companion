@@ -6,7 +6,6 @@ local u = require("commands.init")
 local inserter_filter = require("commands.inserter_filter")
 local splitter_settings = require("commands.splitter_settings")
 local chest_roles = require("commands.chest_roles")
-local inv_watch = require("commands.inventory_watch")
 local clearing = require("commands.clearing")
 local body_collision = require("commands.body_collision")
 local escape = require("commands.escape")
@@ -162,7 +161,6 @@ local function retry_clearing(cid, c, q, surf)
   clearing.release(cid, c) -- (its walk and mining end with it)
   q.escape_checked = nil -- (she may stand elsewhere: the way out again)
   q.clear = nil
-  inv_watch.gained(c.entity)
 end
 
 -- The collision retries ran out: the build fails, what stands there logged with it and sent with

@@ -31,6 +31,7 @@ local walk_path = require("commands.walk_path")
 local nest_way = require("commands.walk_nest_way")
 local core = require("commands.queues_core")
 local step_cause = require("commands.step_cause")
+local still_line = require("commands.combat_still_line")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
 local CLEARING = {}
@@ -293,8 +294,16 @@ local function stalled(c, active, laid)
   return active.stale._stale_ticks >= core.UNIVERSAL_STALE_TICKS
 end
 
--- One pass of a lay step (task_pool.lua M.tick, state "laying"). Returns "running",
--- "done", or nil, the failure reason and its cause (nil: none known).
+-- What held a stalled lay, for its failure: where she stands, the piece `p` she needs now and how far off
+-- it is, her walk (its goal, setter, route and steering: combat_still_line.walk_of).
+local function stall_text(cid, c, active, p, done, total)
+  local at = c.entity.position
+  local text = "lay made no progress for %d ticks (%d/%d laid): she stands at (%.1f,%.1f), the next piece %s "
+    .. "at (%.1f,%.1f) is %.1f tiles off, %s"
+  return string.format(text, active.stale._stale_ticks, done, total, at.x, at.y, p.entity, p.x, p.y,
+    u.distance(at, p), still_line.walk_of(cid))
+end
+
 -- A walk the walker ended (arrived or given up) is no walk of hers any more; the reason it
 -- ended with no spot to stop on near its goal, or nil.
 local function walk_ended(cid, active)
@@ -327,6 +336,8 @@ local function lane_refused(cid, c, active, step, done)
   return lane_check.reason(lane)
 end
 
+-- One pass of a lay step (task_pool.lua M.tick, state "laying"). Returns "running",
+-- "done", or nil, the failure reason and its cause (nil: none known).
 function M.tick(cid, c, t, step, active)
   -- (a raw /fac_task_submit lay without pieces: refused, not an error in the tick)
   if type(step.pieces) ~= "table" or #step.pieces == 0 then
@@ -341,9 +352,9 @@ function M.tick(cid, c, t, step, active)
     return "done"
   end
   if stalled(c, active, done) then
+    local why = stall_text(cid, c, active, p, done, total) -- (read before her walk is stopped)
     M.stop_walk(cid, c, active)
-    return nil,
-      string.format("lay made no progress for %d ticks (%d/%d laid)", active.stale._stale_ticks, done, total)
+    return nil, why
   end
   local no_stand = walk_ended(cid, active)
   if no_stand then

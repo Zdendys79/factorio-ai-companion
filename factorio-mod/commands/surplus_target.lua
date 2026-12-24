@@ -14,7 +14,14 @@
 -- furnace smelting the ore with room in its input, open to her and not held off. Her wood
 -- (Zdendys's answer B, P8) goes by wood_rank: the small pole cell's wood chest (a side feed: chest_roles)
 -- first, then any surplus chest of fuel -- wood's own, or coal's at a belt's start or at a boiler
--- (wood burns there as coal does) --, then wood's store, then a central one.
+-- (wood burns there as coal does) --, then wood's store, then a central one;
+-- put_away_rank(chest, item) a chest's place in that order, nil when the put-away would not take it
+-- now: Python empties a chest it removes by it (factorio-ai chest_removal.py).
+--
+-- /fac_chests -- {count, chests = [{x, y, role, kind, item, at, name, count, slots, stack, room,
+--   rank, also}]}: the chest register (chest_roles.rows); `room` counts what still fits, `rank` is
+--   put_away_rank of the chest's own item, `also` = {item, rank, room} the same of her wood where the
+--   put-away brings it into a coal chest
 local u = require("commands.init")
 local roles = require("commands.chest_roles")
 local OreFurnace = require("commands.ore_furnace")
@@ -113,11 +120,28 @@ local function takes(chest, item, off)
     and not BackOff.held(off, pos_key(chest.position) .. "|" .. item)
 end
 
+-- Whether nothing of hers goes into `chest` whatever its rank: a unit's output chest
+-- (upkeep_relief_chests.is_buffer: that only moves its production's stop, and her relief empties it
+-- again) or a place closed to her -- then why, as words (P4: she waits).
+local function left_out(chest)
+  if UnitChests.is_buffer(chest) then
+    return true
+  end
+  local open, why = Sources.open_place(chest)
+  return not open, why
+end
+
+function M.put_away_rank(chest, item)
+  local rank = rank_for(chest, item)
+  if rank == nil or left_out(chest) then
+    return nil
+  end
+  return rank
+end
+
 -- The best of `chests` for `item`: a chest of it ranked by `rank_of(chest, item)` (nil: no
--- target) with room for some, not held off (`off`) and never a
--- unit's output chest (upkeep_relief_chests.is_buffer: that only moves its production's stop,
--- and her relief empties it again); the best rank, the nearest to `pos` within it -- or nil, and
--- why one that would have been is closed to her (P4: she waits; nil: none is).
+-- target) with room for some, not held off (`off`) and not left_out; the best rank, the nearest to
+-- `pos` within it -- or nil, and why one that would have been is closed to her (nil: none is).
 local function best_chest(chests, item, off, pos, rank_of)
   -- (by role, docs/stores_and_buffers.md stage 2: the item's store, else a surplus chest
   -- of it at a consumer or a belt's start, else a central one -- a chest without a role is
@@ -127,11 +151,11 @@ local function best_chest(chests, item, off, pos, rank_of)
     if takes(e, item, off) then
       local rank = rank_of(e, item)
       local d = rank and u.distance(pos, e.position)
-      -- (the buffer's test last, only for a chest that would win: it searches the area)
+      -- (left_out last, only for a chest that would win: it searches the area)
       local better = rank and (rank < best_rank or (rank == best_rank and d < best_d))
-      if better and not UnitChests.is_buffer(e) then
-        local open, why = Sources.open_place(e)
-        if open then
+      if better then
+        local out, why = left_out(e)
+        if not out then
           best, best_d, best_rank = e, d, rank
         end
         closed = closed or why
@@ -182,5 +206,13 @@ function M.ore_furnace(c, item, near, off)
     return BackOff.held(off, pos_key(e.position) .. "|" .. item) ~= nil or not Sources.open_place(e)
   end)
 end
+
+commands.add_command("fac_chests", nil, function(_cmd)
+  u.safe_command(function()
+    local rows = roles.rows(M.put_away_rank, WOOD)
+    -- (count too: an empty list encodes as {})
+    u.json_response({ count = #rows, chests = rows })
+  end)
+end)
 
 return M

@@ -29,8 +29,6 @@
 -- was judged where it was taken (combat_defend's camp goal).
 --   walks_by(cid, c, e, rec, group, nums, loop) -- whether she walks on by `group`, one she kills,
 --                                      on the defence's errand (function)
---   migrate() -- a way kept by an older version dropped, a stranded member's too (looked for again
---                at the next look), and its records of her answers (combat_answer.migrate)
 local u = require("commands.init")
 local combat_log = require("commands.combat_log")
 local nest_clear = require("commands.nest_clear")
@@ -187,11 +185,11 @@ end
 
 -- The base's defence: she walks to the attack hitting it (combat_defend.goal) -- or home while a
 -- camp sits in the base or her charting is bound home, free for her tasks once there
--- (combat_defend.at_home), or to the camp in the base that is hers to kill, given up at once with no
--- way to it (the next nearest goes) -- by a way a flight may take (way_to: known ground off
--- every seen nest and camp, round one danger or by the base; with none home, a bounded hold and
--- then the least exposed way: commands/combat_stranded.lua); its units in her sight are the
--- engage rule's. Whether she has one.
+-- (combat_defend.at_home) and on a walk of theirs that ends there (heads_home), or to the camp in the
+-- base that is hers to kill, given up at once with no way to it (the next nearest goes) -- by a way a
+-- flight may take (way_to: known ground off every seen nest and camp, round one danger or by the base;
+-- with none home, a bounded hold and then the least exposed way: commands/combat_stranded.lua); its
+-- units in her sight are the engage rule's. Whether she has one.
 local function defend_errand(cid, e, nums, loop, guard)
   local wave = goal_of(cid, e, nums, guard)
   if not wave or defend.at_home(cid, e, wave) then
@@ -200,6 +198,9 @@ local function defend_errand(cid, e, nums, loop, guard)
       recall.clear(cid) -- (her recall answered: she is home)
     end
     return false -- (home reached: a place, not a fight -- she is free for her tasks)
+  end
+  if defend.heads_home(cid, e, wave) then
+    return false -- (between two parts of the base: her work's own walk brings her home)
   end
   if not wave.home and u.distance(e.position, wave) <= wave.spread + u.ARRIVE then
     defend.answered(cid, wave) -- (at its area with no unit in sight: nothing left to answer)
@@ -218,17 +219,6 @@ local function defend_errand(cid, e, nums, loop, guard)
   rec.wave, rec.target, rec.step, rec.deadline = wave.id, nil, nil, wave.deadline
   defend_walk(cid, e, rec, loop, move.walk)
   return true
-end
-
--- A way kept by an older version may lack a field nest_gather.move reads (its order's base): every
--- kept way dropped on a mod change, found again by way_to at her next look; a stranded member's
--- way too, whose record may lack whether its hold is over (combat_stranded).
-function M.migrate()
-  answer.migrate()
-  storage.combat_defend_way = {}
-  for cid in pairs(storage.combat_stranded or {}) do
-    stranded.off_way(cid)
-  end
 end
 
 -- Her step in the clearing's fight where its move holds her place (a structure shot from range, a

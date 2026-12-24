@@ -36,17 +36,6 @@ local function start_move(id, x, y)
   return { id = id, walking_to = target, ways = #ways, moved = moved }
 end
 
--- A controller's walk an older version saved while it ran carries its name only: marked as the
--- controller's now, or its end would never be told and it would read as taken (walk_end.lua).
-function M.migrate()
-  for cid in pairs(storage.companions or {}) do
-    local walk = walks.get(cid)
-    if walk and walk.by == "controller move" then
-      walk.controller = true
-    end
-  end
-end
-
 -- The controller's walk after the player `pname` started: it never ends by itself, so nothing of it
 -- is told to the controller.
 local function start_follow(id, pname)

@@ -34,6 +34,7 @@
 -- status(cid): {began} for /fac_upkeep.
 local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
+local belt_contents = require("commands.belt_contents")
 local links = require("commands.machine_links")
 local Fetch = require("commands.task_pool_fetch")
 local wood_pick = require("commands.task_pool_wood_pick")
@@ -44,6 +45,7 @@ local N = require("commands.upkeep_need")
 local Book = require("commands.upkeep_dark_book")
 local attack_book = require("commands.attack_book")
 local priority = require("commands.priority")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -60,7 +62,6 @@ M.DRILL_P = N.PLANT_P - 1
 M.DRILL_ATTACK_P = priority.BASE.dismantle - 1
 local WATER_LOG_TICKS = 3600
 local WOOD, COAL, WATER, STEAM = "wood", "coal", "water", "steam"
-local BELT_TYPES = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
 
 -- Whether the burner `e` holds fuel or burns.
 local function fuelled(e)
@@ -90,15 +91,10 @@ end
 -- Whether coal lies on the belt an inserter that can move picks from.
 local function coal_on_pickup(ins)
   local belt = not stands(ins) and links.source_of(ins)
-  if not (belt and BELT_TYPES[belt.type]) then
+  if not (belt and kinds.IS_BELT[belt.type]) then
     return false
   end
-  for line = 1, belt.get_max_transport_line_index() do
-    if belt.get_transport_line(line).get_item_count(COAL) > 0 then
-      return true
-    end
-  end
-  return false
+  return belt_contents.carries(belt, COAL)
 end
 
 -- Whether coal lies at the pickup of an inserter into one of `boilers`.
@@ -255,7 +251,7 @@ end
 -- plant no coal).
 local function works_onto_belt(d)
   local drop = d.status == defines.entity_status.working and links.target_of(d)
-  return drop and BELT_TYPES[drop.type] or false
+  return drop and kinds.IS_BELT[drop.type] or false
 end
 
 -- The coal drills of the plant `boilers`' surface: the burner ones nearest to a boiler first,

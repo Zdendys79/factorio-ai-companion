@@ -265,8 +265,8 @@ local function yield_walk(cid, c, s)
 end
 
 -- Her spiral held where it is, she waits at her post (module header; s.post: the place her last walk
--- there was set to) -- there once the post's turret is her refuge (combat_aside: from there she steps out of
--- no group's way), not merely near the place behind it.
+-- there was set to) -- there once the post's turret is her refuge (combat_aside: from there she
+-- steps aside only from a group she and the turrets there do not beat), not merely near the place behind it.
 local function wait_at_post(cid, e, s)
   s.hold = true
   local post = not walks.get(cid) and defend.post(e)

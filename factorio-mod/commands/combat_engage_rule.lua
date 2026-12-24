@@ -36,6 +36,11 @@
 --                                       or beside the turrets she carries (combat_stand.check: a
 --                                       check only, nothing set down), or her clearing's expected
 --                                       fight (nest_clear.expects)
+--   saves(cid, e, group, kit, nums) -- the judge of a turret's place against `group`: a function of
+--                                       that place, whether she lives there through what of the
+--                                       group is upon her (threat_course.upon, combat_stand.saves_at).
+--                                       The look's group carries it (`group.saves`): the
+--                                       flight's refuge, its way there and her wait at it ask the same
 --   stays(cid, rec, e, group, kit, nums, refuge) -- whether she stays to fight at her refuge
 --                                       (`refuge`: its place, at one): "fight" once its nearest
 --                                       unit is in her reach (in_reach) or at her clearing's armed
@@ -43,8 +48,8 @@
 --                                       before (she never walks out to it) while she and the
 --                                       turrets there beat what of it comes (threat_course.upon,
 --                                       combat_stand.holds_at) or her
---                                       flight from it brought her there (fled_it: no better
---                                       place then);
+--                                       flight from it brought her there (fled_it: a refuge is a
+--                                       place she lives through it, combat_flight.at_refuge);
 --                                       past the group's pursuit time no pursuer: "leave"
 --                                       (refuge_wait); beside the
 --                                       turrets she carries (combat_stand.ready, set down before
@@ -337,13 +342,26 @@ local function fled_it(rec, group)
   return count * 2 > #group.units
 end
 
+-- What of `group` her fight now is with: what is upon her; a clearing's member fights the whole camp of
+-- her order.
+local function foes_of(cid, e, group)
+  return nest_clear.owns(cid) and group or course.upon(cid, e, group.units)
+end
+
+function M.saves(cid, e, group, kit, nums)
+  local foes
+  return function(at)
+    foes = foes or foes_of(cid, e, group) or group -- (reckoned once, only when a place is asked for)
+    return stand.saves_at(cid, e, at, foes, kit, nums)
+  end
+end
+
 -- Whether she stays to fight at her refuge or beside the turrets she carries (module header).
 function M.stays(cid, rec, e, group, kit, nums, refuge)
   if not (kit and nums) then
     return nil
   end
-  -- (what is upon her; a clearing's member fights the whole camp of her order)
-  local foes = nest_clear.owns(cid) and group or course.upon(cid, e, group.units)
+  local foes = foes_of(cid, e, group)
   local set, backed = stand.beside(cid, e, flight_way.STAND) ~= nil, nest_clear.backed(cid) ~= nil
   if refuge and (backed or not set) then
     local near = backed or M.in_reach(e, group, nums, threat.LOOK_TICKS)

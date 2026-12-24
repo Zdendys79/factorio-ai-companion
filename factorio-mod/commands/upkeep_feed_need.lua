@@ -38,29 +38,22 @@ local function is_raw(item)
   return raw_cache[item]
 end
 
--- The recipe a furnace smelts: get_recipe(), else previous_recipe (live 2.1: a furnace
--- that ran keeps it -- {name, quality}), else the controller's registration; nil when
--- unknown. (Also ore_furnace.lua: what a furnace smelts.)
+-- The recipe a furnace smelts: the one it works or worked last (recipe_fit.of_machine), else the
+-- controller's registration; nil when unknown. (Also ore_furnace.lua: what a furnace smelts.)
 function M.recipe_of(e)
-  local ok, r = pcall(e.get_recipe)
+  local ok, recipe = pcall(Fit.of_machine, e)
+  if ok and recipe then
+    return recipe
+  end
   if not ok then
     u.log_error(
-      string.format("upkeep feed: get_recipe of the %s at %s failed: %s", e.name, pos_key(e.position),
-        tostring(r)),
+      string.format("upkeep feed: reading the recipe of the %s at %s failed: %s", e.name,
+        pos_key(e.position), tostring(recipe)),
       "upkeep"
     )
-  elseif r then
-    return r
   end
-  local pr = e.previous_recipe
-  local name = nil
-  if type(pr) == "table" then
-    name = type(pr.name) == "string" and pr.name or (pr.name and pr.name.name)
-  elseif type(pr) == "string" then
-    name = pr
-  end
-  name = name or Regs.get(e)
-  return name and prototypes.recipe[name] or nil
+  local registered = Regs.get(e)
+  return registered and prototypes.recipe[registered] or nil
 end
 
 -- The one item ingredient of a furnace recipe and its amount per craft, or nil.
@@ -203,15 +196,6 @@ local function belt_ended_it(b, key, belt)
   return b.brought[key] == true
 end
 
--- Why: a save of an older version keeps the end of a furnace's hand feeding (P4) as a registration, not
--- as the mark judge_line reads. What: that registration of the furnace `e`, smelting `item`, made its
--- mark, whatever keeps it from being judged at this scan.
-local function carry_over_end(e, item, b)
-  if item and Regs.belt_ended(e) then
-    b.brought[pos_key(e.position) .. "|" .. item] = true
-  end
-end
-
 -- The fault of a line that delivers nothing into the furnace `e` whose hand feeding is over, told once
 -- in a while (`t`: the seconds its input lasts).
 local function tell_underfed(e, item, b, key, t, why)
@@ -328,7 +312,6 @@ function M.need_of(e, b, seen, c, inv, unknown)
     unknown[pos_key(e.position)] = game.tick
     return nil
   end
-  carry_over_end(e, input_of(recipe), b)
   local bad, n = wrong_output(e, recipe)
   if bad then
     local key = pos_key(e.position) .. "|clear"

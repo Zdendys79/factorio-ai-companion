@@ -5,7 +5,7 @@
 -- and only one walk runs at a time. Each asks for its walk here, named, so that every line about a
 -- walk tells who set it, and a job that ends stops its own walk only.
 -- What:
---   init()                    -- the walks' table made (a new game, an older save)
+--   init()                    -- the walks' table made (a new game)
 --   get(cid)                  -- her walk now, nil when none runs
 --   set(cid, walk, by)        -- `walk` becomes her walk, set by the job `by` -- and so do the walks
 --                                it leads to (then_walk: a way round); returns the table, which
@@ -16,8 +16,8 @@
 --   last(walk)                -- the walk `walk` leads to in the end (itself, when it leads to none)
 --   stop(cid, e)              -- whatever walk runs ends
 --   drop(cid, walk, e)        -- the walk that runs ends only when it is `walk`
---   stop_of(cid, by, e)       -- the walk that runs ends only when the job `by` set it (one without a
---                                name, of an older save, too); whether none runs now
+--   stop_of(cid, by, e)       -- the walk that runs ends only when the job `by` set it; whether none
+--                                runs now
 --   step(e, direction)        -- her body steps that way until told otherwise
 --   still(e)                  -- her body stands; her walk is left as it is
 --   next_point(points, reached) -- the waypoint of the way `points` she walks to now: those before it
@@ -96,7 +96,7 @@ end
 
 function M.stop_of(cid, by, e)
   local walk = M.get(cid)
-  if walk and (walk.by == nil or walk.by == by) then
+  if walk and walk.by == by then
     M.stop(cid, e)
   end
   return M.get(cid) == nil

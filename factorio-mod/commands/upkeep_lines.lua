@@ -3,13 +3,13 @@
 -- or an inserter picking that item from a belt, a chest or another machine's output; and what the
 -- belts into it do for the item (BRINGS, LEADS), by which its hand feeding ends for good (P4).
 local F = require("commands.upkeep_feeds")
+local belt_contents = require("commands.belt_contents")
 local links = require("commands.machine_links")
 local roles = require("commands.chest_roles")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
--- the machines an inserter takes from by their output (the rest: by their chest)
-local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
 -- a source that stands for want of energy delivers nothing, however stocked it is (the
 -- fuel upkeep fuels a burner inserter; meanwhile the machine is hers when it runs low)
 local STOPPED = { [defines.entity_status.no_fuel] = true, [defines.entity_status.no_power] = true }
@@ -35,14 +35,14 @@ end
 local function source_items(from)
   local set = {}
   if F.BELT_TYPES[from.type] then
-    for i = 1, from.get_max_transport_line_index() do
-      add_names(set, from.get_transport_line(i).get_contents())
+    for _, contents in ipairs(belt_contents.by_lane(from)) do
+      add_names(set, contents)
     end
     return set
   end
   -- (by its type: inventory index 1 is a container's chest but a furnace's FUEL --
   -- independent review: an iron furnace feeding a steel furnace read as coal, no line)
-  local which = MACHINE_TYPES[from.type] and defines.inventory.crafter_output or defines.inventory.chest
+  local which = kinds.IS_MAKER[from.type] and defines.inventory.crafter_output or defines.inventory.chest
   local inv = from.get_inventory(which)
   if inv then
     add_names(set, inv.get_contents())

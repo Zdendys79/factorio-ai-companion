@@ -42,6 +42,7 @@ local Chests = require("commands.upkeep_relief_chests")
 local pos_key = require("commands.map_keys").pos_key
 local attack_book = require("commands.attack_book")
 local priority = require("commands.priority")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -56,8 +57,6 @@ function M.init()
   --   since = {[cid] = {["x,y|item"] = the tick that output's age counts from}}}
   return Part.record("relief", { "tasks", "from", "backoff", "since" })
 end
-
-local MACHINES = { "furnace", "assembling-machine" }
 
 local function key_of(e, item)
   return pos_key(e.position) .. "|" .. item
@@ -95,7 +94,7 @@ end
 -- entry marked `chest`) --, not held off, nearest first: [{e, item, n, d, key, chest}].
 local function full_outputs(c, off)
   local pos = c.entity.position
-  local machines = base_map.find { surface = c.entity.surface, force = c.entity.force, type = MACHINES }
+  local machines = base_map.find { surface = c.entity.surface, force = c.entity.force, type = kinds.MAKERS }
   local out = Chests.full_chests(c, off)
   for _, full in ipairs(out) do
     full.chest, full.key = true, key_of(full.e, full.item)

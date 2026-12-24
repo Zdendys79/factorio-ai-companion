@@ -7,7 +7,6 @@
 -- one repair of every pick-up; P28: before they are picked up). The step's active state is
 -- "removing"; this module polls it.
 local clearing = require("commands.clearing")
-local inv_watch = require("commands.inventory_watch")
 local repair = require("commands.nest_backline_repair")
 local tools = require("commands.combat_tools")
 local step_cause = require("commands.step_cause")
@@ -32,7 +31,6 @@ local function repairs(cid, c, active, target)
   if target.name ~= tools.TURRET then
     return false
   end
-  active.remove_repair = active.remove_repair or {} -- (a pick-up begun in an older save)
   local move = repair.move(active.remove_repair, cid, c.entity, target)
   return move ~= nil and move.stand == true
 end
@@ -52,7 +50,6 @@ function M.tick(cid, c, active)
     return true
   end
   clearing.release(cid, c)
-  inv_watch.gained(c.entity)
   local ok = not (target and target.valid)
   local st = active.remove_st
   active.remove_target, active.remove_st, active.remove_deadline = nil, nil, nil

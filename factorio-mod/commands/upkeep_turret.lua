@@ -14,9 +14,9 @@
 --   waits for a furnace, which would hold the builds behind it (P2, P4). With none to be had now
 --   nothing is submitted, logged with [WHY], and the next scan looks again: a shortage is no failure
 --   of the turret and holds it off for no time once magazines or plates are back (P28);
--- - which magazine a low turret gets: the one the side it stands at asks for (guard_need.facing) once a
---   whole KEEP of it can be had, or whatever can be had to one that fires it already; else the kind that
---   leaves it the most rounds -- never fewer than it holds, and never none while any kind can be had;
+-- - which magazine a low turret gets: the one the sides it guards are reckoned with (base_fronts.asked_at)
+--   once a whole KEEP of it can be had, or whatever can be had to one that fires it already; else the kind
+--   that leaves it the most rounds -- never fewer than it holds, and never none while any kind can be had;
 -- - with no turret low, one that holds another kind than the stronger its side asks for is loaded anew
 --   with a whole KEEP (the insert's `swap`: what it held goes to her, for the next turret), the side that
 --   needs the most turrets with the rounds in them first, the nearest of them first. It fires meanwhile,
@@ -50,7 +50,8 @@ local Carry = require("commands.upkeep_carry")
 local ArmsKeep = require("commands.arms_keep")
 local AtHand = require("commands.arms_at_hand")
 local ArmsKept = require("commands.arms_kept")
-local GuardNeed = require("commands.guard_need")
+local BaseFronts = require("commands.base_fronts")
+local belt_contents = require("commands.belt_contents")
 local Feeds = require("commands.upkeep_feeds")
 local links = require("commands.machine_links")
 local ClearingTurrets = require("commands.clearing_turrets")
@@ -87,16 +88,6 @@ local function is_low(turret)
   return (ArmsKept.loaded(turret)) < M.LOW_SHARE * M.KEEP
 end
 
--- Whether a belt holds a magazine on any of its lanes.
-local function carries_ammo(belt)
-  for i = 1, belt.get_max_transport_line_index() do
-    if belt.get_transport_line(i).get_item_count(ArmsKept.AMMO) > 0 then
-      return true
-    end
-  end
-  return false
-end
-
 -- The inserter dropping into `turret`: the cached one while it is valid and still drops into it,
 -- else one search round it (none found: not searched again for FEEDER_SEARCH_TICKS).
 local function feeder(s, turret)
@@ -130,7 +121,7 @@ local function belt_runs(s, turret)
     return true
   end
   local belt = links.source_of(inserter)
-  return belt ~= nil and Feeds.BELT_TYPES[belt.type] ~= nil and carries_ammo(belt)
+  return belt ~= nil and Feeds.BELT_TYPES[belt.type] ~= nil and belt_contents.carries(belt, ArmsKept.AMMO)
 end
 
 -- Whether `turret` is fed by its belt (module header: dry only after DRY_SCANS scan intervals of
@@ -262,8 +253,8 @@ end
 -- rounds `turret` holds.
 local function asked_at(turret)
   local _, loaded = ArmsKept.loaded(turret)
-  local need = GuardNeed.facing(turret.surface, turret.position, loaded)
-  return need.magazine or ArmsKept.AMMO, need.turrets
+  local need = BaseFronts.asked_at(turret.surface, turret.position, loaded)
+  return need.magazine or ArmsKept.AMMO, need.turrets or 0
 end
 
 -- What `turret`, low on magazines, gets now (module header): the magazine and how many, 0 for none.
@@ -322,10 +313,9 @@ local function nearest_low(turrets)
   return nil
 end
 
--- Whether the open fill `t` loads a turret anew that fires meanwhile (its rank says so; nil: an older
--- save's, for a low one).
+-- Whether the open fill `t` loads a turret anew that fires meanwhile (its rank says so).
 local function loads_anew(t)
-  return t.priority ~= nil and t.priority < Carry.ARMS_PRIORITY
+  return t.priority < Carry.ARMS_PRIORITY
 end
 
 -- Whether her open fill `t`, if any, leaves the turret `low` to a fill now: one that loads another anew

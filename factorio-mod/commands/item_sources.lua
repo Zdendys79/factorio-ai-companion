@@ -40,6 +40,7 @@ local F = require("commands.upkeep_feeds")
 local links = require("commands.machine_links")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local pos_key = require("commands.map_keys").pos_key
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -47,10 +48,20 @@ M.MIN_TAKE = 10 -- a place giving less (unless the whole amount) is not worth a 
 M.STORE_MISSES = 2 -- a place's walks past their deadline before it is closed
 M.UNREACHABLE_TICKS = 18000 -- how long a place no walk reached stays closed
 
-local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
-M.SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
+-- The types of the lists `first` and `second` as one list.
+local function joined(first, second)
+  local types = {}
+  for _, list in ipairs({ first, second }) do
+    for _, entity_type in ipairs(list) do
+      types[#types + 1] = entity_type
+    end
+  end
+  return types
+end
+
+M.SOURCE_TYPES = joined(kinds.MAKERS, kinds.CHESTS)
 -- (with a belt's full end, which is a place only where a drill of ours feeds it: supply_stores.belt_ends)
-M.PLACE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container", "transport-belt" }
+M.PLACE_TYPES = joined(M.SOURCE_TYPES, { "transport-belt" })
 
 function M.all_places(c)
   return c.entity.surface.find_entities_filtered { type = M.SOURCE_TYPES, force = c.entity.force }
@@ -58,7 +69,7 @@ end
 
 function M.source_inv(e)
   return e.get_inventory(
-    MACHINE_TYPES[e.type] and defines.inventory.crafter_output or defines.inventory.chest
+    kinds.IS_MAKER[e.type] and defines.inventory.crafter_output or defines.inventory.chest
   )
 end
 
@@ -107,7 +118,7 @@ local function share(e, item, task_id, with_line)
   if e.type == "transport-belt" then
     return M.held(e, item)
   end
-  if not MACHINE_TYPES[e.type] then
+  if not kinds.IS_MAKER[e.type] then
     return F.store_share(e, item)
   end
   local inv = M.source_inv(e)

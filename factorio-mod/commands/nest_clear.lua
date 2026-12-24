@@ -9,68 +9,64 @@
 --   #cid", "busy: ..." / past its bound "unsafe: ..." (a member not safe: nest_gather.busy),
 --   "peaceful", "no nest", "no companion", and the way there judged first (commands/nest_approach.lua:
 --   "no gather point: ...", "barred: ...", "gather: ...");
--- - the order's phases: "gather" -- every member walks to the gather point (its fight's parts'
---   keep-off, combat_threat.structure_reach, off their box, on the side of the base, out of every
---   seen structure's keep-off); once every one stands within her walk's arrival (u.ARRIVE) of it,
---   none in flight -- or a camp's units came at a member with no gather point farther back (a camp
---   on the base's ground: the fight its judge counted) --, "backline" when the judge planned one
---   (commands/nest_backline.lua), else "fight"; past the gather deadline (WALK_SLACK x the
---   farthest member's run) it ends "not gathered (companion C N tiles off; ...)" (ungathered);
---   "backline" -- each member places her spots' turrets, filled at once
---   (commands/nest_backline_place.lua), and waits at its home; every turret placed and every
---   damaged one repaired (commands/nest_backline_repair.lua; a repair left at the deadline goes on
---   between the fight's rounds): "fight"; past its deadline (nest_backline_place.deadline: the
---   placers' run, felling, setting and filling at every spot, by WALK_SLACK) it ends "the backline
---   not placed"; "fight" -- each member's move
---   (commands/nest_fight.lua): the units first, lured to the backline (`luring(cid)`: her combat
---   loop walks on past them out of her reach, then shoots and flees to the turrets, and at the
---   backline she runs round its home: `round(cid, e, reach)`), then the worms by their technique, then
---   the spawners, every member at the same one; with a backline a flight in the fight phase, and
---   one from no unit (a worm's reach) in the backline phase, is a pause, the order goes on
---   (`fled`) -- until every member fled its units outnumbered and nothing fell (clear_progress
---   .too_strong: its end at once); one from units while it is placed ends it "roused: ..." (P28: every
---   turret stands loaded before any unit wakes); without one (the guns alone) it ends the order;
---   while it gathers, a member's flight from the nest's own units -- met within her watch of its
---   danger -- is hers alone and moves the gather point back toward the base by her watch (never
---   beyond the base: none left ends the order), its deadline unchanged (the gather phase's one
---   bound); a flight from anything else then ends the order with that cause (a group met on its way is booked
---   as any group fled from: a camp only by its knot's judge, combat_still); the units the order reckoned with
---   (`expects`: the spawners' defenders and the units seen beyond them, reckoned at the order -- a spawner
---   killed leaves its units in the fight --; never against units her ammo cannot hurt) are the fight's
---   expected one -- once fighting (never on the walk; with a backline only at its home, place.at_backline:
---   the run back a flight), a member above the reserve engages up to that many units, never flees them as
---   outnumbered; `backed(cid)`, `lined(cid)` (commands/nest_clear_reads.lua); `fighting(cid, stepping)`
---   the order's spawners while it places its backline (its arc stands inside their danger) or fights (her
---   engagement may close in on its units in the nest's danger only then) -- of its worms only those her
---   technique's own step stands in (`stepping`: her errand's step, and her last move a worm technique's:
---   order.technique_step [cid]) -- its target and each worm whose range covers the step's stand, the fire
---   the judge counted (nest_technique); every other live worm's keep-off holds; the order's deadline
---   (ENGAGE_SLACK x the judge's seconds of the fight and its technique) moved on by each step -- a kill or a
---   planned act -- to its share for every step left (commands/clear_progress.lua), past it it ends
+-- - the order's phases: "gather" -- every member walks to the gather point (its fight's parts' keep-off,
+--   combat_threat.structure_reach, off their box, on the side of the base, out of every seen structure's
+--   keep-off); once every one stands within her walk's arrival (u.ARRIVE) of it, none in flight -- or a
+--   camp's units came at a member with no gather point farther back (a camp on the base's ground: the fight
+--   its judge counted) --, "backline" when the judge planned one (commands/nest_backline.lua), else "fight";
+--   past the gather deadline (WALK_SLACK x the farthest member's run) it ends "not gathered (companion C N
+--   tiles off; ...)" (ungathered); "backline" -- each member places her spots' turrets, filled at once
+--   (commands/nest_backline_place.lua), and waits at its home; every turret placed and every damaged one
+--   repaired (commands/nest_backline_repair.lua; a repair left at the deadline goes on between the fight's
+--   rounds): "fight"; past its deadline (nest_backline_place.deadline: the placers' run, felling, setting
+--   and filling at every spot, by WALK_SLACK) it ends "the backline not placed"; "fight" -- each member's
+--   move (commands/nest_fight.lua): the units first, lured to the backline (`luring(cid)`: her combat loop
+--   walks on past them out of her reach, then shoots and flees to the turrets, and at the backline she runs
+--   round its home: `round(cid, e, reach)`), then the worms by their technique, then the spawners, every
+--   member at the same one; with a backline a flight in the fight phase, and one from no unit (a worm's
+--   reach) in the backline phase, is a pause, the order goes on (`fled`) -- until every member fled its
+--   units outnumbered and nothing fell (clear_progress .too_strong: its end at once); one from units while
+--   it is placed ends it "roused: ..." (P28: every turret stands loaded before any unit wakes); without one
+--   (the guns alone) it ends the order; while it gathers, a member's flight from the nest's own units -- met
+--   within her watch of its danger -- is hers alone and moves the gather point back toward the base by her
+--   watch (never beyond the base: none left ends the order), its deadline unchanged (the gather phase's one
+--   bound); a flight from anything else then ends the order with that cause (a group met on its way is
+--   booked as any group fled from: a camp only by its knot's judge, combat_still); the units the order
+--   reckoned with (`expects`: the spawners' defenders and the units seen beyond them, reckoned at the order
+--   -- a spawner killed leaves its units in the fight --; never against units her ammo cannot hurt) are the
+--   fight's expected one -- once fighting (never on the walk; with a backline only at its home,
+--   place.at_backline: the run back a flight), a member above the reserve engages up to that many units,
+--   never flees them as outnumbered; `backed(cid)`, `lined(cid)` (commands/nest_clear_reads.lua);
+--   `fighting(cid, stepping)` the order's spawners while it places its backline (its arc stands inside their
+--   danger) or fights (her engagement may close in on its units in the nest's danger only then) -- of its
+--   worms only those her technique's own step stands in (`stepping`: her errand's step, and her last move a
+--   worm technique's: order.technique_step [cid]) -- its target and each worm whose range covers the step's
+--   stand, the fire the judge counted (nest_technique); every other live worm's keep-off holds; the order's
+--   deadline (ENGAGE_SLACK x the judge's seconds of the fight and its technique) moved on by each step -- a
+--   kill or a planned act -- to its share for every step left (commands/clear_progress.lua), past it it ends
 --   "stalemate" (the fight it measured booked for the next judge: nest_safety.note_stalemate); a member gone
---   ends it, and so does its backline lost -- no armed turret of it while units live ("backline lost") -- and
---   more units in the nest's area than it reckoned with ("units: ...": `expected`, she leaves); every
+--   ends it, and so does its backline lost -- no armed turret of it while units live ("backline lost") --
+--   and more units in the nest's area than it reckoned with ("units: ...": `expected`, she leaves); every
 --   structure killed, each member picks up her turrets before the order ends "done" (an order ending earlier
 --   books them: commands/nest_turret_left.lua; a member under the reserve flees before any pick-up);
 -- - step(cid, c, nums): her next move ({walk}, {stand}, {target}, {flee}), nil with no order; on
 --   the walk to the gather point a route into a seen structure's keep-off is walked round, with no way
 --   round it ends the order ("way: ...": nest_gather.move; that way is asked before the next one);
--- - sweep(): every open order's bounds kept at each look of the loop (combat_loop.tick); migrate(): what an
---   older version saved in another shape dropped (on_configuration_changed and every sweep);
--- - deadline(cid), owns(cid) (the order's structures by unit number: her errand), interrupt(cid, c,
---   why), fled(cid, c, why), expected(cid, group) (the one rule of every step whether she goes on or
---   fetches: the units in her watch no more than the order reckoned with -- a camp's, or the spawners'
---   defenders and the units seen beyond them its backline was sized for, reckoned at the order and held
---   to its end (order.reckoned: a dead spawner's units still count); more is a flight, never a walk into
---   them, P28), expects(cid, e, group, kit), backed(cid), unroused(cid, e, group) (before the fight, the
---   nest's own units at home -- nest_fight.at_home -- are no threat to flee or stand against: her walk,
---   gather and backline go on; out of her reach, combat_engage_rule.walks_on), luring(cid), round(cid, e,
---   reach), fighting(cid, stepping) (above: the loop reads them as the step's, not as threats to keep
---   off -- on the walk and at the gather point each is a threat like any other);
+-- - sweep(): every open order's bounds kept at each look of the loop (combat_loop.tick);
+-- - deadline(cid), owns(cid) (the order's structures by unit number: her errand), interrupt(cid, c, why),
+--   fled(cid, c, why), expected(cid, group) (the one rule of every step whether she goes on or fetches: the
+--   units in her watch no more than the order reckoned with -- a camp's, or the spawners' defenders and the
+--   units seen beyond them its backline was sized for, reckoned at the order and held to its end
+--   (order.reckoned: a dead spawner's units still count); more is a flight, never a walk into them, P28),
+--   expects(cid, e, group, kit), backed(cid), unroused(cid, e, group) (before the fight, the nest's own
+--   units at home -- nest_fight.at_home -- are no threat to flee or stand against: her walk, gather and
+--   backline go on; out of her reach, combat_engage_rule.walks_on), luring(cid), round(cid, e, reach),
+--   fighting(cid, stepping) (above: the loop reads them as the step's, not as threats to keep off -- on the
+--   walk and at the gather point each is a threat like any other);
 -- - an order ended unfinished but by the controller's stop recalls every member (home_recall);
 -- - storage.nest_clear[cid] = the group's order {x, y, units, members, phase, gather, turn, left, done,
 --   acts, span, deadline, killed, technique, backline, placed, reckoned} (one table, every member's key);
---   storage.nest_cleared = {outcome = done|interrupted, why, x, y, tick, killed} (the last order's end).
+--   storage.nest_cleared = {outcome = done|interrupted, why, need (step_cause.need), x, y, tick, killed}.
 --
 -- /fac_clear <x> <y> | stop | status -> {ok, why} | {stopped} | {order, last}
 local u = require("commands.init")
@@ -104,15 +100,10 @@ local function orders()
   return storage.nest_clear
 end
 
--- Whether `order` has the shape this version writes (an order saved by an older one has not).
-local function current(order)
-  return type(order) == "table" and type(order.members) == "table" and order.phase ~= nil
-end
-
--- The group's order `order` ended (`outcome`, `why`) for every member, their clearing keeps dropped.
-local function finish(order, outcome, why)
-  storage.nest_cleared =
-    { outcome = outcome, why = why, x = order.x, y = order.y, tick = game.tick, killed = order.killed or 0 }
+-- The group's order ended (nest_cleared's `outcome`, `why`, `need`) for every member, their keeps dropped.
+local function finish(order, outcome, why, need)
+  storage.nest_cleared = { outcome = outcome, why = why, need = need, x = order.x, y = order.y,
+    tick = game.tick, killed = order.killed or 0 }
   if order.camp then
     roam_book.fight(order.si, order.camp, false)
   end
@@ -166,7 +157,7 @@ function M.plan(x, y)
   return plan, #plan.cannot == #group and plan.way_why or nil
 end
 
--- The run of member `m` along her way `points` (from where she stands).
+-- The run of member `m` along her way `points`.
 local function run_of(m, points)
   return walks.way_length(m.e.position, points or {}) / threat.run_speed(m.e)
 end
@@ -287,20 +278,22 @@ function M.deadline(cid)
   return order and order.deadline
 end
 
-function M.interrupt(cid, _c, why)
+function M.interrupt(cid, _c, why, need)
   local order = orders()[cid]
-  if order and current(order) then
-    finish(order, "interrupted", why)
+  if order then
+    finish(order, "interrupted", why, need)
   end
 end
 
--- Why a flight `why` from `group` ends the order while its backline is placed (module header:
--- more units than it reckoned named first), or nil.
+-- Why a flight `why` from `group` ends the order while its backline is placed and what she lacks, or nil.
 local function roused(order, cid, c, why, group)
   local units, p = group and group.units and #group.units or 0, c.entity.position
-  return order and current(order) and order.phase == "backline" and units > 0 and (reads.overrun(order)
-    or string.format("roused: %s -- %d unit(s) came at #%d at (%.0f,%.0f) before the backline "
-    .. "stood armed", why, units, cid, p.x, p.y)) or nil
+  if not (order and order.phase == "backline" and units > 0) then
+    return nil
+  end
+  local over, need = reads.overrun(order)
+  return over or string.format("roused: %s -- %d unit(s) came at #%d at (%.0f,%.0f) before the backline "
+    .. "stood armed", why, units, cid, p.x, p.y), need
 end
 
 -- A gather phase's flight from the nest's own units (module header): the gather point moved back
@@ -326,7 +319,7 @@ end
 
 function M.fled(cid, c, why, group)
   local order = orders()[cid]
-  local woke = roused(order, cid, c, why, group)
+  local woke, need = roused(order, cid, c, why, group)
   local paused = not woke and reads.paused(cid, group)
   woke = woke or (paused and clear_progress.too_strong(order, cid, why)) or nil
   if paused and not woke then
@@ -336,8 +329,11 @@ function M.fled(cid, c, why, group)
     return
   end
   local own = order and order.parts and gathering.its_units(order, group)
-  if woke or not (own and current(order) and order.phase == "gather") then
-    M.interrupt(cid, c, woke or reads.flight_why(cid, why, group, own))
+  if woke or not (own and order.phase == "gather") then
+    if not woke then
+      woke, need = reads.flight_why(cid, why, group, own)
+    end
+    M.interrupt(cid, c, woke, need)
     return
   end
   gather_back(order, cid, c, why)
@@ -388,26 +384,18 @@ local function ungathered(order)
   return "not gathered (" .. table.concat(cids, "; ") .. ")"
 end
 
--- The gather over: the backline placed first ("backline", its deadline nest_backline_place
--- .deadline), else the fight.
-local function to_backline(order, members)
-  if not order.backline or (not place.unready(order) and not repair.pending(order)) then
-    gathering.fight_now(order)
-    return
-  end
-  order.phase, order.deadline = "backline", place.deadline(order, members[1])
-end
-
 -- The backline phase settled (module header): more units than it reckoned end it (overrun);
 -- its turrets placed, armed and repaired, the fight begins (past its deadline with a repair
 -- left: the fight too, between its rounds); past its deadline with a turret not placed or not
 -- armed the order ends. The members, or nil once ended.
 local function backline_settled(order, members)
-  local late, unready, over = game.tick > order.deadline, place.unready(order), reads.overrun(order)
+  local over, need = reads.overrun(order) -- (won with more magazines: its turrets take them, and the time)
   if over then
-    finish(order, "interrupted", over)
+    finish(order, "interrupted", over, need)
     return nil
-  elseif not unready and (late or not repair.pending(order)) then
+  end
+  local late, unready = game.tick > order.deadline, place.unready(order)
+  if not unready and (late or not repair.pending(order)) then
     gathering.fight_now(order)
   elseif late and unready then
     finish(order, "interrupted", unready)
@@ -416,9 +404,19 @@ local function backline_settled(order, members)
   return members
 end
 
+-- The gather over: the backline's phase ("backline", its deadline nest_backline_place.deadline) with one
+-- planned, else the fight. The members, or nil once ended.
+local function gather_over(order, members)
+  if not order.backline then
+    gathering.fight_now(order)
+    return members
+  end
+  order.phase, order.deadline = "backline", place.deadline(order, members[1])
+  return backline_settled(order, members)
+end
+
 -- The fight phase's bounds kept: the order done, its backline lost, more units than it reckoned
--- or a stalemate ends it; else
--- the members.
+-- or a stalemate ends it; else the members.
 local function fought(order, members)
   local left, killed
   if order.camp and roam_book.cleared(game.surfaces[order.si], order.camp) then
@@ -438,9 +436,9 @@ local function fought(order, members)
     finish(order, "interrupted", "backline lost") -- (no armed turret while units live: no refuge)
     return nil
   end
-  local over = reads.overrun(order)
+  local over, need = reads.overrun(order)
   if over then
-    finish(order, "interrupted", over)
+    finish(order, "interrupted", over, need)
     return nil
   end
   clear_progress.renewed(order, left, killed)
@@ -467,7 +465,7 @@ local function settle(order)
   end
   if order.phase == "gather" then
     if gathered(order) then
-      to_backline(order, members)
+      return gather_over(order, members)
     elseif game.tick > order.deadline then
       finish(order, "interrupted", ungathered(order))
       return nil
@@ -512,45 +510,9 @@ function M.step(cid, c, nums)
   return move
 end
 
--- An older version's turret-creep order (its technique "turret", retired: a worm is never fought
--- with static turrets) ended, its turrets given their holder as placer and booked for the next
--- order on the nest, which adopts them into its backline (commands/nest_backline.lua).
-local function retire_creep(order)
-  for _, rec in ipairs(order.placed or {}) do
-    rec.placer = rec.placer or order.technique.holder
-  end
-  finish(order, "interrupted", "the turret creep is retired")
-end
-
--- What an older version saved and this one cannot carry on, dropped: an order of another shape
--- (each member's keep released) and a last end of another shape; a turret-creep order ended, its
--- turrets kept for the next order (retire_creep); an order it carries on without its start
--- (order.started: clear_progress.away) started now.
-function M.migrate()
-  local cleared = storage.nest_cleared
-  if cleared ~= nil and (type(cleared) ~= "table" or cleared.outcome == nil) then
-    storage.nest_cleared = nil
-  end
-  for cid, order in pairs(orders()) do
-    if current(order) and order.technique and order.technique.kind == "turret" then
-      retire_creep(order)
-    elseif current(order) then
-      order.started = order.started or game.tick
-    else
-      orders()[cid] = nil
-      local c = storage.companions and storage.companions[cid]
-      if c then
-        ArmsKeep.for_clearing(c, nil)
-        ArmsKeep.for_items(c, nil)
-      end
-    end
-  end
-end
-
 -- Every open order's bounds kept at each look of the loop, whether or not a member reaches her
 -- errand (an engagement or a defence comes first in her loop).
 function M.sweep()
-  M.migrate()
   turrets_left.sweep()
   local seen = {}
   for _, order in pairs(orders()) do

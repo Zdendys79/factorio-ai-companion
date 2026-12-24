@@ -9,7 +9,6 @@
 local u = require("commands.init")
 local Craft = require("commands.queues_craft")
 local give_back = require("commands.give_back")
-local inv_watch = require("commands.inventory_watch")
 
 local M = {}
 
@@ -154,8 +153,7 @@ local function release_inventory(held, l, entity)
 end
 
 -- Puts the hold into the new body: each stack to its own slot, else into the main
--- inventory, what fits nowhere on the ground at her feet. The hold ends, and her slots are
--- reported when tight (give_back's own report does not know the new body as hers yet).
+-- inventory, what fits nowhere on the ground at her feet. The hold ends.
 -- @return table {placed = stacks, spilled = stacks}
 function M.release(held, entity, cid)
   local placed, spilled = 0, 0
@@ -173,10 +171,6 @@ function M.release(held, entity, cid)
     end
   end
   held.scratch.destroy()
-  local main = entity.get_main_inventory()
-  if main then
-    inv_watch.report(cid, main)
-  end
   if spilled > 0 then
     u.log_error(
       string.format(

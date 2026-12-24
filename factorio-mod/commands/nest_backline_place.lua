@@ -28,8 +28,9 @@
 -- - deadline(order, e): the tick the placing ends by -- WALK_SLACK x every spot not yet placed: her
 --   run to it (from the gather point, spot to spot), what stands on it cleared
 --   (nest_turret_spots.fell_ticks; then a second run: all are cleared before any is set) and a look
---   each for its turret set and for its fill; set when the backline phase begins (nest_clear) and
---   again, never earlier, when the backline is moved;
+--   each for its turret set and for its fill, and her run to every standing one short of its magazines;
+--   set when the backline phase begins (nest_clear) and again, never earlier, when the backline is moved
+--   or its turrets are to hold more (nest_clear_reads);
 -- - placed(order, forward): whether every spot of that kind had its turret placed; unready(order):
 --   why the backline cannot take the lure yet -- a spot not placed, or a standing backline turret
 --   short of its magazines (each member fills her own from what she carries: place_move, once her
@@ -68,6 +69,7 @@ local turrets_left = require("commands.nest_turret_left")
 local dodge = require("commands.combat_dodge")
 local fell = require("commands.nest_backline_fell")
 local felling = require("commands.felling")
+local load = require("commands.nest_backline_load")
 local repair = require("commands.nest_backline_repair")
 local seen_map = require("commands.seen_map")
 local backline_of = require("commands.nest_backline")
@@ -276,16 +278,6 @@ local function at_spot(order, cid, e, i)
   return nil
 end
 
--- The magazines a standing backline turret (not one inside the nest, not one to be moved) lacks
--- of its `each`; 0 for any other.
-local function short_of(order, rec)
-  local spot = rec.spot and order.backline.spots[rec.spot]
-  if not rec.turret.valid or (spot and spot.forward) or rec.move or rec.left then
-    return 0
-  end
-  return math.max(0, order.backline.each - rec.turret.get_item_count(order.backline.ammo))
-end
-
 -- Her move filling a backline turret of hers short of its magazines from her main inventory and
 -- her ammo slots; nil when none is short or she holds none.
 local function arm(order, cid, e)
@@ -296,7 +288,7 @@ local function arm(order, cid, e)
   end
   local reach = command_args.reach(e) - 0.5
   for _, rec in ipairs(order.placed or {}) do
-    local short = rec.placer == cid and short_of(order, rec) or 0
+    local short = rec.placer == cid and load.lacks(order, rec, order.backline.each) or 0
     if short > 0 and u.distance(e.position, rec.turret.position) > reach then
       return walk_to(order, cid, e, way.stand(order.backline, e, rec.turret.position, reach))
     elseif short > 0 then
@@ -316,6 +308,13 @@ function M.deadline(order, e)
       run, from = run + (clears > 0 and 2 or 1) * walk + clears + 2 * look, spot
     end
   end
+  local short = {}
+  for _, rec in ipairs(order.placed or {}) do
+    if load.lacks(order, rec, order.backline.each) > 0 then
+      short[#short + 1] = rec.turret.position
+    end
+  end
+  run = run + walks.way_length(from, short) / threat.run_speed(e) + 2 * look * #short
   return game.tick + math.ceil(threat.WALK_SLACK * run)
 end
 
@@ -324,9 +323,10 @@ function M.unready(order)
     return "the backline not placed"
   end
   for _, rec in ipairs(order.placed or {}) do
-    local short = short_of(order, rec)
+    local each = order.backline.each
+    local short = load.lacks(order, rec, each)
     if short > 0 then
-      local p, each = rec.turret.position, order.backline.each
+      local p = rec.turret.position
       local text = "the backline not armed: its turret at (%.1f,%.1f) holds %d of %d magazines"
       return string.format(text, p.x, p.y, each - short, each)
     end
@@ -575,7 +575,7 @@ function M.on_died(ev)
     return
   end
   for _, order in pairs(storage.nest_clear or {}) do
-    for _, picking in pairs(type(order) == "table" and order.picking or {}) do
+    for _, picking in pairs(order.picking or {}) do
       if picking.unit == entity.unit_number then
         picking.died = true
       end

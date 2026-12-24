@@ -29,6 +29,7 @@ local belt_stock = require("commands.belt_stock")
 local F = require("commands.upkeep_feeds")
 local Sources = require("commands.item_sources")
 local task_book = require("commands.task_book")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -44,7 +45,6 @@ local MINING = {
   [defines.entity_status.low_power] = true,
   [defines.entity_status.waiting_for_space_in_destination] = true,
 }
-local BELTS = { "transport-belt", "underground-belt", "splitter" }
 
 -- storage.supply_stores = {drill = {[cid] = {[item] = {tick, yes, x, y}}}, mines = (the
 --   same, any drill),
@@ -61,9 +61,8 @@ end
 -- Whether drill `d` drops into a plain chest that is a store of `item` and hers to have: she takes
 -- from the chest, so a drill whose chest lies in a danger gives her nothing.
 local function fills_usable_store(d, surface, force, item)
-  for _, chest in
-    pairs(surface.find_entities_filtered { position = d.drop_position, type = "container", force = force })
-  do
+  local under = { position = d.drop_position, type = kinds.PLAIN_CHESTS, force = force }
+  for _, chest in pairs(surface.find_entities_filtered(under)) do
     if Sources.usable_place(chest) and F.is_store(chest, item) then
       return true
     end
@@ -93,7 +92,7 @@ local function follow_belts(c, item)
   for _, d in ipairs(drills_of(c, item)) do
     local under = c.entity.surface.find_entities_filtered {
       position = d.drop_position,
-      type = BELTS,
+      type = kinds.BELTS,
       force = c.entity.force,
     }
     for _, belt in pairs(under) do

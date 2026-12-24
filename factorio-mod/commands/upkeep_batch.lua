@@ -6,6 +6,7 @@
 local Free = require("commands.free_stock")
 local FuelKeep = require("commands.upkeep_fuel_keep")
 local Need = require("commands.upkeep_need")
+local Fuel = require("commands.fuel_items")
 local M = {}
 
 -- The inventory an upkeep task fills: the fuel chest (need.into) or the burner's slot.
@@ -33,17 +34,6 @@ function M.wanted(e, need, item)
   return math.min(math.ceil(missing_j / proto.fuel_value), room), room
 end
 
--- Whether an item prototype is a chemical fuel (2.1: an item's fuel_categories, an
--- array -- it has no fuel_category, live).
-local function chemical(proto)
-  for _, cat in ipairs(proto.fuel_categories or {}) do
-    if cat == "chemical" then
-      return true
-    end
-  end
-  return false
-end
-
 -- The fuel other than coal that what need n fills holds where coal has no room (only
 -- that fuel fits it then -- a burner slot holding wood), or nil. (a chemical fuel only
 -- -- review: a chest's partial stack of nutrients or a fuel cell is no fuel to top up)
@@ -57,8 +47,7 @@ function M.held_fuel(cfg, n)
     if
       stack.valid_for_read
       and stack.name ~= cfg.FUEL
-      and chemical(stack.prototype)
-      and (stack.prototype.fuel_value or 0) > 0
+      and Fuel.is_chemical(stack.name)
       and inv.get_insertable_count(stack.name) > 0
     then
       return stack.name

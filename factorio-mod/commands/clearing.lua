@@ -11,7 +11,6 @@
 -- cleared (an obstacle she cannot reach or cannot mine -- a full inventory -- is
 -- skipped after a bound, so the build then fails its collision check as before).
 local u = require("commands.init")
-local inv_watch = require("commands.inventory_watch")
 local Surplus = require("commands.upkeep_surplus")
 local Room = require("commands.upkeep_room")
 local rail_parts = require("commands.rail_parts")
@@ -150,7 +149,6 @@ local function put_away(e, offer)
   if put > 0 then
     e.remove_item({ name = offer.item, count = put })
   end
-  inv_watch.gained(e)
   local text = "clearing: her inventory was full -- %d %s put into the chest at (%.1f,%.1f)"
   u.log_error(string.format(text, put, offer.item, chest.position.x, chest.position.y), "clearing")
   return put
@@ -223,7 +221,6 @@ local function prelude(cid, c, st)
   end
   if st.target and not st.target.valid then
     -- (it came down: its wood or stone is in her inventory)
-    inv_watch.gained(c.entity)
     st.target = nil
     st.cleared = (st.cleared or 0) + 1
   end
@@ -271,7 +268,7 @@ end
 -- stands in its way is none of it.
 local function walk_stuck(cid, st, e)
   local p = e.position
-  -- (no ticks counted yet: a new target, or a clearing of an older save)
+  -- (no ticks counted yet: a new target)
   if not st.path_ticks or u.distance(st.path_pos, p) >= M.STUCK_MOVE then
     st.path_pos, st.path_ticks = { x = p.x, y = p.y }, 0
     return false
@@ -320,10 +317,7 @@ end
 -- A loose item within reach: picked up (instant in the game too); one that does not fit whole is
 -- left, her inventory is full.
 local function pick_up(e, st, best)
-  local moved, gone = ground_pick.take(e.get_main_inventory(), best)
-  if moved > 0 then
-    inv_watch.gained(e)
-  end
+  local _, gone = ground_pick.take(e.get_main_inventory(), best)
   if not gone then
     st.skip[key(best)] = true
   end

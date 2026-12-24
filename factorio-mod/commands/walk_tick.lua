@@ -15,7 +15,6 @@ local walk_waypoints = require("commands.walk_waypoints")
 local walk_steer = require("commands.walk_steer")
 local stand_spot = require("commands.stand_spot")
 local ground_pick = require("commands.ground_pick")
-local inv_watch = require("commands.inventory_watch")
 
 local M = {}
 
@@ -23,8 +22,8 @@ local M = {}
 local GOAL_RADIUS = 3
 
 -- The walk's target made one she can stand on and may stop on (stand_spot.fix_goal), once per walk
--- (q.target_checked) and for every setter alike. A follow walk's target is a player's own position,
--- set anew each update.
+-- (q.target_checked) -- and again when it is no end any more (stand_spot.walk_on) -- for every setter
+-- alike. A follow walk's target is a player's own position, set anew each update.
 local function check_target(cid, q, e)
   if q.follow_player or q.target_checked then
     return
@@ -92,9 +91,7 @@ local function walk_one(cid, q)
   local e = c.entity
   -- (items on the ground she passes are picked up, like the trees in her way --
   -- commands/ground_pick.lua)
-  if ground_pick.pick_near(e) > 0 then
-    inv_watch.gained(e)
-  end
+  ground_pick.pick_near(e)
   check_target(cid, q, e)
   if q.no_stand then
     walk_end.no_stand(cid, q, e)
@@ -111,7 +108,7 @@ local function walk_one(cid, q)
     -- (arrived but on a belt or a rail: on toward the free goal itself)
     walk_on(cid, q, e, dist)
   elseif q.no_stand then
-    -- (at its goal, out of the step's reach and no closer to come: stand_spot.walk_on)
+    -- (at its goal, no place to stop at and no closer to come: stand_spot.walk_on)
     walk_end.no_stand(cid, q, e)
   elseif dist < u.ARRIVE then
     walk_end.arrive(cid, q, e)

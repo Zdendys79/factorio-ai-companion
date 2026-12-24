@@ -181,7 +181,7 @@ local function lure_heal(order, cid, e)
     return nil
   end
   local mark = order.unhealed[cid]
-  if not (type(mark) == "table" and game.tick - mark.last <= threat.LOOK_TICKS) then
+  if not (mark and game.tick - mark.last <= threat.LOOK_TICKS) then
     mark = { since = game.tick }
   end
   mark.last = game.tick

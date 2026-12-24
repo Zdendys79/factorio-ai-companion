@@ -23,12 +23,12 @@ local Sources = require("commands.item_sources")
 local Stores = require("commands.supply_stores")
 local u = require("commands.init")
 local pos_key = require("commands.map_keys").pos_key
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
 -- no stop, and with time left no trip, for fewer coal than this
 M.CALM_TAKE = 25
-local STORE_TYPES = { "container" } -- plain chests (logistic chests are the robots')
 
 -- Why the store `store` (its key `key`) is no source now, nil when it is one, and whether it is only
 -- left out for a time: a take failed there (`bad`), or no walk reached it (item_sources).
@@ -47,7 +47,7 @@ local function all_stores(c, item)
     surface = c.entity.surface,
     position = c.entity.position,
     radius = Stores.RADIUS,
-    type = STORE_TYPES,
+    type = kinds.PLAIN_CHESTS,
     force = c.entity.force,
   }
   for _, last in ipairs(Stores.belt_ends(c, item)) do

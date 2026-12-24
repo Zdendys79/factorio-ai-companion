@@ -14,7 +14,7 @@
 -- an attack or a call -- goes to its place and kills it, from any work and with no order, hers until
 -- her try ends, whoever comes nearer meanwhile; there with
 -- nothing left it is booked cleared; past her answer's deadline, with no way to it, or once she fled
--- from units in that try, she leaves it for a wait (CAMP_RETRY, the one retry rule: a camp's own) and
+-- from units in that try, she leaves it for a wait (combat_camp_try) and
 -- the next nearest goes; a try that is no longer hers ends with its deadline (sweep). A few units
 -- left of a wave never shut the base's ground off until a turret group stands -- nor while another
 -- wave, too strong for her, hits elsewhere: a camp that holds a step waits for none off her way.
@@ -37,8 +37,11 @@
 -- called her at the base proper (arms_ready.at_base) with a way to the goal -- the spawn, or the point
 -- off a danger at the base -- off every seen keep-off (nest_gather.way_back: an outlying building
 -- beyond a nest is no home; a goal itself in a keep-off or a camp's danger needs none); home, she is
--- free for her tasks (the clearing's kit first); only a threat makes her fight, and a task that takes
--- her out of the base calls her back.
+-- free for her tasks (the clearing's kit first); only a threat makes her fight. The same test, asked of
+-- a place, says which work is hers while the call stands (`may_work_at`): the base has parts far from
+-- each other, so a walk of hers from one to another is no way out of it (`heads_home`), and a task whose
+-- place is no home waits for the call's end or goes to a partner -- started, it would only be called
+-- back at the base's edge and start again.
 --   goal(cid, e, nums, guard) -- the fight of a companion she is called to (combat_allies.call_of:
 --                         any member armed, guard or not), else the attack a guard -- or a
 --                         member beside her carried turrets -- answers now
@@ -58,26 +61,33 @@
 --   post(e)            -- where a guard idle at the base waits (commands/guard_post.lua): against the
 --                         danger that calls her home, else against the base's last threat; or nil
 --   camp_in_base(e)    -- whether a camp sits in the base on `e`'s surface (its spiral holds for it)
---   at_home(cid, e, goal) -- whether she is home for the home goal `goal` (above), read live
+--   at_home(cid, e, goal, place) -- whether `place` (nil: where she stands) is home for the home goal
+--                         `goal` (above), read live
 --   is_home(cid, e)    -- at_home for her home goal now (the spawn while no call stands)
+--   heads_home(cid, e, goal) -- whether a walk of her work (in no fight or errand) ends at a home place
+--   may_work_at(cid, e, place) -- whether work at `place` (nil: at no place) may be hers now: no call
+--                         stands (a clearing's member answers none), or it is home
 --   refuse(cid, id, why) -- attack `id` not answered again by her; a camp's fight left for a wait
 --                         (told with `why`); any other goal's id (home, a companion's call) is no
 --                         attack: her answer to one stays as it is
 --   fled(cid, was, group) -- her flight from `group` out of her loop's record `was`: the goal she
 --                         walked to refused, a try at a camp too when units drove her off
---   sweep()            -- once a look: each try at a camp past its deadline left for a wait, one that
---                         is no longer hers dropped (in a fight kept until that fight or its deadline)
+--   sweep()            -- once a look: each try at a camp past its deadline, or whose camp turned out
+--                         larger than she beats, left for a wait, one that is no longer hers dropped (in
+--                         a fight kept until that fight or its deadline)
+--   goes_for(surface, rec) -- whether the camp of the record `rec` (roam_book) is being cleared: by an
+--                         order, or by a companion who beats it and goes for it or can start now; the
+--                         step it holds waits for that fight
 --   answered(cid, wave) -- her goal reached with nothing left there: a call released, a camp booked
 --                         cleared (one with units left refused), an attack refused
---   storage.combat_camp_try[cid] = {id, deadline}: her try at the camp `id`: the camp is hers, before
---                         any other, while it stands (goer, camp_of)
---   storage.combat_camp_off[cid] = {[camp id] = the wait before she goes for it again (back_off)}
+-- Her try at a camp and the wait after one that failed are commands/combat_camp_try.lua's: that camp is
+-- hers, before any other, while the try stands (goer, camp_of).
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
-local back_off = require("commands.back_off")
 local base_map = require("commands.base_map")
 local safety = require("commands.nest_safety")
 local answer = require("commands.combat_answer")
+local camp_try = require("commands.combat_camp_try")
 local arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
 local roam_book = require("commands.roam_book")
@@ -90,32 +100,16 @@ local ground = require("commands.combat_flight_ground")
 local nest_clear = require("commands.nest_clear")
 local rule = require("commands.combat_engage_rule")
 local rest = require("commands.combat_rest")
+local guards = require("commands.combat_guards")
+local walks = require("commands.walk")
 
 local M = {}
 
--- a camp she failed to kill is tried again after the pause that ends an attack, doubled each time
-local CAMP_RETRY = { base = attack_book.GAP, doublings = 3 }
 local CAMP_FIGHT = "camp-fight:%d" -- (her fight goal's id of a camp's: "camp:" is a home danger's)
 
 -- The camp's id in the goal id `id` of a camp's fight; nil for any other goal's.
 local function camp_named(id)
   return type(id) == "string" and tonumber(id:match("^camp%-fight:(%d+)")) or nil
-end
-
--- The tries at a camp under way, by companion id (module header).
-local function tries()
-  storage.combat_camp_try = storage.combat_camp_try or {}
-  return storage.combat_camp_try
-end
-
--- The deadline of her try at the camp `id`: `latest`, as it was when the try began.
-local function deadline_of(cid, id, latest)
-  local try = tries()[cid]
-  if not (try and try.id == id) then
-    try = { id = id, deadline = latest }
-    tries()[cid] = try
-  end
-  return try.deadline
 end
 
 -- The camps on `surface` that sit in the base (module header).
@@ -159,12 +153,6 @@ local function group_at(m, camp)
   return group
 end
 
--- Whether companion `cid`'s try at `camp` is under way (module header).
-local function on_try(cid, camp)
-  local try = tries()[cid]
-  return try ~= nil and try.id == camp.id
-end
-
 -- Whether her combat loop lets companion `cid` (body `e`) start for `camp` now: idle or stepping out of
 -- a group's way, on a walk home or to a camp, or in a fight within its danger or on her try at it
 -- already; never in a flight, a heal, a fight elsewhere, or on her way to an attack (its id a number) or
@@ -176,20 +164,20 @@ local function loop_allows(cid, e, camp)
   elseif fight.state == "defend" then
     return type(fight.wave) == "string" and not fight.wave:find("^help:")
   end
-  return fight.state == "engage" and (on_try(cid, camp) or u.distance(e.position, camp) <= camp.radius)
+  return fight.state == "engage"
+    and (camp_try.at(cid, camp.id) or u.distance(e.position, camp) <= camp.radius)
 end
 
 -- Whether member `m` can start for `camp` now: armed, free in her loop, in no clearing and no wait
 -- after a try at it that failed, and called home by no one but her own guard's duty (a recalled member
 -- comes home).
 local function free_to_go(m, camp)
-  local waits = storage.combat_camp_off and storage.combat_camp_off[m.cid]
   local called = recall.called_by(m.cid, "controller") or recall.called_by(m.cid, "recall")
   local recalled = recall.away(m.cid) and (called or not recall.stands(m.cid)) -- (no call: stranded)
   return m.kit ~= nil
     and loop_allows(m.cid, m.e, camp)
     and not nest_clear.owns(m.cid)
-    and not back_off.held(waits, camp.id)
+    and not camp_try.waits(m.cid, camp.id)
     and not recalled
 end
 
@@ -211,7 +199,7 @@ end
 local function goer(surface, camp)
   local best, ticks, nearest = nil, nil, math.huge
   for _, m in ipairs(safety.members()) do
-    local distance = on_try(m.cid, camp) and -1 or u.distance(m.e.position, camp)
+    local distance = camp_try.at(m.cid, camp.id) and -1 or u.distance(m.e.position, camp)
     local able = m.e.surface == surface and distance < nearest and free_to_go(m, camp)
     local own = able and ticks_to_kill(m, camp)
     if own then
@@ -221,13 +209,22 @@ local function goer(surface, camp)
   return best, ticks
 end
 
+function M.goes_for(surface, rec)
+  local camp = roam_book.camp_of(roam_book.id_of(rec))
+  if not camp then
+    return false -- (a group on its way or fled from is no camp: nobody goes to clear it)
+  end
+  camp.holds_work = camp.holds_work or true -- (it holds the step asked for)
+  return rec.fought == true or goer(surface, camp) ~= nil
+end
+
 -- The camp companion `cid` goes for (due_camps) -- the one her try is under way at before any other
 -- --, and the ticks its fight may take; or nil.
 local function camp_of(cid, surface)
   local found, needs
   for _, camp in ipairs(due_camps(surface)) do
     local m, ticks = goer(surface, camp)
-    if m and m.cid == cid and (not found or on_try(cid, camp)) then
+    if m and m.cid == cid and (not found or camp_try.at(cid, camp.id)) then
       found, needs = camp, ticks
     end
   end
@@ -244,7 +241,7 @@ local function camp_goal(cid, e)
   local goal = { x = camp.x, y = camp.y, spread = 0, camp = camp.id }
   -- (its place in the id: its units moved, a new way to it)
   goal.id = string.format(CAMP_FIGHT .. "@%.0f,%.0f", camp.id, camp.x, camp.y)
-  goal.deadline = deadline_of(cid, camp.id, game.tick + ticks + answer.walk_ticks(e, camp))
+  goal.deadline = camp_try.begin(cid, camp, game.tick + ticks + answer.walk_ticks(e, camp))
   if gathering.reached(cid, e, camp) then
     M.answered(cid, goal)
     return nil
@@ -302,12 +299,19 @@ local function charting_home(cid)
   return s ~= nil and s.on and s.bound == "home"
 end
 
--- Why she is called home (module header), or nil: her guard's own call made (the danger at the
--- base `danger`, her charting bound home) or ended with its cause, then the one call's cause.
+-- Why her guard's own duty calls her home: the danger at the base `danger`, her charting bound home; or nil.
+local function guard_cause(cid, danger)
+  if danger then
+    return danger.id:find("^camp:") and "a camp in the base" or "a wave she does not answer"
+  end
+  return charting_home(cid) and "her charting bound home" or nil
+end
+
+-- Why she is called home (module header), or nil: her guard's own call made or ended with its cause
+-- (guard_cause), then the one call's cause.
 local WORDS = { recall = "recalled: %s", controller = "%s", guard = "%s" }
 local function home_why(cid, e, danger)
-  local own = danger and (danger.id:find("^camp:") and "a camp in the base" or "a wave she does not answer")
-    or (charting_home(cid) and "her charting bound home")
+  local own = guard_cause(cid, danger)
   if own then
     recall.book(cid, own, "guard", e.position)
   else
@@ -317,16 +321,9 @@ local function home_why(cid, e, danger)
   return kind and string.format(WORDS[kind] or "%s", recall.why(cid)) or nil
 end
 
--- Her home goal while a camp no one beats sits in the base, a wave she does not answer is at it (asked
--- for an armed guard, `on_guard`), her charting is bound home, the controller calls her or she is
--- recalled (module header), or nil.
-local function home(cid, e, on_guard)
+-- The home goal of her body `e` called home for `why`, off the danger at the base `danger` (nil: none).
+local function home_goal(e, danger, why)
   local base = e.force.get_spawn_position(e.surface)
-  local danger = danger_at_base(e, on_guard)
-  local why = home_why(cid, e, danger)
-  if not why then
-    return nil
-  end
   danger = danger or { x = base.x, y = base.y, radius = 0, id = "call:home" }
   local place = base
   if danger.radius > 0 then
@@ -345,6 +342,32 @@ local function home(cid, e, on_guard)
   }
 end
 
+-- Her home goal while a camp no one beats sits in the base, a wave she does not answer is at it (asked
+-- for an armed guard, `on_guard`), her charting is bound home, the controller calls her or she is
+-- recalled (module header), or nil.
+local function home(cid, e, on_guard)
+  local danger = danger_at_base(e, on_guard)
+  local why = home_why(cid, e, danger)
+  return why and home_goal(e, danger, why) or nil
+end
+
+-- The home goal of the call that stands for her now, or nil: her combat loop's own answer (home), asked
+-- between its looks -- no call made or ended by the question. None is walked home while a clearing owns
+-- her (combat_errand.run) or the map is peaceful (combat_loop.tick).
+local function called_to(cid, e)
+  if nest_clear.owns(cid) or e.surface.peaceful_mode then
+    return nil
+  end
+  local c = storage.companions and storage.companions[cid]
+  local on_guard = c ~= nil and guards.guards(c) and arms.armed(e) ~= nil
+  local stands = recall.stands(cid)
+  local danger = (on_guard or stands) and danger_at_base(e, on_guard) or nil
+  if stands or (on_guard and guard_cause(cid, danger)) then
+    return home_goal(e, danger)
+  end
+  return nil
+end
+
 -- The place ({x, y, spread}) of the fight an armed member goes to before any camp's: the companion's
 -- she was called to (any member's, guard or not), else the attack she answers; or nil.
 local function first_fight(cid, e, nums, guard)
@@ -357,7 +380,7 @@ end
 local function attack_goal(cid, e, nums, guard)
   local goal = answer.goal(cid, e, nums, guard)
   if goal then
-    tries()[cid] = nil
+    camp_try.drop(cid)
   end
   return goal
 end
@@ -412,44 +435,42 @@ function M.camp_in_base(e)
   return #base_camps(e.surface) > 0
 end
 
-function M.at_home(cid, e, goal)
+function M.at_home(cid, e, goal, place)
   if not (goal and goal.home) then
     return false
   end
-  if u.distance(e.position, goal) <= u.ARRIVE then
+  place = place or e.position
+  if u.distance(place, goal) <= u.ARRIVE then
     return true
   end
-  local off = not goal.avoid or u.distance(e.position, goal.avoid) > goal.avoid.radius
+  local off = not goal.avoid or u.distance(place, goal.avoid) > goal.avoid.radius
   local barred = ground.keep_off(e, goal) ~= nil -- (the goal in a keep-off: no way to it is clear)
-  return off and arms_ready.at_base(e) and (barred or gathering.way_back(cid, e, e.position, goal))
+  return off and arms_ready.at_base(e, place) and (barred or gathering.way_back(cid, e, place, goal))
 end
 
 function M.is_home(cid, e)
   local base = e.force.get_spawn_position(e.surface)
-  return M.at_home(cid, e, home(cid, e, false) or { home = true, x = base.x, y = base.y })
+  return M.at_home(cid, e, called_to(cid, e) or { home = true, x = base.x, y = base.y })
 end
 
--- Her try at the camp `camp` (its goal `id`) ended with it standing, told with `why`: a wait before her
--- next try at it, waits no longer worth keeping dropped.
-local function leave_camp(cid, camp, id, why)
-  storage.combat_camp_off = storage.combat_camp_off or {}
-  local waits = storage.combat_camp_off[cid] or {}
-  storage.combat_camp_off[cid] = waits
-  for known in pairs(waits) do
-    if back_off.over(waits, known, CAMP_RETRY) then
-      waits[known] = nil
-    end
+function M.heads_home(cid, e, goal)
+  local walk = walks.get(cid)
+  if not walk or (storage.combat_loop and storage.combat_loop[cid]) then
+    return false
   end
-  local wait = back_off.hold_off(waits, camp, CAMP_RETRY)
-  tries()[cid] = nil -- (the next try has its own deadline)
-  local text = "[ai-companion] [WHY] defence: #%d leaves %s until tick %d (try %d: %s)"
-  log(string.format(text, cid, id, wait.until_tick, wait.n, why or "ended"))
+  local to = walks.last(walk).target -- (none: she follows a player)
+  return to ~= nil and M.at_home(cid, e, goal, to)
+end
+
+function M.may_work_at(cid, e, place)
+  local goal = place and called_to(cid, e)
+  return not goal or M.at_home(cid, e, goal, place)
 end
 
 function M.refuse(cid, id, why)
   local camp = camp_named(id)
   if camp then
-    leave_camp(cid, camp, id, why)
+    camp_try.leave(cid, camp, why)
     return
   end
   if type(id) ~= "number" then
@@ -463,9 +484,9 @@ function M.fled(cid, was, group)
     M.refuse(cid, was.wave, "she fled")
     return
   end
-  local try = tries()[cid]
-  if try and #(group.units or {}) > 0 then
-    leave_camp(cid, try.id, string.format(CAMP_FIGHT, try.id), "she fled")
+  local camp = camp_try.of(cid)
+  if camp and #(group.units or {}) > 0 then
+    camp_try.leave(cid, camp, "she fled")
   end
 end
 
@@ -484,13 +505,7 @@ local function try_stands(cid, camp)
 end
 
 function M.sweep()
-  for cid, try in pairs(tries()) do
-    if game.tick > try.deadline then
-      leave_camp(cid, try.id, string.format(CAMP_FIGHT, try.id), "past its deadline")
-    elseif not try_stands(cid, try.id) then
-      tries()[cid] = nil
-    end
-  end
+  camp_try.sweep(try_stands)
 end
 
 -- Her goal `wave` reached with nothing left to answer there: a companion's call released (the

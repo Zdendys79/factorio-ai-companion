@@ -15,7 +15,8 @@
 --   {kind = "collision", item, place, body} the entity `item` does not fit at `place`; `body`: HERS or
 --     OTHERS when a character's body alone stands there, nil for the ground's own fault
 -- and `need`: what a member lacks for the fight a clearing's judge refused, beside that refusal's words
--- in /fac_clear's reply (its reader: src/rl/clear_refusal.py)
+-- in /fac_clear's reply and beside those of an order's end in its status (its reader:
+-- src/rl/clear_refusal.py)
 local M = {}
 
 M.NEST, M.CAMP, M.GROUP, M.WAVE = "nest", "camp", "group", "wave"

@@ -1,10 +1,9 @@
 -- Where she may stop (Zdendys: "when Nyara steps onto a belt, it carries her away from the
 -- spot"; "add functions to the mod that stop Nyara from stopping on a belt, or on rails"):
--- never on an entity that conveys a character (a belt, an underground belt's entry or exit, a
--- splitter, a loader -- it carries her off) nor on a rail or the track of a train stop or signal
--- (a train would hit her), nor on the rail corridor round the build bound once rails stand
--- there (factorio-ai P30). The one shared rule of every stop: a walk's goal, its arrival, a
--- step acted on from within its reach, a build's standing spot, her stand while she works.
+-- never on what conveys a character (a belt, an underground belt's entry or exit, a splitter, a
+-- loader), nor on a rail or the track of a train stop or signal (a train would hit her), nor on the
+-- rail corridor round the build bound once rails stand there (factorio-ai P30). The one rule of every
+-- stop: a walk's goal, its arrival, a step's or a build's spot, her stand while she works.
 -- The entity types are the game's own (data/base and data/space-age prototypes, 2.1.27).
 -- What:
 --   why_not(surface, p), may_stop(entity) -- whether she may stop at a point, where she stands
@@ -129,9 +128,10 @@ function M.may_stop(entity)
 end
 
 -- Whether her body fits at `p`: dry, and nothing she collides with there but `ignore` (her own
--- character); `half` as u.char_spot_taken's.
-local function fits(surface, p, ignore, half)
-  return not u.char_spot_blocked(surface, p, half) and not u.char_spot_taken(surface, p, ignore, half)
+-- character); `half`, `for_good` as u.char_spot_taken's.
+local function fits(surface, p, ignore, half, for_good)
+  return not u.char_spot_blocked(surface, p, half)
+    and not u.char_spot_taken(surface, p, ignore, half, for_good)
 end
 
 -- Whether she can stand at `p` and may stop there: the one test of a spot she works from.
@@ -260,6 +260,31 @@ local function room(e, step, origin, goal)
   return low
 end
 
+-- Why nobody could end a walk at its goal: what stands there, one she may not stop on, or -- the second
+-- answer true -- her body does not fit there (water, a building: the pathfinder answers such a target
+-- with no path at all); nil when she can. `for_good`: as u.char_spot_taken's.
+local function goal_taken(q, e, for_good)
+  local why = M.why_not(e.surface, q.target)
+  if why then
+    return "on " .. why, false
+  end
+  if not fits(e.surface, q.target, e, HER_HALF, for_good) then
+    return "on water or on what stands there", true
+  end
+  return nil, false
+end
+
+-- Whether her body does not fit at the walk's goal (`taken`) for nothing but another companion on it.
+local function only_a_companion(q, e, taken)
+  return taken and goal_taken(q, e, true) == nil
+end
+
+-- Whether `spot` is one the walker still steers her to: any, but for a walk that came to an end nowhere
+-- (q.no_way_on: walk_on) one outside its dead zone.
+local function way_to(q, e, spot)
+  return not q.no_way_on or u.get_direction(e.position, spot) ~= nil
+end
+
 -- A pool step's goal (walk_step): the nearest free tile within `within` of `origin` that serves
 -- the step from its whole stop square (room = stop_margin); with none, the one -- the goal kept
 -- first -- that leaves the most room, the step served at least from it itself (her walk on to
@@ -269,34 +294,30 @@ local function step_goal(e, q, origin, within)
   local full = stop_margin(e)
   local best, most = nil, -1
   local function weigh(c)
-    local r = room(e, q.stand_step, origin, c)
+    local r = way_to(q, e, c) and room(e, q.stand_step, origin, c) or -1
     if r > most then
       best, most = c, r
     end
     return r >= full
   end
-  if not M.why_not(e.surface, q.target) and fits(e.surface, q.target, e, HER_HALF) and weigh(q.target) then
+  if not goal_taken(q, e) and weigh(q.target) then
     return q.target
   end
   return M.free(e.surface, origin, within, weigh, e) or best
 end
 
--- Why the walk's goal is no end for it: on what she may not stop on, or -- a pool step's walk
--- (walk_step) -- the step may not be done from wherever round it she stops (serves), or -- the second
--- answer true -- her body does not fit there (water, a building: the pathfinder answers such a target
--- with no path at all); nil when it is one.
+-- Why the walk's goal is no end for it: it is taken (goal_taken, its two answers), nothing steers her to it
+-- any more (way_to), or -- a pool step's walk (walk_step) -- the step may not be done from wherever round it
+-- she stops (serves); nil when it is one.
 local function goal_unfit(q, e)
-  local why = M.why_not(e.surface, q.target)
-  if why then
-    return "on " .. why, false
+  local why, taken = goal_taken(q, e)
+  if not why and not way_to(q, e, q.target) then
+    return "too near to be steered to from where she may not stop", false
   end
-  if not fits(e.surface, q.target, e, HER_HALF) then
-    return "on water or on what stands there", true
-  end
-  if q.stand_step and not serves(e, q.stand_step, q.stand_origin, q.target, stop_margin(e)) then
+  if not why and q.stand_step and not serves(e, q.stand_step, q.stand_origin, q.target, stop_margin(e)) then
     return "short of the step's reach round it", false
   end
-  return nil, false
+  return why, taken
 end
 
 -- The nearest spot within `radius` of a goal her body does not fit at, her work's reach kept
@@ -309,71 +330,66 @@ local function spot_beside(q, e, radius)
   return M.free(e.surface, q.target, radius, in_reach, e)
 end
 
--- A walk's goal (walk_tick.lua, once per walk) moved off what she cannot stand on (spot_beside within
--- `radius`; none: the goal stays, the pathfinder gives its verdict and she stops as near as she comes)
--- and off what she may not stop on: to the nearest free spot within q.stand_within of q.stand_origin
--- (her work's reach of its spot), a pool step's walk (walk_step) -- its goal also when the step may not
--- be done from all round it -- to step_goal's; a walk with no such bound searches from `radius` round its
--- goal, widened up to SEARCH_CAP. q.stand_ok once the goal is one she may stop on, else q.no_stand the
--- reason (logged; the walk ends with it at once -- walk_end.no_stand) -- never a goal on a belt or rail but
--- walk_in_passing's.
+-- The spot a walk's goal is moved to (fix_goal: where each kind of walk looks), or nil; how far it was
+-- searched for and what that distance is, in words.
+local function spot_for(q, e, radius, taken)
+  local origin = q.stand_origin or q.target
+  local function steered(c)
+    return way_to(q, e, c)
+  end
+  if q.stand_step then
+    -- (a step with no reach limit searches no farther than any goal: SEARCH_CAP)
+    local within = math.min(targeting.stand_radius(e, q.stand_step), M.SEARCH_CAP)
+    return step_goal(e, q, origin, within), within, "the step may be done from within"
+  elseif taken then
+    return spot_beside(q, e, radius)
+  elseif q.stand_within then
+    return M.free(e.surface, origin, q.stand_within, steered, e), q.stand_within, "within"
+  end
+  local spot, within = M.free_widening(e.surface, origin, radius, steered, e)
+  return spot, within, "within"
+end
+
+-- A walk's goal (walk_tick.lua, once per walk, and again when it is no end any more: walk_on) moved off what
+-- she cannot stand on (spot_beside within `radius`; none: the goal stays, the pathfinder gives its verdict
+-- and she stops as near as she comes -- under way, with nothing but another companion on it, she goes on to
+-- it: he moves on) and off what she may not stop on: to the nearest free spot within q.stand_within of
+-- q.stand_origin (her work's reach of its spot), a pool step's walk (walk_step) -- its goal also when the
+-- step may not be done from all round it -- to step_goal's; a walk with no such bound searches from `radius`
+-- round its goal, widened up to SEARCH_CAP. q.stand_ok once the goal is one she may stop on, else q.no_stand
+-- the reason (logged; the walk ends with it at once -- walk_end.no_stand) -- never a goal on a belt or rail
+-- but walk_in_passing's.
 function M.fix_goal(cid, q, e, radius)
   if storage.no_stand_why then
     storage.no_stand_why[cid] = nil
   end
   local why, taken = goal_unfit(q, e)
+  local under_way = q.stand_ok -- (one she could end at when the walk began)
+  local usual = taken or under_way -- (set onto a building, or built over since)
+  q.stand_ok = not why or nil
   if not why then
+    return
+  end
+  local spot, within, near = spot_for(q, e, radius, taken)
+  if spot == q.target then
     q.stand_ok = true
     return
   end
-  local origin = q.stand_origin or q.target
-  local spot, within, near
-  if q.stand_step then
-    -- (a step with no reach limit searches no farther than any goal: SEARCH_CAP)
-    within = math.min(targeting.stand_radius(e, q.stand_step), M.SEARCH_CAP)
-    near = "the step may be done from within"
-    spot = step_goal(e, q, origin, within)
-    if spot == q.target then
-      q.stand_ok = true
-      return
-    end
-  elseif taken then
-    spot = spot_beside(q, e, radius)
-  elseif q.stand_within then
-    within, near = q.stand_within, "within"
-    spot = M.free(e.surface, origin, within, nil, e)
-  else
-    near = "within"
-    spot, within = M.free_widening(e.surface, origin, radius, nil, e)
-  end
   if not spot and (taken or q.in_passing) then
+    q.stand_ok = under_way and only_a_companion(q, e, taken) or nil
     return
   end
   if not spot then
-    q.no_stand = string.format(
-      "no spot to stop on %s %.1f of (%.1f,%.1f): the goal is %s and every free tile near "
-        .. "it is a belt, a rail or blocked",
-      near,
-      within,
-      origin.x,
-      origin.y,
-      why
-    )
+    local origin = q.stand_origin or q.target
+    local text = "no spot to stop on %s %.1f of (%.1f,%.1f): the goal is %s and every free tile near "
+      .. "it is a belt, a rail or blocked"
+    q.no_stand = string.format(text, near, within, origin.x, origin.y, why)
     u.log_error("companion " .. cid .. ": " .. q.no_stand, "stand_spot")
     return
   end
-  u.log_error(
-    string.format(
-      "companion %d: walk goal (%.1f,%.1f) is %s -- moved to (%.1f,%.1f)",
-      cid,
-      q.target.x,
-      q.target.y,
-      why,
-      spot.x,
-      spot.y
-    ),
-    taken and "walk_target_retargeted" or "stand_spot" -- (a goal set onto a building is usual: counted)
-  )
+  local text = "companion %d: walk goal (%.1f,%.1f) is %s -- moved to (%.1f,%.1f)"
+  text = string.format(text, cid, q.target.x, q.target.y, why, spot.x, spot.y)
+  u.log_error(text, usual and "walk_target_retargeted" or "stand_spot")
   q.target, q.stand_ok = spot, true
 end
 
@@ -394,55 +410,56 @@ function M.follow_goal(cid, q, e)
   q.stand_ok = q.follow_goal ~= nil
   if why and not spot and not q.follow_unheld then
     q.follow_unheld = true
-    u.log_error(
-      string.format(
-        "companion %d: the player stands on %s and no free spot within %d of them",
-        cid,
-        why,
-        M.SEARCH_CAP
-      ),
-      "stand_spot"
-    )
+    local text = "companion %d: the player stands on %s and no free spot within %d of them"
+    u.log_error(string.format(text, cid, why, M.SEARCH_CAP), "stand_spot")
   elseif spot then
     q.follow_unheld = nil
   end
   q.target = q.follow_goal or q.target
 end
 
--- Whether a walk within its arrival distance must go on to its goal itself: its goal is one she
--- may stop on (q.stand_ok) and where she is now is not, or lies beyond her work's reach of its
--- spot (q.stand_within of q.stand_origin -- the goal lies within it), or outside the tile she walks
--- onto (walk_onto: q.stand_square round q.stand_origin), or -- a pool step's walk
--- (walk_step) -- is not where its step may be done from (targeting.in_reach; fix_goal made the
--- goal one). Bounded by the step's walk deadline (task_pool_walk_step). A pool step's walk that
--- stands within the walker's dead zone of its goal (no direction left to steer her by) and still
--- out of the step's reach can come no closer: she is stopped, the walk ends at once with that
--- cause (q.no_stand, walk_end.no_stand) -- a goal with almost no room never holds her until the
--- deadline.
+-- Whether she stands beyond where the walk's work is done from: her work's reach of its spot (q.stand_within
+-- of q.stand_origin), the tile she walks onto (walk_onto: q.stand_square), a pool step's own reach
+-- (walk_step: targeting.in_reach).
+local function out_of_place(q, e)
+  local at, origin = e.position, q.stand_origin
+  if q.stand_square then
+    return math.max(math.abs(at.x - origin.x), math.abs(at.y - origin.y)) >= q.stand_square
+  elseif q.stand_step then
+    return not targeting.in_reach(e, q.stand_step, origin, at)
+  end
+  return q.stand_within ~= nil and u.distance(at, origin) > q.stand_within
+end
+
+-- Whether a walk within its arrival distance must go on to its goal itself: the goal is one she may stop on
+-- (q.stand_ok), and where she is now is not or lies out of place (out_of_place). A goal that is no end any
+-- more is checked anew at the walk's next update (walk_tick.lua, fix_goal), else she would stand there for
+-- ever: one built over since (a lay's belts come to it before she does), and once a walk (q.no_way_on) one
+-- in the walker's dead zone, with no direction left to steer her by. There again, or where a pool step's
+-- goal, chosen for its reach, leaves her out of it, she can come no closer: the walk ends at once with that
+-- cause (q.no_stand, walk_end.no_stand). A follow walk's goal moves with the player.
 function M.walk_on(q, e)
   if q.stand_ok ~= true then
     return false
   end
-  local at, origin = e.position, q.stand_origin
-  local beyond = q.stand_within and u.distance(at, origin) > q.stand_within
-  if q.stand_square then
-    beyond = math.max(math.abs(at.x - origin.x), math.abs(at.y - origin.y)) >= q.stand_square
-  elseif q.stand_step then
-    beyond = not targeting.in_reach(e, q.stand_step, q.stand_origin, e.position)
-    if beyond and not u.get_direction(e.position, q.target) then
-      walks.still(e)
-      q.no_stand = string.format(
-        "stopped at (%.1f,%.1f), within the walker's dead zone of its goal (%.1f,%.1f), still out "
-          .. "of the step's reach: not where the step may be done from (task_pool_targeting.in_reach)",
-        e.position.x,
-        e.position.y,
-        q.target.x,
-        q.target.y
-      )
-      return false
-    end
+  local beyond = out_of_place(q, e)
+  if not beyond and M.may_stop(e) then
+    return false
   end
-  return beyond or not M.may_stop(e)
+  local taken = goal_taken(q, e) ~= nil
+  if not taken and (q.follow_player or u.get_direction(e.position, q.target)) then
+    return true
+  end
+  if taken or not (q.no_way_on or (beyond and q.stand_step)) then
+    q.no_way_on = q.no_way_on or not taken or nil
+    q.target_checked, q.follow_seen = nil, nil
+    return true
+  end
+  walks.still(e)
+  local text = "stopped at (%.1f,%.1f), within the walker's dead zone of its goal (%.1f,%.1f), still %s"
+  q.no_stand = string.format(text, e.position.x, e.position.y, q.target.x, q.target.y,
+    beyond and "out of reach: not where the step may be done from" or "on what she may not stop on")
+  return false
 end
 
 -- A step off that did not come about: one fault (logged at its first try), tried again after a
@@ -450,15 +467,8 @@ end
 local function hold(cid, text)
   storage.stand_holds = storage.stand_holds or {}
   if back_off.hold_off(storage.stand_holds, cid, STEP_OFF).n == 1 then
-    u.log_error(
-      string.format(
-        "companion %d: %s -- tried again at most %d times, each after a longer wait",
-        cid,
-        text,
-        M.HOLD_TRIES - 1
-      ),
-      "stand_spot"
-    )
+    local line = "companion %d: %s -- tried again at most %d times, each after a longer wait"
+    u.log_error(string.format(line, cid, text, M.HOLD_TRIES - 1), "stand_spot")
   end
 end
 
@@ -512,17 +522,8 @@ function M.step_off(cid, c, anchor, within, what, step)
     stand_ok = true,
     step_off_until = u.approach_deadline(e.position, spot),
   }, "step off")
-  u.log_error(
-    string.format(
-      "companion %d stood on %s during %s -- she steps off to (%.1f,%.1f)",
-      cid,
-      why,
-      what,
-      spot.x,
-      spot.y
-    ),
-    "stand_spot"
-  )
+  local text = "companion %d stood on %s during %s -- she steps off to (%.1f,%.1f)"
+  u.log_error(string.format(text, cid, why, what, spot.x, spot.y), "stand_spot")
   return true
 end
 

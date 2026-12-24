@@ -5,7 +5,6 @@
 -- blamed, queues_gather_respawn.lua).
 local u = require("commands.init")
 local core = require("commands.queues_core")
-local inv_watch = require("commands.inventory_watch")
 local obstruction = require("commands.gather_obstruction")
 local clearing_release = require("commands.clearing").release
 local respawn = require("commands.queues_gather_respawn")
@@ -216,10 +215,6 @@ end
 
 function M.tick(cid, q, c, surf, inv)
   local gathered = inv.get_item_count(q.product) - (q.start_count or 0)
-  if gathered > (q.watch_gathered or 0) then
-    q.watch_gathered = gathered
-    inv_watch.gained(c.entity)
-  end
   if gathered >= q.target then
     finish(cid, c, q)
     return

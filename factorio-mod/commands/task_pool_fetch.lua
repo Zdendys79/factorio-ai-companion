@@ -67,11 +67,9 @@ end
 
 -- Whether the step gave up on that place for now: an entry is the tick it may be
 -- tried again (review: a drill's chest given up on for the whole step made the raw
--- wait wait for a chest she never took from again; an older `true` entry counts as
--- expired).
+-- wait wait for a chest she never took from again).
 local function given_up(tried, key)
-  local v = tried[key]
-  return type(v) == "number" and game.tick < v
+  return tried[key] ~= nil and game.tick < tried[key]
 end
 
 -- Whether a place holding at least `least` of `item` stands in the book of places no walk
@@ -178,7 +176,7 @@ end
 -- itself -- left out for a time, or a belt's end filling up: the item is not short.
 function M.waits_left_out(t, item)
   local scan = t.ctx.fetch_next_scan
-  return type(scan) == "table" and scan.item == item and scan.left_out == true
+  return scan ~= nil and scan.item == item and scan.left_out == true
 end
 
 -- Give up on the place `e` for `item` for `ticks` (this step), logged with why.
@@ -264,7 +262,7 @@ function M.start(c, t, item, want, far_ok)
   t.ctx.fetch_tried = t.ctx.fetch_tried or {}
   -- (per item: a step's ingredients are fetched one after another)
   local next_scan = t.ctx.fetch_next_scan
-  if type(next_scan) == "table" and next_scan.item == item and game.tick < next_scan.tick then
+  if next_scan and next_scan.item == item and game.tick < next_scan.tick then
     return nil
   end
   local deficit = want -- (the far rule judges the whole shortfall, not what fits)
@@ -430,8 +428,6 @@ function M.poll(c, cid, active, t)
   if not f then
     return false
   end
-  -- (a fetch a save of an older mod began has no place key: its position's)
-  f.place = f.place or pos_key(f)
   local got = near and take_at(c, f) or 0
   if got > 0 then
     took(t, f, got)

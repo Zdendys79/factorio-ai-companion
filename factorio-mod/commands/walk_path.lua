@@ -361,10 +361,8 @@ function M.on_path_finished(ev)
   -- only the queue's own latest request (independent review): a result of a request
   -- made for a replaced queue, or one re-issued after the 600-tick timeout, would
   -- otherwise become this queue's path (an old target, a wrong shifted start) or end
-  -- its wait for the first route. A queue without the id accepts a result only while it
-  -- waits for one (a queue from an older mod version); a fresh queue that has not
-  -- asked yet takes none (second review).
-  if q.path_req_id ~= ev.id and (q.path_req_id or not q.path_pending) then
+  -- its wait for the first route; a fresh queue that has not asked yet takes none.
+  if q.path_req_id ~= ev.id then
     return
   end
   q.path_pending = false

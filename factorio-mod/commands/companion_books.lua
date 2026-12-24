@@ -67,7 +67,6 @@ M.BOOKS = {
   "held_step",
   "home_recall",
   "inv_count_cache",
-  "inventory_watch_last",
   "mill_at",
   "nest_clear",
   "no_route_since",
@@ -174,7 +173,7 @@ function M.forget(cid)
   arms_ready.forget(cid)
   marks.forget(cid)
   if storage.upkeep then
-    (storage.upkeep.arms_only or {})[cid] = nil -- (a new companion's upkeep is switched anew)
+    storage.upkeep.arms_only[cid] = nil -- (a new companion's upkeep is switched anew)
     stand_in.forget(cid)
     relief.forget(cid)
     surplus.forget(cid)

@@ -37,13 +37,13 @@ function M.hit(cid, e, units)
   local last = storage.combat_health[cid]
   storage.combat_health[cid] = { health = e.health, units = units }
   local spat = storage.worm_hits ~= nil and storage.worm_hits[cid] ~= nil -- (combat_worm_hit's)
-  return type(last) == "table" and last.units == 0 and units == 0 and e.health < last.health and not spat
+  return last ~= nil and last.units == 0 and units == 0 and e.health < last.health and not spat
 end
 
 -- Her walk's target cut at her sight (nil: she does not walk).
 local function way_end(cid, p)
   local walk = storage.walking_queues and storage.walking_queues[cid]
-  local target = type(walk) == "table" and walk.target
+  local target = walk and walk.target
   if not (target and target.x and target.y) then
     return nil
   end

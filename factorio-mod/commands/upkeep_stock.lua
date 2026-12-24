@@ -102,12 +102,13 @@ local function source_for(k, item, want)
   return source, closed
 end
 
--- The nearest belt END within BELT_SEARCH_R (and nearer than `limit`) whose full lanes of
--- the item carry at least `least` of it, with the count -- or nil (a player's pick-up off a
--- belt: the stock's source when it is nearer than a furnace or a store; only a backed-up
--- belt end -- belt_stock.lua -- open to her: item_sources); and why one
--- that would do is closed to her, or nil.
-local function belt_source(c, item, least, limit)
+-- The nearest belt end within BELT_SEARCH_R (and nearer than `limit`) at which at least `least` of
+-- the item stands backed up, with the count -- or nil (a player's pick-up off a belt: the stock's
+-- source when it is nearer than a furnace or a store; what stands there is item_sources.held, by the
+-- take's own rule: belt_stock.lua), none passed over; and why one that would do is closed to her, or
+-- nil.
+local function belt_source(k, item, least, limit)
+  local c = k.c
   local pos = c.entity.position
   local best, best_d, best_n, closed = nil, math.min(limit, BELT_SEARCH_R), 0, nil
   for _, b in
@@ -120,15 +121,8 @@ local function belt_source(c, item, least, limit)
     })
   do
     local d = u.distance(pos, b.position)
-    if d < best_d and belt_stock.belt_end(b) then
-      -- (only a full lane, backed up)
-      local n = 0
-      for i = 1, b.get_max_transport_line_index() do
-        local line = b.get_transport_line(i)
-        if line.get_item_count(item) >= belt_stock.FULL_LANE then
-          n = n + line.get_item_count(item)
-        end
-      end
+    if d < best_d and not passed_over(k, b, item) then
+      local n = Sources.held(b, item)
       local open, why = false, nil
       if n >= least then
         open, why = Sources.open_place(b)
@@ -177,16 +171,16 @@ local function stock_places(c)
   return furnaces
 end
 
--- Where `want` of `item` is taken from (a furnace output, a store chest, or a nearer belt
--- not passed over): {entity, count, step = its take's step type}, or nil and why a place holding it
+-- Where `want` of `item` is taken from (a furnace output, a store chest, or a nearer belt's full
+-- end): {entity, count, step = its take's step type}, or nil and why a place holding it
 -- is closed to her (nil: none is).
 local function pick_source(k, item, want)
   local c = k.c
   k.places = k.places or stock_places(c) -- (one surface search per scan, only when a task is due)
   local source, closed = source_for(k, item, want)
   local limit = source and source.distance or math.huge
-  local belt, belt_count, belt_closed = belt_source(c, item, math.min(Sources.MIN_TAKE, want), limit)
-  if belt and not passed_over(k, belt, item) then
+  local belt, belt_count, belt_closed = belt_source(k, item, math.min(Sources.MIN_TAKE, want), limit)
+  if belt then
     return { entity = belt, count = belt_count, step = "take_belt" }
   end
   if source then
@@ -219,6 +213,9 @@ local function submit_take(k, item, want, have)
   if source.step == "take_out" then
     -- (she takes from that machine or store alone, and only while it still is a source of hers)
     step.entity, step.store = source.entity.name, true
+  else
+    -- (near enough that all counted there lies within her reach)
+    step.reach = belt_stock.STAND
   end
   local r = ledger.submit_task(k.cid, { step }, "upkeep", priority_of(want))
   if r.task_id then

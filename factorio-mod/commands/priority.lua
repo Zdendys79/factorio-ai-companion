@@ -50,13 +50,12 @@ end
 -- task ages, so one that keeps losing to other steps gains on them (effective_aged also
 -- shortens its distance); a fresh
 -- one -- under 2 ticks -- counts below p, at most the lowest priority, and is still
--- done when nothing else waits). A nil `since` (a task from an older save) counts as
--- fresh.
+-- done when nothing else waits).
 -- @param p number the base priority
--- @param since number|nil the tick the task or command was given
+-- @param since number the tick the task or command was given
 -- @return number
 function M.aged(p, since)
-  local age = math.max(1, game.tick - (since or game.tick))
+  local age = math.max(1, game.tick - since)
   return p * math.log(age, 2)
 end
 
@@ -81,8 +80,7 @@ end
 -- (upkeep_surplus: doubled since its surplus rose), its age counted from that tick; any
 -- other task is aged by M.aged since its creation, a later stage of a build the controller hands over
 -- in stages by the time the earlier ones were in the mod too (`given_tick`, /fac_task_submit "since" --
--- a build begun would else lose its age at each stage, and its last pole to every nearer work); a
--- task from an older save with no priority: a build's.
+-- a build begun would else lose its age at each stage, and its last pole to every nearer work).
 -- @param t table the task
 -- @return number, number
 function M.task_aged(t)
@@ -90,7 +88,7 @@ function M.task_aged(t)
     return t.priority, math.max(0, game.tick - t.aged_from)
   end
   local since = t.given_tick or t.created_tick
-  return M.aged(t.priority or M.base(M.DEFAULT_KIND), since), since and (game.tick - since) or 0
+  return M.aged(t.priority, since), game.tick - since
 end
 
 -- A task's rank for her held items: its base priority (a defence build's above the other builds,
@@ -98,7 +96,7 @@ end
 -- @param t table the task
 -- @return number
 function M.task_rank(t)
-  return t.priority or M.base(t.kind) or 0
+  return t.priority
 end
 
 -- Whether the burners the chore `chore` feeds run dry (chore.dry_tick: upkeep_need.dry_tick)

@@ -41,21 +41,14 @@ function M.blockers(e, at, r)
 end
 
 -- Whether a path waypoint is tight: a cliff within WAYPOINT_CLIFF_R, a tile that blocks her or what
--- else blocks her within WAYPOINT_TIGHT_R tiles of it (no character: it moves on).
+-- else blocks her for good within WAYPOINT_TIGHT_R tiles of it.
 local function waypoint_tight(e, wp)
   local cliffs = { type = "cliff", position = wp, radius = WAYPOINT_CLIFF_R }
   if e.surface.count_entities_filtered(cliffs) > 0 then
     return true
   end
-  if u.char_spot_blocked(e.surface, wp, WAYPOINT_TIGHT_R) then
-    return true
-  end
-  for _, other in ipairs(M.blockers(e, wp, WAYPOINT_TIGHT_R)) do
-    if other.type ~= "character" then
-      return true
-    end
-  end
-  return false
+  return u.char_spot_blocked(e.surface, wp, WAYPOINT_TIGHT_R)
+    or u.char_spot_taken(e.surface, wp, e, WAYPOINT_TIGHT_R, true)
 end
 
 -- Whether she is done with the shifted start `wp` (path index 1): on it, out of what shifted

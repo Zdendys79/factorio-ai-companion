@@ -6,7 +6,7 @@
 -- camp's booking ran out, and the camp is booked again as soon as she sees it stand -- a hold
 -- with no end. A camp that holds base work is in the way: its clearing is due.
 -- What:
--- - held(cid, e, pos, reach, group, task_id): wave_guard's answer for her step (of task
+-- - held(cid, e, pos, reach, group, task_id, goes): wave_guard's answer for her step (of task
 --   `task_id`) to `pos` (work within `reach` of it) whose work area or walk enters the sight of the
 --   booked group `group`: "hold" within BOUND_TICKS
 --   of her hold's start -- her
@@ -20,7 +20,10 @@
 --   back failed (refusal) -- never walked into the sight of units she fled from or saw camp: a
 --   small biter runs 0.2 tiles a tick to her 0.15, once they see her no flight wins; the refused step's
 --   mark on the camp (base work, no end: its clearing first, whatever becomes of her) lasts until a way
---   round is found for that very step;
+--   round is found for that very step; but while the camp is being cleared
+--   (`goes`(group): combat_defend.goes_for) the step waits for that fight instead of being refused,
+--   one more such bound (awaits_fight): the camp she can beat is cleared, not avoided; both waits are one
+--   hold of hers, so the refusal after them tells one fault, with the whole time;
 -- - free(cid, task_id): no group holds the step of task `task_id` now: her hold freed when it was
 --   that step's or no step's (another held step keeps it -- the pool goes on with her next task
 --   meanwhile: wave_guard.hold_task), its start kept for a re-booking;
@@ -42,9 +45,10 @@
 --   until, past}} (combat_log.watch) -- the fault is the camp's, not each refused step's;
 -- - forget(cid): her hold and what was found past it dropped (she is removed).
 -- Her hold is the bounded hold "camp:<cid>" (commands/bounded_hold.lua: its start, its registry row
--- while it holds her step).
--- storage.camp_hold[cid] = {at, task, round, refused, cause}: the tick of her last held look, its
--- task, the way round it found, and her step's refusal in words and fields
+-- while it holds her step); the wait for the fight with a camp is "clearing:<camp id>".
+-- storage.camp_hold[cid] = {at, task, round, refused, cause, since, ends}: the tick of her last held look,
+-- its task, the way round it found, her step's refusal in words and fields, and of a step that waited for a
+-- fight the start of its hold and the end of that wait's bound
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
@@ -124,7 +128,7 @@ M.beside = way_round
 -- (step_cause.lua: its place, the camp's -- Python's camp_waits tries it again when no camp stands
 -- there), `no_way`: why no way round it was found (way_round's words) --, and the step's mark on the camp
 -- (roam_marks.refuse): the camp first in the clearing while it is booked, until that step's way round;
--- `ended`: the tick her hold's bound ended.
+-- `ended`: the tick the bound of her hold, or of its wait for the fight, ended.
 local function refuse(cid, look, group, pos, no_way, ended)
   look.refused = string.format("a fight holds the step: its place (%.0f,%.0f): her way or her work "
     .. "there enters the sight of the camp of %d units at (%.0f,%.0f), past its hold's bound with no "
@@ -133,8 +137,30 @@ local function refuse(cid, look, group, pos, no_way, ended)
   marks.refuse(group, cid, pos, ended)
 end
 
-function M.held(cid, e, pos, reach, group, task_id)
-  local look = { at = game.tick, task = task_id }
+-- The tick until which her step waits for the fight with `group` past its hold's bound (module header), or
+-- nil: nobody goes for it (`goes`), or that wait has spent its own bound (the refusal tells it, so it is no
+-- row of the registry beside the camp's refusal).
+local function awaits_fight(group, why, goes)
+  local key = "clearing:" .. roam_book.id_of(group)
+  if not goes(group) then
+    bounded_hold.clear(key)
+    return nil
+  end
+  local verdict = bounded_hold.wait(key, {
+    state = "camp",
+    why = why,
+    bound = M.BOUND_TICKS,
+    keep = M.BOUND_TICKS,
+  })
+  if verdict == "held" then
+    return bounded_hold.since(key) + M.BOUND_TICKS
+  end
+  bounded_hold.free(key)
+  return nil
+end
+
+function M.held(cid, e, pos, reach, group, task_id, goes)
+  local last, look = looks()[cid], { at = game.tick, task = task_id }
   looks()[cid] = look
   local text = marks.step_words(cid, pos)
   local why = why_of(group, text)
@@ -144,14 +170,27 @@ function M.held(cid, e, pos, reach, group, task_id)
     marks.hold_work(group, cid, text, since + M.BOUND_TICKS)
     return "hold"
   end
+  if last and last.task == task_id and game.tick - last.at <= M.BOUND_TICKS then
+    look.since, look.ends = last.since, last.ends
+  end
   local round, no_way = way_round(e, pos, reach, group)
-  local ticks = game.tick - since
+  local fight_ends = not round and awaits_fight(group, why, goes)
+  if fight_ends then
+    look.since, look.ends = look.since or since, fight_ends
+    marks.pass(group, cid, "fight") -- (her hold is over: what follows is this wait, then the refusal)
+    bounded_hold.free(key_of(cid)) -- (the fight's own wait holds the step now)
+    marks.hold_work(group, cid, text, fight_ends)
+    return "hold"
+  end
+  since = look.since or since
+  local ends = math.min(look.ends or since + M.BOUND_TICKS, game.tick)
+  local ticks, bound = game.tick - since, ends - since
   local first = marks.pass(group, cid, round and "round" or "fault")
   bounded_hold.free(key_of(cid)) -- (released, or the camp's refusal: refusals)
   if not round then
-    refuse(cid, look, group, pos, no_way, math.min(since + M.BOUND_TICKS, game.tick))
+    refuse(cid, look, group, pos, no_way, ends)
     if first then
-      bounded_hold.fault("camp", why .. " held", ticks, M.BOUND_TICKS,
+      bounded_hold.fault("camp", why .. " held", ticks, bound,
         "no way round its sight: " .. no_way .. "; the step is refused")
     end
     return "refuse"
@@ -160,7 +199,7 @@ function M.held(cid, e, pos, reach, group, task_id)
   marks.let_go(group, cid, pos)
   if first then
     log(string.format("[ai-companion] [camp] #%d released: %s held %d ticks, past its bound (%d); she "
-      .. "goes round its sight by (%.0f,%.0f)", cid, why, ticks, M.BOUND_TICKS, round.x, round.y))
+      .. "goes round its sight by (%.0f,%.0f)", cid, why, ticks, bound, round.x, round.y))
   end
   return nil
 end

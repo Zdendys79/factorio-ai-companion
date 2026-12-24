@@ -34,7 +34,7 @@ M.RING = M.BOUND + 16
 -- the oil reach's rectangle may lie at most this far beyond the bound (Python's bound too)
 M.REACH_MAX = 256
 
--- The oil reach {x1, y1, x2, y2} or nil (a save without it has none).
+-- The oil reach {x1, y1, x2, y2} or nil: none told.
 local function reach()
   return storage.oil_reach
 end

@@ -14,6 +14,7 @@ local machine_fill = require("commands.machine_fill")
 local machine_recipe = require("commands.machine_recipe")
 local nearest = require("commands.nearest")
 local step_cause = require("commands.step_cause")
+local Fuel = require("commands.fuel_items")
 
 local step_target_pos = targeting.step_target_pos
 
@@ -55,7 +56,7 @@ end
 -- @return boolean ok, string|nil err
 local function took_none(target, item)
   local fi = target.get_fuel_inventory and target.get_fuel_inventory()
-  local is_fuel = fi ~= nil and (prototypes.item[item].fuel_value or 0) > 0
+  local is_fuel = fi ~= nil and Fuel.burns(target, item)
   local held = is_fuel and fi.get_item_count(item) or target.get_item_count(item)
   local room = is_fuel and fi.get_insertable_count(item) or 0
   if held > 0 and room == 0 then

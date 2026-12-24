@@ -28,6 +28,10 @@
 --   top; a member short of them has that noted (arms_keep.for_clearing) and the nest
 --   waits ("ammo: ..."); the rounds she holds beyond that may fill turrets inside the nest
 --   (nest_backline_forward.forward);
+-- - reload_short(group, parts, evo, magazines): whether the group's rounds do not hold the fight with
+--   `parts` once its members load `magazines` (cid -> count) more into the backline (noted then); second
+--   why, in the words of that wait ("ammo: #cid needs ..."), third the need's record (step_cause.need) --
+--   both also when they hold it: the first member's need with what she holds;
 -- - swarm_damage, group_damage, above_reserve, spare_health, defenders: nest_units_judge's (the
 --   clearing's and the fight's other readers);
 -- - a refusal for the group's guns, or for a worm no technique covers by her armour, asks for the
@@ -171,8 +175,18 @@ local function fight_seconds(group, parts, evo)
   return seconds / (1 - respawn)
 end
 
+-- The need of member `m` for `rounds` in the words of a refusal ("ammo: #cid needs N magazines ...") and
+-- its record (step_cause.need).
+local function ammo_need(m, rounds)
+  local per_magazine = m.nums.magazine
+  local text = "ammo: #%d needs %d magazines (%d rounds), holds %d (%d rounds)"
+  local magazines, held = math.ceil(rounds / per_magazine), math.floor(m.kit.rounds / per_magazine)
+  return string.format(text, m.cid, magazines, rounds, held, m.kit.rounds),
+    step_cause.need("ammo", m.cid, ArmsKept.AMMO, magazines, held)
+end
+
 -- Why a member's rounds do not hold the fight (what she needs noted: arms_keep), or nil; the magazines of her
--- backline spots, or the rounds her stand's turrets are loaded with (`loads`: cid -> rounds), on
+-- backline spots, or the rounds she loads turrets with (`loads`: cid -> rounds), on
 -- top. Second: that need's record (step_cause.need). Third: each member's
 -- magazines beyond her need (cid -> magazines).
 local function ammo_short(group, seconds, backline, loads)
@@ -182,22 +196,40 @@ local function ammo_short(group, seconds, backline, loads)
     local need = math.ceil(seconds * m.nums.rate) + extra * m.nums.magazine + (loads and loads[m.cid] or 0)
     spare[m.cid] = math.max(0, math.floor((m.kit.rounds - need) / m.nums.magazine))
     if m.kit.rounds < need then
-      local magazines = math.ceil(need / m.nums.magazine)
-      local held = math.floor(m.kit.rounds / m.nums.magazine)
-      ArmsKeep.for_clearing(m.c, magazines)
-      why = why
-        or string.format(
-          "ammo: #%d needs %d magazines (%d rounds), holds %d (%d rounds)",
-          m.cid,
-          magazines,
-          need,
-          held,
-          m.kit.rounds
-        )
-      short = short or step_cause.need("ammo", m.cid, ArmsKept.AMMO, magazines, held)
+      ArmsKeep.for_clearing(m.c, math.ceil(need / m.nums.magazine))
+      if not why then
+        why, short = ammo_need(m, need)
+      end
     end
   end
   return why, short, spare
+end
+
+-- The largest measured ratio of the parts (note_stalemate), 1 with none.
+local function measured(parts)
+  local book, ratio = storage.nest_measured or {}, 1
+  for _, rec in ipairs(parts) do
+    ratio = math.max(ratio, book[rec.unit] or 1)
+  end
+  return ratio
+end
+
+function M.reload_short(group, parts, evo, magazines)
+  local seconds, unwon = fight_seconds(group, parts, evo)
+  if not seconds then
+    return true, unwon
+  end
+  seconds = seconds * measured(parts)
+  local loads, first = {}, group[1]
+  for _, m in ipairs(group) do
+    loads[m.cid] = (magazines[m.cid] or 0) * m.nums.magazine
+  end
+  local why, need, spare = ammo_short(group, seconds, nil, loads)
+  if why then
+    return true, why, need
+  end
+  why, need = ammo_need(first, math.ceil(seconds * first.nums.rate) + loads[first.cid])
+  return false, why, need, spare
 end
 
 -- Whether member `m` lacks the arms `upgrade` (arms_keep.UPGRADES): its recipe unlocked, and
@@ -259,15 +291,6 @@ local function unarmed(group)
     end
   end
   return nil
-end
-
--- The largest measured ratio of the parts (note_stalemate), 1 with none.
-local function measured(parts)
-  local book, ratio = storage.nest_measured or {}, 1
-  for _, rec in ipairs(parts) do
-    ratio = math.max(ratio, book[rec.unit] or 1)
-  end
-  return ratio
 end
 
 -- The force's damage and shooting-speed bonus of member `m`'s ammo category (research levels).

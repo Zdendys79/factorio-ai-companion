@@ -9,7 +9,6 @@
 --   spilled at the caller's position, off the belts, with one log line;
 -- - take_back(placed, char, why): a piece just placed that cannot stay, back into her hands.
 local u = require("commands.init")
-local inv_watch = require("commands.inventory_watch")
 
 local M = {}
 
@@ -26,9 +25,6 @@ function M.give(entity, stack, position, tag, looted)
   local main = entity.get_main_inventory()
   local count = stack.count
   local got = main and main.insert(stack) or 0
-  if got > 0 then
-    inv_watch.gained(entity)
-  end
   if got >= count then
     return got
   end

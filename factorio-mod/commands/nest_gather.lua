@@ -375,11 +375,8 @@ end
 -- entry drops once every member is safe for it, and any entry past four bounds.
 function M.busy(group, target)
   local why = M.unsafe(group, target)
+  storage.clear_busy = storage.clear_busy or {}
   local books = storage.clear_busy
-  if type(books) ~= "table" or books.since ~= nil then
-    books = {} -- (an older book of one shared entry: started afresh)
-    storage.clear_busy = books
-  end
   for k, entry in pairs(books) do
     if game.tick - entry.since > 4 * M.BUSY_BOUND_TICKS then
       books[k] = nil

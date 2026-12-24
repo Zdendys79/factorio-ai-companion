@@ -442,9 +442,7 @@ function M.expand(plan, force, surface)
 end
 
 -- The pieces a task put down, [{entity, x, y}] at their real positions -- recorded by
--- task_pool.lua when each place step finishes (t.placed), for any task. A task from an
--- older save has no record: nil, which the status leaves out (the controller then
--- picks up every planned piece).
+-- task_pool.lua when each place step finishes (t.placed), for any task.
 function M.placed(t)
   return t.placed
 end

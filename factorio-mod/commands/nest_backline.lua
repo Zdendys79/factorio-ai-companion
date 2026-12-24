@@ -476,7 +476,7 @@ end
 function M.resite(group, parts, evo, gather, backline, placed)
   local forward, given = {}, {}
   for _, spot in ipairs(backline.spots) do
-    if spot.forward then
+    if spot.forward and not spot.dropped then
       forward[#forward + 1] = spot
       given[spot.placer] = (given[spot.placer] or 0) + 1
     end

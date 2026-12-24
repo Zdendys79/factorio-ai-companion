@@ -25,10 +25,9 @@ local Stores = require("commands.supply_stores")
 local FeedNeed = require("commands.upkeep_feed_need")
 local Fit = require("commands.recipe_fit")
 local Need = require("commands.upkeep_need")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
-
-local MAKERS = { "furnace", "assembling-machine" }
 
 M.hand_craftable = Fit.hand_craftable
 
@@ -51,7 +50,7 @@ local function recipe_of(e)
   if e.type == "furnace" then
     return FeedNeed.recipe_of(e) or nil
   end
-  return e.get_recipe()
+  return Fit.of_machine(e)
 end
 
 local judge
@@ -69,7 +68,7 @@ end
 -- Whether a machine of her force that made something works by a recipe of `item` whose inputs
 -- are available.
 local function machine_makes(cid, c, item, seen)
-  local mine = { surface = c.entity.surface, force = c.entity.force, type = MAKERS }
+  local mine = { surface = c.entity.surface, force = c.entity.force, type = kinds.MAKERS }
   for _, e in ipairs(base_map.find(mine)) do
     local recipe = e.valid and e.products_finished > 0 and recipe_of(e)
     if recipe and Fit.makes(recipe, item) and inputs_available(cid, c, recipe, seen) then

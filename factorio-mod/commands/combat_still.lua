@@ -73,9 +73,8 @@ local function stand_of(cid, p, inside)
     storage.combat_still[cid] = nil
     return nil
   end
-  local shaped = st and type(st.told) == "table" and type(st.near) == "table"
-  if not shaped then
-    st = { told = {}, near = {} } -- (a record of an older shape is started afresh)
+  if not st then
+    st = { told = {}, near = {} }
     storage.combat_still[cid] = st
   end
   if walks.moved_since(st, p, M.MOVED) then

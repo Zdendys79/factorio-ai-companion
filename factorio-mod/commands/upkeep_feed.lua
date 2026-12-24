@@ -261,10 +261,9 @@ local function drop_gone(k, present, seen_pos)
     end
   end
   Regs.prune(k.surface.index, present)
-  -- (a furnace gone leaves the hand-fed list -- review; keyed "x,y|item", an older
-  -- entry by its position alone)
+  -- (a furnace gone leaves the hand-fed list, keyed "x,y|item")
   for key in pairs(k.hand) do
-    if not seen_pos[key:match("^(.-)|") or key] then
+    if not seen_pos[key:match("^(.-)|")] then
       k.hand[key] = nil
     end
   end
@@ -389,8 +388,7 @@ end
 
 local function on_her_surface(f, cid)
   local s = her_surface(cid)
-  local book = s and f and f[cid] and f[cid][s]
-  return type(book) == "table" and book or {}
+  return s and f and f[cid] and f[cid][s] or {}
 end
 
 -- the feeds held off after failures, on her surface: [{at, item, until_tick}]
@@ -411,15 +409,13 @@ end
 -- per furnace and item)
 local function hand_fed(f, cid)
   local out = {}
-  for key, v in pairs(on_her_surface(f.hand, cid)) do
-    if type(v) == "table" then
-      out[#out + 1] = {
-        at = key:match("^(.-)|") or key,
-        item = v.item,
-        tick = v.tick,
-        supply = v.supply or "none",
-      }
-    end
+  for key, feed in pairs(on_her_surface(f.hand, cid)) do
+    out[#out + 1] = {
+      at = key:match("^(.-)|"),
+      item = feed.item,
+      tick = feed.tick,
+      supply = feed.supply,
+    }
   end
   return out
 end

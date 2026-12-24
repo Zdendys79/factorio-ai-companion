@@ -3,7 +3,6 @@
 
 local u = require("commands.init")
 local core = require("commands.queues_core")
-local inv_watch = require("commands.inventory_watch")
 local hand_mining = require("commands.hand_mining")
 local requests = require("commands.controller_requests")
 local walks = require("commands.walk")
@@ -271,7 +270,6 @@ local function count_gain(q, c)
   local gained = now_count - q.last_inv_count
   if gained > 0 then
     q.harvested = q.harvested + gained
-    inv_watch.gained(c.entity)
   end
   -- ALWAYS refresh the baseline (not just when gained > 0): otherwise any net inventory
   -- DECREASE (a concurrent queue consuming items) leaves last_inv_count stale/too-high, and

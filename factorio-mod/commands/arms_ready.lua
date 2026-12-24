@@ -8,8 +8,8 @@
 -- - short(c): the magazines she lacks of her keep (arms_keep.magazines of MAGAZINE_KEEP; of her gun's
 --   alone while the base has no whole turret group: the rest is made after that one, first_group),
 --   of what she carries (arms_kept.carried);
--- - at_base(e): whether she stands at the base proper (base_map.ours_at within her watch: a
---   clearing's backline turrets are no base, nor is a chest the scout left);
+-- - at_base(e, place): whether `place` (nil: where she stands) is at the base proper (base_map.ours_at
+--   within her watch: a clearing's backline turrets are no base, nor is a chest the scout left);
 -- - top_up_share(c): under which share of her keep her magazines are topped up -- 1 at the base
 --   (any of it full), else LOW_SHARE (on her way she crafts below half);
 -- - waits(cid, c, errand): whether an errand that leaves the base (charting, a clearing's walk)
@@ -42,8 +42,8 @@ function M.short(c)
   return math.max(0, keep - arms_kept.carried(c.entity, arms_kept.AMMO))
 end
 
-function M.at_base(e)
-  return base_map.ours_at(e.surface, e.position, threat.WATCH)
+function M.at_base(e, place)
+  return base_map.ours_at(e.surface, place or e.position, threat.WATCH)
 end
 
 function M.top_up_share(c)

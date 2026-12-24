@@ -30,6 +30,8 @@
 --                                are tested against these alone (danger_among)
 -- danger_among(near, p)        -> danger_at's answer for point p from dangers_near of a box that
 --                                holds p
+-- part_at(si, p)               -> the seen structure within NEST_GAP of p nearest to it, or nil: whether the
+--                                nest there still stands
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
 -- closest(si, p)               -> the booked structure of surface si nearest to p, however far, or nil
 -- extent(parts)                -> the box {x1, y1, x2, y2} of a nest's structure records (at least
@@ -58,20 +60,11 @@ local STRUCTURES = { "unit-spawner", "turret" }
 local IS_STRUCTURE = { ["unit-spawner"] = true, turret = true }
 local ENEMY = "enemy"
 
--- The book made for a save that has none (a new game, or one made before the book): every
--- chunk seen so far queued to be looked into.
+-- The book of a new game made.
 function M.ensure()
   storage.nest_units = storage.nest_units or {}
-  if storage.nest_book then
-    return
-  end
-  storage.nest_book = {}
+  storage.nest_book = storage.nest_book or {}
   storage.seen_new = storage.seen_new or {}
-  for si, seen in pairs(storage.seen_chunks or {}) do
-    for key in pairs(seen) do
-      storage.seen_new[#storage.seen_new + 1] = { si, key }
-    end
-  end
 end
 
 -- The book of surface `si`.
@@ -319,12 +312,18 @@ function M.fight_parts(si, members, reach, widest)
   return out
 end
 
--- The structures of the nest one of whose structures lies within NEST_GAP of point `p` on
--- surface `si` (the nearest such), or nil.
-function M.members(si, p)
-  local first = M.within(si, p, function()
+-- The seen structure within NEST_GAP of point `p` on surface `si`, the nearest such, or nil: whether the
+-- nest at `p` still stands, without its other structures looked for.
+function M.part_at(si, p)
+  return M.within(si, p, function()
     return M.NEST_GAP
   end, M.NEST_GAP)
+end
+
+-- The structures of the nest one of whose structures lies within NEST_GAP of point `p` on
+-- surface `si` (part_at, the first of them), or nil.
+function M.members(si, p)
+  local first = M.part_at(si, p)
   return first and gather(si, first, {}) or nil
 end
 

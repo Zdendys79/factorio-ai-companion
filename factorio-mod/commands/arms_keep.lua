@@ -120,7 +120,7 @@ function M.asked_beyond(c, full)
   return M.known(c, full) - gun_keep(c, full) - turret_load(c)
 end
 
--- The book (made, and its parts added, on first use: nil-safe for any older save).
+-- The book, made on first use.
 local function book_of()
   local book = storage.arms_keep or { met = {}, researched = false }
   book.met, book.clear, book.items = book.met or {}, book.clear or {}, book.items or {}

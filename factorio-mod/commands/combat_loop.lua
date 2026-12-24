@@ -192,8 +192,7 @@ local function flee(cid, e, group, why, turn, kept)
     rec, flight = new_flight(cid, e, group, why, turn, kept)
   end
   rec.step = nil
-  local refuge = flight.refuge
-    or flight_way.refuge_of(cid, e, rec, flight, group, nest_clear.backed(cid), may_arm)
+  local refuge = flight_way.refuge_of(cid, e, rec, flight, group, nest_clear.backed(cid), may_arm)
   flight.refuge = check.reachable(e, refuge) -- (none past the seen map's edge: her goal instead)
   flight.unarmed = arms.armed(e) == nil -- (to her base or an armed guard, never the unknown)
   if flight.refuge or check.arcs(cid, e, rec, flight, group, rule.circling, M.HOLD_BOUND) then
@@ -411,7 +410,7 @@ local function refuge_now(cid, e, rec, group, kit)
   if not kit or ((rec == nil or PASSES[rec.state]) and not sees_her(group)) then
     return nil
   end
-  return flight_way.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm)
+  return flight_way.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm, group)
 end
 
 -- Engage a group she kills alone (combat_engage_rule.judged) -- (or, once she fled the fight, one that
@@ -540,6 +539,7 @@ local function look(cid, c)
   end
   group = still.read_of(stood, rec, group, hers, refuge) -- (units that come for her: her fight's)
   group.threat = wide.threat -- (the look's one answer: combat_look_read)
+  group.saves = rule.saves(cid, e, group, kit, nums) -- (its judge of a turret's place: combat_flight)
   if rec and rec.state == "flee" then
     came(cid, wide)
     flee_on(cid, e, rec, group, nums, kit)

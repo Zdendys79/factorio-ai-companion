@@ -21,9 +21,12 @@
 -- A task whose waiting step gave her away is parked: park(t, ticks) -- resting that long, left out of
 -- the picks (task_pool_pick), and parked until it starts again or what it waits for is there (unpark):
 -- meanwhile it waits for its items, not for its turn (task_pool_dispatch.turn_holder).
+-- A step that would walk her out of the base while she is called home is passed over
+-- (pass_over(task_id, t), told once a step, until it is taken_up): kept with its place, it may
+-- go to a partner meanwhile (passed_over: commands/team.lua, task_pool_ledger.movable).
 -- storage.open_tasks = {[task_id] = true}; storage.ended_tasks = {first, last, ids = {[n] = task_id}},
--- the ended submitted tasks still whole, in the order they ended. Both are made anew from
--- storage.tasks when missing (a save of an older version).
+-- the ended submitted tasks still whole, in the order they ended. Both are made
+-- from storage.tasks at their first use.
 local priority = require("commands.priority")
 
 local M = {}
@@ -140,11 +143,6 @@ function M.forget_old()
   end
 end
 
--- The book made anew at its next use: a version of the mod without it may have run this save.
-function M.reset()
-  storage.open_tasks, storage.ended_tasks = nil, nil
-end
-
 function M.hold(t, look, told)
   t.wave_held, t.wave_look, t.wave_told = true, look, told
 end
@@ -177,6 +175,24 @@ end
 
 function M.parked(t)
   return t.parked == true
+end
+
+function M.pass_over(task_id, t)
+  if M.passed_over(t) then
+    return
+  end
+  t.passed_over = t.cursor
+  log(string.format("[ai-companion] [combat] #%d passes task %d over: called home first", t.cid, task_id))
+end
+
+function M.passed_over(t)
+  return t.passed_over ~= nil and t.passed_over == t.cursor
+end
+
+-- Task `t` taken up, by a step's start or by another helper: neither parked nor passed over any more.
+function M.taken_up(t)
+  M.unpark(t)
+  t.passed_over = nil
 end
 
 -- Whether task `t` is left out of the picks for now: parked lately, or its round lets a dry burner go

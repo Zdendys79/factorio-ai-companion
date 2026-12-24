@@ -13,7 +13,8 @@
 -- has no work area and no walk: nothing holds it, a wave neither. A walk from within a group's
 -- sight is held for that group unless it leads her out of it. A group's hold is
 -- camp_hold's (its own bound, the registry, its clearing, a way round; past it with no way round
--- the step is refused: {refused = why, cause = its record: step_cause.lua}). The waves' hold is bounded
+-- the step is refused, unless a companion who beats that camp goes for it (combat_defend.goes_for):
+-- {refused = why, cause = its record: step_cause.lua}). The waves' hold is bounded
 -- (B2: the defence comes first): waves that do not rest end only when the defence and the repairs
 -- stand, so once the base has had no rest for BOUND_TICKS her watch is no longer kept off it -- a
 -- [HOLD FAULT] logged once a restless span --: she works up to the wave's own area (the hits' box:
@@ -30,6 +31,8 @@
 --                          stays told until a walk of it is found free
 --   hold_task(t)        -- task `t`'s step held: it alone waits, looked at again in RECHECK ticks
 --                          (task_book.hold; the pool goes on with her next task meanwhile)
+--   look_later(t)       -- task `t`'s step held the same for the end of her home call: by no wave, so
+--                          its turn is not told as held by one
 --   looks_now(cid)      -- whether companion `cid`'s walk is looked at this tick: once every look of
 --                          the combat loop (what it books is what the walk is judged by), the
 --                          companions spread over the pool's own ticks (POOL_TICKS)
@@ -46,6 +49,7 @@ local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
 local camp_hold = require("commands.camp_hold")
 local bounded_hold = require("commands.bounded_hold")
+local defend = require("commands.combat_defend")
 local task_book = require("commands.task_book")
 local ground = require("commands.combat_flight_ground")
 local step_cause = require("commands.step_cause")
@@ -181,11 +185,8 @@ end
 -- those of tasks no longer open dropped.
 local function told_of(cid)
   storage.wave_wait = storage.wave_wait or {}
-  local told = storage.wave_wait[cid]
-  if type(told) ~= "table" or told.wave ~= nil then
-    told = {} -- (an older save's record of one hold)
-    storage.wave_wait[cid] = told
-  end
+  local told = storage.wave_wait[cid] or {}
+  storage.wave_wait[cid] = told
   for id in pairs(told) do
     local t = id ~= 0 and storage.tasks and storage.tasks[id]
     if id ~= 0 and not (t and t.status == "active") then
@@ -235,7 +236,9 @@ function M.blocks(cid, e, pos, reach, walk, task_id)
     return nil
   end
   local group = seen_on_way(e, pos, reach, walk)
-  local verdict = group and camp_hold.held(cid, e, pos, reach, group, task_id)
+  local verdict = group and camp_hold.held(cid, e, pos, reach, group, task_id, function(camp)
+    return defend.goes_for(e.surface, camp)
+  end)
   if not group then
     camp_hold.free(cid, task_id)
   elseif verdict == "refuse" then
@@ -261,6 +264,10 @@ end
 -- edge of a camp's sight.
 function M.hold_task(t)
   task_book.hold(t, game.tick + M.RECHECK, game.tick + M.TOLD_LOOKS * M.RECHECK)
+end
+
+function M.look_later(t)
+  task_book.hold(t, game.tick + M.RECHECK, nil)
 end
 
 return M

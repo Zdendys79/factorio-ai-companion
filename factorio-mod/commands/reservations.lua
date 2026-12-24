@@ -4,9 +4,7 @@
 -- number per item (storage.reserved[item]) -- a second helper's reservations would have been
 -- taken from the first's stock.
 --
--- storage.reserved_by[cid][item] = count. A save from before (storage.reserved: global
--- numbers) is migrated on first use: each active task's unused part (reserved - consumed)
--- goes to its own companion.
+-- storage.reserved_by[cid][item] = count.
 local M = {}
 
 -- What of `item` task `t` holds reserved and has not used yet (its own unused part; never
@@ -16,22 +14,7 @@ function M.own_unused(t, item)
 end
 
 local function book()
-  if not storage.reserved_by then
-    local by = {}
-    for _, t in pairs(storage.tasks or {}) do
-      if t.cid and t.reserved then
-        by[t.cid] = by[t.cid] or {}
-        for item in pairs(t.reserved) do
-          local left = M.own_unused(t, item)
-          if left > 0 then
-            by[t.cid][item] = (by[t.cid][item] or 0) + left
-          end
-        end
-      end
-    end
-    storage.reserved_by = by
-    storage.reserved = nil
-  end
+  storage.reserved_by = storage.reserved_by or {}
   return storage.reserved_by
 end
 

@@ -12,6 +12,8 @@
 -- (a burner's coal network carries every fuel: fuel_filter.taken_as), refuses the piece.
 -- Nothing is stored: the transport lines are read at the check. A piece without "lanes" is not
 -- checked.
+local kinds = require("commands.entity_kinds")
+
 local M = {}
 
 -- the unit vector of a plan piece's dir (0 north, 1 east, 2 south, 3 west)
@@ -22,8 +24,6 @@ local LINE = { left = 1, right = 2 }
 -- transport lines are its inputs the API does not document (lua-api.factorio.com: LuaEntity.
 -- get_transport_line, defines.transport_line name them only)
 local FED_TYPES = { "transport-belt", "underground-belt" }
--- the entities that may feed a belt (a splitter's half outputs ahead of it)
-local FEEDER_TYPES = { "transport-belt", "underground-belt", "splitter" }
 -- each lane onto its own
 local STRAIGHT = { left = { "left" }, right = { "right" } }
 
@@ -51,9 +51,10 @@ local function entity_at(surface, point, types)
 end
 
 -- Whether what stands at `point` outputs into the tile centre `target` (an underground
--- entrance never does: it goes under) -- factorio-ai belt_lanes.feeds_into.
+-- entrance never does: it goes under; a splitter's half outputs ahead of it) -- factorio-ai
+-- belt_lanes.feeds_into.
 function M.feeds(surface, point, target)
-  local f = entity_at(surface, point, FEEDER_TYPES)
+  local f = entity_at(surface, point, kinds.BELTS)
   if not f or (f.type == "underground-belt" and f.belt_to_ground_type == "input") then
     return false
   end

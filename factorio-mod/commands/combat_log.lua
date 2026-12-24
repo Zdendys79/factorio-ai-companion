@@ -203,7 +203,7 @@ function M.watch()
     fights[tostring(cid)] = { state = rec.state, why = rec.why, ["until"] = rec.deadline }
   end
   for cid, death in pairs(storage.dead_companions or {}) do
-    deaths[tostring(cid)] = type(death) == "table" and death or { tick = death }
+    deaths[tostring(cid)] = death
   end
   return { fights = fights, deaths = deaths }
 end

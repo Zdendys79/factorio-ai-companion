@@ -171,7 +171,7 @@ function M.move(cid, e, goal, why)
   if not rec.ways then
     rec.over = false -- (she stands until a way is found)
     local none = rec.none_at
-    if none and u.distance(none, e.position) <= u.ARRIVE and game.tick < (none.tick or 0) + M.BOUND_TICKS then
+    if none and u.distance(none, e.position) <= u.ARRIVE and game.tick < none.tick + M.BOUND_TICKS then
       return nil -- (no way from here: looked for again once she stands elsewhere or a bound on)
     end
     rec.ways = cheapest(e, goal, rec.fled or {})

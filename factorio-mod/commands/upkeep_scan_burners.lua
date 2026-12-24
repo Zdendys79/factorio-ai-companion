@@ -20,6 +20,7 @@ local hold_refusal = require("commands.task_pool_hold_refusal")
 local Dark = require("commands.upkeep_dark_plant")
 local restart_fires = require("commands.restart_fires")
 local pos_key = require("commands.map_keys").pos_key
+local Fuel = require("commands.fuel_items")
 
 local M = {}
 
@@ -137,8 +138,7 @@ local function pending_fuel_fills(cid)
   for _, t in task_book.open_of(cid) do
     for i = t.cursor or 1, #(t.steps or {}) do
       local step = t.steps[i]
-      local item = step.type == "insert" and step.x and prototypes.item[step.item or ""]
-      if item and (item.fuel_value or 0) > 0 then
+      if step.type == "insert" and step.x and Fuel.is_chemical(step.item or "") then
         fills[#fills + 1] = { entity = step.entity, x = step.x, y = step.y }
       end
     end
@@ -328,7 +328,7 @@ local function chest_fed(s, e, f, own_t)
   if f.chest_ok or own_t >= s.cfg.FED_DRY_S then
     s.down[pos_key(e.position)] = nil
   elseif not is_off(s, e) and down_twice(s, pos_key(e.position), "chest") then
-    local has_fuel = F.inventory_fuel(chest.get_inventory(defines.inventory.chest)) > 0
+    local has_fuel = Fuel.energy(chest.get_inventory(defines.inventory.chest)) > 0
     if has_fuel and e.type == "boiler" then
       -- (P15: the plant restarts from its side chest by its burner inserter; a chest
       -- with coal and a dark plant is a fault -- the inserter and the boiler named; with no

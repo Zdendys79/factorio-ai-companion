@@ -15,16 +15,13 @@ local seen_map = require("commands.seen_map")
 local scout_spiral = require("commands.scout_spiral")
 local nest_book = require("commands.nest_book")
 local combat_loop = require("commands.combat_loop")
-local combat_errand = require("commands.combat_errand")
 local combat_numbers = require("commands.combat_numbers")
-local nest_clear = require("commands.nest_clear")
-local roam_marks = require("commands.roam_marks")
 local camp_look = require("commands.camp_look")
 -- (a backline turret destroyed under a pick-up: events.lua cannot require the clearing's module)
 table.insert(require("commands.events").died_hooks, require("commands.nest_backline_place").on_died)
 table.insert(require("commands.events").died_hooks, require("commands.clear_progress").on_died)
 local walks = require("commands.walk")
-local move = require("commands.move")
+require("commands.move")
 local walk_path = require("commands.walk_path")
 local walk_tick = require("commands.walk_tick")
 local stand_spot = require("commands.stand_spot")
@@ -34,11 +31,9 @@ local MOD_VERSION = script.active_mods["ai-companion"] or "unknown"
 
 local function init_storage()
   storage.companion_messages = storage.companion_messages or {}
-  -- the nest book made (an older save's seen chunks queued once: commands/nest_book.lua)
   nest_book.ensure()
   storage.companions = storage.companions or {}
   storage.dead_companions = storage.dead_companions or {}
-  storage.companion_deaths = nil -- (an earlier build's second death book: the one is dead_companions)
   storage.companion_next_id = storage.companion_next_id or 1
   walks.init()
   storage.context_clear_requests = storage.context_clear_requests or {}
@@ -60,15 +55,11 @@ local function init_storage()
   -- before the controller's poll saw the arrival, and its wait would read that as stuck.
   storage.controller_walk_end = storage.controller_walk_end or {}
   storage.controller_walk_open = storage.controller_walk_open or {}
-  -- (0.16.164: a controller command is queued, never refused -- the refusal's upkeep
-  -- yield is gone)
-  storage.busy_refused = nil
-  storage.events = nil -- (an older save's ring of events: the events file alone holds them)
   queues.init()
   task_pool.init()
   activity.init()
   upkeep.init()
-  -- the base map: its first full read queued (a new game, or the map added to an older save)
+  -- the base map: its first full read queued (a new game)
   base_map.start_fill()
 end
 
@@ -98,11 +89,7 @@ script.on_configuration_changed(function()
   init_storage()
   combat_numbers.reset() -- (the prototypes may have changed)
   chest_roles.reapply_store_bars()
-  nest_clear.migrate() -- (an order saved by an older version)
-  combat_errand.migrate() -- (a defence way saved by an older version)
-  move.migrate() -- (a controller's walk under way in an older version)
-  queues.migrate_builds() -- (a build's step aside under way in an older version)
-  roam_marks.migrate() -- (a camp's one work mark of an older version: its companion's now)
+  storage.inventory_watch_last = nil -- (a book nothing keeps any more)
   game.print("[AI Companion] Updated to v" .. MOD_VERSION, u.print_color(u.COLORS.system))
 end)
 

@@ -32,8 +32,9 @@
 --   centre(rec)       -- where the record's group is now: a group on its way (heading: its run per
 --                        tick) carried on from where it was noted, one pursuit time; any other
 --                        where it was seen
---   look(si, p, units) -- a look from `p` that sees the enemy units `units` (threat entries) in
---                        her watch: each group whose ground it sees left is gone
+--   look(si, p, units, cid) -- companion `cid`'s look from `p` that sees the enemy units `units` (threat
+--                        entries) in her watch: each group whose ground it sees left is gone, and
+--                        the units standing in a camp's danger are counted for it (recount)
 --   in_sight_along(si, way, margin, except) -- the booked group (but `except`, a record or a test
 --                        of one) whose units' sight, widened by `margin` tiles, a leg of `way`
 --                        enters at any point, or nil: a walk, a work area. `way` = {xs, ys, n, x1, y1,
@@ -56,6 +57,7 @@
 --                        `camp`'s centre, `camp` among them: what her look will count on that walk
 --                        and in that fight (nest_clear.order_camp judges by it)
 --   id_of(rec)        -- the record's id (given on first ask)
+--   camp_of(id)       -- the booked camp of that id, a row of `camps`, or nil: none, or no camp
 --   names_of(group)   -- the unit counts of `group` by name and its units' reach (below)
 --   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
 --                        that saw its whole place empty -- never one the full ring dropped: its
@@ -448,7 +450,48 @@ function M.note_standing(cid, si, group)
   end
 end
 
-function M.look(si, p, units)
+-- The units of companion `cid`'s look sorted by the camp of `near` each belongs to (camp_among): {[record] =
+-- the list of them}; and whether one of the others is on the run.
+local function by_camp(cid, near, units)
+  local out, running = {}, false
+  for _, one in ipairs(units) do
+    local rec = M.camp_among(near, one.entity.position)
+    if rec then
+      out[rec] = out[rec] or {}
+      table.insert(out[rec], one)
+    else
+      running = running or not motion.stands(cid, one)
+    end
+  end
+  return out, running
+end
+
+-- The units in the camps' dangers at companion `cid`'s look from `p` counted for them: more keep their place
+-- there than were booked, or fewer are there while she sees the camp's whole ground and no unit runs outside
+-- a camp: those that ran out after her are its own still. A camp is often booked from the few units that saw
+-- her; whoever judges its fight (met_on) would send her at a crowd.
+local function recount(cid, si, p, units)
+  local watch = threat.WATCH
+  local near = M.camps_near(si, { x1 = p.x - watch, y1 = p.y - watch, x2 = p.x + watch, y2 = p.y + watch })
+  if #near == 0 then
+    return
+  end
+  local camps, running = by_camp(cid, near, units)
+  for rec, there in pairs(camps) do
+    local still = {}
+    for _, one in ipairs(there) do
+      still[#still + 1] = motion.stands(cid, one) and one or nil
+    end
+    local booked = rec.units or 0
+    local fewer = not running and #there < booked and roam_look.whole_circle(rec, rec, p)
+    local seen = #still > booked and still or (fewer and there)
+    if seen then
+      rec.units, rec.names = #seen, (M.names_of({ units = seen }))
+    end
+  end
+end
+
+function M.look(si, p, units, cid)
   local list = book()
   for i = #list, 1, -1 do
     local rec = list[i]
@@ -462,6 +505,7 @@ function M.look(si, p, units)
       table.remove(list, i)
     end
   end
+  recount(cid, si, p, units)
 end
 
 function M.fight(si, p, on)
@@ -519,24 +563,38 @@ function M.gone(si)
   return out
 end
 
+-- The booked camp `rec` as `camps` and `camp_of` tell it.
+local function row_of(rec)
+  local first = marks.of(rec)[1]
+  return {
+    id = M.id_of(rec),
+    x = rec.x,
+    y = rec.y,
+    radius = rec.radius,
+    units = rec.units or 0,
+    names = rec.names or {},
+    looks = rec.looks,
+    holds_work = first and first.text,
+  }
+end
+
 function M.camps(si)
   local out = {}
   for _, rec in ipairs(book()) do
     if rec.si == si and is_camp(rec) and live(rec) then
-      local first = marks.of(rec)[1]
-      out[#out + 1] = {
-        id = M.id_of(rec),
-        x = rec.x,
-        y = rec.y,
-        radius = rec.radius,
-        units = rec.units or 0,
-        names = rec.names or {},
-        looks = rec.looks,
-        holds_work = first and first.text,
-      }
+      out[#out + 1] = row_of(rec)
     end
   end
   return out
+end
+
+function M.camp_of(id)
+  for _, rec in ipairs(book()) do
+    if rec.id == id and is_camp(rec) and live(rec) then
+      return row_of(rec)
+    end
+  end
+  return nil
 end
 
 return M

@@ -7,6 +7,7 @@
 -- hers, and the most she holds of an item while she supplies nothing (P8).
 local F = require("commands.upkeep_feeds")
 local priority = require("commands.priority")
+local Fuel = require("commands.fuel_items")
 
 local M = {}
 
@@ -171,7 +172,7 @@ function M.fuel_seconds(e, fuel)
     return nil
   end
   local inv = burner.inventory
-  local energy = (burner.remaining_burning_fuel or 0) + F.inventory_fuel(inv)
+  local energy = (burner.remaining_burning_fuel or 0) + Fuel.energy(inv)
   local full = energy
   for i = 1, #inv do
     local stack = inv[i]
@@ -308,7 +309,7 @@ function M.chest_need(group, target_s, fuel, filling)
     return nil
   end
   local chest = group.chest
-  local held_j = F.inventory_fuel(chest.get_inventory(defines.inventory.chest))
+  local held_j = Fuel.energy(chest.get_inventory(defines.inventory.chest))
   local stack_j = proto.stack_size * proto.fuel_value
   local t = (group.energy + held_j) / (group.usage * 60)
   -- (its target and the low mark: min(target_s, what a full chest and their fuel

@@ -12,13 +12,18 @@
 --   and the pool goes on with her next; no fight held it, so none is counted: the hold's bound is
 --   the camp's (camp_hold) or the waves' (wave_guard);
 -- - refused past that bound: the step fails with that cause;
+-- - out of the base while she is called home (combat_defend.may_work_at): the step dropped and passed
+--   over as the dispatch passes one over whose place is known (task_book.pass_over);
 -- - past it with a way round: a walk just set is led by it, one she is on starts afresh from here.
 local camp_hold = require("commands.camp_hold")
 local common = require("commands.task_pool_tick_common")
+local defend = require("commands.combat_defend")
 local ground = require("commands.combat_flight_ground")
 local nest_way = require("commands.walk_nest_way")
+local recall = require("commands.home_recall")
 local roam_book = require("commands.roam_book")
 local targeting = require("commands.task_pool_targeting")
+local task_book = require("commands.task_book")
 local u = require("commands.init")
 local walk_path = require("commands.walk_path")
 local walks = require("commands.walk")
@@ -110,6 +115,13 @@ function M.look(cid)
     return
   end
   local pos, reach, chosen = goal_of(c, active, t, t.steps[t.cursor], q)
+  -- (away, her dispatch judged the step before it: home first)
+  if not recall.away(cid) and not defend.may_work_at(cid, c.entity, pos) then
+    drop(cid, c, active, t, q)
+    task_book.pass_over(active.task_id, t)
+    wave_guard.look_later(t)
+    return
+  end
   local walk = { q = q, ahead = fresh and math.huge or wave_guard.AHEAD, chosen = chosen }
   local barred = wave_guard.blocks(cid, c.entity, pos, reach, walk, active.task_id)
   if barred and barred.refused then

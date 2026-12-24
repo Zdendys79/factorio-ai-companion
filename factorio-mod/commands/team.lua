@@ -11,7 +11,9 @@
 --      anchor on a tie, the lowest id after that.
 -- A recalled helper (commands/home_recall.lua: out of the base, on her way home) is picked last,
 -- only with no other helper standing, and an idle partner takes her tasks not started whatever
--- her load (hand_over) -- her work does not wait for her walk home.
+-- her load (hand_over) -- her work does not wait for her walk home. Home with the call standing, she is
+-- so for a task whose place is no home of hers only (combat_defend.may_work_at), and passes such a one of
+-- hers on (task_book.passed_over).
 -- The helpers are INTERCHANGEABLE (Zdendys): any of them can do any task, so nothing is bound to
 -- a named one -- a helper that is gone (dead, unavailable) is simply not picked, a task of it
 -- that failed is submitted again and lands on another. Only two things tie a task to a helper:
@@ -20,6 +22,7 @@
 -- helper standing on that surface (none: an error, never a helper on another planet).
 -- With one companion it is that one: nothing changes for a single helper.
 local u = require("commands.init")
+local defend = require("commands.combat_defend")
 local recall = require("commands.home_recall")
 local task_book = require("commands.task_book")
 
@@ -93,6 +96,12 @@ local function load_of(cid, open)
   return (open[cid] or 0) + ((storage.active_step and storage.active_step[cid]) and 1 or 0)
 end
 
+-- Whether a task at `anchor` finds another helper than `cid` first: she is called home, and not there yet
+-- or its place no home of hers.
+local function stays_off(cid, c, anchor)
+  return recall.away(cid) or not defend.may_work_at(cid, c.entity, anchor)
+end
+
 -- Scan the helpers for a task anchored at `anchor`: the nearest one already working in that
 -- area, and the one with the fewest open tasks (then the nearest, then the lowest id).
 -- @return number|nil, table|nil, number|nil, table|nil near_id, near_c, best_id, best
@@ -105,12 +114,12 @@ local function scan(anchor, surface)
       local n = load_of(cid, open)
       local d = anchor and u.distance(c.entity.position, anchor) or 0
       -- 1. already working in that area (with something open): it keeps the area
-      local away = recall.away(cid)
-      if not away and anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
+      local off = stays_off(cid, c, anchor)
+      if not off and anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
         near_id, near_c, near_d = cid, c, d
       end
-      -- 2. the fewest open tasks, then the nearest, then the lowest id (a recalled helper last)
-      local key = (away and 1e15 or 0) + n * 1e9 + d * 1e3 + cid
+      -- 2. the fewest open tasks, then the nearest, then the lowest id (one who stays off last)
+      local key = (off and 1e15 or 0) + n * 1e9 + d * 1e3 + cid
       if best_key == nil or key < best_key then
         best, best_id, best_key = c, cid, key
       end
@@ -149,18 +158,18 @@ function M.pick(anchor, surface, primary)
 end
 
 -- Whether task `t` (id `task_id`) of another helper may pass to idle companion `cid` on
--- `surface`: its helper has more to do (load 2 or more) or is recalled, and ledger.movable holds.
+-- `surface`: its helper has more to do (load 2 or more), is recalled or passes it over for a call, and
+-- ledger.movable holds.
 local function may_take(cid, surface, task_id, t, open, ledger)
   return t.cid ~= cid
-    and (load_of(t.cid, open) >= 2 or recall.away(t.cid))
+    and (load_of(t.cid, open) >= 2 or recall.away(t.cid) or task_book.passed_over(t))
     and (not t.surface or t.surface == surface)
     and ledger.movable(task_id, t)
 end
 
--- The distance from companion `c` to where task `t` works first (its anchor); without one the
+-- The distance from companion `c` to where a task works first (its `anchor`); without one the
 -- farthest of all: a task whose place is not known is taken last.
-local function task_distance(c, t)
-  local anchor = t.anchor or M.anchor_of(t.steps)
+local function task_distance(c, anchor)
   return anchor and u.distance(c.entity.position, anchor) or math.huge
 end
 
@@ -191,8 +200,9 @@ function M.hand_over(cid, c, ledger)
   local surface = c.entity.surface.name
   local best_id, best, best_d = nil, nil, nil
   for task_id, t in task_book.open_of() do
-    if may_take(cid, surface, task_id, t, open, ledger) then
-      local d = task_distance(c, t)
+    local anchor = t.anchor or M.anchor_of(t.steps)
+    if may_take(cid, surface, task_id, t, open, ledger) and defend.may_work_at(cid, c.entity, anchor) then
+      local d = task_distance(c, anchor)
       if better(task_id, d, t, best_id, best_d, best) then
         best_id, best, best_d = task_id, t, d
       end

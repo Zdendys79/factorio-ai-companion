@@ -8,7 +8,8 @@
 -- - her read reach (combat_threat.read_reach: a fight -- not healing -- reads her watch; idle and
 --   heal her gun's range, or her sight as a guard or unarmed); the read (`rule.skipped`: her
 --   clearing's own structures) and the units that joined it (combat_threat.joined);
--- - each camp whose whole place she sees counted (roam_book.look: one seen empty is gone);
+-- - each camp whose whole place she sees judged (roam_book.look: one seen empty is gone, the units that
+--   stand in one counted for it);
 -- - whether what she watches is a threat to her now (combat_still.threat: asked at every look, in
 --   every state; one that is not is booked), its answer the read's and the watch's `threat`;
 -- - a threat she cannot kill in her watch (in every state: a heal reads no farther than her gun
@@ -28,7 +29,7 @@ function M.read(cid, e, rec, kit, nums, guard)
   local group, wide, found = threat.read(e, kinds, reach, rule.skipped(cid, rec))
   -- (judged on every unit that joins the fight: a spawner's call for help of one of its units)
   group, wide = threat.joined(e, group, wide, kinds)
-  roam_book.look(e.surface.index, e.position, wide.units)
+  roam_book.look(e.surface.index, e.position, wide.units, cid)
   local why = #wide.units > 0 and still.threat(cid, e, wide) or nil
   local outnumbered = why and not rule.killable(e, wide, kit, nums)
   if outnumbered or (not rec and #group.units + #group.worms > 0) then

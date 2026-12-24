@@ -6,8 +6,7 @@
 --
 -- Kept in storage.base_map:
 --   entries = {[unit_number] = {entity, name, type, surface, force, x, y, cell, player}}
---             (player: a human player placed it -- entity_at.player_built; nil in an older
---             save's entries: read as false)
+--             (player: a human player placed it -- entity_at.player_built)
 --   cells   = {[surface index] = {[cell key] = {[unit_number] = true}}} (CELL-tile squares)
 --   types   = {[type] = {[unit_number] = true}}
 --   ring    = the last RING changes {seq, op ("+" / "-"), unit, name, x, y, surface, player},
@@ -27,6 +26,7 @@
 local u = require("commands.init")
 local entity_at = require("commands.entity_at")
 local nearest = require("commands.nearest")
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -67,7 +67,7 @@ local NOT_BASE = {
   "container",
 }
 
--- The map's storage table, made (and its parts added) on first use: nil-safe for any older save.
+-- The map's storage table, made on first use.
 function M.book()
   local b = storage.base_map or {}
   for _, k in ipairs({ "entries", "cells", "types", "ring", "bounds" }) do
@@ -98,7 +98,7 @@ end
 local function note(b, op, unit, entry)
   b.seq = b.seq + 1
   local ring = b.ring
-  ring[#ring + 1] = { b.seq, op, unit, entry.name, entry.x, entry.y, entry.surface, entry.player == true }
+  ring[#ring + 1] = { b.seq, op, unit, entry.name, entry.x, entry.y, entry.surface, entry.player }
   if #ring > M.RING then
     table.remove(ring, 1)
   end
@@ -343,13 +343,12 @@ function M.nearest(surface, position, radius, types, force, accept)
   return nearest.closest_in(found, position, accept)
 end
 
-local CHEST_TYPES = { "container", "logistic-container" }
 -- how far from a chest's spot its centre may lie: half a tile, never the next tile's chest
 local CHEST_RADIUS = 0.5
 
 -- The chest standing at `spot` ({x, y}), or nil: the one answer to "which chest is meant there".
 function M.chest_at(surface, spot)
-  return M.nearest(surface, spot, CHEST_RADIUS, CHEST_TYPES)
+  return M.nearest(surface, spot, CHEST_RADIUS, kinds.CHESTS)
 end
 
 -- How far from a tile the centre of a building covering it may lie: a rocket silo's (9x9)
@@ -410,7 +409,7 @@ local function read_area(surface, area, quiet)
   end
 end
 
--- The first full read of every surface (a new game, or the map added to an old save) queued:
+-- The first full read of every surface (a new game) queued:
 -- every generated chunk, read FILL_CHUNKS a tick (fill_step) so a large base never stalls one.
 function M.start_fill()
   local b = M.book()

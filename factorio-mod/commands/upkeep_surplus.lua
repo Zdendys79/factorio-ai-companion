@@ -36,8 +36,7 @@
 -- src/rl/ore_station_ops.py). Any surplus no target takes while her
 -- inventory is at its floor (inventory_watch.FLOOR) goes into an emergency surplus chest the mod
 -- places itself (upkeep_emergency.lua), its role set for the item, so the next put-away finds
--- it; her inventory is reported tight too (inventory_watch.report: information only). Nothing is
--- discarded.
+-- it. Nothing is discarded.
 -- A room request (upkeep_room.lua: an ensure_item step, a walk or the controller waiting
 -- for empty slots) puts away the item she holds most stacks of beyond those same needs, also while a
 -- build of hers is ready; a clearing whose inventory is full takes the same answer to its chest itself
@@ -107,7 +106,7 @@ function M.init()
   --   search = {[cid] = {[item] = the wait of its next store search (back_off)}}, hold = {[cid] =
   --   {[item] = {count, until}}} (controller_hold.lua), emergency = {[cid] = the wait of the
   --   next emergency chest's try} (upkeep_emergency.lua), since = {[cid] = {[item] = the
-  --   tick her surplus of it rose above its keep}}} (a save from before "since" gets it here)
+  --   tick her surplus of it rose above its keep}}}
   return Part.record(
     "surplus",
     { "tasks", "into", "backoff", "search", "asked", "hold", "emergency", "since" }
@@ -127,7 +126,7 @@ function M.relief_chest(cid, c, item, count, near)
     Ask.found(cid, item)
     return chest
   end
-  Ask.nowhere(cid, c, item, count, closed)
+  Ask.nowhere(cid, item, count, closed)
   return nil
 end
 
@@ -290,7 +289,7 @@ local function no_target(k, item, surplus, have, closed)
   else
     Ask.no_store(k, item, surplus, have)
   end
-  if InvWatch.report(k.cid, k.inv) then
+  if InvWatch.tight(k.inv) then
     to_emergency_chest(k, item, surplus, "surplus")
   end
 end
@@ -313,9 +312,8 @@ local function judge_item(k, item)
   end
   local surplus = have - target - kept
   k.wanted[item] = surplus
-  -- (her inventory tight -- inventory_watch.FLOOR empty slots or fewer: the surplus is a
-  -- need now, its search not held off)
-  local tight = k.inv.count_empty_stacks() <= InvWatch.FLOOR
+  -- (her inventory tight: the surplus is a need now, its search not held off)
+  local tight = InvWatch.tight(k.inv)
   local search = Part.per(k.s.search, k.cid)
   local held = BackOff.held(search, item) and not tight
   if k.mine[item] or k.open >= M.MAX_TASKS or held then
@@ -400,7 +398,7 @@ local function judge_room(k)
     return
   end
   r.next_try = game.tick + NOSTORE_RESEARCH_TICKS
-  if InvWatch.report(k.cid, k.inv) then
+  if InvWatch.tight(k.inv) then
     to_emergency_chest(k, cands[1].item, Room.amount(cands[1], r, k.inv), "room")
   end
   k.log_once(
@@ -434,13 +432,9 @@ end
 -- still wanted -- a room one while a room request is open, a surplus one while this scan found
 -- the item above its keep --, what of the item may go now by its current keep -- her free count
 -- as a room request gives it (spare_for_room), or above the keep's target and what stays with her
--- (kept_back; none of a fuel with no keep now) -- and why none may (the cancel's reason). A deposit
--- of an older save, of no kind, keeps its own count (wanted while either kind would be).
+-- (kept_back; none of a fuel with no keep now) -- and why none may (the cancel's reason).
 local function deposit_of(k)
   return function(item, t)
-    if t.put_away == nil then
-      return k.wanted[item] ~= nil or k.room_open, math.huge, nil
-    end
     if t.put_away == "room" then
       return k.room_open, spare_for_room(k, item), "the room floor or a build's need"
     end
@@ -455,11 +449,10 @@ local function deposit_of(k)
   end
 end
 
--- An open task's priority kept up to date (aged from the item's surplus-since tick; a task of
--- an older save gets its tick here).
+-- An open task's priority kept up to date (aged from the item's surplus-since tick).
 local function aged_of(k)
   return function(item, t)
-    t.aged_from = Part.per(k.s.since, k.cid)[item] or t.aged_from or game.tick
+    t.aged_from = Part.per(k.s.since, k.cid)[item] or t.aged_from
     t.priority = put_away_priority(t.aged_from)
   end
 end
@@ -545,7 +538,7 @@ function M.room_offer(cid, c, before)
     Ask.found(cid, cand.item)
     return offer_into(k, cand, box)
   end
-  Ask.nowhere(cid, c, cands[1].item, cands[1].free, closed)
+  Ask.nowhere(cid, cands[1].item, cands[1].free, closed)
   return { item = cands[1].item, count = cands[1].free }
 end
 

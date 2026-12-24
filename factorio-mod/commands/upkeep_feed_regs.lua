@@ -12,9 +12,6 @@ local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
--- the word an older version's save holds for a furnace whose hand feeding a belt had ended for good
-local BELT_ENDED = "own"
-
 function M.init()
   -- storage.upkeep.feed_regs = {[unit number] = {recipe = its name, surface = index, at = "x,y"}}
   storage.upkeep = storage.upkeep or {}
@@ -27,12 +24,6 @@ function M.get(e)
   local regs = storage.upkeep and storage.upkeep.feed_regs
   local reg = regs and e.unit_number and regs[e.unit_number]
   return reg and reg.recipe or nil
-end
-
--- Whether an older version's save says that a belt ended the hand feeding of the furnace `e` for good
--- (P4): its feed scan carries that over into its own marks (upkeep_feed_need) before prune drops it.
-function M.belt_ended(e)
-  return M.get(e) == BELT_ENDED
 end
 
 -- The one item ingredient of a recipe, or nil.
@@ -85,12 +76,12 @@ function M.register(c, x, y, recipe)
 end
 
 -- Drop the registrations of `surface_index` whose furnace is gone (`present` holds the unit numbers its
--- scan saw) or that name no recipe of the game (a mod's removed; an older version's words). Another
--- surface's wait for its own scan, which reads them first.
+-- scan saw) or that name no recipe of the game (a mod's removed). Another
+-- surface's wait for its own scan.
 function M.prune(surface_index, present)
   local regs = M.init()
   for unit, reg in pairs(regs) do
-    local kept = present[unit] and reg.recipe and prototypes.recipe[reg.recipe]
+    local kept = present[unit] and prototypes.recipe[reg.recipe]
     if reg.surface == surface_index and not kept then
       regs[unit] = nil
     end

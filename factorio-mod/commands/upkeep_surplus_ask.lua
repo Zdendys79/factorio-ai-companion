@@ -12,12 +12,11 @@
 --   closed(cid, item, why) -- the chests of the item with room are closed to her (`why`:
 --     surplus_target): it waits and is named no more (P9: a further chest only when none
 --     has room), logged once per LOG_TICKS; hold_search(k, item) holds its next search off
---   nowhere(cid, c, item, count, closed) -- no chest takes `count` of what a full output or a
+--   nowhere(cid, item, count, closed) -- no chest takes `count` of what a full output or a
 --     clearing of hers gives: asked for as planner does, or told as `closed` when one with room is
---     only closed to her (`closed`: why); her inventory reported when at its floor
+--     only closed to her (`closed`: why)
 --   `k`: the surplus scan's record (s, cid, log_once)
 local BackOff = require("commands.back_off")
-local InvWatch = require("commands.inventory_watch")
 local Logs = require("commands.upkeep_logs")
 local Part = require("commands.upkeep_part")
 
@@ -46,12 +45,8 @@ function M.found(cid, item)
   Part.per(record().asked, cid)[item] = nil
 end
 
--- Whether `ask` still stands, `since` the companion's surplus-since tick of its item now (an older
--- save's ask, a bare tick, never does).
+-- Whether `ask` still stands, `since` the companion's surplus-since tick of its item now.
 local function stands(ask, since)
-  if type(ask) ~= "table" then
-    return false
-  end
   if ask.since then
     return ask.since == since
   end
@@ -82,16 +77,11 @@ function M.closed(cid, item, why)
       .. "no further chest asked", item, why))
 end
 
-function M.nowhere(cid, c, item, count, closed)
+function M.nowhere(cid, item, count, closed)
   if closed then
     M.closed(cid, item, closed)
   else
     M.planner(cid, item, count)
-  end
-  -- (a character with no main inventory has none to report)
-  local inv = c.entity.get_main_inventory()
-  if inv then
-    InvWatch.report(cid, inv)
   end
 end
 

@@ -204,8 +204,9 @@ end
 -- Whether an entity a character collides with stands on the box (half-size `half`, default 0.3: her
 -- box 0.2 plus a margin) round c, `ignore` left out: its collision mask shares a layer with the character's
 -- (player, train, is_object -- an offshore pump on the shore has no "player" layer, a
--- train neither), the game's own rule for two colliding masks.
-function M.char_spot_taken(surf, c, ignore, half)
+-- train neither), the game's own rule for two colliding masks. `for_good`: only by what stays there --
+-- another character moves on.
+function M.char_spot_taken(surf, c, ignore, half, for_good)
   local h = half or 0.3
   local mine = prototypes.entity["character"].collision_mask.layers
   for _, e in
@@ -213,7 +214,7 @@ function M.char_spot_taken(surf, c, ignore, half)
       area = { { c.x - h, c.y - h }, { c.x + h, c.y + h } },
     }))
   do
-    if e ~= ignore then
+    if e ~= ignore and not (for_good and e.type == "character") then
       local mask = e.prototype.collision_mask
       for layer in pairs(mask and mask.layers or {}) do
         if mine[layer] then

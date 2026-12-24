@@ -28,7 +28,6 @@ M.debug_respawn_entity = gather.debug_respawn_entity
 M.start_build = build.start_build
 M.tick_build_queues = build.tick_build_queues
 M.get_build_status = build.get_build_status
-M.migrate_builds = build.migrate
 
 -- HARVEST + ORPHANED MINING SAFETY NET (see queues_harvest.lua)
 M.start_harvest = harvest.start_harvest
@@ -49,12 +48,6 @@ function M.init()
   storage.gather_queues = storage.gather_queues or {}
   storage.craft_queues = storage.craft_queues or {}
   storage.build_queues = storage.build_queues or {}
-  storage.fuel_queues = nil -- (the fuel round is gone: her upkeep refuels, commands/upkeep.lua)
-  storage.combat_queues = nil -- (the old attack queue is gone: commands/combat_loop.lua)
-  storage.belt_queues = nil -- (the pipe route queue is gone: Python plans and lays pipes)
-  storage.splitters_on_purpose = nil -- (a splitter's settings are its placing's: no record of them)
-  storage.mine_diag = nil -- (the gather's per-cycle mining trace is gone)
-  storage.stand_turrets = nil -- (a fight's turrets are read from their owners' books: clearing_turrets.lua)
 end
 
 return M

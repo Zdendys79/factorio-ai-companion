@@ -14,7 +14,9 @@
 -- holds the pool as any walk does; while she has none (a stranding's hold, a refused way held) a
 -- step that would walk her is passed over and kept (home_recall.away; told once a step; no wave's
 -- skip: start_step) and the next is tried, so a step she does where she stands goes on -- no step
--- walks her off while she is called home, none is held by her walk home when it goes on.
+-- walks her off while she is called home, none is held by her walk home when it goes on. Home, the call
+-- still standing, she works at every home place; a step at any other is passed over the same way, looked
+-- at again as a held one is (combat_defend.may_work_at: started, it would only be called back).
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local requests = require("commands.controller_requests")
@@ -56,9 +58,9 @@ end
 
 -- The queues outside the pool whose job holds it, by the name of their hold: a running entry holds;
 -- of those with a read window (`read`: their ended entry waits for its caller's status poll) an entry
--- that ended within it does too -- a pool step could overwrite its result (an entry without
--- run_end_tick, an older save, holds only while running). The one table of them (busy_elsewhere,
--- task_pool_diag.lua).
+-- that ended within it does too -- a pool step could overwrite its result (one without run_end_tick
+-- was stopped with no reader waiting: it holds only while running). The one table of them
+-- (busy_elsewhere, task_pool_diag.lua).
 local HOLDING = {
   { name = "gather", book = "gather_queues", read = true },
   { name = "build", book = "build_queues", read = true },
@@ -71,7 +73,7 @@ local function queue_holds(row, cid)
   if activity.running(q) then
     return true
   end
-  if not row.read or type(q) ~= "table" or q.run_end_tick == nil then
+  if not (row.read and q and q.run_end_tick) then
     return false
   end
   return game.tick - q.run_end_tick < read_window()
@@ -163,10 +165,12 @@ local function start_step(cid, c, task_id)
   local here = c.entity.position
   if pos and (not targeting.in_reach(c.entity, step, pos, here) or not stand_spot.may_stop(c.entity)) then
     if recall.away(cid) then -- (called home or stranded: a step that walks her waits, kept: home first)
-      if t.passed_over ~= t.cursor then
-        t.passed_over = t.cursor
-        log(string.format("[ai-companion] [combat] #%d passes task %d over: called home first", cid, task_id))
-      end
+      task_book.pass_over(task_id, t)
+      return false, true
+    end
+    if not defend.may_work_at(cid, c.entity, pos) then
+      task_book.pass_over(task_id, t)
+      wave_guard.look_later(t)
       return false, true
     end
     local ways, refused, cause = nest_way.plan(c.entity, pos, camp_hold.round(cid, task_id))
@@ -200,7 +204,7 @@ local function start_step(cid, c, task_id)
     }
   end
   t.turn_due = nil -- (its turn taken: task_pool_pick.mark_turn_due)
-  task_book.unpark(t) -- (it looks at its wait again itself)
+  task_book.taken_up(t) -- (it looks at its wait again itself)
   return true
 end
 
@@ -335,8 +339,8 @@ end
 -- task_book.held_now); nil when it
 -- does not wait for its turn: a parked task waits for its items (task_book.parked), and whoever she
 -- works for meanwhile takes nothing from it. Why: factorio-ai build_queue_cancel -- such a wait is
--- no stuck task, and at its bound the request holding her is made to yield, or her upkeep chores
--- below it are held for it (/fac_task_turn), or the holder named as why it cannot.
+-- no stuck task, and at its bound her upkeep chores and the builds not above it are held for it
+-- (/fac_task_turn), or the holder named as why it cannot.
 function M.turn_holder(task_id, t)
   if not (t and t.status == "active" and t.cursor <= #t.steps and targeting.task_ready(t)) then
     return nil

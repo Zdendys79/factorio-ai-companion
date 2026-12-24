@@ -36,19 +36,23 @@
 --   asks it before she goes to an attack: commands/combat_defend.lua);
 -- - holds_at(cid, e, at, group, kit, nums): whether she and our gun turrets that fire on what
 --   comes to the place `at` (she stands there) beat `group` -- the camp's reckoning
---   (nest_safety.camp_at) with those turrets as they are loaded (what is in them, not what she
+--   (nest_safety.camp_at) with those turrets as they are loaded (guard_need.loaded_at, not what she
 --   carries: the weakest magazine where they differ), their rounds and hers enough for it, and
 --   she left above her reserve, or alive when the units see her and outrun her (as the judge's stand: no
 --   flight succeeds): whether a group that comes at her there is theirs, or she leaves (combat_aside,
 --   combat_engage_rule.stays). She is reckoned alone: another companion at the same turrets may be
 --   called off them any time, and a step aside too many costs less than a fight lost;
+-- - saves_at(cid, e, at, group, kit, nums): whether she lives through `group` at the place `at` beside those
+--   turrets as they are loaded, though one of them may fall (nest_units_judge.survives_beside), their
+--   rounds and hers enough for it -- unarmed (no `kit`): whether they alone lose none to it, their rounds
+--   enough (nest_units_judge.hold_alone) --: whether a flight goes there or ends there (P28; a lone
+--   turret in a wave's way saves nobody);
 -- - release(cid): her fight over -- its turrets still standing booked for her pick-up
 --   (commands/nest_turret_left.lua: her own mining as a task of hers once their place is off every
 --   seen nest's and wave's danger, at most its TRIES, then a fault); the record dropped.
 -- storage.combat_stand[cid] = {turrets = {{turret}}, told = {[kind] = true}}
 local u = require("commands.init")
 local geometry = require("commands.geometry")
-local numbers = require("commands.combat_numbers")
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
@@ -61,6 +65,8 @@ local nest_clear = require("commands.nest_clear")
 local safety = require("commands.nest_safety")
 local camp_stand = require("commands.camp_stand")
 local backline = require("commands.nest_backline")
+local guard_need = require("commands.guard_need")
+local units = require("commands.nest_units_judge")
 
 local M = {}
 
@@ -294,24 +300,8 @@ local function body_for(e, group)
   return { force = e.force, health = e.health + reserve, max_health = e.max_health }
 end
 
--- The gun turrets loaded with magazines they fire that reach `at`: how many, the rounds in them and
--- their weakest magazine (nil: none stands).
-local function loaded_at(e, at)
-  local count, rounds, weakest = 0, 0, nil
-  local range = prototypes.entity[tools.TURRET].attack_parameters.range
-  for _, one in ipairs(flight_way.armed_turrets(e, at, range)) do
-    local held = one.get_inventory(defines.inventory.turret_ammo).get_contents()[1]
-    if held and judge.fires(held.name) then
-      count, rounds = count + 1, rounds + held.count * prototypes.item[held.name].magazine_size
-      local weaker = not weakest or numbers.round_damage(held.name) < numbers.round_damage(weakest)
-      weakest = weaker and held.name or weakest
-    end
-  end
-  return count, rounds, weakest
-end
-
 function M.holds_at(cid, e, at, group, kit, nums)
-  local count, loaded, ammo = loaded_at(e, at)
+  local count, loaded, ammo = guard_need.loaded_at(e.surface, at)
   if count == 0 then
     return false
   end
@@ -319,6 +309,21 @@ function M.holds_at(cid, e, at, group, kit, nums)
   local lost, seconds, rounds = safety.camp_at({ her }, names_of(group), count, false, ammo)
   -- (what her rounds do not last for is the turrets' to fire)
   return not lost and rounds + math.max(0, seconds * nums.rate - kit.rounds) <= loaded
+end
+
+function M.saves_at(cid, e, at, group, kit, nums)
+  local count, loaded, ammo = guard_need.loaded_at(e.surface, at)
+  if count == 0 then
+    return false
+  end
+  local turret, names = tools.turret(e.force, ammo), names_of(group)
+  if not (kit and nums) then
+    local hold, needed = units.hold_alone(turret, names, count)
+    return hold and needed <= loaded
+  end
+  local her = { cid = cid, e = e, kit = kit, nums = nums }
+  local lives, rounds = units.survives_beside(her, names, { turret = turret, count = count })
+  return lives and rounds <= loaded + kit.rounds
 end
 
 function M.ready(cid, e, group, kit, nums, reach)

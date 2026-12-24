@@ -9,12 +9,12 @@
 -- serving), fills ("fuel" / "insert"), item, x, y, supply: "broken" -- its line delivered nothing
 -- (the fuel upkeep's down book) -- or "none"}; an entry lives KEEP_TICKS past its last serving and
 -- only while something still stands there.
--- - init(): the books an older version kept by companion taken into the base's one;
 -- - note(cid, key, t, serving): a finished fuel task booked;
 -- - hand_mode(surface): whether the base on `surface` is fed by hand now;
 -- - status(cid): the list for /fac_upkeep, of her current surface.
 local base_map = require("commands.base_map")
 local pos_key = require("commands.map_keys").pos_key
+local kinds = require("commands.entity_kinds")
 
 local M = {}
 
@@ -36,23 +36,6 @@ local function surface_book(si)
   up.hand_served = up.hand_served or {}
   up.hand_served[si] = up.hand_served[si] or {}
   return up.hand_served[si]
-end
-
--- Why: a save of an older version holds its servings by companion (storage.upkeep.hand[cid][surface
--- index][key], the same entries); without them a base fed by hand would read as fed by belt until
--- its next servings. What: them taken into the base's book, each place's newest serving.
-function M.init()
-  local up = storage.upkeep
-  for _, surfaces in pairs(up.hand or {}) do
-    for si, served in pairs(surfaces) do
-      local book = surface_book(si)
-      for key, h in pairs(served) do
-        local newer = h.tick and h.x and h.y and (not book[key] or book[key].tick < h.tick)
-        book[key] = newer and h or book[key]
-      end
-    end
-  end
-  up.hand = nil
 end
 
 -- Whether the entry `key` of `surface`'s book still holds (module header); one that does not is
@@ -94,7 +77,7 @@ end
 -- waits for it: factorio-ai src/rl/clear_base_hold.py).
 local function out_of_fuel(surface, h)
   if h.fills == "insert" then
-    local box = base_map.nearest(surface, h, SAME_SPOT, "container")
+    local box = base_map.nearest(surface, h, SAME_SPOT, kinds.PLAIN_CHESTS)
     local chest = box and box.get_inventory(defines.inventory.chest)
     return chest ~= nil and chest.is_empty()
   end

@@ -24,19 +24,14 @@
 --                               book no longer keeps, past RING); over: GAP passed since its
 --                               last hit; ruins: those not standing again; turrets: the players'
 --                               ammo turrets within a gun turret's range of its first hit; needs:
---                               the gun turrets that side needs against the crowd at the nest that
---                               faces it with the rounds in those turrets (commands/guard_need.lua; 0:
---                               none known), magazine: the one they are to fire, research: what makes even
---                               that one hurt the crowd (both none at 0); guards:
+--                               the gun turrets that side needs with the rounds in those turrets against
+--                               the nests it faces, its wave's among them (commands/base_fronts.lua
+--                               asked_at; none: not known), least: those it needs even once each fires
+--                               the magazine asked for (guard_need.guard_of), magazine: that one, research:
+--                               what makes even that one hurt the crowd; guards:
 --                               the same count of turrets at the point x,y of surface 1, when one is asked
 --                               ("-" stands for no ids); base: the players' force's spawn;
---                               polluted_nests: the seen nests' chunks of surface 1 the pollution
---                               reaches or nears within FRONT tiles (a wave is coming); fronts:
---                               one {x, y, ex, ey, turrets, needs, magazine,
---                               research} each -- the nest, the
---                               base's building nearest it (ex, ey: the edge a wave comes at) and the
---                               players' ammo turrets within a gun turret's range of that edge, needs against
---                               that nest's crowd
+--                               polluted_nests, fronts: commands/base_fronts.lua
 --
 -- area(rec)                     -> where the attack `rec` stands: {x, y, spread}, the centre and
 --                                  half-diagonal of the box of what it hit
@@ -49,12 +44,16 @@
 -- wave_of(id)                   -> the wave attack `id` belongs to: the id of its first attack
 local u = require("commands.init")
 local geometry = require("commands.geometry")
+local base_fronts = require("commands.base_fronts")
 local base_map = require("commands.base_map")
 local chest_roles = require("commands.chest_roles")
 local clearing_turrets = require("commands.clearing_turrets")
 local combat_threat = require("commands.combat_threat")
 local command_args = require("commands.command_args")
 local guard_need = require("commands.guard_need")
+local nest_waves = require("commands.nest_waves")
+local kinds = require("commands.entity_kinds")
+local Fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -64,7 +63,6 @@ M.RUINS_MAX = 32 * 32 -- lost buildings an attack keeps as they stood: a chunk o
 M.HOT_TICKS = 1200 -- a wave is at the base while its last hit is this recent
 M.WAY_STEP = 16 -- tiles between the points of a way looked at
 M.REPLY_MAX = 20 -- attacks one /fac_threats reply carries (RCON's reply stays small)
-M.FRONT = 64 -- tiles: a nest this near the pollution's edge (two chunks) is reached within minutes
 local ENEMY = "enemy"
 -- types no attack on the base hits (the enemies' own, trees and rocks): left out of
 -- on_entity_damaged by the game itself (base_map.keeps judges the rest); a character's damage
@@ -77,7 +75,7 @@ for i, kind in ipairs(NOT_BASE) do
   M.DAMAGE_FILTERS[i] = { filter = "type", type = kind, invert = true, mode = i > 1 and "and" or nil }
 end
 
--- The book (made, and its parts added, on first use: nil-safe for any older save).
+-- The book, made on first use.
 function M.book()
   local b = storage.attack_book or {}
   b.next_id = b.next_id or 0
@@ -112,15 +110,6 @@ local function going_on(b, key)
   return rec and game.tick - rec.last <= M.GAP and rec or nil
 end
 
--- The wave the attack `rec` belongs to and that wave's first tick (its own in an older save).
-local function wave_of(rec)
-  return rec.wave or rec.id
-end
-
-local function began_of(rec)
-  return rec.began or rec.first
-end
-
 -- The attack going on now on surface `si` whose box grown by the watch holds the point `p`, the
 -- last hit first: a new attack at `p` is of its wave. Nil when none does.
 local function same_wave(b, si, p)
@@ -152,8 +141,8 @@ local function attack_on(e)
   local of_wave = same_wave(b, e.surface.index, e.position)
   rec = {
     id = b.next_id,
-    wave = of_wave and wave_of(of_wave) or b.next_id,
-    began = of_wave and began_of(of_wave) or game.tick,
+    wave = of_wave and of_wave.wave or b.next_id,
+    began = of_wave and of_wave.began or game.tick,
     surface = e.surface.index,
     cx = cx,
     cy = cy,
@@ -224,7 +213,7 @@ end
 
 function M.wave_of(id)
   local rec = M.book().attacks[id]
-  return rec and wave_of(rec) or id -- (one trimmed: a wave of its own)
+  return rec and rec.wave or id -- (one trimmed: a wave of its own)
 end
 
 function M.wave_on_way(si, a, b, margin)
@@ -285,6 +274,7 @@ function M.on_damaged(ev)
     rec.kinds[kind] = (rec.kinds[kind] or 0) + 1
     rec.damage = rec.damage + ev.final_damage_amount
     rec.last = game.tick
+    nest_waves.note(rec.wave, rec, ev.entity.surface, ev.entity.position)
   end
 end
 
@@ -316,23 +306,17 @@ function M.on_died(ev)
   end
 end
 
--- The name of what a filter or a furnace's last recipe names (`one`: {name = its name or its
--- prototype}), or nil: none.
-local function named(one)
-  local name = one and one.name
+-- The name of what an inserter's filter names (`filter`: {name = its name or its prototype}), or
+-- nil: none.
+local function named(filter)
+  local name = filter and filter.name
   return type(name) == "string" and name or (name and name.name) or nil
 end
 
 -- The recipe machine `e` works or (a furnace) last worked, by name, or nil.
 local function recipe_of(e)
-  if e.type ~= "assembling-machine" and e.type ~= "furnace" then
-    return nil
-  end
-  local recipe = e.get_recipe()
-  if recipe then
-    return recipe.name
-  end
-  return named(e.type == "furnace" and e.previous_recipe)
+  local recipe = kinds.IS_MAKER[e.type] and Fit.of_machine(e)
+  return recipe and recipe.name or nil
 end
 
 -- The items the inserter `e` takes only, "a|b|..." (inserter_filter.items' form), or nil: no
@@ -387,11 +371,11 @@ function M.ruin(e)
 end
 
 -- The ruins of the attack `rec` not standing again, the players' ammo turrets guarding it and its
--- need (guard_need.facing).
+-- need (guard_need.guard_of against every nest it faces: base_fronts.asked_at).
 local function after(rec)
   local surface = game.surfaces[rec.surface]
   if not (surface and rec.hx) then
-    return {}, 0, { turrets = 0 }
+    return {}, 0, {}
   end
   local fallen = {}
   for _, ruin in ipairs(rec.ruins or {}) do
@@ -400,8 +384,9 @@ local function after(rec)
     end
   end
   local side = { x = rec.hx, y = rec.hy }
-  local guards, fired = guard_need.guards_at(surface, side)
-  return fallen, guards, guard_need.facing(surface, side, fired)
+  return fallen, guard_need.guard_of(surface, side, function(fired)
+    return base_fronts.asked_at(surface, side, fired)
+  end)
 end
 
 -- The buildings past RUINS_MAX the attack `rec`, over, lost: logged once, how many.
@@ -430,8 +415,8 @@ local function reply_of(rec)
     sx = rec.sx,
     sy = rec.sy,
     box = rec.x1 and { rec.x1, rec.y1, rec.x2, rec.y2 } or nil,
-    wave = wave_of(rec),
-    began = began_of(rec),
+    wave = rec.wave,
+    began = rec.began,
     first = rec.first,
     last = rec.last,
     over = over,
@@ -441,6 +426,7 @@ local function reply_of(rec)
     ruins = ruins,
     turrets = turrets,
     needs = need.turrets,
+    least = need.least,
     magazine = need.magazine,
     research = need.research,
   }
@@ -483,65 +469,6 @@ function M.answer(since, asked)
   return attacks, gone
 end
 
--- Whether the pollution stands within FRONT tiles of (x, y): one look a chunk.
-local function polluted_near(surface, x, y)
-  for dx = -M.FRONT, M.FRONT, 32 do
-    for dy = -M.FRONT, M.FRONT, 32 do
-      if surface.get_pollution({ x + dx, y + dy }) > 0 then
-        return true
-      end
-    end
-  end
-  return false
-end
-
--- The base's building on surface 1 nearest (x, y) (base_map's entries), or nil.
-local function edge_toward(x, y)
-  local best, nearest = nil, math.huge
-  for _, entry in pairs((storage.base_map or {}).entries or {}) do
-    local d = (entry.x - x) ^ 2 + (entry.y - y) ^ 2
-    if entry.surface == 1 and entry.type ~= "ammo-turret" and d < nearest then
-      best, nearest = entry, d
-    end
-  end
-  return best
-end
-
--- The front of a nest at (x, y) (module header), or nil when the base has no building yet.
-local function front_of(surface, x, y)
-  local edge = edge_toward(x, y)
-  if not edge then
-    return nil
-  end
-  local guards, fired = guard_need.guards_at(surface, edge)
-  local need = guard_need.of_nest(surface, { x = x, y = y }, fired)
-  return {
-    x = x,
-    y = y,
-    ex = edge.x,
-    ey = edge.y,
-    turrets = guards,
-    needs = need.turrets,
-    magazine = need.magazine,
-    research = need.research,
-  }
-end
-
--- The seen nests' chunks of surface 1 the pollution reaches or nears within FRONT (a wave is
--- coming), one structure a chunk looked at: their count and their fronts.
-local function polluted_nests()
-  local surface, fronts = game.surfaces[1], {}
-  local n = 0
-  for _, chunk in pairs((storage.nest_book or {})[1] or {}) do
-    local _, rec = next(chunk)
-    if rec and polluted_near(surface, rec.x, rec.y) then
-      n = n + 1
-      fronts[#fronts + 1] = front_of(surface, rec.x, rec.y)
-    end
-  end
-  return n, fronts
-end
-
 commands.add_command("fac_threats", nil, function(cmd)
   u.safe_command(function()
     local spawn = game.forces.player.get_spawn_position(game.surfaces[1])
@@ -557,8 +484,8 @@ commands.add_command("fac_threats", nil, function(cmd)
         return -- (told by point_arg)
       end
     end
+    local polluted, fronts = base_fronts.list(game.surfaces[1])
     local attacks, gone = M.answer(tonumber(words[1]) or -1, asked)
-    local polluted, fronts = polluted_nests()
     u.json_response({
       base = { x = spawn.x, y = spawn.y },
       attacks = attacks,
