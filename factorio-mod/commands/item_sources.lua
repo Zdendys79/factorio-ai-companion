@@ -7,11 +7,12 @@
 -- place closed to one of them is closed to all.
 -- What:
 -- - source_inv(e): the inventory a place gives from (a machine's output, a chest's chest);
+-- - held(e, item): how many of `item` the place `e` holds: in that inventory, or standing at a full
+--   belt's end (belt_stock);
 -- - share_of(e, item, task_id): how many of `item` she may take from the place `e`: nothing of one
---   the controller loads itself (upkeep_feed_regs "own" / "loading") or an open stock task (another
---   than `task_id`, the asking step's own) is about to take the item from; a chest its store share
---   (upkeep_feeds.store_share: a coal drill's chest less its partner's keep); a machine all its
---   output, unless an inserter picks from it;
+--   an open stock task (another than `task_id`, the asking step's own) is about to take the item
+--   from; a chest its store share (upkeep_feeds.store_share: a coal drill's less its partner's keep);
+--   a full belt's end all that stands there; a machine all its output, unless an inserter picks from it;
 -- - share_there(e, item, task_id): how many she may take once she has come to `e`: its share_of, and
 --   of a line's furnace (every inserter picking from it drops onto a belt) the output too: what the
 --   belt cannot take stays in it, and she may take plates from a furnace nearer than the supply
@@ -34,8 +35,9 @@
 --   is closed for UNREACHABLE_TICKS (true: closed now); note_take(place): she took from it, its
 --   misses forgotten; left_out(e): whether it stands in that book.
 local u = require("commands.init")
+local belt_stock = require("commands.belt_stock")
 local F = require("commands.upkeep_feeds")
-local Regs = require("commands.upkeep_feed_regs")
+local links = require("commands.machine_links")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local pos_key = require("commands.map_keys").pos_key
 
@@ -47,6 +49,8 @@ M.UNREACHABLE_TICKS = 18000 -- how long a place no walk reached stays closed
 
 local MACHINE_TYPES = { furnace = true, ["assembling-machine"] = true }
 M.SOURCE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container" }
+-- (with a belt's full end, which is a place only where a drill of ours feeds it: supply_stores.belt_ends)
+M.PLACE_TYPES = { "furnace", "assembling-machine", "container", "logistic-container", "transport-belt" }
 
 function M.all_places(c)
   return c.entity.surface.find_entities_filtered { type = M.SOURCE_TYPES, force = c.entity.force }
@@ -56,6 +60,14 @@ function M.source_inv(e)
   return e.get_inventory(
     MACHINE_TYPES[e.type] and defines.inventory.crafter_output or defines.inventory.chest
   )
+end
+
+function M.held(e, item)
+  if e.type == "transport-belt" then
+    return belt_stock.count(e, item)
+  end
+  local inv = M.source_inv(e)
+  return inv and inv.get_item_count(item) or 0
 end
 
 -- Whether an open stock task of any companion (storage.upkeep.stock, upkeep_stock.lua) takes `item`
@@ -73,42 +85,34 @@ local function claimed(place, item, own)
   return false
 end
 
--- Whether the inserter `ins` drops onto a belt.
-local function drops_on_belt(ins)
-  for _, e in pairs(ins.surface.find_entities_filtered { position = ins.drop_position }) do
-    if F.BELT_TYPES[e.type] then
-      return true
-    end
-  end
-  return false
-end
-
 -- Whether `e` is a line's furnace: inserters pick from it, each onto a belt -- none into a machine or
 -- a chest, whose supply its output is.
 local function line_furnace(e)
   local feeds_belt = false
-  for _, ins in pairs(e.type == "furnace" and F.sources_around(e) or {}) do
-    if F.takes_from(ins, e) then
-      if not drops_on_belt(ins) then
-        return false
-      end
-      feeds_belt = true
+  for _, ins in ipairs(e.type == "furnace" and links.out_of(e) or {}) do
+    local into = links.target_of(ins)
+    if into and not F.BELT_TYPES[into.type] then
+      return false
     end
+    feeds_belt = feeds_belt or into ~= nil
   end
   return feeds_belt
 end
 
 -- How many of `item` the place `e` gives (module header); `with_line`: a line's furnace too.
 local function share(e, item, task_id, with_line)
-  if Regs.own(e) or claimed(pos_key(e.position), item, task_id) then
+  if claimed(pos_key(e.position), item, task_id) then
     return 0
+  end
+  if e.type == "transport-belt" then
+    return M.held(e, item)
   end
   if not MACHINE_TYPES[e.type] then
     return F.store_share(e, item)
   end
   local inv = M.source_inv(e)
   local count = inv and inv.get_item_count(item) or 0
-  if count > 0 and (not F.picked_from(e) or (with_line and line_furnace(e))) then
+  if count > 0 and (not links.picked_from(e) or (with_line and line_furnace(e))) then
     return count
   end
   return 0

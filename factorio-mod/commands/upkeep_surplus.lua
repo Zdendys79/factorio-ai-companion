@@ -1,21 +1,23 @@
--- Her surplus (factorio-ai docs/stores_and_buffers.md; Zdendys: her stock of every
--- directly handled material is half to one stack, target 70 %; hand crafting needs no
--- huge stocks). Called by the upkeep's scan (commands/upkeep.lua) every SCAN_TICKS for a
--- companion with upkeep on.
+-- Her surplus put away (factorio-ai docs/stores_and_buffers.md; docs/game_principles.md P8). Called by
+-- the upkeep's scan (commands/upkeep.lua) every SCAN_TICKS for a companion with upkeep on.
 --
--- Every item she holds (ore and modules: none kept; coal and wood above their keeps, upkeep_fuel_keep) -- her
--- stock items (upkeep_stock: plates, steel, bricks) only above STOCK_KEEP stacks, their own band lies
--- below -- : above KEEP_SHARE of a stack (a placeable item: PLACEABLE_KEEP stacks)
--- in her inventory, less what open tasks reserved, the surplus down to TARGET_SHARE of a
--- stack below that keep goes -- by chest role, Zdendys's two kinds (chest_roles.lua) --
--- into the item's store while it has room; only with every store of it full (or none)
--- into a surplus chest of it at a consumer or a belt's start, else a central one; the
--- nearest within RADIUS in each rank; never a chest without a role, nor one marked the
+-- What is surplus: of every item she holds, less what open tasks reserved, what lies above its keep --
+-- what she holds at most while she supplies nothing (upkeep_need.idle_stacks: two stacks of every
+-- material and intermediate; ore and modules none; coal and wood upkeep_fuel_keep's) -- raised by
+-- what stays with her beyond it (upkeep_kept_back.lua): what a ready build / relocate / dismantle task
+-- of hers still places or crafts its parts from, coal and wood among them, and what a clearing asks her
+-- to carry. The rest goes, down to MARGIN of a stack below that keep -- also while a build is
+-- ready, as the build queue keeps one ready nearly all the time. What the controller holds
+-- (controller_hold.lua, /fac_upkeep_hold: parts made ahead for a build of several steps, a build's
+-- fetched stock, owner "queue" the queued builds' claims) is none until its deadline.
+-- Where it goes, by chest role (chest_roles.lua): into the item's store while it has room; only with
+-- every store of it full (or none) into a surplus chest of it at a consumer or a belt's start, else a
+-- central one; the nearest within RADIUS in each rank; never a chest without a role, nor one marked the
 -- controller's own; with none of it with room within RADIUS, the best one anywhere on the
 -- surface (P8: a far chest is a valid target -- the put-away's growing priority decides
 -- when she walks there). With
--- none with room anywhere on the surface a job-end event {kind "surplus", id
--- "<cid>:<item>"} asks Python for a surplus chest (logged once per NOSTORE_LOG_TICKS; a
+-- none with room anywhere on the surface the item is named to Python in the status until a search
+-- finds one or the surplus is gone (upkeep_surplus_ask; logged once per NOSTORE_LOG_TICKS; a
 -- chest is full whether in her reach or not: P8, P9); while one with room is only closed to her
 -- (item_sources.open_place: a danger, no walk reached it) the surplus waits for it, logged with
 -- why, and nothing is asked. One "insert"
@@ -23,19 +25,10 @@
 -- from when the surplus first rose above her keep, is never reset while it stays above it
 -- and raises the priority exponentially): PRIORITY doubled every DOUBLING_TICKS since the
 -- item's surplus-since tick (put_away_priority), kept up to date on every scan -- a
--- re-submitted task keeps its age; only a surplus fallen to the keep clears the tick.
--- Smoke (factorio-ai data/reports/smoke_no_give_up6.log): a stone drill's relocation
--- picked its old chest up with ~480 stone and she carried 610-658 stone for the rest of
--- the run. While a build / relocate / dismantle task of hers is ready, not the items it still
--- places or crafts its parts from (upkeep_stock.build_parts), coal and wood among them -- every
--- other item, the fuels too, is put away (P14: her wood into the fuel chests), as the build queue
--- keeps a build of hers ready nearly all the time; what Python's queued builds claim is held by
--- the controller (controller_hold, owner "queue": factorio-ai queue_parts_hold.py); an open
+-- re-submitted task keeps its age; only a surplus fallen to the keep clears the tick. An open
 -- deposit, walked to or not, is capped every scan at what may go now, cancelled with none
 -- (upkeep_surplus_open.lua: a hold that came after it was planned). A failed task holds its chest
--- off for that item (upkeep_part.hold_off). What the controller holds for a build of its
--- own (controller_hold.lua, /fac_upkeep_hold: parts it made ahead for a build of several
--- steps, a build's stock fetched for it) is no surplus until the hold's deadline.
+-- off for that item (upkeep_part.hold_off).
 -- An ore (KEEP_NONE) with no store or surplus chest within RADIUS goes into the nearest
 -- furnace smelting it (ore_furnace.lua; P16); with no such furnace, or every one full, it
 -- waits for one, logged, and its surplus chest is asked of Python -- P9: the ore's surplus
@@ -43,20 +36,22 @@
 -- src/rl/ore_station_ops.py). Any surplus no target takes while her
 -- inventory is at its floor (inventory_watch.FLOOR) goes into an emergency surplus chest the mod
 -- places itself (upkeep_emergency.lua), its role set for the item, so the next put-away finds
--- it; her inventory is reported tight too (inventory_watch.report: information only, nobody
--- needs to answer it). Nothing is discarded.
+-- it; her inventory is reported tight too (inventory_watch.report: information only). Nothing is
+-- discarded.
 -- A room request (upkeep_room.lua: an ensure_item step, a walk or the controller waiting
--- for empty slots) puts away the item she holds most stacks of, also while a build of
--- hers is ready -- into a chest anywhere on the surface when none within RADIUS has room.
+-- for empty slots) puts away the item she holds most stacks of beyond those same needs, also while a
+-- build of hers is ready; a clearing whose inventory is full takes the same answer to its chest itself
+-- (room_offer).
 local u = require("commands.init")
-local Free = require("commands.free_stock")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
 local Stock = require("commands.upkeep_stock")
+local KeptBack = require("commands.upkeep_kept_back")
 local Ask = require("commands.upkeep_surplus_ask")
 local Hold = require("commands.controller_hold")
 local FuelKeep = require("commands.upkeep_fuel_keep")
+local Need = require("commands.upkeep_need")
 local OreFurnace = require("commands.ore_furnace")
 local Room = require("commands.upkeep_room")
 local InvWatch = require("commands.inventory_watch")
@@ -65,14 +60,13 @@ local Target = require("commands.surplus_target")
 local pos_key = require("commands.map_keys").pos_key
 local priority = require("commands.priority")
 local Open = require("commands.upkeep_surplus_open")
+local free_of, kept_back = KeptBack.free_of, KeptBack.kept_back
 
 local M = {}
 
 M.ITEMS = { "stone", "iron-ore", "copper-ore" }
--- every other item she holds is a surplus above a stack too (factorio-ai
--- docs/stores_and_buffers.md stage 2; Zdendys: hand crafting needs no huge stocks) -- the
--- fuels above their own keeps (commands/upkeep_fuel_keep.lua: coal none while she feeds
--- burners by hand, two stacks after; wood none once a production makes the small poles)
+-- the fuels have keeps of their own (commands/upkeep_fuel_keep.lua: no coal is put away while she
+-- feeds burners by hand; no wood is kept once a production makes the small poles)
 local FUELS = { coal = true, wood = true }
 -- items she keeps none of beyond what tasks reserved and the controller holds (game
 -- rule 11: ore only for a feed she does by hand)
@@ -81,15 +75,8 @@ M.KEEP_NONE = { ["iron-ore"] = true, ["copper-ore"] = true }
 -- carried (factorio-ai P10, P8: one taken out of a drill for a higher level goes to a store
 -- from the first one; Python holds those it fetched for the drills: /fac_upkeep_hold)
 M.KEEP_NONE_TYPES = { module = true }
--- a placeable item (belts, poles, pipes...) Python crafts ahead for its builds: a
--- surplus only above this many stacks (its next routes take it from her hand)
-M.PLACEABLE_KEEP = 1
--- her stock items (plates, steel, bricks: upkeep_stock keeps them between half a stack and
--- 70 %) are a surplus above this many stacks (P8: half a stack to one stack of each material
--- she works with) -- what she holds beyond goes into the store of the item
-M.STOCK_KEEP = 1
-M.KEEP_SHARE = 1.0 -- above this share of a stack: a surplus
-M.TARGET_SHARE = 0.7 -- what she keeps after a deposit
+-- a deposit ends this share of a stack below the keep: a few items more ask for no further walk
+M.MARGIN = 0.3
 M.RADIUS = Target.RADIUS -- (clearing.lua times her walk to a relief chest by it)
 M.PRIORITY = 0.5 -- at the surplus's start: below every upkeep need (their MIN_P and up)
 -- The put-away's priority doubles every DOUBLING_TICKS (30 s) of surplus, so it beats every
@@ -104,6 +91,8 @@ local NOSTORE_LOG_TICKS = Ask.LOG_TICKS
 local NOSTORE_RESEARCH_TICKS = Ask.RESEARCH_TICKS
 -- a room request tries this many of her most held items a scan (each a search)
 local ROOM_TRIES = 3
+-- what a full inventory asks for in the middle of a clearing (upkeep_room.amount): one slot
+local ONE_SLOT = { slots = 1 }
 -- its log books (pruned by the upkeep with its own: commands/upkeep.lua LOG_BOOKS)
 M.LOG_BOOKS = {
   nostore = NOSTORE_LOG_TICKS,
@@ -125,32 +114,20 @@ function M.init()
   )
 end
 
--- The chest that relieves her of `item` now (no back-offs): the nearest role chest of it within
--- RADIUS of `near` (default her), else the nearest anywhere on the surface -- she walks there --,
--- else for an ore the nearest furnace smelting it (ore_furnace); with none that has room Python is
--- asked for a surplus chest (upkeep_surplus_ask.planner; for an ore its chest with its own furnace
--- -- module header; not while one with room is only closed to her: upkeep_surplus_ask.closed), her
--- inventory reported when at its floor, and nil returned. For commands/clearing.lua (her inventory
--- full mid-clearing) and commands/upkeep_relief.lua (a full furnace's output or a unit's full
--- output chest, `near` it) -- the chests ranked by surplus_target.relief_rank (where the builds
--- fetch from first; a better rank anywhere before a worse one near: relief_for).
+-- The chest that relieves a full output of `item` at `near` (default: where she is) now (no
+-- back-offs): the nearest role chest of it within RADIUS, else the nearest anywhere on the surface --
+-- she walks there --, else for an ore the nearest furnace smelting it (ore_furnace); nil with none that
+-- has room (upkeep_surplus_ask.nowhere). For commands/upkeep_relief.lua (a full furnace's output or a
+-- unit's full output chest) -- the chests ranked by surplus_target.relief_rank (where the builds fetch
+-- from first; a better rank anywhere before a worse one near: relief_for).
 function M.relief_chest(cid, c, item, count, near)
   local chest, closed = Target.relief_for(c, item, near)
   chest = chest or (M.KEEP_NONE[item] and Target.ore_furnace(c, item, near))
   if chest then
+    Ask.found(cid, item)
     return chest
   end
-  local asked = M.init().asked
-  if closed then
-    Ask.closed(cid, item, closed)
-  else
-    Ask.planner(asked, cid, item, count)
-  end
-  -- (a character with no main inventory has none to report)
-  local inv = c.entity.get_main_inventory()
-  if inv then
-    InvWatch.report(cid, inv)
-  end
+  Ask.nowhere(cid, c, item, count, closed)
   return nil
 end
 
@@ -163,14 +140,7 @@ local function surplus_items(inv)
     seen[item] = true
   end
   for _, it in pairs(inv.get_contents()) do
-    -- (not her stock items either -- plates, steel, bricks: the stock upkeep keeps their
-    -- band, and Python holds them for its next craft or build -- review: a craft's plates
-    -- fetched, then put away before it ran)
-    if
-      not seen[it.name]
-      and prototypes.item[it.name]
-      and (not Stock.is_stock_item(it.name) or it.count > M.STOCK_KEEP * prototypes.item[it.name].stack_size)
-    then
+    if not seen[it.name] and prototypes.item[it.name] then
       out[#out + 1] = it.name
       seen[it.name] = true
     end
@@ -185,7 +155,7 @@ local function prune(k)
   Part.ended_all(k.mine, function(item, t)
     local key = into[item] and (into[item] .. "|" .. item)
     if key and t.status == "failed" then
-      local ticks = Part.hold_off(off, key, t.error, k.c.entity)
+      local ticks = Part.hold_off(off, key, t.cause, k.c.entity)
       local text = "[ai-companion] upkeep surplus: the deposit of %s at %s failed (%s) -- held off %d ticks"
       log(string.format(text, item, into[item], tostring(t.error), ticks))
     elseif key and t.status == "done" then
@@ -199,18 +169,10 @@ local function prune(k)
   end
 end
 
--- What she holds of `item` above what tasks reserved (this part's own open task's unused
--- reservation counted back), what the controller holds and her own arms.
-local function free_of(k, item)
-  local task = k.mine[item] and storage.tasks[k.mine[item]] or nil
-  return Free.free(k.cid, k.c, item, { task = task, hold = "all" })
-end
-
 -- A fuel's keep (in stacks; nil: none of it put away now) and its target (in items).
 local function fuel_keep_of(k, item, stack)
   local keep = FuelKeep.keep(k.c, item)
-  local below = (M.KEEP_SHARE - M.TARGET_SHARE) * stack
-  return keep and keep / stack, keep and math.max(0, math.floor(keep - below))
+  return keep and keep / stack, keep and math.max(0, math.floor(keep - M.MARGIN * stack))
 end
 
 -- The item's keep (in stacks; nil: not put away now) and its target after a deposit (in
@@ -219,17 +181,11 @@ local function keep_of(k, item, stack)
   if FUELS[item] then
     return fuel_keep_of(k, item, stack)
   end
-  local keep = prototypes.item[item].place_result and M.PLACEABLE_KEEP or M.KEEP_SHARE
-  if Stock.is_stock_item(item) then
-    keep = M.STOCK_KEEP
-  end
-  -- (down to TARGET_SHARE of a stack below its keep: 0.7 a stack; a KEEP_NONE item all
-  -- of it)
-  local target = math.floor((keep - M.KEEP_SHARE + M.TARGET_SHARE) * stack)
   if M.KEEP_NONE[item] or M.KEEP_NONE_TYPES[prototypes.item[item].type] then
-    keep, target = 0, 0
+    return 0, 0
   end
-  return keep, target
+  local keep = Need.idle_stacks(item)
+  return keep, math.floor((keep - M.MARGIN) * stack)
 end
 
 -- The put-away's priority for a surplus that rose above its keep at tick `since` (module
@@ -283,7 +239,7 @@ local function target_for(k, item)
 end
 
 -- How many of `item` the target `box` takes now (a chest, or a furnace's input).
-local function room_in(box, item)
+function M.room_in(box, item)
   if box.type == "furnace" then
     return OreFurnace.room(box, item)
   end
@@ -292,7 +248,7 @@ end
 
 -- A task putting her surplus of `item` into the chest (or furnace) `box` (`kind`: book_task).
 local function submit_deposit(k, item, surplus, box, kind)
-  local count = math.min(surplus, room_in(box, item))
+  local count = math.min(surplus, M.room_in(box, item))
   local r = ledger.submit_task(k.cid, {
     {
       type = "insert",
@@ -303,6 +259,7 @@ local function submit_deposit(k, item, surplus, box, kind)
       count = count,
     },
   }, "upkeep", put_away_priority(aged_from(k, item)))
+  Ask.found(k.cid, item)
   if r.task_id then
     book_task(k, item, r.task_id, pos_key(box.position), kind)
   else
@@ -338,10 +295,10 @@ local function no_target(k, item, surplus, have, closed)
   end
 end
 
--- Her surplus of `item` (above its keep) is wanted out -- not while it is a part of a ready
--- build of hers (`part`: its surplus-since tick is still noted); a deposit task submitted when
+-- Her surplus of `item` -- above its keep and what stays with her beyond it (kept_back; its
+-- surplus-since tick is noted above the keep alone) -- is wanted out; a deposit task submitted when
 -- none is open, a task slot is free and its chest search is not held off.
-local function judge_item(k, item, part)
+local function judge_item(k, item)
   local stack = prototypes.item[item].stack_size
   local have = free_of(k, item)
   local keep, target = keep_of(k, item, stack)
@@ -350,10 +307,11 @@ local function judge_item(k, item, part)
   if not keep then
     return
   end
-  if part or have <= keep * stack then
+  local kept = kept_back(k, item)
+  if have <= keep * stack + kept then
     return
   end
-  local surplus = have - target
+  local surplus = have - target - kept
   k.wanted[item] = surplus
   -- (her inventory tight -- inventory_watch.FLOOR empty slots or fewer: the surplus is a
   -- need now, its search not held off)
@@ -371,14 +329,53 @@ local function judge_item(k, item, part)
   no_target(k, item, surplus, have, closed)
 end
 
--- What a room put-away leaves of `item`: a stock item its keep (STOCK_KEEP stacks -- below
--- it the stock band fetches it back), any other none.
-local function room_floor(item)
-  if Stock.is_stock_item(item) then
-    return M.STOCK_KEEP * prototypes.item[item].stack_size
+-- What a room put-away leaves of `item`, or nil when none of it may go: a stock item her working stock
+-- (upkeep_need.WORKING_STACKS); a fuel stays for a request -- a clearing (`k.clearing`), which fells her
+-- full of wood, gives what is above its keep --; any other none.
+local function room_floor(k, item)
+  if FUELS[item] then
+    return k.clearing and FuelKeep.keep(k.c, item) or nil
   end
-  return 0
+  return Stock.is_stock_item(item) and Need.WORKING_STACKS * prototypes.item[item].stack_size or 0
 end
+
+-- What of `item` may go to make room (0: none): beyond its floor and what stays with her (kept_back),
+-- nothing a waiting ensure_item step still needs (upkeep_room.protected) -- the one answer for a room
+-- request, its open deposit and a clearing.
+local function spare_for_room(k, item)
+  local floor = room_floor(k, item)
+  if not floor or k.protected[item] then
+    return 0
+  end
+  return math.max(0, free_of(k, item) - floor - kept_back(k, item))
+end
+
+-- What may go to make room, most stacks first (upkeep_room.candidates).
+local function room_candidates(k)
+  return Room.candidates(k.inv, function(item)
+    return spare_for_room(k, item)
+  end)
+end
+
+-- The first of the ROOM_TRIES most held candidates `cands` a target takes, and that target -- or nil,
+-- nil and why a chest with room for the most held one is closed to her (each one's told).
+local function first_taken(k, cands)
+  local first_closed
+  for i = 1, math.min(#cands, ROOM_TRIES) do
+    local box, closed = target_for(k, cands[i].item)
+    if box then
+      return cands[i], box
+    end
+    if closed then
+      Ask.closed(k.cid, cands[i].item, closed)
+      first_closed = first_closed or (i == 1 and closed or nil)
+    end
+  end
+  return nil, nil, first_closed
+end
+
+-- (why nothing may go to make room)
+M.ALL_STAYS = "fuels, a build's or a clearing's needs, stock at its floor"
 
 -- An open room request (upkeep_room.lua; `k.room_open`: a room deposit stays wanted while one
 -- is open): one deposit at a time -- a deposit under way frees room too, else the item she
@@ -391,23 +388,16 @@ local function judge_room(k)
   if not r or game.tick < (r.next_try or 0) or next(k.mine) then
     return
   end
-  local cands = Room.candidates(k.inv, Room.protected(k.cid), function(item)
-    return free_of(k, item)
-  end, room_floor)
+  local cands = room_candidates(k)
   if #cands == 0 then
-    Room.drop(k.cid, "nothing she holds may go (fuels, a waiting task's items, stock at its keep)")
+    local why = Room.drop(k.cid, "nothing she holds may go (" .. M.ALL_STAYS .. ")")
+    k.log_once("noroom", k.cid, "nothing may go", NOSTORE_LOG_TICKS, why)
     return
   end
-  for i = 1, math.min(#cands, ROOM_TRIES) do
-    local cand = cands[i]
-    local box, closed = target_for(k, cand.item)
-    if box then
-      submit_deposit(k, cand.item, Room.amount(cand, r, k.inv), box, "room")
-      return
-    end
-    if closed then
-      Ask.closed(k.cid, cand.item, closed)
-    end
+  local cand, box = first_taken(k, cands)
+  if box then
+    submit_deposit(k, cand.item, Room.amount(cand, r, k.inv), box, "room")
+    return
   end
   r.next_try = game.tick + NOSTORE_RESEARCH_TICKS
   if InvWatch.report(k.cid, k.inv) then
@@ -430,7 +420,7 @@ local function judge_room(k)
 end
 
 -- The surplus-since ticks of the items the scan did not look at cleared: she holds none of
--- them above their keep (a stock item at its keep, or none at all).
+-- them.
 local function forget_unjudged(k)
   local book = Part.per(k.s.since, k.cid)
   for item in pairs(book) do
@@ -443,26 +433,25 @@ end
 -- An open deposit of `item` (task `t`) as upkeep_surplus_open.refresh keeps it: whether it is
 -- still wanted -- a room one while a room request is open, a surplus one while this scan found
 -- the item above its keep --, what of the item may go now by its current keep -- her free count
--- above the room floor, or above the keep's target (none of a ready build's part; none of a fuel
--- with no keep now) -- and why none may (the cancel's reason). A deposit of an older save, of no
--- kind, keeps its own count (wanted while either kind would be).
-local function deposit_of(k, parts)
+-- as a room request gives it (spare_for_room), or above the keep's target and what stays with her
+-- (kept_back; none of a fuel with no keep now) -- and why none may (the cancel's reason). A deposit
+-- of an older save, of no kind, keeps its own count (wanted while either kind would be).
+local function deposit_of(k)
   return function(item, t)
     if t.put_away == nil then
       return k.wanted[item] ~= nil or k.room_open, math.huge, nil
     end
     if t.put_away == "room" then
-      return k.room_open, free_of(k, item) - room_floor(item), "the room floor"
+      return k.room_open, spare_for_room(k, item), "the room floor or a build's need"
     end
     local _, target = keep_of(k, item, prototypes.item[item].stack_size)
     if not target then
       return false, 0, "no fuel keep of it now"
     end
-    if parts[item] then
-      return false, 0, "a ready build's part"
-    end
+    local kept = kept_back(k, item)
     local why = Hold.held(k.cid, item) > 0 and "a build's hold" or "its keep"
-    return k.wanted[item] ~= nil, free_of(k, item) - target, why
+    why = kept > 0 and "a ready build's part or a clearing's need" or why
+    return k.wanted[item] ~= nil, free_of(k, item) - target - kept, why
   end
 end
 
@@ -475,15 +464,10 @@ local function aged_of(k)
   end
 end
 
--- The surplus scan of one companion (module header): each item above its keep put into a
--- store -- while a build of hers is ready, only those it neither places nor crafts its parts
--- from (upkeep_stock.build_parts; a fuel it names too) --, a room
--- request served, the open tasks kept to what may go now (upkeep_surplus_open.refresh).
--- `acting(task_id)`: whether that task is her current step; `log_once(book, cid, key, every,
--- msg)`: the upkeep's log books.
-function M.scan(cid, c, acting, log_once)
+-- The record of one look at companion `cid`'s inventory: this part's books of her, what her ready
+-- builds need of it (parts) and what no room put-away takes (protected).
+local function look_at(cid, c)
   local s = M.init()
-  local parts = Stock.build_parts(cid)
   local k = {
     s = s,
     cid = cid,
@@ -492,18 +476,77 @@ function M.scan(cid, c, acting, log_once)
     mine = Part.per(s.tasks, cid),
     into = Part.per(s.into, cid),
     off = Part.per(s.backoff, cid),
-    wanted = {},
-    judged = {},
-    log_once = log_once,
+    protected = Room.protected(cid),
   }
+  k.parts = KeptBack.parts_of(k)
+  return k
+end
+
+-- The surplus scan of one companion (module header): each item above its keep put into a
+-- store -- of what a ready build of hers places or crafts its parts from only the rest --, a room
+-- request served, the open tasks kept to what may go now (upkeep_surplus_open.refresh).
+-- `acting(task_id)`: whether that task is her current step; `log_once(book, cid, key, every,
+-- msg)`: the upkeep's log books.
+function M.scan(cid, c, acting, log_once)
+  local k = look_at(cid, c)
+  k.wanted, k.judged, k.log_once = {}, {}, log_once
   prune(k)
   k.open = Part.open_count(k.mine)
   for _, item in ipairs(surplus_items(k.inv)) do
-    judge_item(k, item, parts[item])
+    judge_item(k, item)
   end
   forget_unjudged(k)
   judge_room(k)
-  Open.refresh(k, acting, next(parts) ~= nil, deposit_of(k, parts), aged_of(k))
+  Open.refresh(k, acting, next(k.parts) ~= nil, deposit_of(k), aged_of(k))
+end
+
+-- The offer `before` a clearing walked for as one of room_candidates, and its chest, while some of its
+-- item may still go and that chest takes it: a better chest seen from there does not turn her round.
+local function still_taken(k, before)
+  local box = before and before.box
+  local free = box and box.valid and spare_for_room(k, before.item) or 0
+  if free > 0 and M.room_in(box, before.item) > 0 then
+    return { item = before.item, free = free }, box
+  end
+  return nil
+end
+
+-- The offer of the candidate `cand` into `box`: all that may go beyond what her stock is filled up to
+-- (upkeep_need.STOCK_TARGET_SHARE; an ore, a module: beyond none), at least a slot's worth -- she is in
+-- the middle of a job, so one trip frees what it can.
+local function offer_into(k, cand, box)
+  local stack = prototypes.item[cand.item].stack_size
+  local _, target = keep_of(k, cand.item, stack)
+  local left = math.min(target or 0, math.floor(Need.STOCK_TARGET_SHARE * stack))
+  local above = free_of(k, cand.item) - kept_back(k, cand.item) - left
+  local count = math.min(cand.free, math.max(above, Room.amount(cand, ONE_SLOT, k.inv)))
+  return { item = cand.item, count = count, box = box }
+end
+
+-- What a clearing whose inventory is full puts away itself (commands/clearing.lua: its own task or
+-- build runs on, no put-away task could start before it): {item, count, box} -- what may go as a room
+-- request gives it, the fuels above their keeps too, into the chest it would go to, one held off after a
+-- failed deposit too (P9: no further chest is wanted while it has room), or on into the chest of the
+-- offer `before` (still_taken). No `box`: none takes it now (upkeep_surplus_ask.nowhere: a chest asked of
+-- Python). nil: nothing she holds may go (ALL_STAYS).
+function M.room_offer(cid, c, before)
+  local k = look_at(cid, c)
+  k.clearing, k.off = true, {}
+  local walked_for, chest = still_taken(k, before)
+  if chest then
+    return offer_into(k, walked_for, chest)
+  end
+  local cands = room_candidates(k)
+  if #cands == 0 then
+    return nil
+  end
+  local cand, box, closed = first_taken(k, cands)
+  if box then
+    Ask.found(cid, cand.item)
+    return offer_into(k, cand, box)
+  end
+  Ask.nowhere(cid, c, cands[1].item, cands[1].free, closed)
+  return { item = cands[1].item, count = cands[1].free }
 end
 
 -- Whether the companion has surplus task records left (upkeep.tick: cleaned up while
@@ -524,6 +567,15 @@ function M.stop(cid, acting)
   s.backoff[cid] = nil
   s.search[cid] = nil
   s.since[cid] = nil
+end
+
+-- A gone companion's surplus dropped: no chest is asked for it any more (upkeep_surplus_ask.open), and
+-- the next one of her id takes over none of its age, its waits or its failed deposits.
+function M.forget(cid)
+  local s = M.init()
+  for _, book in ipairs { "asked", "since", "into", "backoff", "search", "emergency" } do
+    s[book][cid] = nil
+  end
 end
 
 return M

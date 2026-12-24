@@ -1,22 +1,12 @@
--- AI Companion v0.9.0 - Item commands
+-- The item commands (/fac_item_*): her hand crafts and their count, the recipes, her pick from the ground.
 local u = require("commands.init")
 local command_args = require("commands.command_args")
-local HandCrafts = require("commands.hand_crafts")
 local queues = require("commands.queues")
 local inv_watch = require("commands.inventory_watch")
 local fetch = require("commands.task_pool_fetch")
 local Policy = require("commands.hand_craft_policy")
 local Fit = require("commands.recipe_fit")
-
--- Why a hand craft of `item` is booked (hand_craft_policy.lua's reason; "far" / "far-part"
--- when Python crafts a few pieces on the spot as their store lay far), or nil.
-local function craft_reason(item, under)
-  local why = Policy.reason(item)
-  if why == nil and (under == "far" or under == "far-part") then
-    why = under
-  end
-  return why
-end
+local ground_pick = require("commands.ground_pick")
 
 -- The ingredients `entity`'s main inventory lacks for `count` crafts of `recipe`:
 -- a list of {name, have, need}.
@@ -32,26 +22,20 @@ local function missing_ingredients(entity, recipe, count)
   return missing
 end
 
--- fac_item_craft <cid> <item> [count] [under]: `count` craft actions of `item` at once
--- (begin_crafting), as the hand-craft rule rules it (commands/hand_craft_policy.lua): for a
--- product whose production stands or is built first what the places within her reach hold of
--- it is taken first and only the rest is crafted -- the rest of one whose production stands
--- booked for Python as its production's shortfall (`under`: the root item of
--- the craft chain, only carried; or "far" / "far-part": a few pieces crafted as their store lay
--- far, and their ingredients). Replies {id, crafted, taken, item} or {id, error[, missing][,
--- taken]} ("No room": her inventory has no room for the item -- no craft is begun).
+-- fac_item_craft <cid> <item> [count]: `count` craft actions of `item` at once
+-- (one run in her crafting queue, queues_craft), as the hand-craft rule rules it
+-- (commands/hand_craft_policy.lua): for a product whose production stands or is built first what
+-- the places within her reach hold of it is taken first and only the rest is crafted -- the rest
+-- of one whose production stands booked for Python as its production's shortfall. Replies {id,
+-- crafted (the crafts begun), taken, item} or {id, error[, missing][, taken]} ("No room": her
+-- inventory has no room for the item -- no craft is begun).
 commands.add_command("fac_item_craft", nil, function(cmd)
   u.safe_command(function()
-    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s*(%d*)%s*([%w%-_]*)$")
+    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+(%S+)%s*(%d*)$")
     if not id then
       return
     end
     local item, count = args[2], tonumber(args[3]) or 1
-    local under = args[4] ~= "" and args[4] or nil
-    if under and args[3] == "" then
-      u.json_response({ id = id, error = "usage: /fac_item_craft <cid> <item> [count] [under]" })
-      return
-    end
     local force = c.entity.force
     local recipe = force.recipes[item]
     if not recipe then
@@ -62,9 +46,7 @@ commands.add_command("fac_item_craft", nil, function(cmd)
       u.json_response({ id = id, error = "Not unlocked" })
       return
     end
-    -- (under "far" / "far-part": Python crafts a few pieces on the spot as their store lay
-    -- far -- booked far, its ingredients nowhere)
-    local why = craft_reason(item, under)
+    local why = Policy.reason(item)
     local yield = Fit.yield_of(recipe, item)
     local taken = 0
     if why ~= "free" then
@@ -92,13 +74,13 @@ commands.add_command("fac_item_craft", nil, function(cmd)
       u.json_response({ id = id, error = "Missing", missing = missing, taken = taken })
       return
     end
-    local crafted = c.entity.begin_crafting({ recipe = item, count = count })
-    -- headless: the companion's craft does not fire craft-item research triggers ->
-    -- compensate (e.g. crafting a lab unlocks the automation-science-pack recipe).
-    HandCrafts.fire_triggers(force, item, crafted)
-    HandCrafts.note(id, item, crafted)
-    Policy.note(item, crafted * yield, why)
-    u.json_response({ id = id, crafted = crafted, taken = taken, item = item })
+    local run = queues.start_craft(id, item, count)
+    if run.error then
+      u.json_response({ id = id, error = run.error, taken = taken })
+      return
+    end
+    Policy.note(item, run.target * yield, why)
+    u.json_response({ id = id, crafted = run.target, taken = taken, item = item })
   end)
 end)
 
@@ -119,6 +101,9 @@ commands.add_command("fac_item_hand_crafts", nil, function(cmd)
   end)
 end)
 
+-- fac_item_pick <cid> [item] [radius]: what lies on the ground (every `item`, or anything) within
+-- `radius` tiles of her (default 5) goes into her main inventory as far as it fits -- never from
+-- beyond her own reach, however wide the radius asked for. Replies {id, picked = {{name, count}}}.
 commands.add_command("fac_item_pick", nil, function(cmd)
   u.safe_command(function()
     local id, c, args = command_args.companion_args(cmd, "^(%S+)%s*(%S*)%s*(%d*)$")
@@ -126,23 +111,20 @@ commands.add_command("fac_item_pick", nil, function(cmd)
       return
     end
     local filter = args[2] ~= "" and args[2] or nil
-    local radius = tonumber(args[3]) or 5
+    local radius = math.min(tonumber(args[3]) or 5, command_args.reach(c.entity))
     local items = c.entity.surface.find_entities_filtered({
       type = "item-entity",
       position = c.entity.position,
       radius = radius,
     })
+    local inv = c.entity.get_main_inventory()
     local picked = {}
     for _, item in ipairs(items) do
       if item.valid and (not filter or item.stack.name == filter) then
-        local ins = c.entity.insert(item.stack)
-        if ins > 0 then
-          picked[#picked + 1] = { name = item.stack.name, count = ins }
-          if ins >= item.stack.count then
-            item.destroy()
-          else
-            item.stack.count = item.stack.count - ins
-          end
+        local name = item.stack.name
+        local moved = ground_pick.take(inv, item)
+        if moved > 0 then
+          picked[#picked + 1] = { name = name, count = moved }
         end
       end
     end
@@ -219,7 +201,7 @@ commands.add_command("fac_item_craft_status", nil, function(cmd)
       return
     end
     local status = queues.get_craft_status(id)
-    -- id passed as 2nd arg (2026-07-05): free queue-status attachment, see init.lua.
+    -- (the id as the second argument attaches her queues status to the reply: init.lua)
     u.json_response({ id = id, status = status }, id)
   end)
 end)

@@ -9,8 +9,6 @@
 --                                       what the buildings round (x, y) hold
 -- /fac_map_entity <unit> | <x> <y> [types]
 --                                       one building in full
--- /fac_map_room <item> <x> <y> [<x> <y> ...]
---                                       how many of item each chest at the spots takes now
 -- /fac_map_served <x> <y> <types|all>   the inserters and drills that feed or empty a building
 -- /fac_map_carries <item> <x> <y>       whether a belt or the belts upstream of it carry item
 -- (types: a comma list of entity types; the reply shapes are in docs/mod_base_map.md)
@@ -19,14 +17,13 @@ local base_map = require("commands.base_map")
 local belt_steps = require("commands.belt_steps")
 local roles = require("commands.chest_roles")
 local entity_at = require("commands.entity_at")
+local machine_links = require("commands.machine_links")
 
 local M = {}
 
 M.CHANGES_PAGE = 500
 M.LIST_PAGE = 300
 M.CONTENTS_PAGE = 100
-M.ROOM_SPOTS = 50
-M.SERVED_REACH = 3 -- tiles round a building's box an inserter or drill serving it stands within
 M.CARRY_WALK = 40 -- belts a carries read looks at, the asked one and those upstream of it
 
 -- defines.entity_status number -> its name
@@ -43,8 +40,6 @@ local CRAFTER = {
 }
 local CHEST = { { "chest", defines.inventory.chest } }
 local BURNER = { { "fuel", defines.inventory.fuel } }
--- the buildings that feed or empty another one (/fac_map_served)
-local LINK_TYPES = { "inserter", "mining-drill" }
 -- the belt pieces a carries read starts on
 local WALK_TYPES = { "transport-belt", "underground-belt" }
 local INVENTORIES = {
@@ -338,74 +333,37 @@ function M.entity(e)
   return out
 end
 
--- {rooms = [n, ...]}: how many of `item` the chest nearest each spot (within half a tile)
--- takes now, in order; -1 where no chest stands.
-function M.rooms(item, spots)
-  local surface, rooms = query_surface(), {}
-  for i, spot in ipairs(spots) do
-    local chest = base_map.chest_at(surface, spot)
-    local inv = chest and chest.get_inventory(defines.inventory.chest)
-    rooms[i] = inv and inv.get_insertable_count(item) or -1
-  end
-  return { rooms = rooms }
-end
-
--- Whether the position `p` lies in `box` (its edges included).
-local function inside(box, p)
-  local lt, rb = box.left_top, box.right_bottom
-  return p.x >= lt.x and p.x <= rb.x and p.y >= lt.y and p.y <= rb.y
-end
-
 -- The chest at `spot` as {u, n, x, y}, or nil.
 local function chest_row(surface, spot)
   local chest = base_map.chest_at(surface, spot)
   return chest and { u = chest.unit_number, n = chest.name, x = chest.position.x, y = chest.position.y }
 end
 
--- The link of the inserter or drill `e` to `box`, or nil: "in" when it drops into the box, "out"
--- when an inserter picks from it; an inserter's other end ("other") and the chest standing there.
-local function link_of(surface, e, box)
-  local side, other
-  if inside(box, e.drop_position) then
-    side = "in"
-    other = e.type == "inserter" and e.pickup_position or nil
-  elseif e.type == "inserter" and inside(box, e.pickup_position) then
-    side, other = "out", e.drop_position
-  else
-    return nil
-  end
+-- The row of the inserter or drill `e` serving a building: `side` "in" when it drops into it, "out"
+-- when it picks from it; an inserter's spot `other` at its far end and the chest standing there.
+local function link_row(side, e, other)
   local p = e.position
   local row = { e = side, u = e.unit_number, n = e.name, t = e.type, x = p.x, y = p.y, dir = e.direction }
   if other then
     row.other = xy(other)
-    row.chest = chest_row(surface, other)
+    row.chest = chest_row(e.surface, other)
   end
   return row
 end
 
 -- {unit, name, type, x, y, links = [{e, u, n, t, x, y, dir, other, chest}]}: the building and
--- every inserter or drill within SERVED_REACH of its box that drops into it or picks from it,
--- by unit number.
+-- every inserter or drill that drops into it or picks from it (machine_links), by unit number.
 function M.served(building)
-  local surface, box = building.surface, building.bounding_box
-  local reach = {
-    left_top = { x = box.left_top.x - M.SERVED_REACH, y = box.left_top.y - M.SERVED_REACH },
-    right_bottom = { x = box.right_bottom.x + M.SERVED_REACH, y = box.right_bottom.y + M.SERVED_REACH },
-  }
-  local radius = u.distance(reach.left_top, reach.right_bottom) / 2 + 1
-  local found = base_map.find { surface = surface, position = building.position, radius = radius,
-    type = LINK_TYPES }
-  table.sort(found, function(a, b)
-    return a.unit_number < b.unit_number
-  end)
   local links = {}
-  for _, e in ipairs(found) do
-    local near = e.unit_number ~= building.unit_number and inside(reach, e.position)
-    local row = near and link_of(surface, e, box)
-    if row then
-      links[#links + 1] = row
-    end
+  for _, e in ipairs(machine_links.into(building)) do
+    links[#links + 1] = link_row("in", e, e.type == "inserter" and e.pickup_position)
   end
+  for _, e in ipairs(machine_links.out_of(building)) do
+    links[#links + 1] = link_row("out", e, e.drop_position)
+  end
+  table.sort(links, function(a, b)
+    return a.u < b.u
+  end)
   local p = building.position
   local unit, name, kind = building.unit_number, building.name, building.type
   return { unit = unit, name = name, type = kind, x = p.x, y = p.y, links = links }
@@ -468,27 +426,6 @@ commands.add_command("fac_map_contents", nil, function(cmd)
       return
     end
     u.json_response(M.contents(x, y, radius, types_of(args[4]), tonumber(args[5]) or 0))
-  end)
-end)
-
-local ROOM_USAGE = "Usage: fac_map_room <item> <x> <y> [<x> <y> ...] (at most 50 spots)"
-commands.add_command("fac_map_room", nil, function(cmd)
-  u.safe_command(function()
-    local words = u.words(cmd.parameter)
-    local item, spots = words[1], {}
-    for i = 2, #words - 1, 2 do
-      local x, y = tonumber(words[i]), tonumber(words[i + 1])
-      if not (x and y) then
-        break
-      end
-      spots[#spots + 1] = { x = x, y = y }
-    end
-    local valid = item and prototypes.item[item] and #spots > 0 and #spots <= M.ROOM_SPOTS
-    if not valid or #words ~= 1 + 2 * #spots then
-      u.error_response(ROOM_USAGE)
-      return
-    end
-    u.json_response(M.rooms(item, spots))
   end)
 end)
 

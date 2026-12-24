@@ -55,6 +55,7 @@ local gathering = require("commands.nest_gather")
 local ground = require("commands.combat_flight_ground")
 local roam_book = require("commands.roam_book")
 local recall = require("commands.home_recall")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -138,11 +139,11 @@ end
 
 -- Her next waypoint on the way `rec.ways` (module header: reached, given up, walked to its end).
 local function follow(cid, e, rec)
-  while #rec.ways > 0 and gathering.reached(cid, e, rec.ways[1]) do
-    table.remove(rec.ways, 1)
+  local function reached(point)
+    return gathering.reached(cid, e, point)
   end
-  local at = rec.ways[1]
-  if not at then
+  local at = walks.next_point(rec.ways, reached)
+  if reached(at) then
     M.clear(cid) -- (walked to its end: the home test ends her call)
     return nil
   elseif gathering.ended_at(cid, at) then -- (given up: a kept place, the next way at her next look)

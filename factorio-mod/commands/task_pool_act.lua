@@ -44,16 +44,17 @@ local REACH_STEPS = {
   walk = true,
 }
 
--- a step handler that answers ok, err only (its further values, if any, not taken)
+-- a step handler that reports no result: its ok and err, and a failure's cause
 local function ok_err(run)
   return function(c, t, step)
-    local ok, err = run(c, t, step)
-    return ok, err
+    local ok, err, cause = run(c, t, step)
+    return ok, err, not ok and cause or nil
   end
 end
 
--- the synchronous step handlers by step type: ok, err, result (a fill's {inserted, item,
--- into}, a take_out's {extracted, item} -- reported in step_results)
+-- the synchronous step handlers by step type: true, nil, result (a fill's {inserted, item,
+-- into}, a take_out's {extracted, item} -- reported in step_results), or false, err and its cause
+-- (step_cause.lua; nil: none known)
 local RUNNERS = {
   fuel = fuel_step.run,
   insert = ok_err(steps.run_insert),
@@ -76,11 +77,11 @@ local RUNNERS = {
 function M.poll_removing(cid, c, active)
   -- a pick-up in real mining time (task_pool_remove.lua); its end runs through the
   -- acting state below, this same tick, with the result
-  local going, done_ok, done_err = pickup.tick(cid, c, active)
+  local going, done_ok, done_err, cause = pickup.tick(cid, c, active)
   if going then
     return true
   end
-  active.remove_result = { ok = done_ok, err = done_err }
+  active.remove_result = { ok = done_ok, err = done_err, cause = cause }
   active.state = "acting"
   return false
 end
@@ -149,15 +150,16 @@ end
 -- step's nil-pos wedge below).
 local function run_remove(c, active, t, step)
   if active.remove_result then
-    local ok, err = active.remove_result.ok, active.remove_result.err
+    local ended = active.remove_result
     active.remove_result = nil
-    return ok, err
+    return ended.ok, ended.err, ended.cause
   end
   return begin_remove(c, active, t, step)
 end
 
 -- A synchronous step's outcome, unless the step went to its own state: the cursor on (what it
--- moved reported, the need of the steps ahead recomputed), or the step failed.
+-- moved reported, the need of the steps ahead recomputed), or the step failed with its cause
+-- (`result`: RUNNERS' third value).
 local function resolve(cid, active, t, step, ok, err, result)
   -- "place"/"ensure_item" are fully handled above (either resolved inline, or
   -- transitioned to their own separate polling state) -- every OTHER step
@@ -167,7 +169,7 @@ local function resolve(cid, active, t, step, ok, err, result)
     return
   end
   if not ok then
-    common.fail_step(cid, active, err)
+    common.fail_step(cid, active, err, result)
     return
   end
   common.finish_step(cid, active, t, step, result)
@@ -191,10 +193,10 @@ function M.act(cid, c, active, t, step)
   elseif step.type == "ensure_item" then
     ensure_step.act(cid, c, active, t, step)
   elseif step.type == "remove" then
-    ok, err = run_remove(c, active, t, step)
+    ok, err, result = run_remove(c, active, t, step)
   elseif step.type == "swap_belt" then
     -- (its chest's pick-up runs in the "removing" state, then this step again: the belt)
-    ok, err = swap_belt.run(c, active, t, step)
+    ok, err, result = swap_belt.run(c, active, t, step)
   elseif RUNNERS[step.type] then
     ok, err, result = RUNNERS[step.type](c, t, step)
   else
@@ -206,11 +208,11 @@ end
 
 -- One tick of the "laying" state (task_pool_lay.lua): the lay done, failed or going on.
 function M.poll_laying(cid, c, active, t, step)
-  local res, why = lay.tick(cid, c, t, step, active)
+  local res, why, cause = lay.tick(cid, c, t, step, active)
   if res == "done" then
     common.finish_step(cid, active, t, step)
   elseif not res then
-    common.fail_step(cid, active, why)
+    common.fail_step(cid, active, why, cause)
   end
 end
 
@@ -244,7 +246,7 @@ function M.poll_building(cid, active, t, step)
     -- This is the "place" step's own completion point.
     common.finish_step(cid, active, t, step)
   else
-    common.fail_step(cid, active, st.error or "build failed")
+    common.fail_step(cid, active, st.error or "build failed", st.cause)
   end
   return true
 end

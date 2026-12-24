@@ -32,9 +32,9 @@
 -- scan; one held off after a failure or in a danger is the scan's (upkeep_scan_burners.is_off,
 -- add) and a fight holds the task as any upkeep task's.
 -- status(cid): {began} for /fac_upkeep.
-local R = require("commands.reservations")
 local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
+local links = require("commands.machine_links")
 local Fetch = require("commands.task_pool_fetch")
 local wood_pick = require("commands.task_pool_wood_pick")
 local Logs = require("commands.upkeep_logs")
@@ -89,8 +89,8 @@ end
 
 -- Whether coal lies on the belt an inserter that can move picks from.
 local function coal_on_pickup(ins)
-  local belt = ins.pickup_target
-  if stands(ins) or not (belt and belt.valid and BELT_TYPES[belt.type]) then
+  local belt = not stands(ins) and links.source_of(ins)
+  if not (belt and BELT_TYPES[belt.type]) then
     return false
   end
   for line = 1, belt.get_max_transport_line_index() do
@@ -104,10 +104,8 @@ end
 -- Whether coal lies at the pickup of an inserter into one of `boilers`.
 local function coal_comes(boilers)
   for _, e in ipairs(boilers) do
-    local near = base_map.find {
-      surface = e.surface, force = e.force, type = "inserter", position = e.position, radius = 3 }
-    for _, ins in ipairs(near) do
-      if ins.valid and ins.drop_target == e and coal_on_pickup(ins) then
+    for _, source in ipairs(links.into(e)) do
+      if source.type == "inserter" and coal_on_pickup(source) then
         return true
       end
     end
@@ -176,7 +174,8 @@ local function portion(item)
 end
 
 -- The fuel her open tasks `mine` still fetch from places for boilers (a first step that gets it
--- without mining), booked in `promised` once a scan: what her bag holds of it is reserved already.
+-- without mining), booked in `promised` once a scan: what of it is the task's own lies in her bag
+-- already (free_stock.own_of).
 local function book_open(mine, promised)
   promised.open_booked = true
   for _, task_id in pairs(mine) do
@@ -184,7 +183,7 @@ local function book_open(mine, promised)
     if t and t.status == "active" and #t.steps > 1 and t.steps[1].no_mine == "never" then
       local fuel = t.steps[#t.steps]
       local key = fuel.item .. "@place"
-      promised[key] = (promised[key] or 0) + fuel.count - R.own_unused(t, fuel.item)
+      promised[key] = (promised[key] or 0) + fuel.count - Free.own_of(t, fuel.item)
     end
   end
 end
@@ -255,9 +254,8 @@ end
 -- Whether the burner drill `d` works onto a belt (a pair working into its own chest brings the
 -- plant no coal).
 local function works_onto_belt(d)
-  local drop = d.drop_target
-  return d.status == defines.entity_status.working and drop ~= nil and drop.valid
-    and BELT_TYPES[drop.type] == true
+  local drop = d.status == defines.entity_status.working and links.target_of(d)
+  return drop and BELT_TYPES[drop.type] or false
 end
 
 -- The coal drills of the plant `boilers`' surface: the burner ones nearest to a boiler first,

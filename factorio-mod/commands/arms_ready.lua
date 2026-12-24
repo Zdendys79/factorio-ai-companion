@@ -9,13 +9,13 @@
 --   alone while the base has no whole turret group: the rest is made after that one, first_group),
 --   of what she carries (arms_kept.carried);
 -- - at_base(e): whether she stands at the base proper (base_map.ours_at within her watch: a
---   clearing's backline turrets are no base);
+--   clearing's backline turrets are no base, nor is a chest the scout left);
 -- - top_up_share(c): under which share of her keep her magazines are topped up -- 1 at the base
 --   (any of it full), else LOW_SHARE (on her way she crafts below half);
 -- - waits(cid, c, errand): whether an errand that leaves the base (charting, a clearing's walk)
 --   waits for her keep: at the base, short of it, its top-up not held off (a top-up that can get
---   none -- upkeep_carry's backoff -- never holds an errand) and the wait within BOUND_TICKS of
---   its start (B2: past it a [HOLD FAULT] once, and she goes with what she has); logged once a
+--   none -- upkeep_carry's backoff, or its shortage -- never holds an errand) and the wait within
+--   BOUND_TICKS of its start (B2: past it a [HOLD FAULT] once, and she goes with what she has); logged once a
 --   wait; a defence of the base is never held (it goes with what she has, crafting on the way).
 --   Her wait is the bounded hold "arms:<cid>" (commands/bounded_hold.lua), one wait across asks at
 --   most KEEP_TICKS apart; an errand asked for later begins its own;
@@ -50,9 +50,14 @@ function M.top_up_share(c)
   return M.at_base(c.entity) and 1 or M.LOW_SHARE
 end
 
--- Whether her magazines' top-up is held off now (upkeep_carry's book: it could get none).
+-- Whether her magazines' top-up is held off now or found too little at hand at its last look
+-- (upkeep_carry's book: it could get none).
 local function held_off(cid, c)
   local carry = storage.upkeep and storage.upkeep.carry
+  local short = carry and carry.short and carry.short[cid]
+  if short and short[arms_kept.AMMO] then
+    return true
+  end
   local off = carry and carry.backoff and carry.backoff[cid]
   return arms_kept.held_off(c, off or {}, arms_kept.AMMO)
 end

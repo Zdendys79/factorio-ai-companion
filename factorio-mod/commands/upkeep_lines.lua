@@ -1,7 +1,9 @@
 -- What delivers an input item into a machine (the feed upkeep, commands/upkeep_feed.lua;
 -- factorio-ai docs/mod_upkeep_supply.md A): a drill dropping into it the ore it mines,
--- or an inserter picking that item from a belt, a chest or another machine's output.
+-- or an inserter picking that item from a belt, a chest or another machine's output; and what the
+-- belts into it do for the item (BRINGS, LEADS), by which its hand feeding ends for good (P4).
 local F = require("commands.upkeep_feeds")
+local links = require("commands.machine_links")
 local roles = require("commands.chest_roles")
 
 local M = {}
@@ -14,6 +16,10 @@ local STOPPED = { [defines.entity_status.no_fuel] = true, [defines.entity_status
 
 -- an empty pickup's last contents are remembered this long (memory below)
 M.MEMORY_TICKS = 36000
+-- what the belts an inserter picks from for a machine do for the item: one brings it -- its pickup was
+-- seen carrying the item and its inserter has energy --, or belts only lead there
+M.BRINGS = "brings"
+M.LEADS = "leads"
 
 -- The item names a list of contents ({name, count} entries) holds, added to `set`.
 local function add_names(set, contents)
@@ -81,7 +87,7 @@ local function read_source(src, item, memory)
     local its = held.name == item
     return its, its, false, false
   end
-  local from = F.pickup_source(src)
+  local from = links.source_of(src)
   local h = from and source_holds(from, item, memory)
   return h == true or h == "empty" or h == "unknown", h == true, h == "unknown", false
 end
@@ -116,16 +122,26 @@ local function from_surplus(src, item)
   if src.type ~= "inserter" then
     return false
   end
-  local r = roles.get(F.pickup_source(src))
+  local r = roles.get(links.source_of(src))
   return r ~= nil and r.role == "surplus" and r.item == item
 end
 
+-- What the belt the source `src` picks from does for the item (BRINGS, LEADS), nil when it picks from
+-- none. `seen`: its pickup, or its hand, was seen holding the item.
+local function belt_of(src, seen)
+  local from = src.type ~= "mining-drill" and links.source_of(src)
+  if not (from and F.BELT_TYPES[from.type]) then
+    return nil
+  end
+  return seen and not STOPPED[src.status] and M.BRINGS or M.LEADS
+end
+
 -- One source of the machine judged for `item` (see M.input_line), its reason added to
--- `why`: "line", "dry" (proven), "dry_unknown" (only "unknown"), "mined_out", "foreign",
--- "surplus" (it takes from a surplus chest of the item) or nil (it drops elsewhere or is no
--- source for `item`).
-local function judge_source(src, item, memory, box, why)
-  local into = src.valid and F.drops_into(src, box)
+-- `why`: "line", "drill_dry" (a drill of the item standing), "dry" (an inserter proven to bring it),
+-- "dry_unknown" (only "unknown"), "mined_out", "foreign", "surplus" (it takes from a surplus chest of
+-- the item) or nil (it drops elsewhere or is no source for `item`); and what its belt does (belt_of).
+local function judge_source(src, item, memory, machine, why)
+  local into = src.valid and links.drops_into(src, machine)
   if src.valid and not into then
     why[#why + 1] = src.name .. ":drops-elsewhere"
   end
@@ -140,64 +156,61 @@ local function judge_source(src, item, memory, box, why)
   -- its pickup) -- a line whatever its status says (live: an inserter from a chest
   -- of 788 ore reported waiting_for_source_items at one scan)
   local its, stocked, unknown, gone = read_source(src, item, memory)
-  if its then
-    if (stocked and not STOPPED[src.status]) or F.supplying(src) then
-      return "line"
-    end
-    why[#why + 1] = src.name .. ":" .. F.status_name(src)
-    return unknown and "dry_unknown" or "dry"
+  local belt = belt_of(src, its and not unknown)
+  if not its then
+    return other_source(src, item, gone, why), belt
   end
-  return other_source(src, item, gone, why)
+  if (stocked and not STOPPED[src.status]) or F.supplying(src) then
+    return "line", belt
+  end
+  why[#why + 1] = src.name .. ":" .. F.status_name(src)
+  if src.type == "mining-drill" then
+    return "drill_dry", belt
+  end
+  return unknown and "dry_unknown" or "dry", belt
+end
+
+-- The verdict of the kinds `found` among a machine's sources (judge_source): a source proven dry -- a
+-- drill of the item, a pickup or a hand seen holding it -- outweighs another drill mined out or of
+-- another ore, one only "unknown" does not.
+local function verdict(found)
+  if found.line or found.surplus then
+    return found.line and "line" or "surplus"
+  elseif found.drill_dry or found.dry then
+    return found.drill_dry and "drill_dry" or "dry"
+  elseif found.mined_out or found.foreign then
+    return found.mined_out and "mined_out" or "foreign"
+  end
+  return found.dry_unknown and "dry" or nil
 end
 
 -- What delivers `item` into `machine`: "line" (a source that has the item at hand and
 -- is not stopped for want of energy, or supplies it now -- working, or waiting for room
--- in the machine), "dry" (a source for it delivering nothing: its pickup empty, a drill
--- standing, a source without fuel or power), "mined_out" (a drill dropping into it
--- whose resource is gone and no other source but pickups never seen holding anything:
--- the controller's to replace -- Zdendys 2026-11-09: no hand supply once drills exist;
--- it was fed by hand meanwhile), "foreign" (no source proven for it, but a drill of
--- another resource, still mining and no fuel, drops into it: a line of that other ore --
--- `item` fed by hand there smelts onto the line's belt as the wrong plate), "surplus" (no
--- line, but an inserter feeds it from a surplus chest of the item: the chest's own furnace,
--- P9 -- it smelts only what is put away, never fed by hand) or nil (none: hers to feed); and the
--- status names of its sources for the item (for the log).
+-- in the machine), "surplus" (no line, but an inserter feeds it from a surplus chest of the
+-- item: the chest's own furnace, P9 -- it smelts only what is put away, never fed by hand),
+-- "drill_dry" (a drill of the item dropping into it stands: without fuel, without power), "dry"
+-- (an inserter for it delivers nothing: its pickup empty, itself without fuel or power), "mined_out"
+-- (a drill dropping into it whose resource is gone and no other source but pickups never seen holding
+-- anything: the controller's to replace -- no hand supply once drills exist), "foreign" (no source
+-- proven for it, but a drill of another resource, still mining and no fuel, drops into it: a line of
+-- that other ore -- `item` fed by hand there smelts onto the line's belt as the wrong plate) or nil
+-- (none: hers to feed); what stands between its sources and it, by their names (for the log); and
+-- what the belts into it do for the item: BRINGS, LEADS or nil (no inserter into it picks from a belt).
 -- An inserter whose pickup holds only other items is no line for `item` (the fuel
 -- inserter from a coal belt -- an empty pickup by what it last held, `memory`: see
 -- source_holds); one holding `item` in its hand is a line.
 function M.input_line(machine, item, memory)
-  local sources, box = F.sources_around(machine)
-  -- (known_dry: a "dry" source with proof it is one -- a drill of the item, a pickup
-  -- seen holding it, a hand holding it; one only "unknown" does not outweigh a mined-out
-  -- drill)
-  local found, why, mined_out, known_dry = nil, {}, false, false
-  local foreign = false -- (a drill of another resource, still mining)
-  local surplus = false -- (an inserter from a surplus chest of the item)
-  for _, src in pairs(sources) do
-    local kind = judge_source(src, item, memory, box, why)
-    if kind == "line" then
-      return "line", { F.status_name(src) }
-    elseif kind == "dry" or kind == "dry_unknown" then
-      found = "dry"
-      known_dry = known_dry or kind == "dry"
-    elseif kind == "mined_out" then
-      mined_out = true
-    elseif kind == "foreign" then
-      foreign = true
-    elseif kind == "surplus" then
-      surplus = true
+  local found, why, belt = {}, {}, nil
+  for _, src in ipairs(links.around(machine)) do
+    local kind, its_belt = judge_source(src, item, memory, machine, why)
+    if kind then
+      found[kind] = true
+    end
+    if its_belt and belt ~= M.BRINGS then
+      belt = its_belt
     end
   end
-  if surplus then
-    return "surplus", why
-  end
-  if mined_out and not known_dry then
-    return "mined_out", why
-  end
-  if foreign and not known_dry then
-    return "foreign", why
-  end
-  return found, why
+  return verdict(found), why, belt
 end
 
 return M

@@ -195,6 +195,7 @@ function M.get_gather_status(cid, peek)
       run_start_tick = q.run_start_tick,
       run_end_tick = q.run_end_tick,
       none_why = q.none_why, -- (why it ended short of its target: no usable tile, no room, no way)
+      none_cause = q.none_cause, -- (the same in fields: step_cause.lua; nil: none known)
     }
   end
   return {

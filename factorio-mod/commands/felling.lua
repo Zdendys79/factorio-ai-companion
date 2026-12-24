@@ -20,8 +20,7 @@ local Room = require("commands.upkeep_room")
 
 local M = {}
 
--- (the engine's own mining reach is ~2.7: a tree 3.3 off never came down)
-M.REACH = 2.5
+M.REACH = hand_mining.REACH
 M.MINE_TICKS = 900
 
 -- A target wider than this (half its box side; a tree's box is under it) is reached from its

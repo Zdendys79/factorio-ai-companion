@@ -2,7 +2,7 @@
 -- (commands/upkeep_surplus.lua) takes them to their chests at the coal belt's start.
 -- - Coal: while the base is fed by hand (upkeep_hand.hand_mode) she carries as much as the fetch
 --   brings (upkeep_fetch.CARRY_SHARE) and none of it is put away; once every burner is fed by
---   belt she keeps COAL_KEEP_STACKS.
+--   belt she keeps as much as of any material (upkeep_need.MATERIAL_STACKS).
 -- - Neither while her base is started again by hand (upkeep_dark_book.restarting).
 -- - Wood: WOOD_STOCK, her stock and the put-away's ceiling alike -- for the
 --   small poles she crafts -- until the mall makes them -- an assembler of
@@ -15,10 +15,10 @@
 local base_map = require("commands.base_map")
 local Hand = require("commands.upkeep_hand")
 local Dark = require("commands.upkeep_dark_book")
+local Need = require("commands.upkeep_need")
 
 local M = {}
 
-M.COAL_KEEP_STACKS = 2
 -- her wood stock for the small poles while the mall makes none: upkeep_carry tops it up to this from
 -- below half of it, only wood above it is put away (upkeep_surplus, down to 70) -- a deposit ends
 -- above the top-up's start, so the same wood is never fetched and put away in turn
@@ -54,7 +54,7 @@ function M.coal_keep(c)
   if Hand.hand_mode(c.entity.surface) then
     return nil
   end
-  return M.COAL_KEEP_STACKS * prototypes.item.coal.stack_size
+  return Need.MATERIAL_STACKS * prototypes.item.coal.stack_size
 end
 
 -- The keep of the fuel `item` (coal or wood) in items, or nil while none of it is put away --

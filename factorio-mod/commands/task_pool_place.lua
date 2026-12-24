@@ -9,6 +9,7 @@ local rail_parts = require("commands.rail_parts")
 local lane_check = require("commands.lane_check")
 local common = require("commands.task_pool_tick_common")
 local ArmsKept = require("commands.arms_kept")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -47,7 +48,8 @@ function M.run(cid, c, active, t, step)
   local item, count = rail_parts.item_of(step.entity)
   local held = c.entity.get_main_inventory().get_item_count(item)
   if held >= count and ArmsKept.givable(c, item, held, t.steps) < count then
-    common.fail_step(cid, active, "place: no " .. item .. " to give but her own arms")
+    local why = "place: no " .. item .. " to give but her own arms"
+    common.fail_step(cid, active, why, step_cause.short(item, count))
     return true
   end
   -- (the whole plan's bounds: a piece must not close her in them -- escape.lua, rule 93)
@@ -65,7 +67,7 @@ function M.run(cid, c, active, t, step)
     step.splitter
   )
   if r.error then
-    common.fail_step(cid, active, r.error)
+    common.fail_step(cid, active, r.error, r.cause)
     return true
   end
   active.state = "building"

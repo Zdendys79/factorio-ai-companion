@@ -1,8 +1,9 @@
 -- The nest book (factorio-ai docs/combat.md 3.5; P28: what the program knows of the map is only
 -- what was seen -- an enemy base on the unseen map is never read). Every spawner and worm in a
 -- chunk the companions, the radars or a player saw (commands/seen_map.lua: each newly seen chunk
--- is looked into once), an expansion base built where it is in sight now (on_biter_base_built;
--- elsewhere it is found when its chunk is seen next), a structure dropped when it is destroyed
+-- is looked into once), an expansion base built where it is in sight now (on_biter_base_built) or
+-- built unseen on ground seen before and in sight again (what the companions and the radars see
+-- now, looked into again and again: seen_map.sights), a structure dropped when it is destroyed
 -- in any way (on_object_destroyed). Kept per surface and chunk, with an index by unit:
 --   storage.nest_book[surface index]["cx,cy"][unit_number] = {unit, name, type, x, y, seen}
 --   storage.nest_units[unit_number] = {surface index, "cx,cy"}
@@ -30,6 +31,7 @@
 -- danger_among(near, p)        -> danger_at's answer for point p from dangers_near of a box that
 --                                holds p
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
+-- closest(si, p)               -> the booked structure of surface si nearest to p, however far, or nil
 -- extent(parts)                -> the box {x1, y1, x2, y2} of a nest's structure records (at least
 --                                one), its middle -- the nest's centre in a clearing -- and half its
 --                                diagonal
@@ -51,6 +53,7 @@ M.NEST_GAP = 16 -- tiles between two structures of one nest
 M.NEAR = 64 -- tiles round a point looked into when the caller gives no radius
 M.SCAN_CHUNKS = 64 -- newly seen chunks looked into a look
 M.EVERY = 15 -- ticks between two looks
+M.SIGHT_EVERY = seen_map.EVERY -- ticks between two looks into the ground round the companions
 local STRUCTURES = { "unit-spawner", "turret" }
 local IS_STRUCTURE = { ["unit-spawner"] = true, turret = true }
 local ENEMY = "enemy"
@@ -104,6 +107,13 @@ local function enter(e, tick)
   script.register_on_object_destroyed(e)
 end
 
+-- The enemy structures in `area` of `surface` booked.
+local function look_at(surface, area)
+  for _, e in pairs(surface.find_entities_filtered({ area = area, force = ENEMY, type = STRUCTURES })) do
+    enter(e, game.tick)
+  end
+end
+
 -- The enemy structures in chunk `key` of surface `si` booked.
 local function look_into(si, key)
   local surface = game.surfaces[si]
@@ -112,9 +122,30 @@ local function look_into(si, key)
     return
   end
   local x, y = tonumber(cx) * 32, tonumber(cy) * 32
-  local area = { { x, y }, { x + 32, y + 32 } }
-  for _, e in pairs(surface.find_entities_filtered({ area = area, force = ENEMY, type = STRUCTURES })) do
-    enter(e, game.tick)
+  look_at(surface, { { x, y }, { x + 32, y + 32 } })
+end
+
+-- The area of the square of chunks `s` in sight (seen_map.sights).
+local function square(s)
+  local x, y, side = (s.cx - s.r) * 32, (s.cy - s.r) * 32, (2 * s.r + 1) * 32
+  return { { x, y }, { x + side, y + side } }
+end
+
+-- The enemy structures in the ground in sight now booked: one built unseen on ground seen before is
+-- known from the first time it is seen, or every way and every order would be judged without it.
+-- Round the companions every SIGHT_EVERY, of the radars' ground one square a look, each in its turn.
+local function look_round()
+  local radars = {}
+  for _, s in ipairs(seen_map.sights()) do
+    if s.radar then
+      radars[#radars + 1] = s
+    elseif game.tick % M.SIGHT_EVERY == 0 then
+      look_at(s.surface, square(s))
+    end
+  end
+  local turn = radars[math.floor(game.tick / M.EVERY) % math.max(1, #radars) + 1]
+  if turn then
+    look_at(turn.surface, square(turn))
   end
 end
 
@@ -123,6 +154,7 @@ function M.tick()
     return
   end
   M.ensure()
+  look_round()
   local new = storage.seen_new
   for _ = 1, M.SCAN_CHUNKS do
     local item = new and table.remove(new)
@@ -134,7 +166,7 @@ function M.tick()
 end
 
 -- on_biter_base_built: a new structure booked only where it is in sight now (P28: no one
--- watching, it is found when its chunk is seen next).
+-- watching, it is found once its ground is in sight again: look_round).
 function M.on_base_built(ev)
   local e = ev.entity
   if is_nest_part(e) and seen_map.in_sight(e.surface, e.position.x, e.position.y) then
@@ -294,6 +326,19 @@ function M.members(si, p)
     return M.NEST_GAP
   end, M.NEST_GAP)
   return first and gather(si, first, {}) or nil
+end
+
+function M.closest(si, p)
+  local best, best_distance = nil, math.huge
+  for _, chunk in pairs((storage.nest_book or {})[si] or {}) do
+    for _, rec in pairs(chunk) do
+      local distance = u.distance(p, rec)
+      if distance < best_distance then
+        best, best_distance = rec, distance
+      end
+    end
+  end
+  return best
 end
 
 function M.extent(parts)

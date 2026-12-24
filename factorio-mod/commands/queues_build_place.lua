@@ -14,12 +14,13 @@ local spots = require("commands.queues_build_spots")
 local piece_place = require("commands.piece_place")
 local piece_adopt = require("commands.piece_adopt")
 local walks = require("commands.walk")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
 -- Re-check reach (companion may have drifted): she walks back within it (true), or the
 -- build fails after MAX_REAPPROACH re-approaches.
-local function drifted_off(cid, c, q, surf, reach)
+local function drifted_off(cid, c, q, reach)
   if u.distance(c.entity.position, q.position) <= reach then
     return false
   end
@@ -39,7 +40,7 @@ local function drifted_off(cid, c, q, surf, reach)
     clearing.release(cid, c)
     q.clear = nil
   end
-  spots.reapproach(cid, c, q, surf, reach)
+  spots.reapproach(cid, c, q, reach)
   return true
 end
 
@@ -48,12 +49,12 @@ end
 -- after MAX_SELF_COLLISION_STEP_AWAY step-aways that left her on it, the build fails
 -- (not while the collision retry's clearing works: it may walk her across the
 -- footprint to what lies on it -- once it is done, this check comes next)
-local function own_body_blocks(cid, c, q, surf)
+local function own_body_blocks(cid, c, q)
   if q.clear or not body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
     return false
   end
   local count = q.self_collision_step_away_count or 0
-  if count < spots.MAX_SELF_COLLISION_STEP_AWAY and spots.step_off_footprint(cid, c, q, surf, true) then
+  if count < spots.MAX_SELF_COLLISION_STEP_AWAY and spots.step_off_footprint(cid, c, q, true) then
     return true
   end
   local why = count >= spots.MAX_SELF_COLLISION_STEP_AWAY
@@ -79,7 +80,8 @@ local function own_body_blocks(cid, c, q, surf)
       q.entity,
       q.position.x,
       q.position.y
-    )
+    ),
+    step_cause.collision(q.entity, q.position, step_cause.HERS)
   )
   return true
 end
@@ -101,12 +103,8 @@ local function closes_her_in(cid, c, q, reach)
   local spot = q.escape_moves <= spots.MAX_ESCAPE_MOVES
     and escape.safe_spot(c.entity, q.entity, q.position, q.direction, b, reach)
   if spot then
-    -- (she walks there step by step herself: the walker stops up to 2 tiles short, and
-    -- the spot may be one tile across the closing gap)
-    walks.stop(cid)
-    q.step_away_target = spot
-    q.state = "escaping"
-    q.step_away_deadline = u.approach_deadline(c.entity.position, spot)
+    -- (onto the spot itself: it may be one tile across the closing gap)
+    spots.step_to(cid, c, q, spot, "escaping")
     return true
   end
   local why = q.escape_moves > spots.MAX_ESCAPE_MOVES
@@ -168,12 +166,10 @@ local function retry_clearing(cid, c, q, surf)
 end
 
 -- The collision retries ran out: the build fails, what stands there logged with it and sent with
--- the failure (Python logs it at the task's end and reads from "body=" whether her own body lay
--- on the footprint: factorio-ai src/rl/body_block.py).
+-- the failure, its cause naming a body on the footprint (Python: body_block.py).
 local function fail_collision(cid, c, q)
   clearing.release(cid, c)
-  local on_her = body_collision.blocks(c.entity, q.entity, q.position, q.direction)
-  local spot = piece_place.spot_text(c.entity, q.entity, q.position, " body=" .. tostring(on_her))
+  local spot, cause = piece_place.refused_spot(c.entity, q.entity, q.position, q.direction)
   u.log_error(
     string.format(
       "build queue: Cannot place %s -- after %d ticks of retries, step-aways made=%d",
@@ -183,7 +179,7 @@ local function fail_collision(cid, c, q)
     ),
     "build_queue"
   )
-  spots.fail(q, "Cannot place (collision) " .. spot)
+  spots.fail(q, "Cannot place (collision) " .. spot, cause)
 end
 
 -- Whether the piece cannot be placed now (a collision): retried in place with its footprint
@@ -227,7 +223,7 @@ local function apply_settings(c, q, placed)
     end
   end
   if q.chest then
-    local _, err = chest_roles.set(placed, q.chest.role, q.chest.item, q.chest.at)
+    local _, err = chest_roles.apply(placed, q.chest)
     if err then
       u.log_error("build queue: chest role not set on " .. placed.name .. ": " .. err, "build_queue")
     end
@@ -243,7 +239,7 @@ local function place(cid, c, q)
     clearing.release(cid, c)
     q.clear = nil
   end
-  local placed, err = piece_place.put(c.entity, {
+  local placed, err, cause = piece_place.put(c.entity, {
     name = q.entity,
     position = q.position,
     direction = q.direction,
@@ -251,7 +247,7 @@ local function place(cid, c, q)
     type = q.ug,
   }, q.item or q.entity, q.item_count or 1)
   if not placed then
-    spots.fail(q, err)
+    spots.fail(q, err, cause)
     return
   end
   -- Capture the REAL post-snap position (2026-07-07, live-caught via task_pool.lua):
@@ -296,7 +292,7 @@ function M.tick(cid, q, c, surf, reach)
   if game.tick - q.tick_start < spots.BUILD_TICKS then
     return
   end
-  if drifted_off(cid, c, q, surf, reach) or own_body_blocks(cid, c, q, surf) then
+  if drifted_off(cid, c, q, reach) or own_body_blocks(cid, c, q) then
     return
   end
   local standing, not_taken = piece_adopt.standing(cid, c, q, surf)

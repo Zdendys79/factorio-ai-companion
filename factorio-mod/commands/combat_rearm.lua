@@ -8,12 +8,14 @@
 -- - craft(cid, e, units): while her crafting queue is empty and she holds fewer magazines of the
 --   first enabled ammo her gun fires that she can make from what she holds than the health of
 --   `units` (the units in her watch) takes at its rounds' damage before resistances, that
---   shortfall is begun by hand (LuaControl.begin_crafting), at most what she can make -- while her
+--   shortfall is begun by hand (queues_craft.start_craft: counted with her other hand crafts, P3;
+--   no production's shortfall is noted for it), at most what she can make -- while her
 --   flight gives her the distance, not only once her gun is empty; the combat loop's arm puts each
 --   in her ammo slot as it is made; logged; the count begun, else nil.
 local arms = require("commands.combat_arms")
 local combat_log = require("commands.combat_log")
 local numbers = require("commands.combat_numbers")
+local Craft = require("commands.queues_craft")
 local Fit = require("commands.recipe_fit")
 
 local M = {}
@@ -75,11 +77,14 @@ function M.craft(cid, e, units)
     return nil
   end
   local crafts = math.min(count, math.ceil(short / Fit.yield_of(made, ammo)))
-  local begun = e.begin_crafting({ recipe = recipe, count = crafts })
-  if begun > 0 then
-    combat_log.change(cid, e, "rearm", string.format("%d %s", begun, recipe), "her ammo short of the units")
+  local run = Craft.start_craft(cid, recipe, crafts)
+  if run.error then
+    combat_log.change(cid, e, "rearm", "none", run.error)
+    return nil
   end
-  return begun
+  local begun = string.format("%d %s", run.target, recipe)
+  combat_log.change(cid, e, "rearm", begun, "her ammo short of the units")
+  return run.target
 end
 
 return M

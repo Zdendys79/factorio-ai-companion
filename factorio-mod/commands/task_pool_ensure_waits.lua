@@ -1,10 +1,14 @@
 -- AI Companion -- the bounded waits of an ensure_item step (task_pool_ensure_item.lua): the
--- wait of a raw material for its drills' chests and the wait for room in her inventory. Each
--- answers "wait" until its deadline (kept in the task's ctx per item), then the failure.
+-- wait of a raw material for its drills' chests, the wait for room in her inventory and the wait of a
+-- craft for the crafts of others in her queue. Each answers "wait" until its deadline (kept in the
+-- task's ctx per item, a craft's on its need), then the failure, in words and as its cause's record
+-- (step_cause.lua) -- a craft is queued behind them; over
+-- tells whether what a parked step waits for is there.
 
 local Stores = require("commands.supply_stores")
 local Fetch = require("commands.task_pool_fetch")
 local Room = require("commands.upkeep_room")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -15,13 +19,17 @@ local RAW_WAIT_TICKS = 14400
 -- ROOM_WAIT_TICKS: how long a step whose item her inventory has no room for waits for room
 -- (another task's step -- a put-away, the overflow -- frees it); as the raw wait
 local ROOM_WAIT_TICKS = RAW_WAIT_TICKS
+-- CRAFT_WAIT_TICKS: how long a step's craft lets the crafts of others in her queue go first; past it
+-- it is queued behind them, so that a queue others keep filling never shuts it out
+local CRAFT_WAIT_TICKS = 3600
 -- the start of a step's failure after the drills' wait ran out (a drill of it with a
 -- chest stands -- no hand mining: the controller does not mine either)
 local DRILL_WAIT_REASON = "no store of "
 M.DRILL_WAIT_REASON = DRILL_WAIT_REASON
 
 -- The step's shortage of a raw material whose drill stands told to the controller, which builds more
--- drills for it -- none while a store holding it is only left out for a time. Returns whether told.
+-- drills for it -- none while a store of it is only left out for a time or a belt's end of it fills
+-- up again. Returns whether told.
 function M.report_short(cid, t, item, deficit)
   if Fetch.waits_left_out(t, item) then
     return false
@@ -45,12 +53,12 @@ local function wait_line(item, deficit, told)
     .. deficit
     .. " "
     .. item
-    .. ", a store holds enough but no walk reached it lately -- waiting until it opens again"
+    .. ", a store gives it again by itself (no walk reached it lately, or a belt's end fills up) -- waits"
 end
 
 -- A raw material's wait for its drills (a drill of it can be had, no store gives it now):
 -- the shortage reported (report_short), "wait" until the step's deadline, then the failure.
--- @return string|nil kind, string|nil err
+-- @return string|nil kind, string|nil err, table|nil cause
 function M.raw_drill_wait(cid, t, need, deficit)
   local told = M.report_short(cid, t, need.item, deficit)
   local deadline = t.ctx.raw_wait_deadline[need.item]
@@ -68,7 +76,8 @@ function M.raw_drill_wait(cid, t, need, deficit)
       .. " within "
       .. RAW_WAIT_TICKS
       .. " ticks while a drill of it stands (no hand mining -- more drills with "
-      .. "chests are needed)"
+      .. "chests are needed)",
+    step_cause.waited(need.item, deficit)
 end
 
 -- One slot of her inventory asked for the step's item (upkeep_room.lua: the surplus scan puts away
@@ -87,7 +96,7 @@ end
 -- passed, then the failure. A step that takes only what is to be had now (no_wait: a pick from the
 -- stores; stock: her own stock's top-up, a part made ahead -- P8) fails at once instead, its cause
 -- told. A slot is asked for either way: the wait's end, or the next try's room.
--- @return string|nil kind, string|nil err
+-- @return string|nil kind, string|nil err, table|nil cause
 function M.room_wait(t, need, inv)
   t.ctx.room_wait_deadline = t.ctx.room_wait_deadline or {}
   if inv.get_insertable_count(need.item) > 0 then
@@ -96,7 +105,7 @@ function M.room_wait(t, need, inv)
   end
   if need.no_wait or need.stock then
     ask_for_slot(t, need.item)
-    return nil, Room.no_room_for(need.item)
+    return nil, Room.no_room_for(need.item), step_cause.no_room(need.item, true)
   end
   local deadline = t.ctx.room_wait_deadline[need.item]
   if not deadline then
@@ -112,7 +121,48 @@ function M.room_wait(t, need, inv)
   if game.tick < deadline then
     return "wait"
   end
-  return nil, Room.no_room_for(need.item) .. " within " .. ROOM_WAIT_TICKS .. " ticks"
+  return nil, Room.no_room_for(need.item) .. " within " .. ROOM_WAIT_TICKS .. " ticks",
+    step_cause.no_room(need.item, true)
+end
+
+-- Why: her crafting queue is first in, first out, so a step's craft queued behind others' (a pack
+-- chain's, the controller's) held her with nothing to do until all of them were made. What: "wait"
+-- while her queue holds the crafts of others -- the step's own earlier ones are made by then --, so
+-- that the wait gives her to other work; nil: craft now -- the queue empty, CRAFT_WAIT_TICKS over (its
+-- craft goes behind them), or a need that never waits (arms, no_wait) or only wants its craft queued
+-- (until_queued).
+-- @return string|nil kind
+function M.craft_wait(c, need)
+  if need.arms or need.no_wait or need.until_queued or c.entity.crafting_queue_size == 0 then
+    need.craft_wait_until = nil
+    return nil
+  end
+  need.craft_wait_until = need.craft_wait_until or game.tick + CRAFT_WAIT_TICKS
+  return game.tick < need.craft_wait_until and "wait" or nil
+end
+
+-- Why: a parked step is taken up again when what it waits for is there, not at its next look alone.
+-- What: whether the wait of task `t`'s need `need` (the top of its stack; `held`: what she holds of an
+-- item for it) is over: she holds enough, its deadline passed, or what it waits for came -- room for
+-- the item, an empty crafting queue, a place that gives the smelted or raw item.
+function M.over(c, t, need, held)
+  local item, ctx = need.item, t.ctx
+  local missing = need.count - held(item)
+  if missing <= 0 then
+    return true
+  end
+  local room_until = (ctx.room_wait_deadline or {})[item]
+  if room_until then
+    return game.tick >= room_until or c.entity.get_main_inventory().get_insertable_count(item) > 0
+  end
+  if need.craft_wait_until then
+    return game.tick >= need.craft_wait_until or c.entity.crafting_queue_size == 0
+  end
+  local made_until = (ctx.raw_wait_deadline or {})[item] or (ctx.smelt_wait_deadline or {})[item]
+  if not made_until or game.tick >= made_until then
+    return true
+  end
+  return not need.no_pull and Fetch.held_by_place(c, item, missing, ctx.fetch_tried)
 end
 
 return M

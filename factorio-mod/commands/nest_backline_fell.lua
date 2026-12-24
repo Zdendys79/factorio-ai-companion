@@ -19,6 +19,7 @@ local u = require("commands.init")
 local clearable = require("commands.clearable")
 local felling = require("commands.felling")
 local ground_pick = require("commands.ground_pick")
+local inv_watch = require("commands.inventory_watch")
 local Room = require("commands.upkeep_room")
 local way = require("commands.nest_backline_way")
 
@@ -42,6 +43,15 @@ function M.stand(backline, e, spot, obstacle)
   return way.stand(backline, e, at, felling.REACH)
 end
 
+-- What lies near her picked up, the gain reported; false when nothing of it fits in her inventory.
+local function pick_up(e)
+  if ground_pick.pick_near(e) == 0 then
+    return false
+  end
+  inv_watch.gained(e)
+  return true
+end
+
 function M.move(order, cid, e, obstacle)
   order.felling = order.felling or {}
   local work = order.felling[cid] or { steps = {}, mining = {} }
@@ -55,7 +65,7 @@ function M.move(order, cid, e, obstacle)
     end
     answer = "far"
   elseif lies then
-    answer = ground_pick.pick_near(e) > 0 and "mining" or "full"
+    answer = pick_up(e) and "mining" or "full"
   else
     answer = felling.mine(cid, e, work.mining, obstacle, at)
   end

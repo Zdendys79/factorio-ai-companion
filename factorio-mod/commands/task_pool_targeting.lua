@@ -46,8 +46,8 @@ local REACH_KIND = {
   set_position = "none",
 }
 
--- A walk step's own reach: its `reach` (WALK_REACH when not a number), at least WALK_REACH /
--- 4 and at most her reach distance -- a walk ends within the reach she acts from.
+-- A step's own reach (a walk's, a take off a belt's): its `reach` (WALK_REACH when not a number),
+-- at least WALK_REACH / 4 and at most her reach distance -- a walk ends within the reach she acts from.
 local function own_reach(entity, step)
   local reach = tonumber(step.reach) or M.WALK_REACH
   return math.max(M.WALK_REACH / 4, math.min(reach, command_args.reach(entity)))
@@ -67,7 +67,7 @@ end
 
 -- The distance within which `step` acts without walking closer: the character's
 -- build / reach distance for the steps above, no limit for set_position, a walk
--- step's own reach, WALK_REACH for every other step.
+-- step's own reach (a hand step's too, where it names one), WALK_REACH for every other step.
 -- @param entity LuaEntity the companion's character
 -- @param step table the task step
 -- @return number tiles
@@ -84,7 +84,8 @@ function M.step_reach(entity, step)
     return math.max(HOP_MIN_REACH, command_args.reach(entity) - (half or 0) - HOP_MARGIN)
   end
   if kind == "reach" then
-    return command_args.reach(entity)
+    -- (a step that names how near she comes: a belt's end, whose items lie along the belt)
+    return step.reach and own_reach(entity, step) or command_args.reach(entity)
   end
   if kind == "none" then
     return math.huge

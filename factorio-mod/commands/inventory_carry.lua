@@ -4,8 +4,10 @@
 -- a cancelled hand-craft queue to the new body, or spills them at her position.
 --
 -- The hand-craft queue cannot be carried to another body: it is cancelled and the engine
--- returns the ingredients to her main inventory, which is carried like the rest.
+-- returns the ingredients to her main inventory, which is carried like the rest. Her craft runs
+-- end with it, booked for what was made (queues_craft.stop_craft).
 local u = require("commands.init")
+local Craft = require("commands.queues_craft")
 local give_back = require("commands.give_back")
 local inv_watch = require("commands.inventory_watch")
 
@@ -32,9 +34,10 @@ local function inventories(entity)
   return list
 end
 
--- Cancels her whole hand-craft queue (the ingredients return to her inventory).
--- @return number entries cancelled
+-- Cancels her whole hand-craft queue (the ingredients return to her inventory): her runs, then
+-- whatever else is left in it.
 local function cancel_crafting(entity, cid)
+  Craft.stop_craft(cid)
   local cancelled = 0
   while entity.crafting_queue_size > 0 and cancelled < MAX_CANCELS do
     local queue = entity.crafting_queue
@@ -56,7 +59,6 @@ local function cancel_crafting(entity, cid)
       "inventory_carry"
     )
   end
-  return cancelled
 end
 
 -- Takes everything she carries into a scratch inventory, slot for slot (a stack keeps its
@@ -64,7 +66,7 @@ end
 -- @param entity LuaEntity her character body (still valid)
 -- @return table a hold for release() / spill_hold(); must be given to one of them
 function M.hold(entity, cid)
-  local cancelled = cancel_crafting(entity, cid)
+  cancel_crafting(entity, cid)
   local invs, layout, total = inventories(entity), {}, 0
   for _, k in ipairs(invs) do
     k.offset = total
@@ -76,7 +78,6 @@ function M.hold(entity, cid)
     scratch = scratch,
     layout = layout,
     cursor_slot = total + 1,
-    cancelled = cancelled,
     kept = 0,
   }
   for _, k in ipairs(invs) do

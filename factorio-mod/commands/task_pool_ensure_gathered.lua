@@ -1,16 +1,19 @@
--- What an ensure_item step gathers itself -- the trees it fells, the ore, stone or coal it mines,
--- the pieces it crafts (a gear crafted for a pack's craft) -- is that step's task's until its steps
--- have used it (factorio-ai P8: she takes for the whole build, not for a part of it).
+-- What an ensure_item step gets itself -- the trees it fells, the ore, stone or coal it mines, the
+-- pieces it crafts (a gear crafted for a pack's craft), what it fetches from the stores (the plates of
+-- that gear) -- is that step's task's until its steps have used it (factorio-ai P8: she takes for the
+-- whole build, not for a part of it).
 --
 -- Why: the pool reserves for a task only what its steps place, insert or fuel
 -- (task_pool_ledger), so what a step gathered lay free in her inventory: every needy task
 -- reserved it as it came (task_pool_needs.refresh, run when her inventory changed), and the
 -- upkeep's put-away and wood-chest top-up counted it as hers to give.
 -- What: while a gather, a craft or a chop runs, every rise of its item is booked -- each tick,
--- before the refresh and the upkeep read her inventory (task_pool.tick) -- in her inventory's
+-- before the refresh and the upkeep read her inventory (task_pool.tick) --, and every take of a fetch
+-- as it is made (add: task_pool_fetch), in her inventory's
 -- reserve (commands/reservations.lua, the one every reader subtracts: the refresh, the put-away, the
 -- top-up, the claims, the turret groups' reach) on the task (t.gathered), counted as the task's
--- own by its ensure step (own). When the step ends (done: task_pool_ensure_step; an optional one
+-- own by its ensure step (own); what a craft of the step uses up leaves the booking with it (spend:
+-- task_pool_ensure_item). When the step ends (done: task_pool_ensure_step; an optional one
 -- failed: task_pool_ledger.step_failed) it is handed to what the task's steps ahead still need of
 -- it, the rest given back; a step a fight only holds keeps it (its bound: the step's own); when
 -- the task ends (release_reservations) all of it is given back.
@@ -26,18 +29,31 @@ local function inventory_of(cid)
   return e and e.valid and e.get_main_inventory() or nil
 end
 
+-- `n` of `item` that came into her inventory for task `t`'s step booked as the task's own.
+function M.add(t, item, n)
+  -- (a task ended -- its active step not yet dropped -- books nothing: its release is past)
+  if n <= 0 or t.status ~= "active" then
+    return
+  end
+  t.gathered = t.gathered or {}
+  t.gathered[item] = (t.gathered[item] or 0) + n
+  R.add(t.cid, item, n)
+end
+
+-- The ingredients of `crafts` crafts the step of task `t` queued: they left her inventory, so what of
+-- them the step had got itself is booked no more (else it would hold back as many that come later).
+function M.spend(t, ingredients, crafts)
+  for _, ingredient in ipairs(ingredients) do
+    M.give_back(t, ingredient.name, ingredient.amount * crafts)
+  end
+end
+
 -- The rise of the action's item since it was last seen booked as task `t`'s own.
 local function book(t, active, inv)
   local count = inv.get_item_count(active.gather_item)
   local rise = count - active.gather_seen
   active.gather_seen = count
-  -- (a task ended -- its active step not yet dropped -- books nothing: its release is past)
-  if rise <= 0 or t.status ~= "active" then
-    return
-  end
-  t.gathered = t.gathered or {}
-  t.gathered[active.gather_item] = (t.gathered[active.gather_item] or 0) + rise
-  R.add(t.cid, active.gather_item, rise)
+  M.add(t, active.gather_item, rise)
 end
 
 -- A gather, a craft or a chop of `item` begins on the active step `active`: its rises are booked
@@ -65,9 +81,44 @@ function M.sweep()
   end
 end
 
--- What task `t`'s step gathered of `item` and holds booked.
+-- What task `t`'s step got of `item` itself and holds booked.
 function M.own(t, item)
   return (t.gathered or {})[item] or 0
+end
+
+-- Whether task `t`'s step holds anything it got itself.
+function M.holds_any(t)
+  for _, n in pairs(t.gathered or {}) do
+    if n > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+-- What task `t` still lacks, item -> count: its needs less what its step has got of them already --
+-- the open need for the reservation, the put-aways and the submitter (t.needs itself counts the
+-- booked part until the hand-over).
+function M.open_needs(t)
+  local open = {}
+  for item, count in pairs(t.needs or {}) do
+    local left = count - M.own(t, item)
+    if left > 0 then
+      open[item] = left
+    end
+  end
+  return open
+end
+
+-- Up to `n` of what task `t`'s step got of `item` given back to her free stock (its need of it is
+-- open again by that much; its caller moves the epoch on). Returns how many.
+function M.give_back(t, item, n)
+  local back = math.min(M.own(t, item), math.max(0, n))
+  if back > 0 then
+    t.gathered[item] = t.gathered[item] - back
+    R.add(t.cid, item, -back)
+  end
+  return back
 end
 
 -- The booking of `item` (`n`) handed to what task `t`'s steps ahead still need of it (as much as

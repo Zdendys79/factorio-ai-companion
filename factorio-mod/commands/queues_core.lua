@@ -1,10 +1,13 @@
--- AI Companion -- queue-processing shared core (2026-07-19 size-refactor split out of
--- queues.lua). Owns the generic process_queue() tick-driver every tick_*_queues function
--- calls, valid_companion(), the one no-progress clock of a job (advance_stale, its limit
--- UNIVERSAL_STALE_TICKS), and the 2 constants genuinely shared across more than one
--- queue-domain file (TICK_INTERVAL: harvest/gather/combat; MINE_ADJACENT_RANGE: harvest/
--- gather). Everything section-specific (HARVEST/GATHER/CRAFT/BUILD) stays in its own file;
--- queues.lua is the facade over them.
+-- The shared core of the queue jobs: the one pass over a queue's entries and its no-progress backstop.
+--
+-- Why: a harvest, a gather and a build end the same ways (no body, a fight, no progress at all);
+-- each judging it by its own rule would leave a stuck job standing.
+-- What: process_queue() drives the harvest, gather and build queues (queues_<name>.lua hold what is
+-- their own; queues.lua is the facade over them). Her hand crafts are no job of this pass: they run
+-- beside any job of hers, watched by queues_craft.lua and told as over past their deadline. Also here:
+-- valid_companion(), the no-progress clock of a job (advance_stale, its limit
+-- UNIVERSAL_STALE_TICKS), and the constants more than one queue file reads (TICK_INTERVAL,
+-- MINE_ADJACENT_RANGE).
 
 local u = require("commands.init")
 local activity = require("commands.activity")
@@ -141,13 +144,12 @@ local function clearing_what(q, pos)
   local ct = q.clear and q.clear.target
   if q.state == "clearing" and ct and ct.valid then
     what = string.format(
-      ", clearing %s at (%.1f,%.1f) %.1f tiles off, mining=%s, path=%s, " .. "making room=%s",
+      ", clearing %s at (%.1f,%.1f) %.1f tiles off, mining=%s, making room=%s",
       ct.name,
       ct.position.x,
       ct.position.y,
       u.distance(pos, ct.position),
       tostring(q.clear.mining),
-      tostring(q.clear.path_mode),
       tostring(q.clear.relief ~= nil)
     )
   end
@@ -216,7 +218,7 @@ end
 -- Whether the running job `q` rests this pass: a fight holds her, so her walk and her hands are the
 -- fight's -- the job, going on, would pull her off it, or end as stalled for the time it took. It
 -- stops her mining, its no-progress clock stands, and once the fight is over it starts its way
--- `afresh` from where she then stands. A job without `afresh` (a hand craft, a harvest) never rests.
+-- `afresh` from where she then stands. A job without `afresh` (a harvest) never rests.
 local function rests(cid, q, c, afresh)
   if not afresh or not activity.running(q) then
     return false

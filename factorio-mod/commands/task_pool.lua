@@ -52,11 +52,13 @@
 --                                                       -> swap: the target's other fuel
 --                                                          into her inventory first
 --                                                          (task_pool_steps.swap_at_target)
---   {type="insert", x=, y=, entity=NAME, item=NAME, count=N, brought=true|nil}
+--   {type="insert", x=, y=, entity=NAME, item=NAME, count=N, brought=true|nil, swap=true|nil}
 --                                                       -> N into the entity of that name
 --                                                          (a fuel chest -- the upkeep's;
 --                                                          brought: only what the task's
---                                                          take_out brought;
+--                                                          take_out brought; swap: a
+--                                                          turret's other ammo into her
+--                                                          inventory first;
 --                                                          task_pool_steps.run_insert)
 --   {type="take", x=, y=, entity=NAME, item=NAME, count=N}
 --                                                       -> up to N out of the chest of
@@ -72,7 +74,9 @@
 --   {type="fuel", x=, y=, item=NAME, count=N}            -> up to N into the burners round
 --                                                          (x, y), nearest first -- its result
 --                                                          {inserted, item} in step_results
---   {type="take_belt", x=, y=, item=NAME, count=N}       -> up to N off the belts there
+--   {type="take_belt", x=, y=, item=NAME, count=N, reach=R|nil}
+--                                                       -> up to N off the full belt ends
+--                                                          there, from within R of them
 --                                                          (machine_steps.run_take_belt)
 --   {type="module_swap", x=, y=, item=NAME, count=N, replace={NAME, ...}}
 --                                                       -> up to N lower modules (named in
@@ -175,12 +179,11 @@ local act = require("commands.task_pool_act")
 local ensure_step = require("commands.task_pool_ensure_step")
 local diag = require("commands.task_pool_diag")
 local combat_loop = require("commands.combat_loop")
-local wave_guard = require("commands.wave_guard")
+local walk_guard = require("commands.task_pool_walk_guard")
 local targeting = require("commands.task_pool_targeting")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local nest_clear = require("commands.nest_clear")
 local gathered = require("commands.task_pool_ensure_gathered")
-local walks = require("commands.walk")
 
 local M = {}
 
@@ -269,13 +272,14 @@ local function hold_for_fight(cid, c, active, t, step)
     return
   end
   common.drop_step(cid, c, active, t)
-  local ordered = nest_clear.owns(cid) ~= nil -- (a clearing order's hold: not counted)
+  -- (a clearing order's hold, or her few steps out of a group's way: not counted)
+  local ordered = nest_clear.owns(cid) ~= nil or combat_loop.state(cid) == "aside"
   local place = targeting.step_target_pos(t, step)
-  local refused = hold_refusal.why(c.entity, t, place, ordered, hold_refusal.flight_cause(cid))
+  local refused, cause = hold_refusal.why(c.entity, t, place, ordered, hold_refusal.flight_cause(cid))
   if refused then
     local why = "a fight holds the step: " .. refused
     log("[ai-companion] [combat] #" .. cid .. " refuses task " .. active.task_id .. ": " .. why)
-    common.fail_step(cid, active, why)
+    common.fail_step(cid, active, why, cause)
     return
   end
   if t.ctx then
@@ -285,27 +289,6 @@ local function hold_for_fight(cid, c, active, t, step)
   end
   dispatch.hold(cid, active.task_id)
   log(string.format("[ai-companion] [combat] #%d holds task %d at step %d", cid, active.task_id, t.cursor))
-end
-
--- Whether her walk to the step's place runs into a wave at the base (looked at every
--- wave_guard.RECHECK ticks, the companions spread over them): the step is held as in a fight --
--- what it did kept, its task alone waiting (wave_guard.hold_task), the pool going on with her next.
-local function into_wave(cid, c, active, t, step)
-  if active.state ~= "walking" or not wave_guard.looks_now(cid) then
-    return false
-  end
-  local pos, q = targeting.step_target_pos(t, step), walks.get(cid)
-  local reach = pos and targeting.step_reach(c.entity, step)
-  if wave_guard.blocks(cid, c.entity, pos, reach, q, active.task_id) == nil then
-    return false
-  end
-  wave_guard.hold_task(t)
-  return true
-end
-
--- Whether her step is held now: she fights, or its walk runs into a wave.
-local function held(cid, c, active, t, step)
-  return combat_loop.busy(cid) or into_wave(cid, c, active, t, step)
 end
 
 -- One tick of companion `cid`'s active step, by its state; a state that hands over to the
@@ -322,7 +305,7 @@ local function tick_one(cid, active)
     return
   end
   local step = t.steps[t.cursor]
-  if held(cid, c, active, t, step) then
+  if combat_loop.busy(cid) then
     hold_for_fight(cid, c, active, t, step)
     return
   end
@@ -357,7 +340,9 @@ function M.tick()
   needs.refresh()
   for cid, active in pairs(storage.active_step) do
     tick_one(cid, active)
+    walk_guard.look(cid) -- (the walk of the step she has now, one just set before she takes a step on it)
   end
+  ensure_step.look_at_parked()
   -- (companions idle: the next step picked and started -- task_pool_dispatch.lua)
   dispatch.dispatch_idle()
 end

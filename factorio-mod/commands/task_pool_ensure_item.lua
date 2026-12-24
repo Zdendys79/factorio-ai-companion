@@ -1,9 +1,6 @@
--- AI Companion -- task pool ensure_item procurement engine (2026-07-19 size-refactor
--- split out of task_pool.lua). This is the fully self-contained piece of that file:
--- recipe resolution, fetching from the stores, and the recursive gather/craft/chop
--- resolution loop for a single "ensure_item" step's ctx.ensure_stack. Zero calls to/from
--- the step-handler cluster or the scheduler tick, which both stay in task_pool.lua,
--- which requires this module and calls into it for start_ensure_item_action below.
+-- AI Companion -- the task pool's ensure_item engine: recipe resolution, fetching from the stores
+-- and the recursive gather / craft / chop resolution of one step's ctx.ensure_stack
+-- (start_ensure_item_action, called by task_pool_ensure_step.lua).
 
 local Free = require("commands.free_stock")
 local wood_pick = require("commands.task_pool_wood_pick")
@@ -17,6 +14,8 @@ local Claims = require("commands.task_pool_claims")
 local ArmsKept = require("commands.arms_kept")
 local Makers = require("commands.smelt_makers")
 local Fit = require("commands.recipe_fit")
+local Gathered = require("commands.task_pool_ensure_gathered")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -55,9 +54,6 @@ M.ARMS_REASON = "arms: no wait for "
 -- the start of a step's failure where it would wait for a smelt no machine of ours makes now
 -- (smelt_makers.working)
 M.NO_MAKER_REASON = "no maker of "
--- the start of a step's failure where it found no store and a drill of it stands
--- (task_pool_ensure_waits)
-M.DRILL_WAIT_REASON = Waits.DRILL_WAIT_REASON
 -- How long a step waits for a running furnace to make a smelted item no place holds: she never
 -- smelts (furnaces do, factorio-ai P3), and a fuelled furnace makes far more than a small craft
 -- needs within it; bounded, then the failure.
@@ -170,16 +166,16 @@ local function ensure_wood(c, t, need, held)
   return "chop"
 end
 
--- A raw material no store gives now (see raw_from_stores; `barred`: the refusal when every
--- store holding it lies beyond a seen nest): what to return, or nil, nil when she is to mine it
--- by hand.
--- @return string|nil kind, string|nil err
-local function raw_without_store(c, cid, t, need, deficit, barred)
+-- A raw material no store gives now (see raw_from_stores; `barred`, `cause`: the refusal when every
+-- store holding it lies beyond a seen nest, step_cause.lua): what to return, or nil, nil when she is to
+-- mine it by hand.
+-- @return string|nil kind, string|nil err, table|nil cause
+local function raw_without_store(c, cid, t, need, deficit, barred, cause)
   -- (stock: her own stock's top-up -- upkeep_carry -- takes a raw material from the stores
   -- alone: never mined, no drill awaited, no shortage reported; P3: by hand she mines only what
   -- a task needs, never to stock her inventory)
   if need.stock then
-    return nil, barred or (M.STOCK_REASON .. need.item .. " (no store holds it)")
+    return nil, barred or (M.STOCK_REASON .. need.item .. " (no store holds it)"), cause
   end
   if Stores.can_be_had(cid, c, need.item) then
     -- (no_wait: a pick from what the stores hold now, never a wait for the drills -- the
@@ -188,12 +184,13 @@ local function raw_without_store(c, cid, t, need, deficit, barred)
     if need.no_wait then
       Waits.report_short(cid, t, need.item, deficit)
       return nil,
-        Waits.DRILL_WAIT_REASON .. need.item .. " holds it now; no_wait: a pick only, the drills not awaited"
+        Waits.DRILL_WAIT_REASON .. need.item .. " holds it now; no_wait: a pick only, the drills not awaited",
+        step_cause.waited(need.item, deficit)
     end
     return Waits.raw_drill_wait(cid, t, need, deficit)
   end
   if barred then
-    return nil, barred
+    return nil, barred, cause
   end
   -- (no_mine: the controller mines itself while no drill of it can be had -- its
   -- own patch choice, e.g. away from its drills' ore; the step only fetches; "never":
@@ -209,7 +206,7 @@ end
 
 -- A raw material from the stores (see ensure_raw): what to return, or nil, nil when she
 -- is to mine it by hand.
--- @return string|nil kind, string|nil err
+-- @return string|nil kind, string|nil err, table|nil cause
 local function raw_from_stores(c, cid, t, need, held, deficit)
   t.ctx.raw_wait_deadline = t.ctx.raw_wait_deadline or {}
   -- (her walks to the stores missed, no path: given up now, not by trying store after store
@@ -219,7 +216,7 @@ local function raw_from_stores(c, cid, t, need, held, deficit)
     log("[ai-companion] ensure_item: " .. no_path .. " -- the fetch is given up")
     return nil, no_path
   end
-  local fetched, got = fetch.start(c, t, need.item, deficit)
+  local fetched, got, cause = fetch.start(c, t, need.item, deficit)
   -- (every store holding it beyond a seen nest: as no store -- the safe drills' wait goes on as
   -- without it; where the step would fail or mine by hand instead, the refusal is its failure: a
   -- step a fight held)
@@ -236,27 +233,13 @@ local function raw_from_stores(c, cid, t, need, held, deficit)
     end
     return "push" -- (the rest from the next place: judged again next tick)
   end
-  return raw_without_store(c, cid, t, need, deficit, barred)
+  return raw_without_store(c, cid, t, need, deficit, barred, cause)
 end
 
--- A raw/minable resource (ore/coal/stone, no recipe): from the stores, else gathered.
--- Raw/minable resource (ore/coal/stone) -- delegate to the existing gather
--- queue. from_task_pool=true bypasses start_gather's own active_step busy-
--- guard (see that function's own docstring, queues.lua): WE are the
--- active_step holder calling it here, not an external caller trying to
--- steal the companion mid-task.
---
--- Bounded attempts (2026-07-17, independent-review-caught HIGH finding):
--- a single start_gather call already retries internally within its own
--- lifetime (tick_gather_queues' own "find" state re-blacklists and retries
--- nearby patches before reporting "done"), but nothing previously bounded
--- the OUTER loop of re-issuing a FRESH start_gather call if one full cycle
--- still left a shortfall -- a genuinely scarce/partially-unreachable patch
--- (a real, previously-observed scenario for coal specifically) would retry
--- forever with no failure signal. Counts per item, per ensure step (cleared when the
--- step ends, 0.16.187), so a step needing several DIFFERENT raw resources tracks
--- each independently.
--- @return string|nil kind, string|nil err
+-- A raw/minable resource (ore/coal/stone, no recipe): from the stores, else gathered by the gather
+-- queue (from_task_pool: the step that asks is her active one). Its gathers are bounded an item and a
+-- step (ENSURE_ITEM_GATHER_MAX_ATTEMPTS): a scarce or partly unreachable patch would be tried for ever.
+-- @return string|nil kind, string|nil err, table|nil cause
 local function ensure_raw(c, cid, t, need, held)
   local deficit = need.count - held(need.item)
   -- Zdendys 2026-11-09 (factorio-ai docs/no_hand_mining.md): from the stores first --
@@ -269,9 +252,9 @@ local function ensure_raw(c, cid, t, need, held)
   -- hand (that shortage is reported too). no_pull (the step's option -- the upkeep's
   -- getting material, which chose mining after its own store search) skips both.
   if not need.no_pull then
-    local kind, err = raw_from_stores(c, cid, t, need, held, deficit)
+    local kind, err, cause = raw_from_stores(c, cid, t, need, held, deficit)
     if kind or err then
-      return kind, err
+      return kind, err, cause
     end
   end
   t.ctx.gather_attempts = t.ctx.gather_attempts or {}
@@ -286,7 +269,8 @@ local function ensure_raw(c, cid, t, need, held)
         .. ENSURE_ITEM_GATHER_MAX_ATTEMPTS
         .. " attempts ("
         .. (t.ctx.gather_none_why or "the tiles reached gave too little")
-        .. ")"
+        .. ")",
+      t.ctx.gather_none_cause
   end
   -- (what is hand-mined, for which task: the log that tells a hand mining beside a working
   -- production what asked for it)
@@ -332,7 +316,7 @@ end
 -- product makes nothing more by itself -- 2026-07-27, live: a need failed so
 -- with 100 plates two tiles away; the earlier 5-tile pull took from any output,
 -- a plate row's too). The wait below only while no place holds it.
--- @return string|nil kind, string|nil err
+-- @return string|nil kind, string|nil err, table|nil cause
 local function ensure_smelted(c, t, need, held)
   -- (no_pull: the step takes nothing from places -- the upkeep's getting material)
   if not need.no_pull then
@@ -349,7 +333,8 @@ local function ensure_smelted(c, t, need, held)
   -- (arms: any wait of it fails at once with its shortfall named -- task_pool_ensure_step.act --,
   -- a message its controller reads)
   if not need.arms and not Makers.working(c.entity.force, c.entity.surface, need.item) then
-    return nil, M.NO_MAKER_REASON .. need.item .. ": no place holds it and no machine of ours makes it now"
+    return nil, M.NO_MAKER_REASON .. need.item .. ": no place holds it and no machine of ours makes it now",
+      step_cause.no_maker(need.item, need.count - held(need.item))
   end
   t.ctx.smelt_wait_deadline = t.ctx.smelt_wait_deadline or {}
   local deadline = t.ctx.smelt_wait_deadline[need.item]
@@ -365,7 +350,8 @@ local function ensure_smelted(c, t, need, held)
       .. " recipe is not hand-craftable and no furnace produced "
       .. "enough within "
       .. SMELT_WAIT_TICKS
-      .. " ticks (needs a real machine, e.g. smelting)"
+      .. " ticks (needs a real machine, e.g. smelting)",
+    step_cause.waited(need.item, need.count - held(need.item))
 end
 
 -- Whether what she holds free makes the shortfall's crafts at once (its direct
@@ -449,7 +435,8 @@ end
 
 -- The crafts of `need` started -- for the shortfall only and no more than her room takes (a
 -- craft whose result does not fit stands still in her queue) -- or a short ingredient pushed
--- first (plan_craft); the craft booked by the policy's `why` (hand_craft_policy.note).
+-- first (plan_craft), or the wait for the crafts of others (Waits.craft_wait); the craft booked by
+-- the policy's `why` (hand_craft_policy.note).
 local function start_crafts(c, cid, t, need, held, inv, recipe, why)
   local quiet = quiet_of(why)
   local craft_count = math.ceil((need.count - held(need.item)) / recipe.yield)
@@ -467,11 +454,16 @@ local function start_crafts(c, cid, t, need, held, inv, recipe, why)
     t.ctx.ensure_stack[#t.ctx.ensure_stack + 1] = push
     return "push"
   end
+  local waits = Waits.craft_wait(c, need)
+  if waits then
+    return waits
+  end
   local r = queues.start_craft(cid, need.item, crafts)
   if r.error then
     return nil, r.error
   end
   need.crafted = true
+  Gathered.spend(t, recipe.ingredients, r.target)
   Policy.note(need.item, r.target * recipe.yield, why)
   return "craft"
 end
@@ -522,25 +514,21 @@ end
 -- Starts exactly ONE concrete action toward satisfying the need at the TOP of
 -- t.ctx.ensure_stack (item=, count=) for companion c/cid. Returns a `kind`
 -- string describing what was started ("gather"|"craft"|"chop"|"push"|"satisfied")
--- plus an error string on genuine failure (kind=nil). "push" means a NEW, deeper
+-- plus, on genuine failure (kind=nil), an error string and its cause (step_cause.lua; nil: what the
+-- step lacks, task_pool_ensure_step). "push" means a NEW, deeper
 -- need (a short ingredient) was pushed onto the stack -- no queue was started
 -- this cycle, the caller should look at the stack again next "acting" pass.
 -- "satisfied" means the top-of-stack need is ALREADY met (checked fresh here,
 -- not assumed) -- pop it and reassess without starting anything. "fetch": a walk to
 -- a place holding the item was set up (task_pool_fetch.begin_walk);
 -- "wait": her inventory has no room for it (the room wait), a furnace may still make it (the
--- smelt wait), or a drill of a raw material (no store holds it, no hand mining: the raw wait)
+-- smelt wait), her crafting queue holds the crafts of others (the craft wait), or a drill of a raw
+-- material may bring it (no store holds it, no hand mining: the raw wait)
 -- -- reassess next pass.
 function M.start_ensure_item_action(c, cid, t)
   local stack = t.ctx.ensure_stack
   local need = stack[#stack]
   if type(need.item) ~= "string" or type(need.count) ~= "number" then
-    -- Input validation (2026-07-17, independent-review-caught LOW finding):
-    -- mirrors run_set_position's own explicit guard -- a caller bug omitting
-    -- item/count would otherwise crash on the get_item_count() call below,
-    -- silently swallowed tick after tick by guard_tick's pcall (this file's own
-    -- documented failure mode elsewhere) instead of failing this ONE task
-    -- cleanly with a clear diagnostic.
     return nil, "ensure_item: step.item (string) and step.count (number) required"
   end
   local inv = c.entity.get_main_inventory()
@@ -564,9 +552,9 @@ function M.start_ensure_item_action(c, cid, t)
   end
   -- (room first, whatever the way to the item: a full inventory is no supply shortage, no dead
   -- maker and no poor patch)
-  local waits, no_room = Waits.room_wait(t, need, inv)
+  local waits, no_room, cause = Waits.room_wait(t, need, inv)
   if waits or no_room then
-    return waits, no_room
+    return waits, no_room, cause
   end
   if need.item == "wood" then
     return ensure_wood(c, t, need, held)
@@ -579,6 +567,16 @@ function M.start_ensure_item_action(c, cid, t)
     return ensure_smelted(c, t, need, held)
   end
   return ensure_crafted(c, cid, t, need, held, inv, recipe)
+end
+
+-- Whether what the parked task `t` waits for is there (Waits.over): its step could go on now.
+function M.wait_over(c, t)
+  local stack = t.ctx.ensure_stack
+  local need = stack and stack[#stack]
+  if not need then
+    return false
+  end
+  return Waits.over(c, t, need, held_counter(c, c.entity.get_main_inventory(), t, need))
 end
 
 return M

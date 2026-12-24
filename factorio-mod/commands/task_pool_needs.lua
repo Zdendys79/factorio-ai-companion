@@ -5,8 +5,10 @@ local u = require("commands.init")
 local task_book = require("commands.task_book")
 local Hold = require("commands.controller_hold")
 local ledger = require("commands.task_pool_ledger")
+local Gathered = require("commands.task_pool_ensure_gathered")
 local targeting = require("commands.task_pool_targeting")
 local priority = require("commands.priority")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -81,13 +83,15 @@ local function fail_if_stalled(task_id, t)
   if t.kind ~= priority.UPKEEP_KIND or not since or game.tick - since < M.UNMET_GIVEUP_TICKS then
     return
   end
-  local missing = {}
-  for item, deficit in pairs(t.needs) do
+  local missing, cause = {}, nil
+  for item, deficit in pairs(Gathered.open_needs(t)) do
     missing[#missing + 1] = item .. "x" .. deficit
+    cause = cause or step_cause.waited(item, deficit)
   end
   ledger.fail_task(
     task_id,
-    "needs never satisfied within " .. M.UNMET_GIVEUP_TICKS .. " ticks: " .. table.concat(missing, ",")
+    "needs never satisfied within " .. M.UNMET_GIVEUP_TICKS .. " ticks: " .. table.concat(missing, ","),
+    cause
   )
 end
 
@@ -103,13 +107,13 @@ local function still_active(ids)
   return ids2
 end
 
--- The task's needs reserved from what her inventory holds free.
+-- What the task still lacks (what its step has got itself is its own already) reserved from what
+-- her inventory holds free.
 local function reserve(t, c)
-  local reserved, still_needed = ledger.reserve_needs(t, c, t.needs)
-  for item, count in pairs(reserved) do
+  for item, count in pairs((ledger.reserve_needs(t, c, Gathered.open_needs(t)))) do
     t.reserved[item] = (t.reserved[item] or 0) + count
+    t.needs[item] = t.needs[item] > count and t.needs[item] - count or nil
   end
-  t.needs = still_needed
   note_unready(t) -- (one with nothing left to reserve is not looked at again)
 end
 

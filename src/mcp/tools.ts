@@ -130,7 +130,7 @@ export const TOOLS: Record<string, {
 
   // Items
   item_pick: {
-    desc: "Pick up items from ground near companion",
+    desc: "Pick up items from ground near companion (never from beyond its own reach, whatever the radius)",
     rcon: "/fac_item_pick {companionId} {itemName} {radius}",
     params: {
       companionId: { type: "number", required: true },

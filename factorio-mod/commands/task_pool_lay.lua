@@ -30,6 +30,7 @@ local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
 local nest_way = require("commands.walk_nest_way")
 local core = require("commands.queues_core")
+local step_cause = require("commands.step_cause")
 
 -- place()'s answer while she is still clearing the piece's tile herself (not a failure)
 local CLEARING = {}
@@ -53,26 +54,27 @@ function M.stop_walk(cid, c, active)
   end
 end
 
--- The waypoints of her walk to `spot`, near the piece at `aim`: planned round the seen nests and camps
--- when it leads far (PLAN_BEYOND), or nil and why no safe way leads there.
-local function way_to(c, aim, spot)
+-- The waypoints of her walk to `aim`, a piece or a spot short of it: planned round the seen nests and camps
+-- when it leads far (PLAN_BEYOND), or nil and why no safe way leads there, in
+-- words and as its cause (step_cause.lua).
+local function way_to(c, aim)
   if u.distance(c.entity.position, aim) <= (c.entity.build_distance or 10) + PLAN_BEYOND then
     return {}
   end
-  return nest_way.plan(c.entity, spot)
+  return nest_way.plan(c.entity, aim)
 end
 
--- Start a walk of the lay's own toward `aim` (a free spot for her near it) for the piece `number`.
--- Its length, or nil and why no safe way leads there (a step a fight held; no walk started).
+-- Start a walk of the lay's own toward `aim` for the piece `number` (the walker takes her to ground she
+-- can stand on beside it: stand_spot.fix_goal). Its length, or nil, why no safe way leads there and
+-- that cause (no walk started).
 local function start_walk(cid, c, active, aim, number)
-  local spot = c.entity.surface.find_non_colliding_position("character", aim, 3, 0.5) or aim
-  local ways, refused = way_to(c, aim, spot)
+  local ways, refused, cause = way_to(c, aim)
   if not ways then
-    return nil, refused
+    return nil, refused, cause
   end
-  walks.set(cid, nest_way.routed(ways, { target = spot }), "pool lay")
+  walks.set(cid, nest_way.routed(ways, { target = aim }), "pool lay")
   active.walking, active.walk_for = true, number
-  return nest_way.length(c.entity.position, ways, spot)
+  return walks.way_length(c.entity.position, ways, aim)
 end
 
 -- Why the walk to the piece `number` is over before its deadline, or nil: no route leads to it
@@ -101,8 +103,8 @@ local function aim_at(c, active, p, reach)
 end
 
 -- Walk toward the piece `p` out of her reach. Returns nil while walking, or the
--- step's failure reason: no safe way leads there, or its tries are spent. Its deadline counts from
--- the first walk to this piece (a walk the walker ended short of reach is started again under the
+-- step's failure reason and its cause: no safe way leads there, or its tries are spent. Its deadline
+-- counts from the first walk to this piece (a walk the walker ended short of reach is started again under the
 -- same deadline); at the deadline (moved on by the walk's grace), or once no route leads there, a
 -- fresh try, APPROACH_RETRIES times (aim_at), then the step fails with the last try's cause.
 local function approach(cid, c, active, p, reach, done, total)
@@ -111,17 +113,17 @@ local function approach(cid, c, active, p, reach, done, total)
     M.stop_walk(cid, c, active)
     active.approach_deadline = nil
     if (active.approach_tries or 0) >= M.APPROACH_RETRIES then
-      local cause = missing and ": " .. missing or ""
+      local last = missing and ": " .. missing or ""
       local text = "cannot reach belt tile (%s,%s)%s -- %d/%d laid before giving up"
-      return string.format(text, p.x, p.y, cause, done, total)
+      return string.format(text, p.x, p.y, last, done, total)
     end
     active.approach_tries = (active.approach_tries or 0) + 1
   end
-  local length, refused
+  local length, refused, cause
   if not active.walking then
-    length, refused = start_walk(cid, c, active, aim_at(c, active, p, reach), done + 1)
+    length, refused, cause = start_walk(cid, c, active, aim_at(c, active, p, reach), done + 1)
     if refused then
-      return string.format("%s (%d/%d laid)", refused, done, total)
+      return string.format("%s (%d/%d laid)", refused, done, total), cause
     end
   end
   if not active.approach_deadline then
@@ -147,10 +149,16 @@ local function walk_ahead(cid, c, active, step, done)
   end
 end
 
+-- The failure of a run whose pieces ran out, in words and as its cause.
+local function out_of(item, done, total)
+  return string.format("Out of %s mid-build (%d/%d placed)", item, done, total),
+    step_cause.short(item, total - done)
+end
+
 -- Fill the tile under the tile piece `p` (Step above) where she stands within reach.
 -- Returns nil when it is ground (filled now: its item used, its reservation consumed;
 -- or no water there any more: nothing used, its reservation let go), or the failure
--- reason.
+-- reason (out_of's with its cause).
 local function place_tile(c, t, p, done, total)
   local surf = c.entity.surface
   local tx, ty = math.floor(p.x), math.floor(p.y)
@@ -172,7 +180,7 @@ local function place_tile(c, t, p, done, total)
     return string.format("%s cannot fill the %s at (%s,%s)", p.entity, tile.name, tx, ty)
   end
   if c.entity.get_main_inventory().get_item_count(p.entity) < 1 then
-    return string.format("Out of %s mid-build (%d/%d placed)", p.entity, done, total)
+    return out_of(p.entity, done, total)
   end
   -- never a free build: the real item used first, given back if the tile did not take
   if c.entity.remove_item { name = p.entity, count = 1 } < 1 then
@@ -241,7 +249,7 @@ end
 
 -- Place the piece `p` where she stands within reach. Returns nil when it stands (its
 -- item used, its reservation consumed, recorded in t.placed; or ours standing there already,
--- adopted), or the failure reason.
+-- adopted), or the failure reason and its cause (nil: none known).
 local function place(cid, c, t, p, done, total, st)
   if p.tile then
     return place_tile(c, t, p, done, total)
@@ -260,16 +268,16 @@ local function place(cid, c, t, p, done, total, st)
     return CLEARING
   end
   if c.entity.get_main_inventory().get_item_count(p.entity) < 1 then
-    return string.format("Out of %s mid-build (%d/%d placed)", p.entity, done, total)
+    return out_of(p.entity, done, total)
   end
-  local placed, why = piece_place.put(c.entity, {
+  local placed, why, cause = piece_place.put(c.entity, {
     name = p.entity,
     position = pos,
     direction = dir,
     type = p.ug,
   }, p.entity, 1)
   if not placed then
-    return why
+    return why, cause
   end
   ledger.put_down(t, placed)
   return nil
@@ -286,7 +294,7 @@ local function stalled(c, active, laid)
 end
 
 -- One pass of a lay step (task_pool.lua M.tick, state "laying"). Returns "running",
--- "done", or nil and the failure reason.
+-- "done", or nil, the failure reason and its cause (nil: none known).
 -- A walk the walker ended (arrived or given up) is no walk of hers any more; the reason it
 -- ended with no spot to stop on near its goal, or nil.
 local function walk_ended(cid, active)
@@ -295,6 +303,15 @@ local function walk_ended(cid, active)
   end
   active.walking = false
   return stand_spot.no_stand_of(cid)
+end
+
+-- Why: the clearing of a piece's tile walks her itself, and the end of that walk is none of the lay's
+-- (walk_ended). What: the lay's walk is over once another job's walk has taken its place.
+local function note_taken_over(cid, active)
+  local running = walks.get(cid)
+  if running and running.by ~= "pool lay" then
+    active.walking = false
+  end
 end
 
 -- The lane check where she places (lane_check.lua): the whole run before its first piece, so
@@ -334,9 +351,9 @@ function M.tick(cid, c, t, step, active)
   end
   local reach = c.entity.build_distance or 10
   if u.distance(c.entity.position, { x = p.x, y = p.y }) > reach then
-    local why = approach(cid, c, active, p, reach, done, total)
+    local why, cause = approach(cid, c, active, p, reach, done, total)
     if why then
-      return nil, why
+      return nil, why, cause
     end
     return "running"
   end
@@ -345,14 +362,15 @@ function M.tick(cid, c, t, step, active)
     return nil, refused
   end
   active.clear_state = active.clear_state or {}
-  local why = place(cid, c, t, p, done, total, active.clear_state)
+  local why, cause = place(cid, c, t, p, done, total, active.clear_state)
   if why == CLEARING then
+    note_taken_over(cid, active)
     active.stale = nil -- (mining a tree is progress: no stall meanwhile)
     return "running"
   end
   if why then
     M.stop_walk(cid, c, active)
-    return nil, why
+    return nil, why, cause
   end
   active.clear_state = nil
   step.laid = done + 1

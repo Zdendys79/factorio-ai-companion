@@ -1,25 +1,23 @@
 -- The roaming groups seen (factorio-ai docs/combat.md 3.7; P28: a danger seen on the way is known
 -- ground's danger for a while, P4: no step walks her back into it). A group's place is a danger for
--- its units' pursuit time times ROAM_PURSUITS, round its centre by its spread plus her watch; one on
--- its way (`heading`) for one pursuit time, carried on along its heading. One seen standing (`still`)
--- is a camp: a danger round its centre by its spread plus its units' sight until every map chunk its
--- spread touches was seen empty for EMPTY_PURSUITS pursuit times. A wave and a camp are two
--- records. Whether her looks saw a camp's ground empty is judged by commands/roam_look.lua.
+-- its units' pursuit time times ROAM_PURSUITS, or until a look sees that ground empty, round its
+-- centre by its spread plus her watch; one on its way (`heading`) is carried on along it for one
+-- pursuit time. One seen standing (`still`) is a camp: a danger round its centre by its spread plus
+-- its units' sight until its whole ground was seen empty; what of it was, is a danger no more
+-- (commands/roam_look.lua). A wave and a camp are two records. What a group holds of her work:
+-- commands/roam_marks.lua.
 --   note(si, group, still, from) -- the group's place booked (a group with units; the newest
 --                        RING kept, a danger no more dropped first); `still`: a camp from now on
 --                        (it did not come on in its pursuit time), or a function of a knot's units
 --                        giving that and its heading, each knot judged by itself; a group is
---                        units that stand together -- each within the sight (vision_distance) of
---                        the next: units apart, knots far apart or one
---                        that wandered off, are booked each as a group of its own, with its own
---                        spread, so no scattered set makes one danger round its centre; each knot
+--                        units that stand together (roam_knots.knots), others are booked each as
+--                        a group of its own, so no scattered set makes one danger; each knot
 --                        is the record whose danger holds its centre, the nearest pair first,
 --                        each knot and record once (one camp, one identity); `from`: the look's
 --                        place, `group.reach` how far it read every unit -- a camp it saw whole
---                        (within that reach) that no knot
---                        took but a knot reaches (its spread plus sight) is the same units booked
---                        twice, dropped into that knot's record (its older id, marks and past
---                        holds kept; no fought camp, never booked destroyed)
+--                        (within that reach) that no knot took but a knot reaches (its spread plus
+--                        sight) is the same units booked twice, dropped into that knot's record
+--                        (roam_knots.absorb)
 --   note_seen(cid, si, group, from) -- the group of companion `cid`'s look that is no threat to her
 --                        (or no pursuer past her wait) booked, each knot by the one test of
 --                        whether it came on (commands/roam_motion.lua): a camp, else a group on
@@ -32,65 +30,46 @@
 --                        of the box {x1, y1, x2, y2} now, in at's order; at's answer for a point
 --                        of that box from them (a band's points tested against these alone)
 --   centre(rec)       -- where the record's group is now: a group on its way (heading: its run per
---                        tick) carried on from where it was noted, within its life; any other
+--                        tick) carried on from where it was noted, one pursuit time; any other
 --                        where it was seen
 --   look(si, p, units) -- a look from `p` that sees the enemy units `units` (threat entries) in
---                        her watch: each camp whose ground it completes as seen empty is gone
---                        (commands/roam_look.lua)
+--                        her watch: each group whose ground it sees left is gone
 --   in_sight_along(si, way, margin, except) -- the booked group (but `except`, a record or a test
---                        of one) whose units' sight,
---                        widened by `margin` tiles, a leg of `way` enters at any point, or nil: a
---                        walk, a work area. `way` = {xs, ys, n, x1, y1, x2, y2}: its n points and
---                        their bounding box (a group off the box by more than its sight is skipped)
+--                        of one) whose units' sight, widened by `margin` tiles, a leg of `way`
+--                        enters at any point, or nil: a walk, a work area. `way` = {xs, ys, n, x1, y1,
+--                        x2, y2}: its n points and their bounding box (a group off the box by more
+--                        than its sight is skipped)
 --   way(points)       -- that record of the points {x, y} given; way_add(way, x, y): one more point
---   past_hold(rec, cid, kind) -- the booked group `rec`'s hold of companion `cid` past its bound:
---                        "round" (she goes round its sight) or "fault" (no way round), set when
---                        `kind` is given; kept as long as the group is booked (camp_hold)
---   hold_work(rec, cid, text, until_tick, ended) -- the booked group `rec` marked as holding companion
---                        `cid`'s base work (`text`: whose step, where; nil: no longer) until
---                        `until_tick` -- one mark per companion, the camp holding work while any
---                        mark lasts: camps() reports the first (holds_work), the
---                        clearing orders such a camp first (factorio-ai src/rl/clearing.py);
---                        `ended`: the tick the hold's bound ended, given for a step refused past it
---                        (the first refusal's kept while the mark stands)
---   refusals()        -- the booked groups that refuse a companion's step now, on every surface:
---                        {{id, x, y, text, ended}} of each group's first such mark (hold_work)
---   forget(cid)       -- companion `cid`'s marks and past holds dropped from every group (she is
---                        removed; first_mark drops a mark of one no longer there too)
---   migrate()         -- a record of an older version (one holds_work / holds_until per group)
---                        carried over as its companion's mark (on_configuration_changed)
+--   marked()          -- the booked groups that hold or refused base work, on every surface:
+--                        {{rec, marks}...} (roam_marks.of)
 --   camps(si)         -- the camps on surface si, each {id, x, y, radius, units, names, looks,
---                        holds_work}: `id` the record's own number, kept while the group moves
---                        within its danger (Python keys its holds by it, not by the place)
+--                        holds_work}: `id` the record's own number, whatever its place; holds_work:
+--                        the first step it holds, else one it refused (roam_marks.of)
 --   camp_at(si, p)    -- the camp whose danger holds point `p`, the nearest centre of those, or nil
---   camps_near(si, box), camp_among(near, p) -- the same for the camps and camp_at
+--                        (camps_near(si, box), camp_among(near, p): as at's groups_near, group_among)
 --   fight(si, at, on) -- the camp `at` names (its `id`, an order's camp; else its place: camp_at)
---                        marked fought or not: a fought one is never judged empty by a look
---   units(surface, at) -- the units standing in that camp's danger now (none with no camp there):
---                        a camp fight tracks them, its progress their deaths
+--                        marked fought or not (a fought one is never judged empty by a look)
+--   units(surface, at) -- the units standing in that camp's danger now (none with no camp there)
 --   cleared(surface, at) -- whether that camp has no unit left in its danger (then dropped)
 --   met_on(si, from, camp) -- the unit counts by name and their total of every camp whose ground
 --                        (centre and spread) comes within her watch of the leg from `from` to
---                        `camp`'s centre, `camp` among them, each once: what her look will count
---                        on that walk and in that fight -- a camp's order is judged and reckoned
---                        on it (nest_clear.order_camp)
+--                        `camp`'s centre, `camp` among them: what her look will count on that walk
+--                        and in that fight (nest_clear.order_camp judges by it)
 --   id_of(rec)        -- the record's id (given on first ask)
---   names_of(group)   -- the unit counts of `group` by name and the reach its units see her at
---                        before her next look (below)
+--   names_of(group)   -- the unit counts of `group` by name and its units' reach (below)
 --   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
---                        that saw its whole place empty -- never one the full ring dropped:
---                        its units may still stand there), newest last:
---                        Python frees their ground (factorio-ai src/rl/ground_freed.py, P28)
+--                        that saw its whole place empty -- never one the full ring dropped: its
+--                        units may still stand there), newest last (factorio-ai src/rl/nests_gone.py)
 -- storage.roam_book = {{si, x, y, radius, ends, spread, looks, units, names, sight, pursue,
--- heading = {x, y} or nil, noted (its tick), empty_since, id, holds = {[cid] = {text,
--- until_tick, ended}}, past_holds = {[cid] = kind}}, ...};
--- storage.roam_book_ids = the last id given;
+-- heading = {x, y} or nil, noted (its tick), id, empty_since, left, all_seen (roam_look), holds,
+-- refused, past_holds (roam_marks)}, ...}; storage.roam_book_ids = the last id given;
 -- storage.roam_book_gone = {{si, id}, ...} the destroyed camps' ids (the newest GONE_KEPT, last)
 local u = require("commands.init")
 local geometry = require("commands.geometry")
 local threat = require("commands.combat_threat")
 local knots_of = require("commands.roam_knots")
 local roam_look = require("commands.roam_look")
+local marks = require("commands.roam_marks")
 local motion = require("commands.roam_motion")
 
 local M = {}
@@ -129,11 +108,10 @@ local function live(rec)
 end
 
 local function centre(rec)
-  local h = rec.heading
+  local h, ticks = rec.heading, math.min(game.tick - (rec.noted or game.tick), rec.pursue or 0)
   if not h then
     return rec
   end
-  local ticks = math.min(game.tick, rec.ends) - (rec.noted or game.tick)
   return { x = rec.x + h.x * ticks, y = rec.y + h.y * ticks }
 end
 M.centre = centre
@@ -179,9 +157,16 @@ function M.groups_near(si, box)
   return near
 end
 
+-- Whether the danger of the record `rec`, `d` tiles off its centre `at`, holds point `p` (of a camp: round
+-- the ground of it not seen empty yet).
+local function holds(rec, at, p, d)
+  return d <= rec.radius
+    and (rec.left == nil or roam_look.gap(rec, at, p.x, p.y, p.x, p.y) <= rec.radius - (rec.spread or 0))
+end
+
 function M.group_among(near, p)
   for _, group in ipairs(near) do
-    if u.distance(group.centre, p) <= group.rec.radius then
+    if holds(group.rec, group.centre, p, u.distance(group.centre, p)) then
       return group.rec
     end
   end
@@ -212,17 +197,22 @@ function M.way(points)
   return way
 end
 
--- Whether a leg of `way` comes within `reach` of the record `rec` (its centre); each leg tested
--- counted in M.leg_tests.
-local function along(at, way, reach)
+-- Whether the leg (ax, ay)-(bx, by) comes within `reach` of the ground of the record `rec`, at `at` now
+-- (of a camp: of what of it was not seen empty yet); counted in M.leg_tests.
+local function leg_near(rec, at, reach, ax, ay, bx, by)
+  M.leg_tests = M.leg_tests + 1
+  return near_leg(at.x, at.y, ax, ay, bx, by, reach + (rec.spread or 0))
+    and (rec.left == nil or roam_look.gap(rec, at, ax, ay, bx, by) <= reach)
+end
+
+-- Whether a leg of `way` comes within `reach` of the ground of the record `rec` (leg_near).
+local function along(rec, at, way, reach)
   local xs, ys = way.xs, way.ys
   if way.n == 1 then
-    M.leg_tests = M.leg_tests + 1
-    return near_leg(at.x, at.y, xs[1], ys[1], xs[1], ys[1], reach)
+    return leg_near(rec, at, reach, xs[1], ys[1], xs[1], ys[1])
   end
   for i = 2, way.n do
-    M.leg_tests = M.leg_tests + 1
-    if near_leg(at.x, at.y, xs[i - 1], ys[i - 1], xs[i], ys[i], reach) then
+    if leg_near(rec, at, reach, xs[i - 1], ys[i - 1], xs[i], ys[i]) then
       return true
     end
   end
@@ -234,77 +224,27 @@ M.leg_tests = 0 -- (the legs tested so far: the cost of the walk checks, read by
 function M.in_sight_along(si, way, margin, except)
   for i = #book(), 1, -1 do
     local rec = book()[i]
-    local reach, at = (rec.spread or 0) + (rec.sight or 0) + margin, centre(rec)
+    local sight, at = (rec.sight or 0) + margin, centre(rec)
+    local reach = (rec.spread or 0) + sight
     local boxed = at.x >= way.x1 - reach and at.x <= way.x2 + reach and at.y >= way.y1 - reach
       and at.y <= way.y2 + reach
     local skip = type(except) == "function" and except(rec) or rec == except
-    if boxed and not skip and rec.si == si and live(rec) and along(at, way, reach) then
+    if boxed and not skip and rec.si == si and live(rec) and along(rec, at, way, sight) then
       return rec
     end
   end
   return nil
 end
 
-function M.past_hold(rec, cid, kind)
-  if kind then
-    rec.past_holds = rec.past_holds or {}
-    rec.past_holds[cid] = kind
-  end
-  return rec.past_holds and rec.past_holds[cid]
-end
-
-function M.hold_work(rec, cid, text, until_tick, ended)
-  rec.holds = rec.holds or {}
-  local before = rec.holds[cid]
-  ended = ended and before and before.ended or ended
-  rec.holds[cid] = text and { text = text, until_tick = until_tick, ended = ended } or nil
-end
-
--- The first companion's mark on `rec` that lasts now (hold_work; `refused`: of those that refuse
--- her step), or nil; a mark of a companion no longer there (removed, dead) dropped.
-local function first_mark(rec, refused)
-  local first
-  for cid, mark in pairs(rec.holds or {}) do
-    if not (storage.companions and storage.companions[cid]) then
-      rec.holds[cid] = nil
-    elseif mark.until_tick >= game.tick and (mark.ended or not refused) and (not first or cid < first) then
-      first = cid
-    end
-  end
-  return first and rec.holds[first]
-end
-
-function M.refusals()
+function M.marked()
   local out = {}
   for _, rec in ipairs(book()) do
-    local mark = live(rec) and first_mark(rec, true)
-    if mark then
-      out[#out + 1] = { id = M.id_of(rec), x = rec.x, y = rec.y, text = mark.text, ended = mark.ended }
+    local held = marks.of(rec)
+    if #held > 0 and live(rec) then
+      out[#out + 1] = { rec = rec, marks = held }
     end
   end
   return out
-end
-
-function M.forget(cid)
-  for _, rec in ipairs(book()) do
-    if rec.holds then
-      rec.holds[cid] = nil
-    end
-    if rec.past_holds then
-      rec.past_holds[cid] = nil
-    end
-  end
-end
-
-function M.migrate()
-  for _, rec in ipairs(book()) do
-    local cid = rec.holds_work and tonumber(rec.holds_work:match("^#(%d+)'s"))
-    if cid and (rec.holds_until or 0) >= game.tick then
-      rec.holds = rec.holds or {}
-      rec.holds[cid] = rec.holds[cid] or { text = rec.holds_work, until_tick = rec.holds_until }
-    end
-    rec.holds_work, rec.holds_until = nil, nil
-  end
 end
 
 function M.camps_near(si, box)
@@ -321,7 +261,7 @@ function M.camp_among(near, p)
   local best, nearest = nil, math.huge
   for _, rec in ipairs(near) do
     local d = u.distance(rec, p)
-    if d <= rec.radius and d < nearest then
+    if d < nearest and holds(rec, rec, p, d) then
       best, nearest = rec, d
     end
   end
@@ -406,7 +346,7 @@ local function note_one(si, group, still, same)
   local list = book()
   local rec = same or { si = si, looks = 0 }
   rec.x, rec.y, rec.spread = group.x, group.y, group.spread or 0
-  rec.looks, rec.empty_since, rec.seen = (rec.looks or 1) + 1, nil, nil
+  rec.looks, rec.empty_since, rec.left, rec.all_seen = (rec.looks or 1) + 1, nil, nil, nil
   rec.still = rec.still or (still and true) or nil
   rec.units = #group.units
   rec.names, rec.sight = M.names_of(group)
@@ -414,7 +354,7 @@ local function note_one(si, group, still, same)
   rec.pursue = pursue
   rec.heading = not is_camp(rec) and group.heading or nil
   rec.noted = game.tick
-  rec.ends = game.tick + (rec.heading and 1 or M.ROAM_PURSUITS) * pursue
+  rec.ends = game.tick + M.ROAM_PURSUITS * pursue -- (longer than her rest after a flight from it)
   rec.radius = rec.spread + (is_camp(rec) and rec.sight or threat.WATCH)
   if not same then
     list[#list + 1] = rec
@@ -512,10 +452,14 @@ function M.look(si, p, units)
   local list = book()
   for i = #list, 1, -1 do
     local rec = list[i]
-    -- (a camp fought is never judged: it ends with its units, cleared)
-    if rec.si == si and is_camp(rec) and not rec.fought and roam_look.seen_empty(rec, p, units) then
+    if rec.si == si and is_camp(rec) then
+      -- (a camp fought is never judged: it ends with its units, cleared)
+      if not rec.fought and roam_look.seen_empty(rec, p, units) then
+        table.remove(list, i)
+        destroyed(rec)
+      end
+    elseif rec.si == si and roam_look.moved_on(rec, centre(rec), p, units) then
       table.remove(list, i)
-      destroyed(rec)
     end
   end
 end
@@ -579,7 +523,7 @@ function M.camps(si)
   local out = {}
   for _, rec in ipairs(book()) do
     if rec.si == si and is_camp(rec) and live(rec) then
-      local mark = first_mark(rec, false)
+      local first = marks.of(rec)[1]
       out[#out + 1] = {
         id = M.id_of(rec),
         x = rec.x,
@@ -588,7 +532,7 @@ function M.camps(si)
         units = rec.units or 0,
         names = rec.names or {},
         looks = rec.looks,
-        holds_work = mark and mark.text,
+        holds_work = first and first.text,
       }
     end
   end

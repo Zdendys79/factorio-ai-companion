@@ -28,6 +28,7 @@ M.debug_respawn_entity = gather.debug_respawn_entity
 M.start_build = build.start_build
 M.tick_build_queues = build.tick_build_queues
 M.get_build_status = build.get_build_status
+M.migrate_builds = build.migrate
 
 -- HARVEST + ORPHANED MINING SAFETY NET (see queues_harvest.lua)
 M.start_harvest = harvest.start_harvest

@@ -4,6 +4,11 @@
 -- that waits for a walk asks it -- a place no way leads to is given up with that cause, not
 -- walked at in a straight line until its deadline) and what is at fault: the place, a waypoint of
 -- her way round to it, or where she stands.
+-- q.route_wait: the ticks from the walk's first request (q.route_asked) to the first answer, one lost
+-- on the way counted in; q.route_answer: that answer -- "found", "none" (no route) or "later" (the
+-- pathfinder was busy: try again) -- (a flight's are told: combat_flight_check.route_told).
+-- q.fresh_route: another route is wanted while she still walks the old one (ask_fresh); q.put_off: the
+-- last request was put off.
 -- storage.no_route_since[cid] = {x, y, apart}: the first place she found no route to since her last
 -- route, and whether a place apart from it had none either.
 local u = require("commands.init")
@@ -16,6 +21,11 @@ local M = {}
 -- the walk then fell back to a straight line with no route round water or cliffs. One
 -- wider request (once per walk) ends the route at the cell's edge instead.
 local PATH_WIDE_RADIUS = 6
+
+-- ticks until another request: after the pathfinder found none; after it put the request off, which is
+-- no verdict (far under a flight's stall: every tick without a route she runs blind)
+local MISS_TICKS = 180
+local PUT_OFF_TICKS = 15
 
 -- the pathfinder's verdicts in a row (each after the wide request) that make a place one no route
 -- leads to: one alone may be the fault of where she stood (a shore, a tight gap)
@@ -113,6 +123,7 @@ local function request_walk_path(cid, q, e)
     q.path_req_id = id
     q.path_pending = true
     q.path_req_tick = game.tick
+    q.route_asked = q.route_asked or game.tick
   else
     -- API/call failed -> fall back to straight-line; retry later. Logged: a broken
     -- argument would otherwise silently turn pathfinding off everywhere (review)
@@ -124,6 +135,12 @@ local function request_walk_path(cid, q, e)
     end
     q.path_failed_tick = game.tick
   end
+end
+
+-- The walk `q` leads `tiles` farther than its setter bounded it by: its grace (init.lua walk_grace)
+-- grows by the ticks of that.
+function M.lengthen(q, tiles)
+  q.route_ticks = (q.route_ticks or 0) + math.floor(math.max(0, tiles) * u.APPROACH_TICKS_PER_TILE)
 end
 
 -- Why: whoever set the walk bounded it by the straight way; a route round a lake is longer, and
@@ -140,8 +157,7 @@ local function note_route_ticks(q, path)
     length = length + u.distance(prev, path[i].position)
     prev = path[i].position
   end
-  local beyond = math.max(0, length - u.distance(path[1].position, q.target))
-  q.route_ticks = (q.route_ticks or 0) + math.floor(beyond * u.APPROACH_TICKS_PER_TILE)
+  M.lengthen(q, length - u.distance(path[1].position, q.target))
 end
 
 -- DIAGNOSTIC (task #49, 2026-07-09): needs_destroy_to_reach is stored above but was
@@ -169,10 +185,36 @@ local function log_needs_destroy(cid, path)
   end
 end
 
--- A route found: it becomes the walk's path.
+-- Why: a walk that moves at once has left the place its route starts from by the time the route is
+-- found; sent to that start she runs back, at whatever she flees from. What: the index of the route's
+-- waypoint she goes on from: past the start only while the next one is no farther from her -- never the
+-- nearest of the whole route, which may lie behind what the route leads round.
+local function first_waypoint(cid, q, path)
+  local c = q.moves_at_once and not q.start_shifted and u.get_companion(cid)
+  if not c then
+    return 1
+  end
+  local p = c.entity.position
+  local index, gap = 1, u.distance(p, path[1].position)
+  for i = 2, #path do
+    local next_gap = u.distance(p, path[i].position)
+    if next_gap > gap then
+      break
+    end
+    index, gap = i, next_gap
+  end
+  return index
+end
+
+-- A route found: it becomes the walk's path, its first waypoint measured afresh; a sidestep of a walk
+-- that moves at once ends, for the route leads round what it was begun at.
 local function take_route(cid, q, path)
   q.path = path -- array of {position=, needs_destroy_to_reach=}
-  q.path_idx = 1
+  q.path_idx = first_waypoint(cid, q, path)
+  q.last_path_idx, q.waypoint_gap, q.fresh_route = nil, nil, nil
+  if q.moves_at_once then
+    q.stuck_ticks, q.bypass_ticks = 0, 0
+  end
   q.no_path_tick, q.no_path_run, q.no_path_left, q.no_path_felled, q.shut_in = nil, nil, nil, nil, nil
   if storage.no_route_since then
     storage.no_route_since[cid] = nil
@@ -241,22 +283,34 @@ function M.no_route(q, verdicts)
   return none, "place"
 end
 
--- No route found: one wide retry first, then the walk falls back to a straight line.
-local function route_missed(cid, q, ev)
-  q.path = nil -- no route found / try later -> straight-line fallback
-  q.path_failed_tick = game.tick
+-- One line of a request that brought no route: `why`, and what is asked next.
+local function tell_miss(cid, q, why)
+  local text = "[ai-companion] [walk] #%d no route tick=%d to (%.1f,%.1f) by=%s: %s"
+  log(string.format(text, cid, game.tick, q.target.x, q.target.y, tostring(q.by), why))
+end
+
+-- The request put off by a busy pathfinder: the same one again in PUT_OFF_TICKS (told once in a row).
+local function put_off(cid, q)
+  if not q.put_off then
+    tell_miss(cid, q, "the pathfinder was busy, asked again until it answers")
+  end
+  q.put_off, q.path_failed_tick = true, game.tick
+end
+
+-- No route found: one wide retry first; a route she walks meanwhile (ask_fresh) is kept, without one
+-- the walk falls back to a straight line.
+local function route_missed(cid, q)
   if not q.path_radius then
     -- boxed-in target: one request with a wide goal tolerance, at once (no cooldown),
     -- before the walk counts as having no path
     q.path_radius = PATH_WIDE_RADIUS
     q.path_failed_tick = nil
+    tell_miss(cid, q, "none found, a wide goal asked")
     return
   end
-  -- the pathfinder's verdict, even with the wide goal tolerance: no route to the
-  -- target (not a "try again later" of a busy pathfinder)
-  if not ev.try_again_later then
-    note_verdict(cid, q)
-  end
+  q.path_failed_tick = game.tick
+  -- the pathfinder's verdict, even with the wide goal tolerance: no route to the target
+  note_verdict(cid, q)
   -- DIAGNOSTIC (task #49, 2026-07-09): distinguishes "pathfinder genuinely found no
   -- route" (this branch) from "needs to destroy something" (above) and from "still
   -- pending" -- the three collapse into identical straight-line+bypass behavior today,
@@ -270,6 +324,26 @@ local function route_missed(cid, q, ev)
     ),
     "walk_path_no_path"
   )
+end
+
+-- The answer to the walk's own request taken in: its first told apart (module header), a route walked,
+-- a request put off or missed asked again.
+local function take_answer(cid, q, ev)
+  local found = ev.path ~= nil and #ev.path > 0
+  if q.route_asked and not q.route_wait then
+    q.route_wait = game.tick - q.route_asked
+    q.route_answer = found and "found" or (ev.try_again_later and "later" or "none")
+  end
+  if not found and ev.try_again_later then
+    put_off(cid, q)
+    return
+  end
+  q.put_off = nil
+  if found then
+    take_route(cid, q, ev.path)
+  else
+    route_missed(cid, q)
+  end
 end
 
 -- The on_script_path_request_finished handler: the result of her walk's own latest
@@ -294,11 +368,14 @@ function M.on_path_finished(ev)
     return
   end
   q.path_pending = false
-  if ev.path and #ev.path > 0 then
-    take_route(cid, q, ev.path)
-  else
-    route_missed(cid, q, ev)
-  end
+  take_answer(cid, q, ev)
+end
+
+-- A fresh route asked from where she stands for a walk whose route leads her no farther: at once,
+-- whatever an earlier miss, the old one walked on until it is found.
+function M.ask_fresh(cid, q, e)
+  q.fresh_route, q.path_failed_tick = true, nil
+  M.waits_for_route(cid, q, e)
 end
 
 -- The route request of a walk not yet at its target; true while she waits (standing)
@@ -313,8 +390,9 @@ function M.waits_for_route(cid, q, e)
     q.path_pending = false
     q.path_failed_tick = game.tick
   end
-  if not q.follow_player and not q.path and not q.path_pending then
-    local cooling = q.path_failed_tick and (game.tick - q.path_failed_tick) < 180
+  if not q.follow_player and (not q.path or q.fresh_route) and not q.path_pending then
+    local pause = q.put_off and PUT_OFF_TICKS or MISS_TICKS
+    local cooling = q.path_failed_tick and (game.tick - q.path_failed_tick) < pause
     if not cooling then
       request_walk_path(cid, q, e)
     end

@@ -1,14 +1,14 @@
 -- Each tick's renewal of a companion's fight states (commands/combat_loop.lua decides them every
 -- look; the game takes a character's walking and shooting states afresh every tick).
---   WALKS              -- the states whose walk is a walking queue (her flight, a guard's errand, a
---                         clearing's walk), not a step
+--   WALKS              -- the states whose walk is a walking queue (her flight, her walk aside, a
+--                         guard's errand, a clearing's walk), not a step
 --   all()              -- every fighting companion's states renewed (on_tick)
 --   renew(cid, e)      -- her shooting and stepping as the look decided
 local walks = require("commands.walk")
 
 local M = {}
 
-M.WALKS = { flee = true, defend = true, clear = true }
+M.WALKS = { flee = true, aside = true, defend = true, clear = true }
 local WALKS = M.WALKS
 
 -- Every fighting guard's states renewed (on_tick: a character's walking state lasts one tick,

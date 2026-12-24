@@ -21,10 +21,13 @@
 --   its health now by default; below 0 under the reserve;
 -- - above_reserve(group, health): the weakest member's HP above RESERVE_SHARE -- of her max
 --   health, or (`health`) of her health now (the units may all go for one member);
+-- - unseen_camps(surface, area): the booked camps in `area` whose place is out of sight now;
 -- - near(surface, area): the units seen near the nest -- in `area` ({x, y, radius}:
 --   nest_gather.nest_area, the area the order's own limit counts them in): those in sight now
---   (`live`, seen_map.seen_units) and the booked camps there out of sight now (`booked`,
---   roam_book.camps: their units counted, unseen) -- and their kinds (`names`);
+--   (`live`, seen_map.seen_units) and the booked camps there out of sight now (`booked`:
+--   unseen_camps, their units counted, unseen) -- and how many there are of each kind (`names`:
+--   name -> count);
+-- - counted(list): how many of each kind the units `list` are (name -> count);
 -- - fought(parts, near): the units the fight meets -- the spawners' defenders (what they keep and
 --   send again) or the units seen there now, whichever is more, and the booked camps near;
 -- - defenders_why(group, parts, evo, beside, near): why every unit the fight meets (fought) at
@@ -33,6 +36,10 @@
 --   destroys a turret `beside` it (the pack at the turret it reaches, less those killed on its way
 --   in from beyond the turret's range: the units' speed and attack range), or nil, the
 --   rounds the turrets fire and the damage each of them takes (the backline's repair packs);
+-- - turrets_alone(turret, crowd, most): the fewest gun turrets that, with no companion beside them, lose
+--   none to the units `crowd` (name -> count) coming at once, each kind in its own number (the same
+--   pack_damage): what a side of the base needs (commands/guard_need.lua); `most` when fewer do not
+--   (a kind their ammo cannot hurt is held by none);
 -- - on_turret(turret): a unit or worm kind's damage a second to the gun turret (its resistances);
 -- - cooldown(proto, evo), owned_of(proto), defenders(parts): a spawner's spawn cooldown at `evo`,
 --   the units it keeps (owned and owned defensive), the nest's sum of them.
@@ -78,7 +85,7 @@ end
 -- numbers' (combat_numbers: the prototype's), else its prototype's; or nil and why, logged -- an
 -- unknown health is never a fight of no seconds.
 function M.health_of(group, name, hp)
-  local row = group[1].nums.by_name[name]
+  local row = group[1] and group[1].nums.by_name[name] -- (no member: turrets alone)
   local proto = prototypes.entity[name]
   hp = hp or (row and row.hp) or (proto and proto.get_max_health())
   if hp then
@@ -140,25 +147,84 @@ function M.above_reserve(group, health)
   return least or 0
 end
 
--- Why a gun turret `beside` the fight falls to `count` units of `name` -- killed one by one every
--- `seconds` by the turrets and the guns --, or nil and the damage it takes: the pack comes at it
--- together from beyond its range (the prototypes': the unit's speed, its attack's range, the
--- turret's range); those killed on the way bite nothing, the rest bite the turret they reach
--- first, all of them on it (no turret repairs itself), until each one's turn.
-local function turret_falls(beside, name, count, seconds)
-  local proto = prototypes.entity[name]
+-- Of the pack's kind `kind` ({name, count, seconds}) those killed on their way in to the turrets
+-- `beside`, from beyond their range (the prototypes': the unit's speed, its attack's range, the
+-- turret's range), while the fire is shared by the whole pack, killed in `total` seconds.
+local function killed_on_way(beside, kind, total)
+  local proto = prototypes.entity[kind.name]
   local speed = proto and proto.speed or 0
-  local reach = proto and proto.attack_parameters and proto.attack_parameters.range or 0
-  local way = math.max(0, beside.turret.range - reach)
-  local before = speed > 0 and math.min(count, math.floor(way / (speed * 60) / seconds)) or count
-  local left = count - before
-  local on_one = M.swarm_damage(beside.on_turret({ name = name }) * left, seconds * left, left)
+  if speed <= 0 or total <= 0 then
+    return kind.count
+  end
+  local reach = proto.attack_parameters and proto.attack_parameters.range or 0
+  local seconds = math.max(0, beside.turret.range - reach) / (speed * 60)
+  return math.min(kind.count, math.floor(seconds * kind.count / total))
+end
+
+-- The damage a gun turret `beside` the fight takes from the pack `pack` -- a list of its kinds, {name,
+-- count, seconds}: each unit of it killed in `seconds` by the turrets and the guns, one after the other
+-- --, and how many are killed on their way in: the pack comes at it together; those killed on the way
+-- bite nothing, the rest bite the turret they reach first, all of them on it (no turret repairs
+-- itself), until each one's turn.
+local function pack_damage(beside, pack)
+  local total = 0
+  for _, kind in ipairs(pack) do
+    total = total + kind.count * kind.seconds
+  end
+  local left, dps, seconds, killed = 0, 0, 0, 0
+  for _, kind in ipairs(pack) do
+    local before = killed_on_way(beside, kind, total)
+    local biting = kind.count - before
+    left, killed = left + biting, killed + before
+    dps = dps + beside.on_turret({ name = kind.name }) * biting
+    seconds = seconds + kind.seconds * biting
+  end
+  return M.swarm_damage(dps, seconds, left), killed
+end
+
+-- Why a gun turret `beside` the fight falls to `count` units of `name`, each killed in `seconds`
+-- (pack_damage), or nil and the damage it takes.
+local function turret_falls(beside, name, count, seconds)
+  local on_one, before = pack_damage(beside, { { name = name, count = count, seconds = seconds } })
   if on_one < beside.turret.health then
     return nil, on_one
   end
   local text = "gun: %d %s destroy a gun turret of the backline (%d killed on their way in, %.0f "
     .. "damage, %.0f HP)"
   return string.format(text, count, name, before, on_one, beside.turret.health)
+end
+
+-- Whether `beside.count` turrets alone lose none to the units `crowd` (pack_damage).
+local function hold_alone(beside, crowd)
+  local pack = {}
+  for name, count in pairs(crowd) do
+    local seconds = M.seconds_to_kill({}, name, nil, beside)
+    if not seconds then
+      return false
+    end
+    pack[#pack + 1] = { name = name, count = count, seconds = seconds }
+  end
+  return pack_damage(beside, pack) < beside.turret.health
+end
+
+-- The fewest by halving: more turrets kill each unit sooner, so a number that holds is held by every
+-- larger one.
+function M.turrets_alone(turret, crowd, most)
+  local beside = { turret = turret, on_turret = M.on_turret(turret) }
+  local function holds(turrets)
+    beside.count = turrets
+    return hold_alone(beside, crowd)
+  end
+  local too_few, enough = 0, most
+  while enough - too_few > 1 do
+    local middle = math.floor((too_few + enough) / 2)
+    if holds(middle) then
+      enough = middle
+    else
+      too_few = middle
+    end
+  end
+  return enough
 end
 
 -- Why `count` defenders of kind `name` -- all at once, in touch from the first second (kiting
@@ -203,7 +269,7 @@ local function kinds_of(parts, evo, near)
       add(name)
     end
   end
-  for _, name in ipairs(near and near.names or {}) do
+  for name in pairs(near and near.names or {}) do
     add(name)
   end
   return out
@@ -226,18 +292,32 @@ function M.defenders_why(group, parts, evo, beside, near)
   return nil, beside and turret_seconds * beside.count * beside.turret.rate or 0, on_each
 end
 
-function M.near(surface, area)
-  local live, names = seen_map.seen_units(surface, { x = area.x, y = area.y }, area.radius), {}
-  for i, unit in ipairs(live) do
-    names[i] = unit.name
+function M.counted(list)
+  local names = {}
+  for _, unit in ipairs(list) do
+    names[unit.name] = (names[unit.name] or 0) + 1
   end
-  local booked = 0
+  return names
+end
+
+function M.unseen_camps(surface, area)
+  local camps = {}
   for _, camp in ipairs(roam_book.camps(surface.index)) do
     if u.distance(area, camp) <= area.radius and not seen_map.in_sight(surface, camp.x, camp.y) then
-      booked = booked + camp.units
-      for name in pairs(camp.names) do -- (name -> count: roam_book's)
-        names[#names + 1] = name
-      end
+      camps[#camps + 1] = camp
+    end
+  end
+  return camps
+end
+
+function M.near(surface, area)
+  local live = seen_map.seen_units(surface, { x = area.x, y = area.y }, area.radius)
+  local names = M.counted(live)
+  local booked = 0
+  for _, camp in ipairs(M.unseen_camps(surface, area)) do
+    booked = booked + camp.units
+    for name, count in pairs(camp.names) do
+      names[name] = (names[name] or 0) + count
     end
   end
   return { live = #live, booked = booked, names = names }

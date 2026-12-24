@@ -28,10 +28,17 @@
 --   or one whose fight had not begun, books nothing: its plain why, a cause with nothing to
 --   remedy (the controller sets the target aside); never the same order again (B2: only real
 --   progress keeps a hold);
+-- - too_strong(order, cid, why): the lure asks each member to flee the nest's units to the backline
+--   (nest_fight), and the units that follow her fall to its turrets: every member fled them as
+--   "outnumbered" and `cid` does so again with nothing fallen since -- they do not follow, and the
+--   group alone does not win them: the order's end, without waiting for its deadline (booked as a
+--   stalemate where `away` books one, as one no more rounds win: refused until the arms, their
+--   research or the technique change); its why ("stalemate: too strong: ..."; the plain words with
+--   nothing booked), or nil (order.flights: {fallen, by});
 -- - on_died(ev): a unit the players' force killed near a member of an open order counted
 --   (order.unit_kills; events.lua's died hooks);
--- - base_hit(order): an attack on the base proper (a building of ours that is no turret, wall or
---   gate within her watch of its first hit: arms_ready.at_base -- her backline's turrets are no
+-- - base_hit(order): an attack on the base proper (a building of ours that is no turret, wall,
+--   gate or chest within her watch of its first hit: arms_ready.at_base -- her backline's turrets are no
 --   base) hit after the order began: the order ends at once, its members called home (P28: the
 --   defence of the base first, always); its why, or nil -- but a hit in the danger of the order's
 --   own target (a camp's fight area: its danger and her watch; a nest structure's danger,
@@ -47,6 +54,8 @@ local numbers = require("commands.combat_numbers")
 local safety = require("commands.nest_safety")
 
 local M = {}
+
+M.OUTNUMBERED = "fled: outnumbered" -- (the loop's word for a flight from units she does not win)
 
 function M.camp(order)
   if not order.tracked then
@@ -112,6 +121,30 @@ function M.away(order, members)
     "the base's research and upkeep held")
   order.away_mark = { tick = game.tick, fallen = fallen(order) }
   return nil
+end
+
+function M.too_strong(order, cid, why)
+  if order.phase ~= "fight" or why ~= M.OUTNUMBERED then
+    return nil
+  end
+  local fell, flights = fallen(order), order.flights
+  if not flights or flights.fallen ~= fell then
+    flights = { fallen = fell, by = {} }
+    order.flights = flights
+  end
+  local again = flights.by[cid]
+  flights.by[cid] = true
+  for member in pairs(order.members) do
+    if not flights.by[member] then
+      return nil
+    end
+  end
+  if not again then
+    return nil
+  end
+  local head = safety.note_stalemate(order, order.left, true) and "stalemate: " or "" -- (as M.away's)
+  return string.format("%stoo strong: every companion fled the units at (%.0f,%.0f) outnumbered, "
+    .. "#%d again with nothing fallen since", head, order.x, order.y, cid)
 end
 
 -- Whether point `p` lies within her watch of a member of `order`.

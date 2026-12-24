@@ -55,9 +55,9 @@ function M.about(group, target)
   return string.format("threats=%d units+%d worms", #group.units, #group.worms)
 end
 
--- A fight's progress line (every combat_flight_check.FLIGHT_TOLD ticks of a flight or an
+-- A fight's progress line (combat_flight_check: at every check of a flight, every TOLD_TICKS of an
 -- engagement: no fight goes unseen between its changes): `word` (fleeing, engaged), her place,
--- `detail` (a flight's goal, an engagement's why), the tiles she moved since the last line, her
+-- `detail` (a flight's walk, an engagement's why), the tiles she moved since the last line, her
 -- health and the threats.
 function M.progress(cid, e, word, detail, moved, group)
   log(

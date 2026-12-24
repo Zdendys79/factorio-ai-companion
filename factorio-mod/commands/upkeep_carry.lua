@@ -14,9 +14,9 @@
 --   is armed, commands/arms_keep.lua; her pistol is her start kit's, its recipe hidden;
 --   one of each of her arms once its recipe is unlocked -- the submachine gun, light armour, heavy
 --   armour, the best worn and wielded by the combat loop, and her own gun turret with its load
---   of magazines (P28: she sets it down and fights beside it) -- arms_keep.gear; the grenades,
---   more gun turrets and the repair packs a nest clearing's worm technique and backline need: no
---   keep of their own, only a clearing's ask -- arms_keep.asked);
+--   of magazines (P28: she sets it down and fights beside it) -- arms_keep.gear); what a nest
+--   clearing asks her to carry beyond it is no top-up of hers: the clearing's kit gets it through the
+--   build queue (factorio-ai clearing_kit.py), her put-aways leave it with her (arms_keep.asked);
 --   what she carries of an item counts her gun, ammo and armour slots too (arms_kept.carried), a
 --   top-up fills her main inventory to the keep less them;
 -- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
@@ -24,28 +24,29 @@
 --   any need's) at ARMS_PRIORITY, above every build, so she is armed before her next errand --
 --   with `arms`: it never waits -- a furnace, the drills, room (above every build, a wait would
 --   hold her builds; it fails at once, held off and logged);
---   it is asked whenever its recipe is unlocked; only her own keep is urgent -- what a clearing
---   asks beyond it (arms_keep.asked: hundreds of magazines, grenades, turrets) is topped up at
---   PRIORITY, below every build, giving way to a build ready (P23: arming never starves power,
---   the lab and research; the clearing's kit request carries its own rank);
+--   it is asked whenever its recipe is unlocked and all it takes is at hand (arms_at_hand.missing),
+--   magazines else for as many as can be had now (arms_at_hand.some): a shortage is no failure and
+--   holds nothing off -- told ([WHY], what is missing), reported to the controller, booked for her
+--   errands (arms_ready.waits; her gun's magazines anew at every scan) and looked at again at the next
+--   scan, so she has her arms as soon as their plates are there; of two arms equally short the one first
+--   in arms_kept.ORDER;
 -- - the iron for arms goes in one order while the base has no whole turret group (first_group.stands;
 --   P28): her gun's magazines (arms_kept.first_load) at ARMS_PRIORITY; the group's turrets with their
 --   first magazines (none of the rest is asked while a task of it is open: arms_keep's keep; an open
 --   top-up of the rest is cancelled for it); the rest of her keep at REST_PRIORITY. A failed top-up of
 --   the rest holds off no gun's magazines (arms_kept.held_off), whose own failures count from the first;
 -- - scan(cid, c, acting, log_once, arms_only): not while a build of hers is ready
---   (upkeep_stock.building) or with `arms_only` (a companion whose upkeep keeps only her arms:
+--   (task_pool_ready_builds.building) or with `arms_only` (a companion whose upkeep keeps only her arms:
 --   the scout, upkeep.set_arms_only) but for her urgent ARMS -- the scout's, away from the
 --   base, from what she carries alone (the step's `carried`: no walk home for it; at the base
 --   the stores' too);
 --   an item under LOW_SHARE of its keep (her magazines at the base: under all of it,
---   arms_ready.top_up_share -- full before she leaves) -- or under what a nest clearing asks her to carry
---   (arms_keep.asked: topped up to that count) -- and not held off, the one furthest
+--   arms_ready.top_up_share -- full before she leaves) and not held off, the one furthest
 --   below its keep first
 --   (an item whose recipe her force has not unlocked skipped) and that a top-up gets any of now
 --   (gets_any: wood, a place holding it, or a craft her surplus makes -- each ingredient her
 --   surplus, a place or such a craft in turn gives; one that gets none is held off as a failed
---   one, with no task that could only fail), gets ONE task of the upkeep's
+--   one, with no task that could only fail; her arms: ARMS above), gets ONE task of the upkeep's
 --   kind: an ensure_item step to its keep with the option `stock` (task_pool_ensure_item: taken
 --   from the places holding it first; a raw ingredient only from the stores, never mined; a
 --   smelted one never awaited from a furnace; a craft only where the hand-craft policy allows
@@ -63,14 +64,14 @@
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
-local Stock = require("commands.upkeep_stock")
+local ReadyBuilds = require("commands.task_pool_ready_builds")
 local FuelKeep = require("commands.upkeep_fuel_keep")
 local Surplus = require("commands.stock_surplus")
 local Fetch = require("commands.task_pool_fetch")
 local Policy = require("commands.hand_craft_policy")
 local Free = require("commands.free_stock")
 local Supply = require("commands.supply_stores")
-local priority = require("commands.priority")
+local AtHand = require("commands.arms_at_hand")
 local ArmsKeep = require("commands.arms_keep")
 local ArmsKept = require("commands.arms_kept")
 local ArmsReady = require("commands.arms_ready")
@@ -95,37 +96,36 @@ M.KEEP = {
   ["submachine-gun"] = 1, -- (her arms: arms_keep.gear)
   ["light-armor"] = 1,
   ["heavy-armor"] = 1,
-  grenade = 0, -- (a worm technique's: arms_keep.item while a clearing waits for them)
-  ["gun-turret"] = 1, -- (her own: arms_keep.gear; more only on a clearing's ask)
-  ["repair-pack"] = 0, -- (the backline's repair, the same)
+  ["piercing-rounds-magazine"] = M.MAGAZINE_KEEP,
+  ["gun-turret"] = 1, -- (her own: arms_keep.gear)
 }
 
 M.ARMS = {
   ["firearm-magazine"] = true,
+  ["piercing-rounds-magazine"] = true,
   ["submachine-gun"] = true,
   ["light-armor"] = true,
   ["heavy-armor"] = true,
-  grenade = true,
   ["gun-turret"] = true,
-  ["repair-pack"] = true,
 }
--- the arms a clearing's worm technique and backline ask for, kept only while it waits for them
-local TECHNIQUE_ITEMS = { grenade = true, ["gun-turret"] = true, ["repair-pack"] = true }
 M.LOW_SHARE = 0.5 -- under this share of its keep: a top-up
 M.PRIORITY = 0.4 -- below every upkeep need and the surplus put-away (upkeep_surplus.PRIORITY)
-M.ARMS_PRIORITY = priority.BASE.dismantle -- (above every build kind: armed first)
+M.ARMS_PRIORITY = AtHand.RANK -- (above every build kind: armed first)
 -- the rest of her keep while the base has no whole turret group: below that group and an attack's plate
 -- makers (factorio-ai src/rl/request_ranks.py "defence_first", "defence_plates"), above the growth
 M.REST_PRIORITY = 2.69
 -- the failures without a success that make a fault: in quick succession the last has the longest wait
 local FAULT_AFTER = Part.RULE.doublings + 1
+local SHORT_LOG_TICKS = 18000 -- a shortage of her arms told at most this often
+M.LOG_BOOKS = { carry_short = SHORT_LOG_TICKS } -- (its log book, pruned by commands/upkeep.lua)
 
 function M.init()
   -- storage.upkeep.carry = {tasks = {[cid] = task_id}, item = {[cid] = item}, target =
   --   {[cid] = {count, urgent, rest}}, backoff = {[cid] = {[item] = its hold (upkeep_part.hold_off;
   --   `rest`: of a top-up of the rest)}},
-  --   failures = {[cid] = {[item] = count}}: its failed top-ups since the last that succeeded}
-  return Part.record("carry", { "tasks", "item", "target", "backoff", "failures" })
+  --   failures = {[cid] = {[item] = count}}: its failed top-ups since the last that succeeded,
+  --   short = {[cid] = {[item] = true}}: her arms of which the last look found too little at hand}
+  return Part.record("carry", { "tasks", "item", "target", "backoff", "failures", "short" })
 end
 
 -- The count of `item` she keeps now (wood: none once a production makes the small poles; her
@@ -136,9 +136,6 @@ function M.keep_of(c, item)
   end
   if ArmsKeep.is_gear(item) then
     return ArmsKeep.gear(c, item)
-  end
-  if TECHNIQUE_ITEMS[item] then
-    return 0
   end
   if M.ARMS[item] then
     return ArmsKeep.magazines(c, M.KEEP[item])
@@ -155,13 +152,13 @@ local function obtainable(c, item)
   return recipe ~= nil and recipe.enabled
 end
 
--- `item` held off after a top-up that failed (its error `err`) or could get none, told as `why`; the
--- FAULT_AFTER-th failure since one succeeded, however far apart they came, is a fault: logged as one
--- with its reason and reported to the controller as a shortage (supply_stores.report: /fac_upkeep's
--- shortages -- its production is wanted, P25), told again only once a top-up of it succeeded in
--- between.
-local function hold_off(s, cid, c, item, why, err)
-  local ticks = Part.hold_off(Part.per(s.backoff, cid), item, err, c.entity)
+-- `item` held off after a top-up that failed (by `cause`: step_cause.lua) or could get none, told as
+-- `why`; the FAULT_AFTER-th failure since one succeeded, however far apart they came, is a fault: logged
+-- as one with its reason and reported to the controller as a shortage (supply_stores.report:
+-- /fac_upkeep's shortages -- its production is wanted, P25), told again only once a top-up of it
+-- succeeded in between.
+local function hold_off(s, cid, c, item, why, cause)
+  local ticks = Part.hold_off(Part.per(s.backoff, cid), item, cause, c.entity)
   local failures = Part.per(s.failures, cid)
   failures[item] = (failures[item] or 0) + 1
   if failures[item] == FAULT_AFTER then
@@ -198,7 +195,7 @@ local function prune(s, cid, c)
       if off[item] and off[item].rest and not target.rest then
         off[item] = nil
       end
-      hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", t.error)
+      hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", t.cause)
       off[item].rest = target.rest
     elseif item and t.status == "done" then
       Part.per(s.backoff, cid)[item], Part.per(s.failures, cid)[item] = nil, nil
@@ -260,7 +257,7 @@ end
 -- Whether a top-up of `want` more of `item` gets any now (module header): wood (she fells it),
 -- a place holding it, or a craft her surplus makes.
 function M.gets_any(cid, c, item, want)
-  if item == "wood" or M.ARMS[item] or Fetch.held_by_place(c, item, want) then
+  if item == "wood" or Fetch.held_by_place(c, item, want) then
     return true
   end
   return makes(cid, c, item, free_counter(cid, c), {})
@@ -284,23 +281,19 @@ local function arms_want(c, item, have, keep, low)
 end
 
 -- The top-up `item` wants now: {item, keep, share, urgent, first, rest} -- under LOW_SHARE of its keep
--- (her arms urgent: ARMS, arms_want -- at the base under all of it, arms_ready.top_up_share), else
--- under what a clearing asks (to that count, not urgent) -- or nil.
+-- (her arms urgent: ARMS, arms_want -- at the base under all of it, arms_ready.top_up_share) -- or
+-- nil.
 local function want_of(c, item)
   local keep = M.keep_of(c, item)
   local have = ArmsKept.carried(c.entity, item)
   local low = M.ARMS[item] and ArmsReady.top_up_share(c) or M.LOW_SHARE
-  if keep > 0 and have / keep < low then
-    if M.ARMS[item] then
-      return arms_want(c, item, have, keep, low)
-    end
-    return { item = item, keep = keep, share = have / keep, urgent = false }
+  if keep <= 0 or have / keep >= low then
+    return nil
   end
-  local ask = ArmsKeep.asked(c, item)
-  if have < ask then
-    return { item = item, keep = ask, share = have / ask, urgent = false }
+  if M.ARMS[item] then
+    return arms_want(c, item, have, keep, low)
   end
-  return nil
+  return { item = item, keep = keep, share = have / keep, urgent = false }
 end
 
 -- Whether a failed top-up holds the want `w` off: one of the rest holds the rest alone
@@ -327,29 +320,87 @@ local function wanted(s, cid, c, arms_only)
     if a.first ~= b.first then
       return a.first == true
     end
-    return a.share < b.share or (a.share == b.share and a.item < b.item)
+    if a.share ~= b.share then
+      return a.share < b.share
+    end
+    local first, second = ArmsKept.ORDER[a.item] or math.huge, ArmsKept.ORDER[b.item] or math.huge
+    return first < second or (first == second and a.item < b.item)
   end)
   return out
 end
 
+-- Whether the want `w` of her arms is a scout's away from the base: from what she carries alone, no
+-- walk home for it.
+local function from_carried(c, arms_only)
+  return arms_only == true and not ArmsReady.at_base(c.entity)
+end
+
+-- What the arms want `w` lacks to be had now (arms_at_hand.missing): the item and how many, or nil --
+-- of magazines also when some can be had: its keep is then those.
+local function lacks(cid, c, w, arms_only)
+  local have, ammo = ArmsKept.carried(c.entity, w.item), ArmsKept.is_ammo(w.item)
+  local rank = w.rest and M.REST_PRIORITY or M.ARMS_PRIORITY
+  local opts = { rank = rank, keep = ammo, carried = from_carried(c, arms_only) }
+  local item, count = AtHand.missing(cid, c, w.item, w.keep - have, opts)
+  local some = item and ammo and AtHand.some(cid, c, w.item, w.keep - have, opts) or 0
+  if some > 0 then
+    w.keep = have + some
+    return nil
+  end
+  return item, count
+end
+
 -- Whether an open top-up of the rest of her keep gives way: the base's first turret group is built, or
--- her gun's magazines are wanted.
+-- her gun's magazines are wanted and can be had -- but for piercing rounds: her gun's too, and crafted of
+-- those magazines, whose want would end that craft each time.
 local function rest_gives_way(s, cid, c)
   if FirstGroup.goes_first(c.entity) then
     return true
   end
+  if s.item[cid] ~= ArmsKept.AMMO and ArmsKept.is_ammo(s.item[cid]) then
+    return false
+  end
   local w = want_of(c, ArmsKept.AMMO)
-  return w ~= nil and w.first == true and not held_off(c, s.backoff[cid] or {}, w)
+  return w ~= nil and w.first == true and not held_off(c, s.backoff[cid] or {}, w) and not lacks(cid, c, w)
 end
 
--- The first wanted item a top-up gets any of (gets_any): its want_of record -- or nil; each
--- wanted one that gets none held off (a task for it could only fail).
-local function most_wanted(s, cid, c, arms_only)
-  for _, w in ipairs(wanted(s, cid, c, arms_only)) do
-    if M.gets_any(cid, c, w.item, w.keep - ArmsKept.carried(c.entity, w.item)) then
+-- The shortage of the arms want `w` -- `count` of `item` missing -- booked for the errands
+-- (arms_ready.waits), its missing item reported to the controller and told.
+local function note_short(s, cid, w, item, count, log_once)
+  Part.per(s.short, cid)[w.item] = true
+  Supply.report(cid, item, count, false)
+  local text = "[WHY] upkeep carry: #%d lacks %s, %d %s short of it -- made as soon as they are there"
+  log_once("carry_short", cid, w.item, SHORT_LOG_TICKS, string.format(text, cid, w.item, count, item))
+end
+
+-- The note of her gun's magazines renewed while her top-up of another item is open: what they take may
+-- have come, or gone, since the look that opened it, and her errands go by the note (arms_ready.waits).
+local function renew_magazines(s, cid, c, arms_only)
+  if s.item[cid] == ArmsKept.AMMO then
+    return
+  end
+  local w = want_of(c, ArmsKept.AMMO)
+  Part.per(s.short, cid)[ArmsKept.AMMO] = w ~= nil and lacks(cid, c, w, arms_only) ~= nil or nil
+end
+
+-- The first wanted item a top-up gets any of (gets_any; her arms: lacks): its want_of
+-- record -- or nil; each wanted part that gets none held off (a task for it could only fail), each of
+-- her arms short told (note_short).
+local function most_wanted(s, cid, c, arms_only, log_once)
+  local building = ReadyBuilds.building(cid)
+  s.short[cid] = nil
+  for _, w in ipairs(wanted(s, cid, c, building or arms_only == true)) do
+    if M.ARMS[w.item] then
+      local item, count = lacks(cid, c, w, arms_only)
+      if not item then
+        return w
+      end
+      note_short(s, cid, w, item, count, log_once)
+    elseif M.gets_any(cid, c, w.item, w.keep - ArmsKept.carried(c.entity, w.item)) then
       return w
+    else
+      hold_off(s, cid, c, w.item, "gets none now (no place holds it, her surplus makes none)")
     end
-    hold_off(s, cid, c, w.item, "gets none now (no place holds it, her surplus makes none)")
   end
   return nil
 end
@@ -369,11 +420,10 @@ local function submit(s, cid, c, w, only_carried)
       count = count,
       stock = not arms or nil,
       arms = arms or nil,
-      -- (her own magazine keep alone, bounded by it: crafted though its plates' production
-      -- starves, task_pool_ensure_item's "waits" -- P28, magazines made steadily; her gun and
-      -- armour wait like any craft)
-      keep = (w.item == ArmsKept.AMMO and w.urgent) or nil,
-      -- (the scout away from the base: from what she carries alone, no walk home for it)
+      -- (her own keep of ammo alone, bounded by it: crafted though its plates' production starves,
+      -- task_pool_ensure_item's "waits" -- P28, magazines made steadily; her gun and armour wait like
+      -- any craft)
+      keep = (arms and ArmsKept.is_ammo(w.item)) or nil,
       carried = only_carried or nil,
     },
   }, "upkeep", rank)
@@ -401,23 +451,23 @@ local function no_longer_wanted(s, cid, c, building)
 end
 
 -- The carry scan of one companion (module header).
-function M.scan(cid, c, acting, _log_once, arms_only)
+function M.scan(cid, c, acting, log_once, arms_only)
   local s = M.init()
   -- (what is available is judged again once a pass: the base changes between them)
   Surplus.new_pass(cid)
   local open = prune(s, cid, c)
-  local building = Stock.building(cid)
   if open then
-    local why = no_longer_wanted(s, cid, c, building)
+    local why = no_longer_wanted(s, cid, c, ReadyBuilds.building(cid))
     if why and Part.cancel_or_forget(s.tasks, cid, acting, why) then
       s.item[cid], s.target[cid] = nil, nil
     end
+    renew_magazines(s, cid, c, arms_only)
     return
   end
   -- (a build ready, or her upkeep keeps only her arms: only her urgent arms are asked)
-  local w = most_wanted(s, cid, c, building or arms_only == true)
+  local w = most_wanted(s, cid, c, arms_only, log_once)
   if w then
-    submit(s, cid, c, w, arms_only == true and not ArmsReady.at_base(c.entity))
+    submit(s, cid, c, w, from_carried(c, arms_only))
   end
 end
 
@@ -447,6 +497,7 @@ function M.stop(cid, acting)
   local s = M.init()
   if Part.cancel_or_forget(s.tasks, cid, acting, Part.SWITCHED_OFF) then
     s.item[cid], s.target[cid], s.backoff[cid], s.failures[cid] = nil, nil, nil, nil
+    s.short[cid] = nil
   end
 end
 

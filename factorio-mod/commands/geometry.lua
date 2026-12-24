@@ -21,6 +21,8 @@
 -- - box_middle(box): the middle of a box that holds a point, and half its diagonal;
 -- - route(stops, from): the stops of one trip from the point `from` in walking order, each the
 --   nearest to the one before it.
+-- - tiles_round(p, radius, inner): the tile centres round the point p, nearest first, from `inner`
+--   tiles (nil: 0) to `radius` tiles away;
 -- - box_gap(box, p): how far point p lies from the box (0 inside it): no point of the box is nearer.
 local M = {}
 
@@ -104,6 +106,29 @@ function M.route(stops, from)
     walked[#walked + 1] = from
   end
   return walked
+end
+
+function M.tiles_round(p, radius, inner)
+  local cx, cy = math.floor(p.x) + 0.5, math.floor(p.y) + 0.5
+  local reach, least = math.ceil(radius), inner or 0
+  local found = {}
+  for dx = -reach, reach do
+    for dy = -reach, reach do
+      local tile = { x = cx + dx, y = cy + dy }
+      local gap2 = (tile.x - p.x) ^ 2 + (tile.y - p.y) ^ 2
+      if gap2 >= least * least and gap2 <= radius * radius then
+        found[#found + 1] = { tile = tile, gap2 = gap2 }
+      end
+    end
+  end
+  table.sort(found, function(a, b)
+    return a.gap2 < b.gap2
+  end)
+  local tiles = {}
+  for i, candidate in ipairs(found) do
+    tiles[i] = candidate.tile
+  end
+  return tiles
 end
 
 function M.box_gap(box, p)

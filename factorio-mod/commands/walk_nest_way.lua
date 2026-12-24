@@ -14,56 +14,33 @@
 -- - plan(e, pos, via): the waypoints of her way from where she stands to `pos` by `via` (a camp's
 --   way round, camp_hold.round, or nil) -- `via` kept, and on each leg that enters a structure's
 --   keep-off one waypoint off that structure from which both legs are clear of every keep-off and
---   of every booked group's sight but one a leg leads her out of (combat_flight.way_enters,
---   nest_gather.detour_off) -- or nil
---   and why, in the words of a step a fight held (Python's build_queue_retry.FIGHT_HELD: no
---   strike, a burner held off by the upkeep, freed when the nest named last dies: ground_freed);
+--   of every booked group's sight but one a leg leads her out of (nest_gather.round_nests, the
+--   test a camp's way round is chosen by too: camp_hold.beside) -- or nil
+--   and why, in words and as the cause's record (step_cause.lua: a danger on the way, freed when the
+--   nest it names dies -- the one whose keep-off holds `pos` before any on the way: no way leads there
+--   while it stands);
 -- - clear_way(e, pos) -> ways, goal, moved | nil, why: plan's waypoints of a walk that no hold
 --   guards (the controller's: move.lua) to `goal`: `pos`, or -- when it lies in a seen structure's
 --   keep-off, where her flight flees whatever stands there (combat_unseen.threat), base ground too
 --   -- the nearest point off it on the line from the structure (`moved`: why); its way led round
---   the sight of a booked group it enters (camp_hold.beside; but the groups she stands in sight of:
---   her way out of them) -- or nil and why: a walk into a seen danger ends in her flight, and the
+--   the sight of a booked group it enters (combat_flight_ground.group_on_way, camp_hold.beside) --
+--   or nil and why: a walk into a seen danger ends in her flight, and the
 --   same walk given again walks her into it again;
 -- - routed(points, q): the walk `q` led by those waypoints (then_walk: walk_end.arrive hands over),
 --   each leg as much the controller's own and as quickly given up as `q` itself (walk.lua's
---   `controller`, `giveup_enabled`);
--- - length(from, points, pos): the planned walk's length (its deadline: u.approach_deadline).
+--   `controller`, `giveup_enabled`).
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local ground = require("commands.combat_flight_ground")
-local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local roam_book = require("commands.roam_book")
 local camp_hold = require("commands.camp_hold")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
 -- keep-offs of seen structures side by side a goal is moved off in turn before none is found
 local GOAL_TRIES = 4
-
--- The test of a booked group whether she stands in its sight at `here` (each one of them her way
--- out passes), for roam_book.in_sight_along's `except`.
-local function stood_in(si, here)
-  local seen, way = {}, roam_book.way({ here })
-  local function known(rec)
-    return seen[rec] == true
-  end
-  local rec = roam_book.in_sight_along(si, way, 0, known)
-  while rec do
-    seen[rec] = true
-    rec = roam_book.in_sight_along(si, way, 0, known)
-  end
-  return known
-end
-
--- Whether a leg of her body `e` enters no structure's keep-off nor any booked group's sight
--- (one it leads her out of aside: way_enters).
-local function clear(e)
-  return function(from, to)
-    return flight_way.way_enters(e, { from, to }) == nil
-  end
-end
 
 -- The refusal of a walk to `pos` from `from` that the structure `rec` bars.
 local function refusal(pos, from, rec)
@@ -76,23 +53,14 @@ end
 
 function M.plan(e, pos, via)
   local here = { x = e.position.x, y = e.position.y }
-  local points = via and { here, via, pos } or { here, pos }
-  local out = {}
-  for i = 2, #points do
-    local a, b = points[i - 1], points[i]
-    local rec = flight_way.nest_on_leg(e, a, b)
-    if rec then
-      local w = gathering.detour_off(e, a, b, rec, clear(e))
-      if not w then
-        return nil, refusal(pos, a, rec)
-      end
-      out[#out + 1] = w
-    end
-    if i < #points then
-      out[#out + 1] = { x = b.x, y = b.y }
-    end
+  local ways, rec, from = gathering.round_nests(e, via and { here, via, pos } or { here, pos })
+  if not ways then
+    rec = ground.nest_at(e, pos) or rec
+    return nil, refusal(pos, from, rec),
+      step_cause.danger(step_cause.ON_WAY, pos, step_cause.source(rec, step_cause.NEST))
   end
-  return out
+  ways[#ways] = nil -- (the goal: the walk's own end)
+  return ways
 end
 
 -- `pos`, or the nearest point off the keep-off of the seen structure that holds it, on the line from
@@ -120,11 +88,10 @@ function M.clear_way(e, pos)
   end
   pos = goal
   local si, here = e.surface.index, e.position
-  local stands_in = stood_in(si, here)
-  local group = roam_book.in_sight_along(si, roam_book.way({ here, pos }), 0, stands_in)
+  local group = ground.group_on_way(si, roam_book.way({ here, pos }))
   local via, why
   if group then
-    via, why = camp_hold.beside(e, pos, 0, group, stands_in)
+    via, why = camp_hold.beside(e, pos, 0, group)
     if not via then
       local at = roam_book.centre(group)
       return nil, string.format("its place (%.0f,%.0f): her way there from (%.0f,%.0f) enters the "
@@ -148,14 +115,6 @@ function M.routed(points, q)
     }
   end
   return q
-end
-
-function M.length(from, points, pos)
-  local total, prev = 0, from
-  for _, w in ipairs(points) do
-    total, prev = total + u.distance(prev, w), w
-  end
-  return total + u.distance(prev, pos)
 end
 
 return M

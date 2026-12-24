@@ -252,22 +252,34 @@ function M.tick()
   end
 end
 
--- whether the chunk of tile (x, y) on `surface` is in sight now: round a companion, near a working
--- radar, or visible to the players' force (a connected player's own sight)
-function M.in_sight(surface, x, y)
-  local cx, cy = math.floor(x / 32), math.floor(y / 32)
-  local function within(p, r)
-    return math.abs(math.floor(p.x / 32) - cx) <= r and math.abs(math.floor(p.y / 32) - cy) <= r
+-- the squares of chunks in sight now, {surface, cx, cy, r (chunks round it), radar (a radar's,
+-- standing; else a companion's)}: round every companion and near every working radar
+function M.sights()
+  local out = {}
+  local function add(e, r, radar)
+    local p = e.position
+    local cx, cy = math.floor(p.x / 32), math.floor(p.y / 32)
+    out[#out + 1] = { surface = e.surface, cx = cx, cy = cy, r = r, radar = radar }
   end
   for _, c in pairs(storage.companions or {}) do
-    local e = c.entity
-    if e and e.valid and e.surface == surface and within(e.position, M.CHARACTER_R) then
-      return true
+    if c.entity and c.entity.valid then
+      add(c.entity, M.CHARACTER_R, false)
     end
   end
   for _, r in pairs(radars()) do
-    local working = r.valid and r.status == defines.entity_status.working
-    if working and r.surface == surface and within(r.position, M.RADAR_NEAR_R) then
+    if r.valid and r.status == defines.entity_status.working then
+      add(r, M.RADAR_NEAR_R, true)
+    end
+  end
+  return out
+end
+
+-- whether the chunk of tile (x, y) on `surface` is in sight now: in one of sights, or visible to the
+-- players' force (a connected player's own sight)
+function M.in_sight(surface, x, y)
+  local cx, cy = math.floor(x / 32), math.floor(y / 32)
+  for _, s in ipairs(M.sights()) do
+    if s.surface == surface and math.abs(s.cx - cx) <= s.r and math.abs(s.cy - cy) <= s.r then
       return true
     end
   end

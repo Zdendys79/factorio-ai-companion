@@ -12,6 +12,7 @@
 -- - of_step(t, item, count), givable(t, c, item, count): what of her `count` a step of task `t` (a
 --   pseudo-task {cid} for a command) may use, and may give away (less her own arms): never below the
 --   task's own reservation, whatever the builds still hold. Both also return what others reserved;
+-- - own_of(t, item): what of `item` is task `t`'s own: its unused reservation and what its step got;
 -- - reservable(t, c, item): what task `t` may reserve of `item` beyond what is its own already.
 -- opts (nil: other tasks' reservations alone are left):
 --   task -- who asks: what it reserved and its step gathered is its own, and the stocks it names
@@ -37,6 +38,7 @@ local M = {}
 local function own_of(t, item)
   return t and R.own_unused(t, item) + Gathered.own(t, item) or 0
 end
+M.own_of = own_of
 
 -- The rank task `t` goes by against the builds' stocks, or nil: none. An upkeep task's priority is on
 -- another scale (a put-away's doubles without end) and would free every stock; only an arms top-up

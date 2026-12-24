@@ -5,11 +5,11 @@
 -- - a furnace or an assembler whose output holds RELIEF_SHARE of a stack of its product is about
 --   to stop (a furnace's drill with it); the stock band does not help while her stock is above
 --   half a stack -- not one she may not take from (item_sources.share_of: an inserter picks from
---   it for a line, the controller loads it, a stock task is about to take from it);
+--   it for a line, a stock task is about to take from it);
 -- - a smelting unit's output chest (its plates' store, filled by an inserter from its furnace)
 --   holding upkeep_relief_chests.FILL_SHARE of what it may hold -- not one an inserter takes
---   from (it feeds a belt or a machine: those plates are the line's), not a controller-owned
---   one; one trip takes upkeep_relief_chests.take_bound at most.
+--   from (it feeds a belt or a machine: those plates are the line's); one trip takes
+--   upkeep_relief_chests.take_bound at most.
 -- An output closed to her (item_sources.open_place) is none of them.
 -- The nearest such output is emptied: one task of two steps, "take_out" there and "insert" into
 -- the nearest chest of the item that gives what it holds -- a store, a supply chest, a central
@@ -18,7 +18,7 @@
 -- relief_chest, surplus_target.relief_rank: within upkeep_surplus.RADIUS of the output first,
 -- a better rank anywhere before a worse one near); never a unit's output chest -- that only
 -- moves the stop to that unit. With no such chest with
--- room anywhere Python is asked for a surplus chest (the "surplus" job-end event) and nothing is
+-- room anywhere Python is asked for a surplus chest (upkeep_surplus_ask: a state) and nothing is
 -- taken -- never plates she cannot put away.
 -- One open task at a time, also while a build of hers is ready: the task's priority doubles as the
 -- put-away's does (upkeep_surplus.DOUBLING_TICKS), counted from the tick the output was first seen
@@ -140,7 +140,7 @@ local function prune(s, cid, c, off)
   local key = s.from[cid]
   local open = Part.ended(s.tasks, cid, function(t)
     if key and t.status == "failed" then
-      local ticks = Part.hold_off(off, key, t.error, c.entity)
+      local ticks = Part.hold_off(off, key, t.cause, c.entity)
       local text = "[ai-companion] upkeep relief: emptying %s failed (%s) -- held off %d ticks"
       log(string.format(text, key, tostring(t.error), ticks))
     elseif key and t.status == "done" then

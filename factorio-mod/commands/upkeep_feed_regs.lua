@@ -1,58 +1,38 @@
--- The controller's word on its furnaces, for the feed and stock upkeep
--- (commands/upkeep_feed.lua, upkeep_stock.lua; factorio-ai docs/mod_upkeep_supply.md A):
--- /fac_upkeep_feed <id> <x> <y> <recipe | own | loading | release> --
--- - a recipe: what a fresh hand-fed furnace smelts (until the furnace knows it itself);
--- - "own": the controller loads it itself for good (the feed and stock upkeep neither
---   feed it nor take from it; the fuel upkeep still fuels it);
--- - "loading": the controller loads it for a while (a loop of its own) -- as "own" on top
---   of what was registered, until "release"; a companion's "loading" marks are dropped
---   when her upkeep is switched on or off (review: a run killed inside the loop, or a
---   hand-back that failed, left the furnace "own" in the save for good -- fed by nobody;
---   and per companion: another one's switch does not free a loop's furnaces).
--- Kept by the furnace's unit number with its surface: a furnace replaced at the spot
--- does not inherit it, and a visit to another surface keeps it. One word for every
--- companion (review: an "own" made through one companion did not hold for another's
--- upkeep). Dropped with the furnace (its surface's feed scan).
+-- What a furnace smelts, told by the controller (commands/upkeep_feed_need.lua; factorio-ai
+-- docs/mod_upkeep_supply.md A).
+--
+-- Why: a furnace that never ran knows no recipe of its own, so the feed upkeep could not tell what a
+-- fresh one is to get.
+-- What: /fac_upkeep_feed <id> <x> <y> <recipe> registers the recipe, kept by the furnace's unit number
+-- with its surface -- a furnace replaced at the spot does not inherit it, a visit to another surface
+-- keeps it --, one word for every companion, until the furnace is gone (its surface's feed scan).
 local base_map = require("commands.base_map")
 local Fit = require("commands.recipe_fit")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
-M.OWN = "own"
-M.LOADING = "loading"
-M.RELEASE = "release"
+-- the word an older version's save holds for a furnace whose hand feeding a belt had ended for good
+local BELT_ENDED = "own"
 
 function M.init()
-  -- storage.upkeep.feed_regs = {[unit number] = {recipe = name or OWN or nil, loading =
-  --   {[cid] = true} or nil (the companions whose controller loop loads it), surface =
-  --   index, at = "x,y"}}
+  -- storage.upkeep.feed_regs = {[unit number] = {recipe = its name, surface = index, at = "x,y"}}
   storage.upkeep = storage.upkeep or {}
   storage.upkeep.feed_regs = storage.upkeep.feed_regs or {}
   return storage.upkeep.feed_regs
 end
 
-local function reg_entry(e)
-  local regs = storage.upkeep and storage.upkeep.feed_regs
-  return regs and e.unit_number and regs[e.unit_number] or nil
-end
-
--- The registration of the furnace `e`: OWN while it is loading, else its recipe name,
--- OWN, or nil.
+-- The recipe name registered for the furnace `e`, or nil.
 function M.get(e)
-  local reg = reg_entry(e)
-  if not reg then
-    return nil
-  end
-  if type(reg.loading) == "table" and next(reg.loading) then
-    return M.OWN
-  end
-  return reg.recipe
+  local regs = storage.upkeep and storage.upkeep.feed_regs
+  local reg = regs and e.unit_number and regs[e.unit_number]
+  return reg and reg.recipe or nil
 end
 
--- Whether the controller marked the furnace `e` its own (for good, or loading).
-function M.own(e)
-  return M.get(e) == M.OWN
+-- Whether an older version's save says that a belt ended the hand feeding of the furnace `e` for good
+-- (P4): its feed scan carries that over into its own marks (upkeep_feed_need) before prune drops it.
+function M.belt_ended(e)
+  return M.get(e) == BELT_ENDED
 end
 
 -- The one item ingredient of a recipe, or nil.
@@ -75,91 +55,43 @@ local function smeltable(e, recipe)
   return Fit.in_categories(recipe, e.prototype.crafting_categories or {})
 end
 
-local WORDS = { [M.OWN] = true, [M.LOADING] = true, [M.RELEASE] = true }
-
 -- The furnace of her force nearest (x, y) within 1 tile, or nil.
 local function furnace_at(c, x, y)
   return base_map.nearest(c.entity.surface, { x = x, y = y }, 1, "furnace", c.entity.force)
 end
 
--- The registration `reg` changed by `word` for the companion `cid`.
-local function apply_word(reg, word, cid)
-  if type(reg.loading) ~= "table" then
-    reg.loading = nil
-  end
-  if word == M.LOADING then
-    reg.loading = reg.loading or {}
-    reg.loading[cid] = true
-  elseif word == M.RELEASE then
-    if reg.loading then
-      reg.loading[cid] = nil
-    end
-    if reg.loading and not next(reg.loading) then
-      reg.loading = nil
-    end
-  else
-    reg.recipe = word
-  end
-end
-
 -- Register the furnace at (x, y) -- the nearest of her force within 1 tile, by its own
--- position (a tile centre given for a 2x2 furnace matches) -- with `word`: a recipe it
--- smelts, OWN, LOADING or RELEASE (module header; LOADING / RELEASE for the companion
--- `cid`). A recipe the furnace cannot smelt is refused.
+-- position (a tile centre given for a 2x2 furnace matches) -- with the recipe named `recipe`. One the
+-- furnace cannot smelt is refused.
 -- @return table {registered = true, at} or {error}
-function M.register(c, x, y, word, cid)
-  local proto = not WORDS[word] and prototypes.recipe[word]
-  if not WORDS[word] and not proto then
-    return { error = "unknown recipe " .. word }
+function M.register(c, x, y, recipe)
+  local proto = prototypes.recipe[recipe]
+  if not proto then
+    return { error = "unknown recipe " .. recipe }
   end
   local best = furnace_at(c, x, y)
   if not best then
     return { error = string.format("no furnace at %.1f,%.1f", x, y) }
   end
-  if proto and not smeltable(best, proto) then
-    return {
-      error = "the " .. best.name .. " at " .. pos_key(best.position) .. " does not smelt " .. word,
-    }
+  local at = pos_key(best.position)
+  if not smeltable(best, proto) then
+    return { error = "the " .. best.name .. " at " .. at .. " does not smelt " .. recipe }
   end
   if not best.unit_number then
-    return { error = "the " .. best.name .. " at " .. pos_key(best.position) .. " has no unit number" }
+    return { error = "the " .. best.name .. " at " .. at .. " has no unit number" }
   end
-  local regs = M.init()
-  local reg = regs[best.unit_number] or { surface = best.surface.index, at = pos_key(best.position) }
-  apply_word(reg, word, cid)
-  regs[best.unit_number] = (reg.recipe or reg.loading) and reg or nil
-  return { registered = true, at = pos_key(best.position) }
+  M.init()[best.unit_number] = { recipe = recipe, surface = best.surface.index, at = at }
+  return { registered = true, at = at }
 end
 
--- The companion `cid`'s "loading" marks dropped (her upkeep switched on or off: no loop
--- of the controller's outlives its run); an entry left with nothing goes.
-function M.drop_loading(cid)
-  local regs = M.init()
-  for unit, reg in pairs(regs) do
-    if type(reg) == "table" then
-      if type(reg.loading) == "table" then
-        reg.loading[cid] = nil
-      end
-      if type(reg.loading) ~= "table" or not next(reg.loading) then
-        reg.loading = nil
-      end
-    end
-    if type(reg) ~= "table" or (reg.recipe == nil and reg.loading == nil) then
-      regs[unit] = nil
-    end
-  end
-end
-
--- Drop the registrations of furnaces gone from `surface_index`: `present` holds the
--- unit numbers its scan saw.
+-- Drop the registrations of `surface_index` whose furnace is gone (`present` holds the unit numbers its
+-- scan saw) or that name no recipe of the game (a mod's removed; an older version's words). Another
+-- surface's wait for its own scan, which reads them first.
 function M.prune(surface_index, present)
   local regs = M.init()
   for unit, reg in pairs(regs) do
-    if
-      type(reg) ~= "table"
-      or (reg.recipe == nil and reg.loading == nil)
-      or (reg.surface == surface_index and not present[unit])
-    then
+    local kept = present[unit] and reg.recipe and prototypes.recipe[reg.recipe]
+    if reg.surface == surface_index and not kept then
       regs[unit] = nil
     end
   end

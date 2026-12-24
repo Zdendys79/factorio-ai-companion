@@ -4,14 +4,17 @@
 -- (task_pool_ensure_waits.room_wait), her walk passing an obstacle whose yield finds no
 -- slot (walk_obstacles), the controller before a fetch or the lift of a store chest
 -- (/fac_make_room). The surplus scan (upkeep_surplus.lua) then puts away, one deposit at a
--- time, the item she holds most stacks of beyond what tasks reserved, the controller holds
--- and its floor (a stock item's keep: the stock band would fetch it back) -- into its
+-- time, the item she holds most stacks of of what may go (upkeep_surplus.spare_for_room): beyond what
+-- tasks reserved, the controller holds, her ready builds still need and a clearing asks her to carry,
+-- and beyond its floor (of a stock item her working stock, upkeep_need.WORKING_STACKS) -- into its
 -- store, surplus chest or (an ore) its furnace -- also while a build of hers is ready (the
 -- surplus band waits then; the build may be the one waiting for room). Never what a task
--- in an ensure_item step still needs (the items of its ensure stack and of its ensure_item
--- steps ahead, and every ingredient of their recipes: what it crafts from), nor the
--- upkeep's own fuels. A request ends once her empty slots reach it, at its deadline, or at
--- once when nothing may go (logged each way).
+-- in an ensure_item step still needs (protected: the items of its ensure stack and of its ensure_item
+-- steps ahead, and every ingredient of their recipes: what it crafts from), whatever the amount, nor
+-- the upkeep's own fuels. A request ends once her empty slots reach it, at its deadline, or at
+-- once when nothing may go (logged each way). A clearing whose inventory is full asks for the same
+-- answer itself (upkeep_surplus.room_offer) and walks to the chest: its own task or build runs on, so
+-- no put-away task could start before it.
 --
 -- storage.upkeep.room = {[cid] = {slots, until, why, next_try}}: one request a companion;
 -- a second one keeps the larger slot count and the later deadline.
@@ -23,9 +26,6 @@ local Fit = require("commands.recipe_fit")
 local M = {}
 
 M.MAX_TICKS = 36000 -- the longest deadline a request may carry (10 game minutes)
--- not put away for room: the upkeep's own fuels (their own keeps: upkeep_fuel_keep) --
--- coal she carries for hand fuelling, wood for the fuel belts
-M.NOT_FOR_ROOM = { coal = true, wood = true }
 
 local function book()
   storage.upkeep = storage.upkeep or {}
@@ -54,8 +54,7 @@ function M.room_for(inv, o)
   return slots <= empty
 end
 
--- The reason every job that ends or fails for want of room gives (its start is
--- factorio-ai's companion_tasks.NO_ROOM_REASON).
+-- The words every job that ends or fails for want of room gives (its cause: step_cause.no_room).
 function M.no_room_for(item)
   return "no room in her inventory for " .. item
 end
@@ -95,23 +94,14 @@ function M.request_of(entity, slots, ticks, why)
   return nil
 end
 
--- Companion `cid`'s request ended now (`why` logged).
+-- Companion `cid`'s request ended now for the cause `why`: its words for the log, or nil when none was
+-- open.
 function M.drop(cid, why)
   local rooms = book()
   local r = rooms[cid]
-  if not r then
-    return
-  end
   rooms[cid] = nil
-  u.log_error(
-    string.format(
-      "room: the request for companion %s (%s) dropped -- %s",
-      tostring(cid),
-      tostring(r.why),
-      why
-    ),
-    "upkeep"
-  )
+  local text = "room: the request for companion %s (%s) dropped -- %s"
+  return r and string.format(text, tostring(cid), tostring(r.why), why)
 end
 
 -- Companion `cid`'s open request, or nil -- one met (her empty slots reach it) or past its
@@ -128,7 +118,8 @@ function M.open(cid, inv)
     return nil
   end
   if game.tick >= r["until"] then
-    M.drop(cid, string.format("%d of %d empty slot(s) by its deadline", empty, r.slots))
+    local why = string.format("%d of %d empty slot(s) by its deadline", empty, r.slots)
+    u.log_error(M.drop(cid, why), "upkeep")
     return nil
   end
   return r
@@ -143,12 +134,12 @@ function M.protected(cid)
     local stack = t.ctx and t.ctx.ensure_stack
     if stack then
       for _, need in ipairs(stack) do
-        Fit.parts_of(need.item, nil, out)
+        Fit.parts_of(need.item, out)
       end
       for i = t.cursor, #t.steps do
         local step = t.steps[i]
         if step.type == "ensure_item" and step.item then
-          Fit.parts_of(step.item, nil, out)
+          Fit.parts_of(step.item, out)
         end
       end
     end
@@ -164,16 +155,15 @@ function M.chest_slots(surface, x, y)
   return inv and (#inv - inv.count_empty_stacks()) or 0, chest ~= nil
 end
 
--- What may go for a room request: [{item, free, stacks}] most stacks first (then by name)
--- -- every item she holds but the fuels and the `protected` set, with what is above its
--- floor: `free_of(item)` (beyond reservations and holds) less `floor_of(item)`.
-function M.candidates(inv, protected, free_of, floor_of)
+-- What may go to make room: [{item, free, stacks}] most stacks first (then by name) -- every item she
+-- holds, with what may go of it (`spare_of(item)`: upkeep_surplus.spare_for_room).
+function M.candidates(inv, spare_of)
   local out, seen = {}, {}
   for _, it in pairs(inv.get_contents()) do
     local proto = prototypes.item[it.name]
-    if proto and not seen[it.name] and not M.NOT_FOR_ROOM[it.name] and not protected[it.name] then
+    if proto and not seen[it.name] then
       seen[it.name] = true
-      local free = math.min(free_of(it.name), inv.get_item_count(it.name)) - floor_of(it.name)
+      local free = math.min(spare_of(it.name), inv.get_item_count(it.name))
       if free > 0 then
         out[#out + 1] = { item = it.name, free = free, stacks = free / proto.stack_size }
       end

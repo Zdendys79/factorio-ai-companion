@@ -1,4 +1,104 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.363
+  Changes:
+    - Beside her own turrets a companion circles them for the whole fight; she leaves only when the group is too strong or
+      her rounds too few while she can still get away, and flees no units that do not see her.
+    - She steps out of the way of a group that comes at her even with a turret group far off; seen by units faster than
+      her she runs to that group however far off they are, joining her route where she is by then, and goes back to work
+      once no unit sees her there. A line a flight tells how long its route took.
+    - At armed turrets of ours she stays only for a group she and they beat, reckoned with the magazines in the turrets,
+      and steps aside from or flees a larger one, out of a rest too; a camp standing apart is no part of a raid.
+    - While a unit sees her at her refuge she is in a fight and begins no work, unhurt too; a group that never comes on
+      holds her there for its pursuit time only, also one that stands at the edge of her gun's reach.
+    - A flight that comes no nearer to its next point asks a fresh route at once instead of after 150 ticks, keeps to the
+      old one until the new is found and then ends its sidestep; a request the pathfinder put off is asked again soon.
+    - A companion slowed by her gun while she shoots no longer sidesteps on free ground, nor is her flight turned for it.
+    - The game's log tells a flight's way at every check, each turn, a request with no route, and what stood round her
+      where her flight hung, the other companion and water too.
+    - Of the ways out of a group's course she takes the one that leaves her the most room when she walks round what
+      stands on it, along its edge: a tree costs a step, a lake or a long wall all the time it takes; one with no route
+      is left at once.
+    - She walks onto a waypoint beside water instead of cutting the lake's corner, where she was held on the shore.
+    - No walk of a step leads into the sight of a seen group; units she can neither beat nor outrun pass her off their course.
+    - She goes and looks at a camp that holds up work and whose units nobody has seen for a while; ground they left is
+      free piece by piece as she sees it, however wide the camp was. Where none it holds up can go, another free companion does.
+    - Between two fights an idle guard waits behind the base's armed turrets that face the threat, not on the next wave's way.
+    - A companion makes her gun, armour and magazines as soon as what they take is at hand: a shortage of plates is told
+      and holds nothing off; the gun goes first, the heavy armour before the light one, her own turret last.
+    - Once researched, each companion carries 10 piercing rounds magazines too; every magazine her gun fires counts.
+    - A side of the base gets as many turrets as the units last seen at the nest facing it need against the rounds those
+      turrets hold, each kind counted in its own number and by the game's damage rule; units out of sight still count;
+      a turret group due in an attack goes before every build of a lower rank while its parts are there.
+    - /fac_threats names the magazine a side's units call for, and the damage research where no round hurts them. Turrets
+      there are loaded anew with it, the threatened side first, below the builds; a turret that runs low goes before.
+    - An empty turret takes any magazine there is; none is left waiting for a whole load of the better one.
+    - The insert step takes "swap": what the turret holds of another kind comes out first, only when enough is at hand.
+    - The companions' watch tells the stronger magazines the turrets ask for, so the production makes them.
+    - A belt exchanged in one step is no open ground: a due turret group does not wait for it.
+    - A guard walks to her post until she stands within reach of its turrets, from behind it too.
+    - What a companion's magazines lack is told anew at each look, also while she makes something else.
+    - A build in the middle of a take-down is finished before a turret group due in an attack: nothing lies open meanwhile.
+    - A walk home from a wave goes on while the wave's area grows; it is planned anew only for another turret to go to.
+    - While a dead plate's restart is open its last plates go to no armour, gun or turret of hers, only to her magazines.
+    - Magazines are made of the plates in the stores as far as they go, not only when there are enough for all of them.
+    - A rest interrupted by a step aside is still a rest: nobody sends a wounded companion to the defence out of it.
+    - An upkeep chore refused for a wave or a camp waits until that wave rests or that camp is gone.
+    - Past the bound of the waves' hold a companion inside their area may walk out of it.
+    - One wave is one attack, over however many chunks it hits; an attack she could only flee from is refused before the walk.
+    - A nest or camp whose way is barred is not ordered: another gather point round it is tried, then the next nest.
+    - Ground nobody has seen reads as unknown: its water, cliffs, ore and nests are not told.
+    - A way round a camp's sight keeps off the seen nests too; a refused step names the nest or camp that bars it.
+    - Python names the items whose makers are dead (/fac_task_restarts); such a restart goes before trips to dry burners
+      that feed neither the plant, the coal, the restart nor a maker of the item, and the scout does the upkeep meanwhile.
+    - A companion takes coal, stone and ore off the full end of a drill's belt instead of mining by hand.
+    - One answer to what an inserter serves: a chest, boiler or turret whose inserter has not acted yet is judged as served.
+    - She puts away what lies above her keep and the counted need of her ready builds; surplus plates go to the chest at
+      their belt's start, an ore no chest takes asks for its station.
+    - A build's parts are gathered once, by the build's own task.
+    - A build handed over in stages has one age: /fac_task_submit takes "since", the tick a later stage ages from: now,
+      less the time the earlier ones were in the mod.
+    - A build names the parts of the build that follows it (/fac_task_submit "later"): lower-ranked builds leave their
+      plates alone, and she keeps them with her.
+    - Ruins keep mirroring, inserter filters, chest roles and splitter filters; one ruin a spot.
+    - A gather that only waits (for a furnace, drills, room, another's crafts) lets the companion do a ready task of its
+      rank or a higher one, or a burner about to go dry, keeps what it holds and is taken up again once its items are there.
+    - Every hand craft is begun, watched and booked in one place, one run a recipe, the ammunition made in a fight included:
+      counted, and a research trigger met, once the item is made; a stopped craft counts nothing.
+    - /fac_task_turn answers why a chore still goes first and marks no turn then; /fac_task_rank ranks a build only, within
+      the builds' range; /fac_task_status names the holder of the turn by its task and kind alone.
+    - An idle companion takes another's team task however far it lies, one with no place last, never one the other holds
+      parts for; whose turn an item is goes by rank alone.
+    - What a waiting task has fetched, mined or made counts as got: /fac_task_status names as needed only what still lacks,
+      nothing is reserved twice for it, and a burner about to go dry may borrow the coal among it.
+    - Hand feeding of a furnace ends for good once a belt brought its input; a furnace on a dry belt or with a dead drill
+      gets no hand-mined ore, its line is told as [UNDERFED].
+    - Full outputs of belt-fed furnaces are emptied, and a companion takes from them.
+    - A coal pair is refuelled only when both its drills are dry, until the electric drill's research.
+    - /fac_upkeep_feed takes a recipe only (own, loading and release are gone); an old save's head chest is served no more,
+      and a furnace whose hand feeding had ended there stays off it.
+    - A companion walks round what stands in the way of a step aside or of a tree she clears, and a build is approached
+      from no spot she cannot stand at or may not stop on (a gun turret, a loader, a tree, a rail).
+    - A tree or a rail in the middle of the rail corridor or of a wide belt field is brought down without her being sent
+      off it half-way; a build whose escape found no way approaches afresh.
+    - The scout's chest is crafted, set down and filled by the mod itself, off the ore and the rail lines, outside the build
+      area too. /fac_map_room is removed, and /fac_item_craft takes no "under" any more.
+    - A companion with nothing to supply holds at most two stacks of every material and intermediate, coal included, and one
+      of anything else.
+    - A chest alone makes no base: neither a camp beside it nor an attack on it counts as one in the base.
+    - A camp marks every step it refused, so it is cleared first although the companion refused dies or goes round it; a
+      companion who beats it alone fights it also while a wave is hot off her way.
+    - A clearing whose every member fled outnumbered ends at the next such flight with nothing fallen, and that nest is left
+      until the arms, their research or the technique change.
+    - The companions' watch names apart what of the kept magazines only a clearing asks for (magazines_asked), so the
+      production plan makes none for a clearing that cannot go yet.
+    - The place of every emergency surplus chest is searched by the mod alone (/fac_emergency_spot): none is set in a seen
+      danger, and none outside the build area but the scout's own.
+    - A failed step, build, gather, task or pole route, and a refused clearing, tell their cause in fields beside the words
+      (cause; none_cause of a gather): a danger with its place, a fight, an item short, no room or a collision.
+    - A mall side chest that is upgraded, put back or rebuilt after an attack is topped up again at the next judgement: its
+      feed is a mark of the chest register, an older save's book is brought over once.
+    - /fac_item_pick takes nothing from beyond her own reach and puts what it takes into her main inventory.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.362
   Changes:
     - What a companion holds free of an item has one count: an upkeep task leaves the stock fetched for a build and what

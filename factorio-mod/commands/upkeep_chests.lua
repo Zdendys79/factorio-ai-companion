@@ -8,18 +8,15 @@
 -- burner's nearest fuel chest), each judged at every scan while it stands on her surface
 -- (upkeep_need.chest_need). A surplus chest of a fuel at a belt's start is never hers to fill
 -- (factorio-ai P9: it is emptied onto its belt); it feeds no burner itself, so it never enters
--- the book. Only an entry an older save booked as such a chest (rec.tap) is still served, until
--- its belt is fed otherwise or the chest is gone (the old saves' transition, upkeep_legacy_tap).
+-- the book.
 local F = require("commands.upkeep_feeds")
-local LegacyTap = require("commands.upkeep_legacy_tap")
 local N = require("commands.upkeep_need")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
 
 -- The companion's book: {[chest key] = {chest, burners = the burners it feeds, tick =
--- when they were read, tap = an older save's head chest, fed = its belt is fed otherwise}}
--- (storage.upkeep.chests[cid]).
+-- when they were read, surplus = it is the plant's surplus chest}} (storage.upkeep.chests[cid]).
 function M.book(cid)
   storage.upkeep.chests = storage.upkeep.chests or {}
   storage.upkeep.chests[cid] = storage.upkeep.chests[cid] or {}
@@ -72,19 +69,14 @@ local function feeds_lined_boiler(burners)
   return false
 end
 
--- The burners the book's chest `rec` feeds, read again after ctx.recheck (an older save's
--- head chest: those its belt feeds, each booked to one such chest).
+-- The burners the book's chest `rec` feeds, read again after ctx.recheck.
 local function burners_of(rec, ctx)
   if not rec.tick or game.tick - rec.tick >= ctx.recheck then
-    if rec.tap then
-      rec.burners, rec.fed = LegacyTap.burners(rec.chest)
-    else
-      rec.burners = F.chest_burners(rec.chest)
-      rec.surplus = feeds_lined_boiler(rec.burners)
-    end
+    rec.burners = F.chest_burners(rec.chest)
+    rec.surplus = feeds_lined_boiler(rec.burners)
     rec.tick = game.tick
   end
-  return rec.tap and LegacyTap.own(rec.burners, ctx.claimed) or rec.burners
+  return rec.burners
 end
 
 -- One chest of the book judged (see M.judge).
@@ -95,21 +87,14 @@ local function judge_one(book, ck, rec, ctx)
     return
   end
   local burners = burners_of(rec, ctx)
-  -- (a surplus chest, one an older save booked too, leaves the book at its first reading; an
-  -- older save's head chest once its belt is fed otherwise)
-  if rec.surplus or rec.fed then
+  local g = burner_group(chest, burners, ctx.fuel)
+  -- (a surplus chest leaves the book at its first reading)
+  if rec.surplus or g.usage <= 0 then
     book[ck] = nil
     return
   end
-  local g = burner_group(chest, burners, ctx.fuel)
   local inv = chest.get_inventory(defines.inventory.chest)
-  if g.usage <= 0 then
-    -- (an older save's head chest stays booked until its belt is fed: its burners may stand
-    -- idle for a while)
-    if not rec.tap then
-      book[ck] = nil
-    end
-  elseif
+  if
     inv
     and (inv.get_insertable_count(ctx.fuel) > 0 or inv.get_insertable_count(ctx.wood) > 0)
     and not ctx.is_off(chest)
@@ -134,17 +119,10 @@ end
 -- does not; a chest on another surface, gone or feeding nothing that burns is forgotten; a
 -- chest with no room for coal or wood is full of fuel -- no need, so the hand feeding never
 -- goes to burners whose chest supplies them. A chest's filling mark is dropped once it needs
--- nothing. The chests are judged in the order of their keys, so a burner two older head chests
--- feed is booked to the same one at every scan.
+-- nothing.
 function M.judge(book, ctx)
-  local keys = {}
-  for ck in pairs(book) do
-    keys[#keys + 1] = ck
-  end
-  table.sort(keys)
-  ctx.claimed = {}
-  for _, ck in ipairs(keys) do
-    judge_one(book, ck, book[ck], ctx)
+  for ck, rec in pairs(book) do
+    judge_one(book, ck, rec, ctx)
   end
 end
 

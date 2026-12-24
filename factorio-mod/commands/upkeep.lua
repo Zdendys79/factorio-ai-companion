@@ -39,7 +39,8 @@
 --   is named underfed, logged once per UNDERFED_LOG_TICKS; it makes hers, like an unfed
 --   one once its fuel lasts under LINE_DRY_S (a sparse belt is slow, not dead), only a
 --   boiler of a plant no belt has fed yet and a burner drill on its ore before the
---   electric drill's research (upkeep_scan_burners.belt_reached, keeps_production);
+--   electric drill's research (upkeep_scan_burners.belt_reached, keeps_production) -- a
+--   drill of a coal pair not while the pair lives: the two feed each other (P4);
 -- - a fuel chest an inserter feeds it from, supplied by nothing (Zdendys: she supplies
 --   a production or a chest no belt with that material reaches yet), is what she fills
 --   (Zdendys 2026-11-09: kept at 4 stacks at least, a task now and then -- found through
@@ -73,6 +74,7 @@
 -- getting the coal is an action of its own (commands/upkeep_fetch.lua: a coal store --
 -- a coal drill's chest too -- or, while no drill with a chest can be had, mining).
 local u = require("commands.init")
+local step_cause = require("commands.step_cause")
 local task_book = require("commands.task_book")
 local Claims = require("commands.task_pool_claims")
 local Fetch = require("commands.upkeep_fetch")
@@ -93,6 +95,7 @@ local Hand = require("commands.upkeep_hand")
 local ScanBurners = require("commands.upkeep_scan_burners")
 local ScanTasks = require("commands.upkeep_scan_tasks")
 local StandIn = require("commands.upkeep_stand_in")
+local ScoutSurplus = require("commands.scout_surplus")
 
 local M = {}
 
@@ -223,17 +226,21 @@ local function add_log_books(part)
   end
 end
 add_log_books(Fetch)
+add_log_books(ScoutSurplus)
 for _, part in ipairs(PARTS) do
   add_log_books(part[2])
 end
 
--- the errors of a task that failed because she could not get to its burner: her walk did not
--- reach it, its step stood too far off (task_pool_act.too_far), or a fight refused its step (a camp's
--- sight: camp_hold; a nest's keep-off: walk_nest_way; task_pool_hold_refusal)
-local UNREACHABLE = { "could not reach", "Too far", "a fight holds the step" }
+-- the errors of a task that failed because her walk did not reach its burner, or its step stood too far
+-- off (task_pool_act.too_far)
+local UNREACHABLE = { "could not reach", "Too far" }
 
--- Whether task `t` failed because she could not get to its burner (UNREACHABLE).
+-- Whether task `t` failed because she could not get to its burner: UNREACHABLE, or a fight or a danger
+-- refused its step (step_cause.lua).
 local function unreachable(t)
+  if step_cause.fight_held(t.cause) then
+    return true
+  end
   for _, words in ipairs(UNREACHABLE) do
     if tostring(t.error):find(words, 1, true) then
       return true
@@ -249,7 +256,7 @@ local function hold_off(cid, off, key, t)
   -- slow-line smoke's 28 timeouts at two furnaces could not be replayed)
   local c = u.get_companion(cid)
   local e = c and c.entity and c.entity.valid and c.entity or nil
-  local ticks = Part.hold_off(off, key, t.error, e)
+  local ticks = Part.hold_off(off, key, t.cause, e)
   local at = e and string.format("; she is at %.1f,%.1f", e.position.x, e.position.y) or ""
   log(
     "[ai-companion] upkeep: the task at "
@@ -368,6 +375,13 @@ local function stop_part(name, part)
   end
 end
 
+-- Whether `cid` is a scout her upkeep keeps only the arms of: her yield is put away by
+-- scout_surplus.lua; a rover's and a stand-in's by the surplus part.
+local function scouts(cid)
+  local c = (storage.upkeep.arms_only or {})[cid] and not StandIn.on(cid) and u.get_companion(cid)
+  return c and c.role == "scout" or false
+end
+
 -- The records of the companions whose upkeep is off cleared: the ended tasks forgotten,
 -- the parts' tasks and the fetch stopped (those being acted on kept).
 local function stop_disabled()
@@ -382,6 +396,7 @@ local function stop_disabled()
   for _, part in ipairs(PARTS) do
     stop_part(part[1], part[2])
   end
+  ScoutSurplus.stop_others(scouts, acting_of)
   for cid, b in pairs(storage.upkeep.fetch or {}) do
     if not serving(cid) and b.task_id then
       Fetch.cancel(cid, acting_of(cid))
@@ -392,11 +407,15 @@ end
 -- The back-off books of the burners and of every part, tidied before a scan at the surface `si`
 -- (upkeep_part.tidy_holds): the holds of a danger that is gone end.
 local function tidy_holds(si)
-  Part.tidy_holds(storage.upkeep.backoff, si, hold_refusal.point_danger)
-  for _, part in ipairs(PARTS) do
-    local record = storage.upkeep[part[1]]
-    Part.tidy_holds(record and record.backoff or {}, si, hold_refusal.point_danger)
+  Part.tidy_holds(storage.upkeep.backoff, si, hold_refusal.refusal_stands)
+  local function tidy(name)
+    local record = storage.upkeep[name]
+    Part.tidy_holds(record and record.backoff or {}, si, hold_refusal.refusal_stands)
   end
+  for _, part in ipairs(PARTS) do
+    tidy(part[1])
+  end
+  tidy("scout_surplus")
 end
 
 -- A companion's scan (`run`: the whole one, or her arms' alone), when SCAN_TICKS passed since
@@ -416,9 +435,12 @@ local function scan_due(cid, now, run)
 end
 
 -- The scan of a companion whose upkeep keeps only her arms (set_arms_only): the carry part's
--- urgent arms alone.
+-- urgent arms alone, and what a scout gathered on her way put away.
 local function scan_arms(cid, c)
   guarded("carry", Carry.scan, cid, c, acting_of(cid), log_once, true)
+  if scouts(cid) then
+    guarded("scout_surplus", ScoutSurplus.scan, cid, c, log_once)
+  end
 end
 
 -- Her upkeep's tasks stopped (those being acted on kept) and its books dropped: her upkeep
@@ -485,9 +507,6 @@ function M.set_enabled(cid, on)
   M.init()
   storage.upkeep.enabled[cid] = on or nil
   storage.upkeep.arms_only[cid] = nil
-  -- (a loop of the controller's that loaded furnaces itself never outlives a run --
-  -- upkeep_feed_regs.lua "loading", hers only)
-  Regs.drop_loading(cid)
   if not on then
     switch_off(cid)
   end
@@ -496,7 +515,8 @@ end
 -- Why: P28 -- every companion carries her gun, ammo and armour before the first nest, the scout
 -- too, whose upkeep is off (she fuels and feeds nothing of the base). What: her upkeep switched
 -- off (set_enabled) but for her arms -- the carry part's urgent ARMS top-ups (upkeep_carry.scan
--- with arms_only), scanned as an enabled companion's; switching it on or off ends that.
+-- with arms_only), scanned as an enabled companion's --, and a scout's put-away of what she gathers
+-- (scout_surplus); switching it on or off ends that.
 function M.set_arms_only(cid)
   M.set_enabled(cid, false)
   storage.upkeep.arms_only[cid] = true

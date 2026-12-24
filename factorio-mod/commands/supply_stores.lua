@@ -1,23 +1,31 @@
--- Her material from the drills' supply chests (Zdendys 2026-11-09, factorio-ai
+-- Her material from the drills' supply chests and full belts (Zdendys 2026-11-09, factorio-ai
 -- docs/no_hand_mining.md: neither coal nor anything else is mined by hand once a drill
 -- of it can be had -- too few drills or stocks: more are built). Shared by the fuel
--- upkeep's getting coal (commands/upkeep_fetch.lua), a build's ensure_item
--- (commands/task_pool_ensure_item.lua) and the furnace feed (commands/upkeep_feed.lua):
+-- upkeep's getting coal (commands/upkeep_fetch_trip.lua), a build's ensure_item
+-- (commands/task_pool_ensure_item.lua, task_pool_fetch.lua) and the furnace feed
+-- (commands/upkeep_feed.lua):
 -- - can_be_had(c, item): a drill of her force within RADIUS of her, mining `item` now (working, at
---   low power, or its output full) into a plain chest that is a store of it (upkeep_feeds.is_store)
---   and hers to have (item_sources.usable_place: in no danger; one no walk reached lately opens
+--   low power, or its output full) into a plain chest that is a store of it (upkeep_feeds.is_store),
+--   the chest hers to have (item_sources.usable_place: in no danger; one no walk reached lately opens
 --   again by itself, so its drill still counts) -- read again after RECHECK_TICKS or a RECHECK_MOVE
---   walk;
+--   walk --, or onto a belt that refills (belt_refills);
+-- - belt_ends(c, item): the ends within RADIUS of her of the belts such drills drop onto, full or
+--   not: what stands there is item_sources' answer. A belt no drill of it brings anything to is none:
+--   what lies on it is its consumers' last;
+-- - belt_refills(c, item): whether one of those ends, hers to have, holds enough of it for a walk
+--   (item_sources.MIN_TAKE) or did within RECHECK_TICKS: such a belt gets more than its consumers
+--   take, so an end she has just emptied fills up again and nobody mines beside it meanwhile;
 -- - drill_mines(cid, c, item): the same for a drill dropping anywhere (a furnace, a belt), itself
 --   hers to have;
 -- - report(cid, item, short, mining): the one record of a shortage for the controller,
 --   whichever part of hers met it -- the fuel fetch, a build's step, a feed, her stock's
 --   top-up that keeps failing: not got (nothing is mined then) or, mining = true, mined by hand for
---   want of a drill with a chest. Kept KEEP_TICKS unless cleared, read by shorts(cid) for
+--   want of a drill with a chest or a full belt. Kept KEEP_TICKS unless cleared, read by shorts(cid) for
 --   /fac_upkeep's status (shortages);
 -- - clear(cid, item): that shortage over; whether it is (a task still waiting for it keeps it).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local belt_stock = require("commands.belt_stock")
 local F = require("commands.upkeep_feeds")
 local Sources = require("commands.item_sources")
 local task_book = require("commands.task_book")
@@ -28,6 +36,7 @@ M.RADIUS = 300
 M.RECHECK_TICKS = 3600
 M.RECHECK_MOVE = 50
 M.KEEP_TICKS = 18000
+M.ENDS_TICKS = 600 -- how long the ends found of an item's belts are kept
 
 -- the drill statuses in which a drill makes its material (a full chest is a store too)
 local MINING = {
@@ -35,10 +44,13 @@ local MINING = {
   [defines.entity_status.low_power] = true,
   [defines.entity_status.waiting_for_space_in_destination] = true,
 }
+local BELTS = { "transport-belt", "underground-belt", "splitter" }
 
 -- storage.supply_stores = {drill = {[cid] = {[item] = {tick, yes, x, y}}}, mines = (the
 --   same, any drill),
---   short = {[cid] = {[item] = {short, tick, mining}}}}
+--   short = {[cid] = {[item] = {short, tick, mining}}},
+--   ends = {["surface|force|item"] = {tick, list = {{last = the belt's last tile, full_tick = when it
+--   last held MIN_TAKE, or nil}}}}}
 local function book(name, cid)
   storage.supply_stores = storage.supply_stores or {}
   storage.supply_stores[name] = storage.supply_stores[name] or {}
@@ -59,26 +71,88 @@ local function fills_usable_store(d, surface, force, item)
   return false
 end
 
--- Whether a drill of her force within RADIUS of `pos` mines `item` now, hers to have; with
--- `into_store` one filling such a store.
-local function drill_mining(surface, force, pos, item, into_store)
-  for _, d in
-    pairs(base_map.find {
-      surface = surface,
-      type = "mining-drill",
-      position = pos,
-      radius = M.RADIUS,
-      force = force,
-    })
-  do
+-- The drills of her force on her surface that mine `item` now.
+local function drills_of(c, item)
+  local drills = {}
+  local all = base_map.find { surface = c.entity.surface, type = "mining-drill", force = c.entity.force }
+  for _, d in pairs(all) do
     if d.valid and MINING[d.status] and F.mines_item(d, item) then
-      local gives
-      if into_store then
-        gives = fills_usable_store(d, surface, force, item)
-      else
-        gives = Sources.usable_place(d)
-      end
-      if gives then
+      drills[#drills + 1] = d
+    end
+  end
+  return drills
+end
+
+local function near_her(c, entity)
+  return u.distance(c.entity.position, entity.position) <= M.RADIUS
+end
+
+-- The ends of the belts the drills of `item` drop onto, each once.
+local function follow_belts(c, item)
+  local ends, followed = {}, {}
+  for _, d in ipairs(drills_of(c, item)) do
+    local under = c.entity.surface.find_entities_filtered {
+      position = d.drop_position,
+      type = BELTS,
+      force = c.entity.force,
+    }
+    for _, belt in pairs(under) do
+      belt_stock.ends_below(belt, followed, ends)
+    end
+  end
+  return ends
+end
+
+-- The ends of the belts our drills of `item` fill on her surface, as the book `ends` keeps them for
+-- ENDS_TICKS: every search for an item asks for them, and what a place holds is read apart.
+local function ends_book(c, item)
+  storage.supply_stores = storage.supply_stores or {}
+  local kept = storage.supply_stores.ends or {}
+  storage.supply_stores.ends = kept
+  local key = c.entity.surface.index .. "|" .. c.entity.force.index .. "|" .. item
+  local before = kept[key]
+  if before and game.tick - before.tick < M.ENDS_TICKS then
+    return before.list
+  end
+  local full_ticks = {}
+  for _, entry in ipairs(before and before.list or {}) do
+    if entry.last.valid then
+      full_ticks[entry.last.unit_number] = entry.full_tick
+    end
+  end
+  local list = {}
+  for _, last in ipairs(follow_belts(c, item)) do
+    list[#list + 1] = { last = last, full_tick = full_ticks[last.unit_number] }
+  end
+  kept[key] = { tick = game.tick, list = list }
+  return list
+end
+
+-- Whether the end `entry` of the book holds enough of `item` for a walk now, noted there.
+local function stands_full(entry, item)
+  if Sources.held(entry.last, item) < Sources.MIN_TAKE then
+    return false
+  end
+  entry.full_tick = game.tick
+  return true
+end
+
+function M.belt_ends(c, item)
+  local ends = {}
+  for _, entry in ipairs(ends_book(c, item)) do
+    if entry.last.valid and near_her(c, entry.last) then
+      stands_full(entry, item)
+      ends[#ends + 1] = entry.last
+    end
+  end
+  return ends
+end
+
+function M.belt_refills(c, item)
+  for _, entry in ipairs(ends_book(c, item)) do
+    if entry.last.valid and near_her(c, entry.last) then
+      local lately = entry.full_tick and game.tick - entry.full_tick < M.RECHECK_TICKS
+      if (lately or stands_full(entry, item)) and Sources.usable_place(entry.last) then
         return true
       end
     end
@@ -86,9 +160,29 @@ local function drill_mining(surface, force, pos, item, into_store)
   return false
 end
 
--- The answer of drill_mining for companion cid, kept in the book `name` until
+-- Whether one of `drills` gives her `item` from a store it fills.
+local function fills_chest(c, drills, item)
+  for _, d in ipairs(drills) do
+    if fills_usable_store(d, c.entity.surface, c.entity.force, item) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether one of `drills` stands where she may go.
+local function any_usable(_, drills)
+  for _, d in ipairs(drills) do
+    if Sources.usable_place(d) then
+      return true
+    end
+  end
+  return false
+end
+
+-- What `judge` says of the drills mining `item` near companion cid, kept in the book `name` until
 -- RECHECK_TICKS passed or she walked RECHECK_MOVE.
-local function cached(name, cid, c, item, into_store)
+local function cached(name, cid, c, item, judge)
   local seen_book = book(name, cid)
   local pos = c.entity.position
   local seen = seen_book[item]
@@ -100,20 +194,26 @@ local function cached(name, cid, c, item, into_store)
   then
     return seen.yes
   end
-  local yes = drill_mining(c.entity.surface, c.entity.force, pos, item, into_store)
+  local near = {}
+  for _, d in ipairs(drills_of(c, item)) do
+    if near_her(c, d) then
+      near[#near + 1] = d
+    end
+  end
+  local yes = judge(c, near, item)
   seen_book[item] = { tick = game.tick, yes = yes, x = pos.x, y = pos.y }
   return yes
 end
 
 -- Whether a drill of `item` can be had by companion cid (c: her record; module header).
 function M.can_be_had(cid, c, item)
-  return cached("drill", cid, c, item, true)
+  return cached("drill", cid, c, item, fills_chest) or M.belt_refills(c, item)
 end
 
 -- Whether any drill of `item` mines near companion cid, whatever it drops into: once one
 -- does, the ore is being made and is no longer mined by hand to feed a furnace (P4).
 function M.drill_mines(cid, c, item)
-  return cached("mines", cid, c, item, false)
+  return cached("mines", cid, c, item, any_usable)
 end
 
 -- A shortage of `item` for the controller (module header).

@@ -15,7 +15,8 @@
 -- it (clearable.placeable: a chain goes straight through a wood, the lay fells them), never an
 -- avoided tile, none kept for a later build (commands/kept_ground.lua; a prepared pole place
 -- excepted) and no endangered one (a seen nest's or a camp's danger:
--- task_pool_hold_refusal.place_danger);
+-- task_pool_hold_refusal.place_danger); a spot on ground nobody saw is unknown, not refused: the
+-- plan may cross it and is made again from what is seen when a pole does not stand there (P28);
 -- a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
 -- generator's network with room for a wire (fewer than the prototype's
 -- auto_connect_up_to_n_wires copper connections; a full one may still cover a supply
@@ -33,7 +34,7 @@
 -- /fac_pole_route_status <id> -> {id, status = "running"|"done", worked (passes),
 --   units (budget units got: starts seeded, nodes expanded, dead labels popped), expanded,
 --   route = {{x, y}, ...} (an empty route comes as the JSON {}), start = {x, y}, danger (the
---   spots a danger excluded), danger_at = {x, y} (the first of them),
+--   spots a danger excluded), cause = the first of them and its danger (step_cause.lua),
 --   reason = "ok"|"no_route"|"node_cap"|
 --   "deadline"|"no_start" (the named pole missing or full, no plant pole with room)|
 --   "error" (the mod failed, logged)|"cancelled"} or {error = "unknown id"}
@@ -43,9 +44,10 @@ local base_map = require("commands.base_map")
 local clearable = require("commands.clearable")
 local reserved_tiles = require("commands.reserved_tiles")
 local State = require("commands.pole_route_state")
+local keep_off = require("commands.keep_off")
 local kept_ground = require("commands.kept_ground")
 local build_area = require("commands.build_area")
-local hold_refusal = require("commands.task_pool_hold_refusal")
+local seen_map = require("commands.seen_map")
 
 local M = {}
 
@@ -178,16 +180,6 @@ local function starts_of(surf, s)
   return out
 end
 
--- Whether the point (cx, cy) lies in one of `rects` ({x1, y1, x2, y2}; nil: none).
-local function in_rects(rects, cx, cy)
-  for _, r in ipairs(rects or {}) do
-    if cx >= r[1] and cx <= r[3] and cy >= r[2] and cy <= r[4] then
-      return true
-    end
-  end
-  return false
-end
-
 -- Whether a tile of the pole's footprint at (tx, ty) is avoided, kept for a later build
 -- (ctx.kept: kept_ground.look) or in one of the search's own boxes.
 local function footprint_barred(s, tx, ty, ctx)
@@ -197,7 +189,7 @@ local function footprint_barred(s, tx, ty, ctx)
       local cx, cy = tx + ix + 0.5, ty + iy + 0.5
       if
         s.avoid[key(tx + ix, ty + iy)]
-        or in_rects(s.keep_off, cx, cy)
+        or keep_off.covers(cx, cy, s.keep_off)
         or kept_ground.owner_at(ctx.kept, cx, cy)
       then
         return true
@@ -207,9 +199,31 @@ local function footprint_barred(s, tx, ty, ctx)
   return false
 end
 
--- Whether a new pole may stand on tile (tx, ty): false, 1, or 2 (a resource tile, at an
--- added cost). Cached for the search: a tile reserved or kept off after it was first
--- seen is not noticed by this search (the lay's next search sees it).
+-- Whether the whole footprint at (tx, ty) lies on chunks seen (seen_map: nothing else is read, P28).
+local function footprint_seen(surf, s, tx, ty)
+  local last = (s.size or 1) - 1
+  for ix = 0, last do
+    for iy = 0, last do
+      if not seen_map.is_seen(surf.index, tx + ix, ty + iy) then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+-- What the seen ground at the pole's `centre` says: false, 1 or 2 (placeable's answers).
+local function ground_answer(surf, s, centre, off)
+  if not clearable.placeable(surf, s.name, centre, nil, "player") then
+    return false
+  end
+  local ore = surf.count_entities_filtered { type = "resource", position = centre, radius = off }
+  return ore > 0 and 2 or 1
+end
+
+-- Whether a new pole may stand on tile (tx, ty): false, 1 (free, or not seen yet), or 2 (a
+-- resource tile, at an added cost). Cached for the search: a tile reserved, kept off or seen after
+-- it was first asked is not noticed by this search (the lay's next search sees it).
 local function placeable(surf, s, tx, ty, ctx)
   local k = key(tx, ty)
   local v = s.free[k]
@@ -221,15 +235,11 @@ local function placeable(surf, s, tx, ty, ctx)
   local cx, cy = tx + off, ty + off
   -- (never outside the build area but in the oil reach, off its rail corridor: build_area)
   v = v and not build_area.outside(s.name, { x = cx, y = cy }, nil)
-  if v and hold_refusal.place_danger(surf.index, { x = cx, y = cy }) then
-    v, s.danger = false, (s.danger or 0) + 1 -- (counted: a route none was found for names it)
-    s.danger_at = s.danger_at or { x = cx, y = cy } -- (where: its danger's end frees it, P28)
-  end
-  if v then
-    v = clearable.placeable(surf, s.name, { x = cx, y = cy }, nil, "player") ~= nil
-  end
-  if v then
-    v = surf.count_entities_filtered { type = "resource", position = { cx, cy }, radius = off } > 0 and 2 or 1
+  v = v and not State.in_danger(surf, s, { x = cx, y = cy })
+  if v and footprint_seen(surf, s, tx, ty) then
+    v = ground_answer(surf, s, { x = cx, y = cy }, off)
+  elseif v then
+    v = 1
   end
   s.free[k] = v
   return v
@@ -543,7 +553,7 @@ commands.add_command("fac_pole_route_status", nil, function(cmd)
       start = s.start,
       reason = s.reason,
       danger = s.danger,
-      danger_at = s.danger_at,
+      cause = s.cause,
     })
   end)
 end)

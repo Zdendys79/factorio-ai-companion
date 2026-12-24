@@ -18,6 +18,7 @@ local Logs = require("commands.upkeep_logs")
 local back_off = require("commands.back_off")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local Dark = require("commands.upkeep_dark_plant")
+local restart_fires = require("commands.restart_fires")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -114,6 +115,16 @@ local function add(s, need, e)
     need.e, need.key = e, pos_key(e.position)
     need.dist = u.distance(s.pos, e.position)
     s.needs[#s.needs + 1] = need
+  end
+end
+
+-- Each need about to go dry marked when its fuel goes after an open restart (need.gives_way:
+-- restart_fires.gives_way), the restarts read at every scan; the plant's own stays first.
+local function mark_giving_way(needs)
+  local restarts = restart_fires.open()
+  for _, need in ipairs(needs) do
+    local dry = not need.plant and need.t <= N.URGENT_FUEL_S
+    need.gives_way = (dry and restart_fires.gives_way(need.e, restarts)) or nil
   end
 end
 
@@ -268,14 +279,22 @@ local function tell_line_down(s, e, f, left, answer)
   )
 end
 
+-- Whether a coal pair (`partner`: upkeep_feeds.feeds) goes on by itself: one of the two still has fuel,
+-- and what it mines restarts the other (`own_t`: the judged one's seconds of fuel).
+local function pair_lives(s, partner, own_t)
+  return own_t > 0 or (N.fuel_seconds(partner, s.cfg.FUEL) or 0) > 0
+end
+
 -- A burner fed by a supply line of its own: its supply line feeds it while one of its
 -- sources supplies (the insertion limit keeps only a few items in it -- a boiler's
 -- ~12 s); down at two scans in a row (a sparse belt's inserter waits now and then), it
 -- is named underfed, a boiler as the plant's fault, and is hers like an unfed one unless its
--- hand feeding is over (with LINE_DRY_S of fuel or more left the line is slow, not dead).
+-- hand feeding is over (with LINE_DRY_S of fuel or more left the line is slow, not dead). A drill of
+-- a coal pair makes no need while the pair lives; both dry, the restart is told as the pair's fault.
 local function line_fed(s, e, f, own_t)
   local key = pos_key(e.position)
-  if f.other_ok or own_t >= s.cfg.LINE_DRY_S then
+  local pair_goes_on = f.partner and pair_lives(s, f.partner, own_t)
+  if f.other_ok or own_t >= s.cfg.LINE_DRY_S or pair_goes_on then
     s.down[key] = nil
     return
   end
@@ -283,18 +302,14 @@ local function line_fed(s, e, f, own_t)
     return
   end
   if hand_feed_over(s, e, f) then
-    tell_line_down(
-      s,
-      e,
-      f,
-      own_t,
-      "not fed by hand (a belt leads to it): its line's supply is to be repaired"
-    )
+    local over = "not fed by hand: its line's supply is to be repaired"
+    tell_line_down(s, e, f, own_t, over)
     return
   end
   local need = need_of(s, e)
   if need then
-    tell_line_down(s, e, f, need.t, "served by hand")
+    local pair = f.partner and "started by hand: both drills of its coal pair stand without fuel"
+    tell_line_down(s, e, f, need.t, pair or "served by hand")
   end
   add(s, need, e)
 end
@@ -571,6 +586,7 @@ function M.collect(cfg, cid, c, off)
       add(s, need, e)
     end,
   })
+  mark_giving_way(s.needs)
   return s.needs, fill
 end
 

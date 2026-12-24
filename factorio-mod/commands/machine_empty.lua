@@ -1,4 +1,4 @@
--- Taking items out of a machine or a chest into the companion's inventory.
+-- Taking items out of a machine or a chest, or off a belt, into the companion's inventory.
 --
 -- Why: a take of the task pool (its "take" and "take_out" steps), a fetch of a build's material
 -- (task_pool_fetch.lua) and /fac_building_empty are one hand-over: from the entity that was meant,
@@ -6,10 +6,16 @@
 -- What:
 -- - move(c, inv, source, item, count): the hand-over itself;
 -- - share(source, item, task_id): how much of it a store still gives on her arrival;
--- - empty(c, pos, item, count, from): the take from the machine or chest at a position.
+-- - empty(c, pos, item, count, from): the take from the machine or chest at a position;
+-- - from_lane(c, lane, item, count): off one lane of a belt, whatever stands on it (a belt cleared of
+--   a wrong item); from_belt(c, last, item, count): off a belt's full end `last`, as far back as she
+--   reaches from where she stands (belt_stock: what is hers there).
+local belt_stock = require("commands.belt_stock")
+local command_args = require("commands.command_args")
 local Sources = require("commands.item_sources")
 local give_back = require("commands.give_back")
 local nearest = require("commands.nearest")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -38,11 +44,11 @@ end
 
 -- Up to `count` of `item` out of the inventory `inv` of the entity `source` into hers; what she
 -- has no room for stays there.
--- @return number how many she got, string|nil why none
+-- @return number how many she got, string|nil why none, table|nil its cause (step_cause.lua)
 function M.move(c, inv, source, item, count)
   local wanted = math.min(count, c.entity.get_main_inventory().get_insertable_count(item))
   if wanted <= 0 then
-    return 0, "no room in her inventory for " .. item
+    return 0, "no room in her inventory for " .. item, step_cause.no_room(item)
   end
   local removed = inv.remove { name = item, count = wanted }
   if removed <= 0 then
@@ -86,7 +92,7 @@ end
 -- has checked her reach. Nothing to take is no failure: the caller reads `extracted`.
 -- @param from table|nil what a step knows of its source: {entity = the name it must have, store =
 --   true: it must still be a store of the item (M.share), task = the step's task id}
--- @return table {extracted = n, item = item} or {error = reason}
+-- @return table {extracted = n, item = item} or {error = reason, cause = why (step_cause)|nil}
 function M.empty(c, pos, item, count, from)
   from = from or {}
   local target = nearest.hand_target(c, pos, from.entity)
@@ -96,11 +102,42 @@ function M.empty(c, pos, item, count, from)
   if target and from.store then
     local share, why = M.share(target, item, from.task)
     if not share then
-      return { error = "take_out: " .. why }
+      return { error = "take_out: " .. why, cause = step_cause.short(item, count) }
     end
     count = math.min(count, share)
   end
   return { extracted = take_all(c, target, item, count), item = item }
+end
+
+-- (what she has no room for stays on the belt: her inventory may have filled on the walk to it)
+-- @return number how many came off
+function M.from_lane(c, lane, item, count)
+  local wanted = math.min(count, c.entity.get_main_inventory().get_insertable_count(item))
+  if wanted <= 0 then
+    return 0
+  end
+  local lifted = lane.remove_item { name = item, count = wanted }
+  if lifted > 0 then
+    -- (never onto a belt: a spill there is the contamination a clearing takes off)
+    give_back.give(c.entity, { name = item, count = lifted }, c.entity.position, "take_belt", true)
+  end
+  return lifted
+end
+
+-- @return number how many she got
+function M.from_belt(c, last, item, count)
+  local got = 0
+  local reach = command_args.reach(c.entity)
+  for _, lane in ipairs(belt_stock.standing_lanes(last, c.entity.position, reach)) do
+    if got < count and lane.get_item_count(item) > 0 then
+      got = got + M.from_lane(c, lane, item, count - got)
+    end
+  end
+  if got > 0 then
+    local text = "[ai-companion] %d %s taken off the full belt end at (%.1f,%.1f)"
+    log(text:format(got, item, last.position.x, last.position.y))
+  end
+  return got
 end
 
 return M

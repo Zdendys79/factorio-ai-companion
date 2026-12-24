@@ -16,8 +16,6 @@ local keep_off = require("commands.keep_off")
 
 local M = {}
 
-local HALF_TILE = 0.5 -- a rectangle of tile centres covers its outer tiles whole
-
 local function nobody()
   return false
 end
@@ -36,13 +34,7 @@ function M.owner_at(ground, x, y)
     return holder
   end
   for _, kept in ipairs(ground.rects) do
-    local r = kept.rect
-    if
-      x >= r[1] - HALF_TILE
-      and x <= r[3] + HALF_TILE
-      and y >= r[2] - HALF_TILE
-      and y <= r[4] + HALF_TILE
-    then
+    if keep_off.on_rect(kept.rect, x, y) then
       return kept.owner
     end
   end

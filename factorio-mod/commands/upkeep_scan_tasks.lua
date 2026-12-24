@@ -12,21 +12,39 @@ local B = require("commands.upkeep_batch")
 local Claims = require("commands.task_pool_claims")
 local Logs = require("commands.upkeep_logs")
 local Need = require("commands.upkeep_need")
+local priority = require("commands.priority")
 
 local M = {}
 
 local log_once = Logs.log_once
 -- Whether need n comes before another task's coal (upkeep_need.comes_first: the plant's fuel,
--- P15, or a burner about to go dry, P25).
-local function first(n)
-  return Need.comes_first(n) ~= nil
+-- P15, or a burner about to go dry, P25) -- one that goes after an open restart not while that
+-- restart waits for coal itself (s.restart_waits).
+local function first(s, n)
+  local why = Need.comes_first(n)
+  if why == priority.FIRST_DRY_YIELDS then
+    return not s.restart_waits
+  end
+  return why ~= nil
+end
+
+-- Whether the restart of an item nobody makes (t.restarts: dead_restart) is one of `claimers`, her
+-- tasks that wait for coal (task_pool_claims.short_of).
+local function restart_waits(claimers)
+  for _, claimer in ipairs(claimers or {}) do
+    local t = storage.tasks[claimer.task_id]
+    if t and t.restarts then
+      return true
+    end
+  end
+  return false
 end
 
 -- Whether need n gets no coal now: another task waits for coal (its required steps miss
 -- some, s.claimed; or its ensure_item step gets coal, s.awaited) and n does not come first
 -- (P25: a dead plate's restart before topping up burners that still burn).
 local function held_back(s, n)
-  return ((s.claimed or 0) > 0 or s.awaited) and not first(n)
+  return ((s.claimed or 0) > 0 or s.awaited) and not first(s, n)
 end
 
 -- The needs sorted by rank (the highest p first, nearer first on a tie), by key.
@@ -145,11 +163,11 @@ local function submit(cfg, s, n, amount, item, swap)
   end
 end
 
--- A need that comes first (`first`) while other tasks wait for coal: the coal it takes that
+-- A need that comes first (first) while other tasks wait for coal: the coal it takes that
 -- she holds not free lent to it from what those tasks hold reserved (task_pool_claims.lend;
 -- what it does not take goes back to them at the pool's next reservation pass).
 local function lend_if_first(cfg, s, n)
-  if (s.claimed or 0) <= 0 or not first(n) then
+  if (s.claimed or 0) <= 0 or not first(s, n) then
     return
   end
   local want = B.wanted(n.e, n, cfg.FUEL)
@@ -220,7 +238,7 @@ local function yield_top_ups(cfg, s)
   local top_ups = {}
   for key, task_id in pairs(s.mine) do
     local t, n = storage.tasks[task_id], s.by_key[key]
-    if t and n and not first(n) and not s.acting(task_id) then
+    if t and n and not first(s, n) and not s.acting(task_id) then
       local own = R.own_unused(t, cfg.FUEL)
       if own > 0 then
         top_ups[#top_ups + 1] = { key = key, p = n.p, own = own }
@@ -259,7 +277,7 @@ end
 local function fetch(cfg, s)
   local any_first = false
   for _, n in ipairs(s.needs) do
-    if first(n) then
+    if first(s, n) then
       any_first = true
       break
     end
@@ -284,6 +302,7 @@ end
 -- (a step of another task awaits coal)}.
 function M.run(cfg, s)
   s.by_key = rank(s.needs)
+  s.restart_waits = restart_waits(s.claimers)
   Fetch.settle(s.cid, s.c, cfg.FUEL)
   yield_top_ups(cfg, s)
   -- the needs in rank order: a free slot takes the next one; with all MAX_TASKS slots

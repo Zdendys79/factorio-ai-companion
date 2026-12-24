@@ -15,7 +15,7 @@
 --                              with no consumer: nobody's, so it may be taken from.
 --              (a store has no `at`)
 --
--- storage.chest_roles[unit_number] = {entity, role, item, at}. A chest with a role is
+-- storage.chest_roles[unit_number] = {entity, role, item, at, fed}. A chest with a role is
 -- judged by it for its item (another item by the old rule), not by the inserters round
 -- it: a store and a central surplus chest give everything (even with an inserter taking
 -- from them -- the old rule read such a chest as giving nothing) and are stores; a
@@ -23,6 +23,11 @@
 -- the fuel chests) and is no store. An entry goes with its chest
 -- (script.register_on_object_destroyed -> M.on_destroyed); a read of an entry whose
 -- entity is gone drops it too.
+-- `fed` (true or nil) marks a mall cell's side chest she keeps topped up (upkeep_side_feed.lua,
+-- factorio-ai P27). It is given on purpose (feed: /fac_side_feed), never by the plan of a new
+-- mall: before the mall's circuit chain holds, a fed side chest fills its loop without limits.
+-- Once given it is the chest's, as its role is: a chest replaced in place, put back or built
+-- again after an attack takes it over (words_of, apply).
 --
 -- /fac_chest_role <x> <y> <store|surplus|none> [item] [at] -- set (or clear) the role
 --   of the chest at (x, y) -> {role, kind, item, at, unit} or {error}
@@ -33,6 +38,7 @@
 --   -> {item, count, slots, stores} or {error}
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local links = require("commands.machine_links")
 
 local M = {}
 
@@ -115,18 +121,23 @@ local function convert_old(r)
   end
 end
 
+-- The role entry of the chest with the unit number `unit`, or nil: none, or the chest is gone.
+function M.of_unit(unit)
+  local roles = book()
+  local r = roles[unit]
+  if r and not (r.entity and r.entity.valid) then
+    roles[unit] = nil
+    return nil
+  end
+  return r
+end
+
 -- The role entry of `chest`, or nil.
 function M.get(chest)
   if not (chest and chest.valid and chest.unit_number) then
     return nil
   end
-  local roles = book()
-  local r = roles[chest.unit_number]
-  if r and not (r.entity and r.entity.valid) then
-    roles[chest.unit_number] = nil
-    return nil
-  end
-  return r
+  return M.of_unit(chest.unit_number)
 end
 
 -- The chests of `force` on `surface` with a role for `item`, from the role book itself (no
@@ -142,9 +153,10 @@ function M.chests_of(surface, force, item)
   return out
 end
 
--- The role entries of `force`'s chests on `surface` ({entity, role, item, at}, the role book's own
--- tables -- read only), whatever their item: her relief's search for full output buffers and her
--- fuel book's for the belts' fuel chests (upkeep_relief_chests.lua, upkeep_chests.lua).
+-- The role entries of `force`'s chests on `surface` ({entity, role, item, at, fed}, the role book's
+-- own tables -- read only), whatever their item: her relief's search for full output buffers, her
+-- fuel book's for the belts' fuel chests and the side feeds' (upkeep_relief_chests.lua,
+-- upkeep_chests.lua, upkeep_side_feed.lua).
 function M.entries(surface, force)
   local out = {}
   for _, r in pairs(book()) do
@@ -158,39 +170,26 @@ end
 
 local BELT_TYPES = { ["transport-belt"] = true, ["underground-belt"] = true, splitter = true }
 
--- how far from a chest the centre of an inserter serving it may lie (a long-handed one too)
-local INSERTER_REACH = 3
-
--- Whether an inserter of the map within reach of `chest` passes `test(inserter)`.
-local function any_inserter(chest, test)
-  local near = {
-    surface = chest.surface,
-    position = chest.position,
-    radius = INSERTER_REACH,
-    type = "inserter",
-  }
-  for _, ins in ipairs(base_map.find(near)) do
-    if test(ins) then
+-- Whether an inserter drops into `chest` what it picks from a belt.
+local function filled_from_belt(chest)
+  for _, source in ipairs(links.into(chest)) do
+    local from = source.type == "inserter" and links.source_of(source)
+    if from and BELT_TYPES[from.type] then
       return true
     end
   end
   return false
 end
 
--- Whether an inserter of the map drops into `chest` what it picks from a belt.
-local function filled_from_belt(chest)
-  return any_inserter(chest, function(ins)
-    local from = ins.pickup_target
-    return ins.drop_target == chest and from ~= nil and BELT_TYPES[from.type] == true
-  end)
-end
-
 -- Whether an inserter takes from `chest` into a boiler: the plant's side fuel chest (P15).
 function M.feeds_boiler(chest)
-  return any_inserter(chest, function(ins)
-    local into = ins.drop_target
-    return ins.pickup_target == chest and into ~= nil and into.type == "boiler"
-  end)
+  for _, inserter in ipairs(links.out_of(chest)) do
+    local into = links.target_of(inserter)
+    if into and into.type == "boiler" then
+      return true
+    end
+  end
+  return false
 end
 
 -- The kind of chest of a role entry (P9's three kinds): surplus, or a store's by what fills it --
@@ -250,9 +249,27 @@ function M.rebar(item)
   end
 end
 
--- on_configuration_changed: every entry of the save brought to the current roles once, and every
--- store's bar set again by the current rule (a save made with an older mod keeps the bars of its
--- rule otherwise).
+-- The side feeds of an older save, kept in a book of their own (storage.upkeep.side_feed.chests =
+-- {[unit] = {entity, item}}), brought to the marks of this register once.
+local function convert_old_feeds()
+  local side_feed = storage.upkeep and storage.upkeep.side_feed
+  if not (side_feed and side_feed.chests) then
+    return
+  end
+  for _, r in pairs(side_feed.chests) do
+    if r.entity and r.entity.valid then
+      local _, err = M.feed(r.entity, r.item)
+      if err then
+        u.log_error("chest roles: a side feed of an older save not taken over: " .. err, "chest_roles")
+      end
+    end
+  end
+  side_feed.chests = nil
+end
+
+-- on_configuration_changed: every entry of the save brought to the current roles once, an older
+-- save's side feeds to their marks, and every store's bar set again by the current rule (a save made
+-- with an older mod keeps the bars of its rule otherwise).
 function M.reapply_store_bars()
   for unit, r in pairs(storage.chest_roles or {}) do
     if r.entity and r.entity.valid then
@@ -264,6 +281,7 @@ function M.reapply_store_bars()
       storage.chest_roles[unit] = nil
     end
   end
+  convert_old_feeds()
 end
 
 -- Why no chest can have `role` for `item` standing `at`, or nil: the one test of a role, for a
@@ -284,7 +302,8 @@ function M.role_error(role, item, at)
   return nil
 end
 
--- Set `chest`'s role (`role` nil clears it); `at` for a surplus chest. Returns the entry or nil, error.
+-- Set `chest`'s role (`role` nil clears it); `at` for a surplus chest. The same role set again keeps
+-- its feed mark, another one starts without. Returns the entry or nil, error.
 function M.set(chest, role, item, at)
   if not (chest and chest.valid and chest.unit_number) then
     return nil, "no chest"
@@ -301,17 +320,54 @@ function M.set(chest, role, item, at)
   if err then
     return nil, err
   end
+  local before = roles[chest.unit_number]
+  local same = before and before.role == role and before.item == item and before.at == at
   roles[chest.unit_number] = {
     entity = chest,
     role = role,
     item = item,
     at = at,
+    fed = same and before.fed or nil,
   }
   if GIVING[role] then
     M.rebar(item)
   end
   script.register_on_object_destroyed(chest)
   return roles[chest.unit_number]
+end
+
+-- Mark `chest` as the side feed of `item`: a consumer's surplus chest of it she keeps topped up.
+-- Returns the entry or nil, error.
+function M.feed(chest, item)
+  local r, err = M.set(chest, "surplus", item, "consumer")
+  if r then
+    r.fed = true
+  end
+  return r, err
+end
+
+-- Take the side feed's mark off `chest`; its role stays.
+function M.unfeed(chest)
+  local r = M.get(chest)
+  if r then
+    r.fed = nil
+  end
+end
+
+-- What `chest` is for in words that outlive it, {role, item, at, fed}, or nil: kept before its
+-- entity goes, for the chest that takes its place (apply).
+function M.words_of(chest)
+  local r = M.get(chest)
+  return r and { role = r.role, item = r.item, at = r.at, fed = r.fed } or nil
+end
+
+-- What `words` (words_of, a plan's piece) say set on `chest`. Returns the entry or nil, error.
+function M.apply(chest, words)
+  local r, err = M.set(chest, words.role, words.item, words.at)
+  if r and words.fed then
+    r.fed = true
+  end
+  return r, err
 end
 
 -- on_object_destroyed: a registered chest gone -- its role goes with it.

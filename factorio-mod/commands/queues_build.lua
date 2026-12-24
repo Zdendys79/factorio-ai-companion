@@ -4,16 +4,19 @@
 
 local u = require("commands.init")
 local core = require("commands.queues_core")
+local activity = require("commands.activity")
 local inv_watch = require("commands.inventory_watch")
 local clearing = require("commands.clearing")
 local body_collision = require("commands.body_collision")
 local build_area = require("commands.build_area")
+local keep_off = require("commands.keep_off")
 local rail_parts = require("commands.rail_parts")
 local spots = require("commands.queues_build_spots")
 local place = require("commands.queues_build_place")
 local stand_spot = require("commands.stand_spot")
 local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
+local step_cause = require("commands.step_cause")
 
 local valid_companion = core.valid_companion
 local process_queue = core.process_queue
@@ -37,12 +40,8 @@ M.STRICT_KEEP_OFF = { ["plant-growth"] = { boiler = true, ["steam-engine"] = tru
 -- its own pieces of, or nil.
 local function kept_off(entity_name, x, y)
   for owner, own in pairs(M.STRICT_KEEP_OFF) do
-    if not own[entity_name] then
-      for _, r in ipairs((storage.keep_off or {})[owner] or {}) do
-        if x >= r[1] - 0.5 and x <= r[3] + 0.5 and y >= r[2] - 0.5 and y <= r[4] + 0.5 then
-          return owner
-        end
-      end
+    if not own[entity_name] and keep_off.covers(x, y, (storage.keep_off or {})[owner]) then
+      return owner
     end
   end
   return nil
@@ -65,10 +64,13 @@ local function ug_refusal(entity_name, ug)
   return nil
 end
 
-local function ground_refusal(entity_name, position, dir)
+-- Why the ground outside the build area takes no `entity_name` of companion `c` at `position`, or nil.
+-- Two have no such bound: a rail, signal or stop (factorio-ai game rules 105, 106), and the scout's own
+-- chest (build_area.scouts_chest).
+local function ground_refusal(c, entity_name, position, dir)
   local at = { x = position.x or position[1], y = position.y or position[2] }
-  -- (a rail, signal or stop has no bound: factorio-ai game rules 105, 106)
-  local outside = not rail_parts.is_rail(entity_name) and build_area.refusal(entity_name, at, dir)
+  local unbound = rail_parts.is_rail(entity_name) or build_area.scouts_chest(c, entity_name)
+  local outside = not unbound and build_area.refusal(entity_name, at, dir)
   if outside then
     u.log_error("build queue: " .. outside, "build_queue")
     return outside
@@ -84,15 +86,18 @@ local function kept_off_refusal(entity_name, position)
   return nil
 end
 
--- (the item that places it: its own, or a rail's "rail", several for a curved one)
+-- Why she cannot place `entity_name` from what she holds, and its cause (step_cause.lua), or nil (the
+-- item that places it: its own, or a rail's "rail", several for a curved one).
 local function items_refusal(c, entity_name, item, item_count)
-  if c.entity.get_main_inventory().get_item_count(item) >= item_count then
+  local missing = item_count - c.entity.get_main_inventory().get_item_count(item)
+  if missing <= 0 then
     return nil
   end
+  local cause = step_cause.short(item, missing)
   if item == entity_name then
-    return "No " .. entity_name .. " in inventory"
+    return "No " .. entity_name .. " in inventory", cause
   end
-  return string.format("No %s in inventory (%d for %s)", item, item_count, entity_name)
+  return string.format("No %s in inventory (%d for %s)", item, item_count, entity_name), cause
 end
 
 function M.start_build(cid, entity_name, position, direction, mirror, filter, ug, chest, bounds, splitter)
@@ -102,17 +107,19 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
   end
   local dir = direction or defines.direction.north
   local item, item_count = rail_parts.item_of(entity_name)
-  local refusal = (position and kept_off_refusal(entity_name, position))
+  local refusal, cause = (position and kept_off_refusal(entity_name, position))
     or ug_refusal(entity_name, ug)
-    or (position and ground_refusal(entity_name, position, dir))
-    or items_refusal(c, entity_name, item, item_count)
+    or (position and ground_refusal(c, entity_name, position, dir)), nil
+  if not refusal then
+    refusal, cause = items_refusal(c, entity_name, item, item_count)
+  end
   if refusal then
-    return { error = refusal }
+    return { error = refusal, cause = cause }
   end
 
   -- Find safe approach position and start walking there
   local build_reach = c.entity.build_distance or 10
-  local approach = spots.find_approach_pos(c.entity.surface, c.entity.position, position, build_reach)
+  local approach = spots.find_approach_pos(c.entity, position, build_reach)
   walks.set(cid, stand_spot.walk(approach, build_reach, position), "build approach")
 
   storage.build_queues[cid] = {
@@ -168,48 +175,41 @@ function M.start_build(cid, entity_name, position, direction, mirror, filter, ug
   return { started = true, entity = entity_name, position = position, state = "approaching" }
 end
 
--- ESCAPING (game rule 93): she walks to the spot from which the piece keeps her way out,
--- then the build goes on from there (approaching: she is within reach of it)
-local function escaping(cid, q, c)
-  local dir = u.get_direction(c.entity.position, q.step_away_target)
-  -- (on the spot's tile: get_direction answers nil within half a tile)
-  local arrived = dir == nil or u.distance(c.entity.position, q.step_away_target) <= 0.5
-  if not arrived and game.tick < q.step_away_deadline then
-    walks.step(c.entity, dir)
+-- Whether her walk onto the spot of a step aside (spots.step_to) still runs, a route leads there and its
+-- deadline, moved on by the walk's grace, is not over.
+local function steps_aside(cid, q)
+  local walk = walks.get(cid)
+  return walk ~= nil and not walk_path.no_route(walk) and game.tick < q.step_away_deadline + u.walk_grace(cid)
+end
+
+-- ESCAPING (factorio-ai P7): she walks onto the spot from which the piece keeps her way out, then the
+-- build goes on from where she stands -- or, led out of its reach by a walk that found no way, from a
+-- fresh approach.
+local function escaping(cid, q, c, _surf, reach)
+  if steps_aside(cid, q) then
     return
   end
   walks.stop(cid, c.entity)
+  -- (a walk that found no spot to stop on is this state's end, no failure of the approach)
+  stand_spot.no_stand_of(cid)
+  if u.distance(c.entity.position, q.position) > reach then
+    spots.reapproach(cid, c, q, reach)
+    return
+  end
   q.approach = c.entity.position
   q.state = "approaching"
   q.escape_checked = nil
   q.approach_deadline = u.approach_deadline(c.entity.position, q.position)
 end
 
--- STEPPING_AWAY (2026-07-13, self-collision fix): walk a short distance away from
--- the build target so the companion's own body clears the footprint, then hand off
--- to the existing "approaching" state to walk back within reach for a fresh
--- collision-check retry window. Bounded deadline (mirrors every other movement-
--- waiting state in this file, CLAUDE.md checklist item 3) so a companion that
--- somehow can't even reach the nearby step-away point doesn't hang here forever --
--- either way (arrived or timed out) falls through to "approaching" and from there a
--- normal build attempt, since ANY distance away from where she was already helps.
--- The walker stops her up to 2 tiles short of its target and drops its queue -- for a
--- large footprint still on its edge: she walks the rest herself (as escaping does) until
--- her body is off the footprint or she stands on the spot.
-local function stepping_away(cid, q, c, surf, reach)
-  local walking = walks.get(cid) ~= nil and u.distance(c.entity.position, q.step_away_target) > 2
-  local timed_out = game.tick >= q.step_away_deadline
-  if walking and not timed_out then
+-- STEPPING_AWAY: she walks off the build's footprint, until her body is off it, her walk ended or its
+-- deadline passed; then she walks back within reach and the placement is tried afresh.
+local function stepping_away(cid, q, c, _surf, reach)
+  if steps_aside(cid, q) and body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
     return
   end
-  walks.stop(cid)
-  local dir = u.get_direction(c.entity.position, q.step_away_target)
-  if dir ~= nil and not timed_out and body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
-    walks.step(c.entity, dir)
-    return
-  end
-  walks.still(c.entity)
-  spots.reapproach(cid, c, q, surf, reach)
+  walks.stop(cid, c.entity)
+  spots.reapproach(cid, c, q, reach)
 end
 
 -- In reach and on a spot she may stop on (commands/stand_spot.lua: never a belt -- it carried
@@ -266,7 +266,7 @@ local function approaching(cid, q, c, _surf, reach)
 end
 
 -- The clearing is done: her body off the footprint first, then the BUILDING state.
-local function cleared(cid, q, c, surf)
+local function cleared(cid, q, c)
   q.clear = nil
   inv_watch.gained(c.entity)
   -- (the clearing walked her onto the footprint: off it before the placement -- free
@@ -277,7 +277,7 @@ local function cleared(cid, q, c, surf)
   if
     body_collision.blocks(c.entity, q.entity, q.position, q.direction)
     and (worked or (q.self_collision_step_away_count or 0) < spots.MAX_SELF_COLLISION_STEP_AWAY)
-    and spots.step_off_footprint(cid, c, q, surf, not worked)
+    and spots.step_off_footprint(cid, c, q, not worked)
   then
     if worked then
       q.free_step_offs = q.free_step_offs - 1
@@ -323,7 +323,7 @@ local function clearing_state(cid, q, c, surf)
     end
     return
   end
-  cleared(cid, q, c, surf)
+  cleared(cid, q, c)
 end
 
 local STATES = {
@@ -337,7 +337,20 @@ local STATES = {
 -- A build a fight held goes on from where she stands now: a fresh way to it and its deadline.
 local function approach_afresh(cid, q, c)
   q.clear = nil
-  spots.reapproach(cid, c, q, c.entity.surface, c.entity.build_distance or 10)
+  spots.reapproach(cid, c, q, c.entity.build_distance or 10)
+end
+
+-- Why: an older version steered a build's last steps aside itself, with no walk kept of them; such a
+-- save's build would read as at the end of its step aside where she stands, one of its few moves lost.
+-- What: the walk of each step aside that has none starts now; a fight's companion starts afresh after it.
+function M.migrate()
+  for cid, q in pairs(storage.build_queues or {}) do
+    local c = valid_companion(cid)
+    local aside = q.state == "escaping" or q.state == "stepping_away"
+    if c and aside and not walks.get(cid) and not activity.fighting(cid) then
+      spots.step_to(cid, c, q, q.step_away_target, q.state)
+    end
+  end
 end
 
 function M.tick_build_queues()
@@ -389,6 +402,7 @@ function M.get_build_status(cid)
       active = false,
       placed = false,
       error = q.failed,
+      cause = q.cause,
       run_start_tick = q.run_start_tick,
       run_end_tick = q.run_end_tick,
     }

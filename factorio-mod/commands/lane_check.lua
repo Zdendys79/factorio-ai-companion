@@ -52,7 +52,7 @@ end
 
 -- Whether what stands at `point` outputs into the tile centre `target` (an underground
 -- entrance never does: it goes under) -- factorio-ai belt_lanes.feeds_into.
-local function feeds(surface, point, target)
+function M.feeds(surface, point, target)
   local f = entity_at(surface, point, FEEDER_TYPES)
   if not f or (f.type == "underground-belt" and f.belt_to_ground_type == "input") then
     return false
@@ -109,7 +109,7 @@ local function fed_lanes(surface, e, from, dir)
   local at, ve = e.position, VEC[card]
   local behind = { x = at.x - ve[1], y = at.y - ve[2] }
   local other = { x = 2 * at.x - from.x, y = 2 * at.y - from.y }
-  if e.type == "transport-belt" and not feeds(surface, behind, at) and not feeds(surface, other, at) then
+  if e.type == "transport-belt" and not M.feeds(surface, behind, at) and not M.feeds(surface, other, at) then
     return STRAIGHT
   end
   local near = (from.x - at.x) * ve[2] - (from.y - at.y) * ve[1] > 0 and "left" or "right"

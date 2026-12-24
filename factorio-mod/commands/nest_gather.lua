@@ -1,23 +1,29 @@
 -- Where the companions gather before a clearing, and whether each can come there (factorio-ai
 -- docs/combat.md 3.5; commands/nest_clear.lua's orders: a nest's and a camp's).
---   point(si, parts, base, back, e)   -- a nest's gather point (below), or nil
---   camp_point(si, camp, base, back, e) -- a camp's: off its centre toward the base by its
+--   point(si, parts, base, back, e, turn) -- a nest's gather point (below), or nil
+--   camp_point(si, camp, base, back, e, turn) -- a camp's: off its centre toward the base by its
 --                                        danger's radius and u.ARRIVE, the same walk on
---   order_point(order, e)              -- an order's gather point moved back: its camp's or nest's
+--   order_point(order, e)              -- an order's gather point moved back: its camp's or nest's;
+--                                        `turn`, order.turn: the degrees it lies turned round the
+--                                        target off the base's side (nest_approach: the straight one
+--                                        barred)
 --   party(group, ways, cannot, why, judge) -- the whole group when every member has a way and it
 --                                        wins (judge); else why not: while one companion has no
 --                                        way the others wait for her, however strong (P28: as one
 --                                        group, never one alone) -- a lone survivor goes alone
---   reroute(order, group)              -- the order's ways renewed to its moved gather point
+--   reroute(order, group)              -- the order's ways renewed to its moved gather point, or why
+--                                        not and the member with none
 --   ways(group, base, gather, walk)   -- each member's way to the gather point (straight, round
 --                                        one danger, or home first) for a walk of `walk`'s purpose
---                                        (combat_flight.bars), who has none, and why
+--                                        (combat_flight.bars), who has none, and why; a member's
+--                                        way from her place `at`, where the caller asks of one
 --   gather_walk(place, parts)          -- a clearing's gather walk: the order's own units -- its
 --                                        camp's record (`place` the camp: its id and danger), or
 --                                        a group standing within the nest's own danger (its
 --                                        structures `parts` round `place`, each its danger) --
 --                                        are not in its way, never a group on its way (with a
 --                                        heading: combat_still)
+--   walk_of(order)                     -- the walk of `order`'s ways (below)
 --   detours(e, a, b, rec)              -- the points tried round the danger `rec` on the leg
 --                                        a -> b: across the leg on both sides of it, her watch
 --                                        farther each step (combat_flight_ground.beside) -- the
@@ -25,6 +31,11 @@
 --   detour_off(e, a, b, rec, clear)    -- the first known of them
 --                                        from which both legs are `clear` (a member's gather way,
 --                                        a pool step's walk: walk_nest_way), or nil
+--   round_nests(e, points)             -- the way through `points` led round every seen nest: `points`
+--                                        after the first, before each whose leg enters a structure's
+--                                        keep-off one waypoint off it (detour_off, both legs clear of
+--                                        the groups' sight too); or nil, that structure and where
+--                                        its leg starts
 --   way_back(cid, e, from, to)         -- whether her way from `from` to `to` is straight or
 --                                        round one danger, off every seen keep-off
 --                                        (every one of them named, joined by M.ALSO)
@@ -67,6 +78,7 @@ local numbers = require("commands.combat_numbers")
 local bounded_hold = require("commands.bounded_hold")
 local geometry = require("commands.geometry")
 local ground = require("commands.combat_flight_ground")
+local walks = require("commands.walk")
 
 local M = {}
 
@@ -77,9 +89,11 @@ M.ALSO = "; also: " -- between the reasons of two members with no way (src/rl/cl
 
 -- The first point `off` tiles from (cx, cy) toward `base`, moved on toward the base by u.ARRIVE
 -- while any seen structure's keep-off (`keep`) holds it -- never farther from the base than
--- (cx, cy) by `back` > 0's bound (below) --, or nil.
-local function toward_base(si, cx, cy, off, base, back, e, keep)
+-- (cx, cy) by `back` > 0's bound (below) --, or nil. `turn`: that way turned round (cx, cy) by so
+-- many degrees, its point never farther from the base than (cx, cy) either.
+local function toward_base(si, cx, cy, off, base, back, e, keep, turn)
   local dx, dy, length = geometry.heading({ x = cx, y = cy }, base)
+  dx, dy = u.turned(dx, dy, math.rad(turn or 0))
   -- (never farther from the base than the nest; a point moved back never beyond the base)
   local bound = (back or 0) > 0 and length or 2 * length
   if (back or 0) > 0 and off > bound then
@@ -87,6 +101,9 @@ local function toward_base(si, cx, cy, off, base, back, e, keep)
   end
   repeat
     local point = { x = cx + dx * off, y = cy + dy * off }
+    if (turn or 0) ~= 0 and u.distance(point, base) > length then
+      return nil
+    end
     if not nest_book.within(si, point, keep, threat.widest_reach(e) + u.ARRIVE) then
       return point
     end
@@ -110,7 +127,7 @@ end
 -- danger. `back`: tiles farther toward the base (units met on the way to the last point), never
 -- beyond it: a point moved back past the base is nil. The first point of an order not moved back
 -- is tried whatever the bound (a nest by the base still has one).
-function M.point(si, parts, base, back, e)
+function M.point(si, parts, base, back, e, turn)
   if #parts == 0 then
     return nil -- (no part: no box, no centre)
   end
@@ -120,12 +137,13 @@ function M.point(si, parts, base, back, e)
     danger = math.max(danger, keep(rec))
   end
   local _, centre, half = nest_book.extent(parts)
-  return toward_base(si, centre.x, centre.y, danger + u.ARRIVE + half + (back or 0), base, back, e, keep)
+  local off = danger + u.ARRIVE + half + (back or 0)
+  return toward_base(si, centre.x, centre.y, off, base, back, e, keep, turn)
 end
 
-function M.camp_point(si, camp, base, back, e)
+function M.camp_point(si, camp, base, back, e, turn)
   local off = camp.radius + u.ARRIVE + (back or 0)
-  return toward_base(si, camp.x, camp.y, off, base, back, e, keeper(e))
+  return toward_base(si, camp.x, camp.y, off, base, back, e, keeper(e), turn)
 end
 
 -- tiles off a danger on her way a waypoint is tried at, each side: one to four widths of her watch
@@ -136,9 +154,9 @@ M.REROUTES = 4 -- routes into a danger one member walks round in one order befor
 -- nil when none (never a nest's point for a camp, which has no parts).
 function M.order_point(order, e)
   if order.camp then
-    return M.camp_point(order.si, order.camp, order.base, order.back, e)
+    return M.camp_point(order.si, order.camp, order.base, order.back, e, order.turn)
   end
-  return M.point(order.si, order.parts, order.base, order.back, e)
+  return M.point(order.si, order.parts, order.base, order.back, e, order.turn)
 end
 
 -- Why the straight leg `a` -> `b` of member `m` is refused, or nil: it comes nearer to a seen
@@ -173,6 +191,26 @@ function M.detour_off(e, a, b, rec, clear)
   return nil
 end
 
+function M.round_nests(e, points)
+  local out = {}
+  local function clear(from, to)
+    return flight_way.way_enters(e, { from, to }) == nil
+  end
+  for i = 2, #points do
+    local a, b = points[i - 1], points[i]
+    local rec = flight_way.nest_on_leg(e, a, b)
+    if rec then
+      local w = M.detour_off(e, a, b, rec, clear)
+      if not w then
+        return nil, rec, a
+      end
+      out[#out + 1] = w
+    end
+    out[#out + 1] = { x = b.x, y = b.y }
+  end
+  return out
+end
+
 -- The detour of member `m` (detour_off, each leg clear by leg_why).
 local function detour(m, a, b, rec, far)
   return M.detour_off(m.e, a, b, rec, function(from, to)
@@ -204,7 +242,7 @@ end
 -- The waypoints of member `m`'s way to the gather point, the gather point last: straight or round
 -- one danger (way), else home first (the base, each leg so) -- or nil and why not.
 local function member_way(m, base, gather)
-  local p = m.e.position
+  local p = m.at or m.e.position
   local far = u.distance(p, base) > u.distance(gather, base) + threat.WATCH
   local points, why = way(m, p, gather, far)
   if points then
@@ -230,7 +268,7 @@ end
 function M.ways(group, base, gather, walk)
   local ways, cannot, whys = {}, {}, {}
   for _, m in ipairs(group) do
-    local points, why = member_way({ cid = m.cid, e = m.e, walk = walk }, base, gather)
+    local points, why = member_way({ cid = m.cid, e = m.e, at = m.at, walk = walk }, base, gather)
     if points then
       ways[m.cid] = points
     else
@@ -258,7 +296,7 @@ end
 
 -- The walk of `order`'s ways (combat_flight.bars): its own (a home or fight walk of her defence,
 -- commands/combat_errand.lua), else its clearing's gather walk.
-local function walk_of(order)
+function M.walk_of(order)
   return order.walk or M.gather_walk(order.camp or order, not order.camp and order.parts or nil)
 end
 
@@ -365,7 +403,8 @@ end
 
 -- Who goes on a clearing: the whole `group`, when every member has a way (`ways`, `cannot`,
 -- `why`: M.ways') and `judge(members)` -- nil, or why not, then its answers -- finds it winning.
--- {group, ways} and the judge's answers, or nil and why not -- with members who cannot come, what
+-- {group, ways} and the judge's answers, or nil, why not and what a member lacks for it (the judge's
+-- step_cause.need) -- with members who cannot come, what
 -- the others lack without them named too: its kit is made while they are called home.
 function M.party(group, ways, cannot, why, judge)
   local coming = {}
@@ -379,7 +418,7 @@ function M.party(group, ways, cannot, why, judge)
   end
   local refused, first, second, third = judge(coming)
   if refused then
-    return nil, #cannot > 0 and string.format("%s; without them: %s", why, refused) or refused
+    return nil, #cannot > 0 and string.format("%s; without them: %s", why, refused) or refused, first
   end
   if #cannot > 0 then
     return nil, why
@@ -388,7 +427,7 @@ function M.party(group, ways, cannot, why, judge)
 end
 
 -- The order's ways renewed to its gather point (moved back) for its members `group`: nil, or why
--- one of them has none.
+-- one of them has none and that member.
 function M.reroute(order, group)
   local members = {}
   for _, m in ipairs(group) do
@@ -396,9 +435,9 @@ function M.reroute(order, group)
       members[#members + 1] = m
     end
   end
-  local ways, cannot, why = M.ways(members, order.base, order.gather, walk_of(order))
+  local ways, cannot, why = M.ways(members, order.base, order.gather, M.walk_of(order))
   if #cannot > 0 then
-    return why
+    return why, cannot[1]
   end
   order.ways = ways
   return nil
@@ -439,7 +478,7 @@ local function rerouted(cid, e, order, points, goal, rec)
     return false
   end
   local far = u.distance(e.position, order.base) > u.distance(order.gather, order.base) + threat.WATCH
-  local w = detour({ cid = cid, e = e, walk = walk_of(order) }, e.position, goal, rec, far)
+  local w = detour({ cid = cid, e = e, walk = M.walk_of(order) }, e.position, goal, rec, far)
   if not w then
     return false
   end
@@ -448,9 +487,6 @@ local function rerouted(cid, e, order, points, goal, rec)
   return true
 end
 
--- Member `cid`'s move in the gather phase of `order`: along her waypoints (order.ways, each
--- dropped once reached) to the gather point, standing there -- a refused route walked round
--- (rerouted); or nil and why her route is refused with no way round.
 -- How the walk her combat loop set last (storage.combat_loop[cid].walk) ended, when it led to
 -- `point` (q.ended: "arrived" at the spot the walker moved its target to, or a give-up's result);
 -- nil while it goes on or led elsewhere -- so a waypoint on water is reached, and a walk given
@@ -473,7 +509,6 @@ function M.reached(cid, e, point)
   return ended == "arrived" or ended == "approx_arrived"
 end
 
-
 -- Member `cid`'s way (order.ways, its waypoints reached dropped) from where she stands, planned
 -- anew (member_way) once it enters a keep-off that bars her walk (walk_of: combat_flight.bars) --
 -- a group booked on it meanwhile, or one on its way that came onto it: the one place every walk
@@ -483,14 +518,14 @@ local function way_now(cid, e, order)
   order.ways = order.ways or {}
   order.ways[cid] = order.ways[cid] or { order.gather }
   local points = order.ways[cid]
-  while #points > 1 and M.reached(cid, e, points[1]) do
-    table.remove(points, 1)
-  end
+  walks.next_point(points, function(point)
+    return M.reached(cid, e, point)
+  end)
   local ahead = { e.position }
   for _, p in ipairs(points) do
     ahead[#ahead + 1] = p
   end
-  local walk = walk_of(order)
+  local walk = M.walk_of(order)
   local rec = flight_way.way_enters(e, ahead, walk)
   if not rec then
     return points
@@ -505,6 +540,9 @@ local function way_now(cid, e, order)
   return nil, why
 end
 
+-- Member `cid`'s move in the gather phase of `order`: along her waypoints (order.ways, each
+-- dropped once reached) to the gather point, standing there -- a refused route walked round
+-- (rerouted); or nil and why her route is refused with no way round.
 function M.move(cid, e, order)
   local planned, waits = way_now(cid, e, order)
   if not planned then
@@ -521,7 +559,7 @@ function M.move(cid, e, order)
   if ended then
     return nil, string.format("her walk to (%.0f,%.0f) %s", goal.x, goal.y, ended)
   end
-  local refused, rec, route = route_why(cid, e, goal, walk_of(order))
+  local refused, rec, route = route_why(cid, e, goal, M.walk_of(order))
   if refused and not (rec and rerouted(cid, e, order, points, goal, rec)) then
     return nil, refused, route
   elseif refused then

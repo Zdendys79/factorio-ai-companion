@@ -10,9 +10,17 @@
 -- first and what of the rest she had before it, else her own turret and its load would be made before
 -- the group's first turret.
 -- What:
--- AMMO, MAGAZINE_KEEP (with the submachine gun), PISTOL_KEEP (before it), TURRET (her own gun
---   turret, carried like gear), UPGRADES (her arms in their order: the submachine gun, light armour
---   -- none once she carries the heavy armour above it --, heavy armour);
+-- MAGAZINES: the kinds of magazine her gun and the base's turrets fire, the weakest first; AMMO: the
+--   first of them;
+-- MAGAZINE_KEEP (with the submachine gun), PISTOL_KEEP (before it), TURRET (her own gun turret, carried
+--   like gear), UPGRADES (her arms in their order: the submachine gun, light armour -- none once she
+--   carries the heavy armour above it --, heavy armour, piercing rounds: `keep` of them beside her
+--   gun's magazines, whose kind her turret's load and every kit is counted in);
+-- ORDER: {[item] = its turn} among arms equally short: her gun's magazines, the gun, what makes it
+--   stronger, the better armour before the weaker, her own turret last;
+-- is_ammo(item): whether it is a magazine kind of her keep;
+-- loaded(turret): how many magazines gun turret `turret` holds and their kind (it has one slot), nil
+--   for none;
 -- armed(c): she keeps her arms by the book (not on a peaceful surface, the force researched by
 --   labs: storage.arms_keep.researched);
 -- in_slots(e, item): what her body `e` has of `item` in its gun, ammo and armour slots;
@@ -29,8 +37,8 @@
 -- is_gear(item); gun_keep(c, full): her gun's magazines (none on a peaceful surface), at most
 --   `full`; turret_load(c): the magazines her own turret takes while she carries one (the
 --   prototype's automated_ammo_count);
--- gear_at(c, item, level): 1 of a gear item at an arms level of 1 or more once its recipe is
---   unlocked and no better one is carried, else 0 (arms_keep.gear: the level read afresh);
+-- gear_at(c, item, level): the keep (`keep`, else 1) of a gear item at an arms level of 1 or more
+--   once its recipe is unlocked and no better one is carried, else 0 (arms_keep.gear: the level read afresh);
 -- kept(c, item): what of her main inventory's `item` is her own arms -- the gear's keep at the
 --   book's level and her magazines' (her gun's and her turret's load) less what her gun, ammo and
 --   armour slots hold of it;
@@ -43,7 +51,8 @@ local BackOff = require("commands.back_off")
 
 local M = {}
 
-M.AMMO = "firearm-magazine"
+M.MAGAZINES = { "firearm-magazine", "piercing-rounds-magazine" }
+M.AMMO = M.MAGAZINES[1]
 M.MAGAZINE_KEEP = 10
 M.PISTOL_KEEP = 6
 M.TURRET = "gun-turret"
@@ -51,6 +60,15 @@ M.UPGRADES = {
   { item = "submachine-gun" },
   { item = "light-armor", above = { "heavy-armor" } },
   { item = "heavy-armor" },
+  { item = "piercing-rounds-magazine", keep = M.MAGAZINE_KEEP },
+}
+M.ORDER = {
+  [M.AMMO] = 1,
+  ["submachine-gun"] = 2,
+  ["piercing-rounds-magazine"] = 3,
+  ["heavy-armor"] = 4,
+  ["light-armor"] = 5,
+  [M.TURRET] = 6,
 }
 
 local GEAR = { [M.TURRET] = { item = M.TURRET } }
@@ -65,6 +83,26 @@ end
 
 function M.is_gear(item)
   return GEAR[item] ~= nil
+end
+
+function M.is_ammo(item)
+  for _, magazine in ipairs(M.MAGAZINES) do
+    if magazine == item then
+      return true
+    end
+  end
+  return false
+end
+
+function M.loaded(turret)
+  local inv = turret.get_inventory(defines.inventory.turret_ammo)
+  for _, magazine in ipairs(M.MAGAZINES) do
+    local count = inv and inv.get_item_count(magazine) or 0
+    if count > 0 then
+      return count, magazine
+    end
+  end
+  return 0, nil
 end
 
 -- The count of `item` in her body's inventories of `kinds`.
@@ -120,7 +158,7 @@ function M.gear_at(c, item, level)
       return 0
     end
   end
-  return 1
+  return upgrade.keep or 1
 end
 
 function M.first_load(c, item)

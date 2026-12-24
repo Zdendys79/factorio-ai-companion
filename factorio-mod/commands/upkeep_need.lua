@@ -2,7 +2,9 @@
 -- how full its output is, and the priority of a burner's or a fuel chest's need --
 -- p = log2(target / max(1, t)), lowered by the output's fill: p' = 1 + (p - 1) x
 -- (1 - 0.9 x fill) (Zdendys: a production's shortage in TIME left, by its reciprocal;
--- products piling up need the supply less, a full output still leaves a little).
+-- products piling up need the supply less, a full output still leaves a little) --, and the one table
+-- of her stock's numbers: when it is short, what it is filled up to, the stack of a material that stays
+-- hers, and the most she holds of an item while she supplies nothing (P8).
 local F = require("commands.upkeep_feeds")
 local priority = require("commands.priority")
 
@@ -18,8 +20,20 @@ M.LINE_DRY_S = 60
 M.STOCK_LOW_SHARE = 0.5
 -- what her stock of an item is filled up to (Zdendys: 70 % of a stack)
 M.STOCK_TARGET_SHARE = 0.7
+-- the stacks she holds at most while she supplies nothing (idle_stacks): of a material or an
+-- intermediate, and of anything else
+M.MATERIAL_STACKS = 2
+M.OTHER_STACKS = 1
+-- the stacks of a material that stay hers to work with: a part made ahead takes only what she holds
+-- beyond them (stock_surplus), and a room request leaves them of a stock item (upkeep_surplus) -- more
+-- than STOCK_TARGET_SHARE, so nothing is given away to be fetched back
+M.WORKING_STACKS = 1
 -- an underfed machine (its line delivering nothing) is logged at most once this long
 M.UNDERFED_LOG_TICKS = 18000
+-- the science packs are plain items, no item type marks them: their item subgroup does
+local PACK_SUBGROUP = "science-pack"
+-- the one material a floor can be laid of too (every other such item is made to be laid)
+local FLOOR_MATERIAL = "stone-brick"
 -- Zdendys 2026-11-09 (factorio-ai docs/architecture_roles.md Decided 5): a burner is
 -- fuelled by hand -- to full -- once its fuel slot holds this share of a stack or less,
 -- or its fuel lasts under FUEL_LOW_S, whichever comes first (a stone furnace's half slot
@@ -59,12 +73,37 @@ M.URGENT_FUEL_S = 120
 -- Why: one rule decides which fuel comes before everything else, for the upkeep tasks and the
 -- coal fetch alike (priority.chore_below orders them). What: FIRST_PLANT for the plant's own
 -- fuel, FIRST_DRY for another burner whose fuel lasts URGENT_FUEL_S or less at its full
--- consumption (upkeep_need.fuel_seconds), else nil. `n`: a need or a short entry ({t, plant}).
+-- consumption (upkeep_need.fuel_seconds) -- FIRST_DRY_YIELDS for one that goes after an open
+-- restart (n.gives_way: restart_fires) --, else nil. `n`: a need or a short entry ({t, plant,
+-- gives_way}).
 function M.comes_first(n)
   if n.plant then
     return priority.FIRST_PLANT
   end
-  return (n.t or math.huge) <= M.URGENT_FUEL_S and priority.FIRST_DRY or nil
+  if (n.t or math.huge) > M.URGENT_FUEL_S then
+    return nil
+  end
+  return n.gives_way and priority.FIRST_DRY_YIELDS or priority.FIRST_DRY
+end
+
+-- Whether the item prototype `proto` is a material or an intermediate: nothing she places or lays, wears,
+-- shoots or hands to a lab.
+local function is_material(proto)
+  if proto.type ~= "item" or proto.place_result or proto.place_as_equipment_result then
+    return false
+  end
+  if proto.place_as_tile_result and proto.name ~= FLOOR_MATERIAL then
+    return false
+  end
+  return proto.subgroup.name ~= PACK_SUBGROUP
+end
+
+-- Why: his one rule for all materials and intermediates (P8), so no put-away has a limit of its own.
+-- What: the most stacks of `item` she holds while she supplies nothing -- MATERIAL_STACKS of a material
+-- or an intermediate (is_material), OTHER_STACKS of anything else. What her tasks, her ready builds and
+-- the controller's holds need comes on top (upkeep_kept_back), never into it.
+function M.idle_stacks(item)
+  return is_material(prototypes.item[item]) and M.MATERIAL_STACKS or M.OTHER_STACKS
 end
 
 -- The tick the burners of need `n` ({t}: their fuel's seconds left) run dry, or nil (none known):
@@ -85,22 +124,24 @@ function M.cannot_wait(t)
   if t.comes_first == priority.FIRST_PLANT then
     return t.dry_tick ~= nil and t.dry_tick <= game.tick + M.PLANT_DARK_S * 60
   end
-  return t.comes_first == priority.FIRST_DRY
+  return t.comes_first == priority.FIRST_DRY or t.comes_first == priority.FIRST_DRY_YIELDS
 end
 
 -- The comes_first of a fetch serving the needs `short` (upkeep_batch.short_entry): FIRST_DRY
--- when any of them is a burner about to go dry (it is never held), else FIRST_PLANT when any
--- is the plant's, else nil.
+-- when any of them is a burner about to go dry (it is never held); FIRST_DRY_YIELDS when each such
+-- one goes after an open restart, but not while the fetch keeps the plant from going dark; else
+-- FIRST_PLANT when any is the plant's, else nil.
 function M.fetch_first(short)
-  local out = nil
+  local seen, dark = {}, false
   for _, n in ipairs(short) do
-    local first = M.comes_first(n)
-    if first == priority.FIRST_DRY then
-      return first
-    end
-    out = out or first
+    seen[M.comes_first(n) or "none"] = true
+    dark = dark or (n.plant and n.t <= M.PLANT_DARK_S)
   end
-  return out
+  local yields = seen[priority.FIRST_DRY_YIELDS]
+  if seen[priority.FIRST_DRY] or (yields and dark) then
+    return priority.FIRST_DRY
+  end
+  return yields and priority.FIRST_DRY_YIELDS or seen[priority.FIRST_PLANT] and priority.FIRST_PLANT or nil
 end
 
 -- statuses in which a burner needs no fuel now (a mined-out drill, nothing to smelt)

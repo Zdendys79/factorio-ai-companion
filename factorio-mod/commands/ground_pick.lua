@@ -2,11 +2,13 @@
 -- everything is stored in chests or inventories; tidying is like felling trees -- when
 -- I walk past an item on the ground, I pick it up").
 --
+-- M.take is the one way a lying item gets into her inventory: what lies near her as she
+-- walks (commands/walk_tick.lua) or clears a backline's spot (commands/nest_backline_fell.lua), both
+-- by M.pick_near, a clearing's loose item (commands/clearing.lua) and what /fac_item_pick asks for
+-- (commands/item.lua). Each caller reports the gain itself (commands/inventory_watch.lua).
+--
 -- The game's own picking (picking_state) reaches only item_pickup_distance (1 tile) and
--- picked nothing 1 tile off her walk (factorio-ai probe_picking_state_2026_11_18), so
--- the walking queues' pass picks the item-entities within PICK_R of her itself, as the
--- build queue's obstacle clearing does (queues_build.lua): the stack into her main
--- inventory, the lying stack shrunk by what went in (a part that did not fit stays).
+-- picks nothing 1 tile off her walk, so the walk picks what lies within PICK_R of her itself.
 -- Everything that fits, whatever she holds or lacks and over any stock limit (Zdendys:
 -- a full inventory then makes new requests to free it, and those may take precedence --
 -- her surplus goes into stores: commands/upkeep_surplus.lua, factorio-ai's overflow
@@ -15,6 +17,22 @@ local M = {}
 
 M.PICK_R = 2 -- tiles round her: the same reach as the walk's tree clearing
 M.PICK_MAX = 8 -- item-entities picked per pass at most (a big spill: over passes)
+
+-- The lying `item_entity` taken into `inventory`: what does not fit stays on the ground.
+-- @return number, boolean how many pieces went in, whether nothing of it lies there any more
+function M.take(inventory, item_entity)
+  local stack = item_entity.stack
+  local lying = stack.count
+  local moved = inventory.insert(stack)
+  if moved >= lying then
+    item_entity.destroy()
+    return moved, true
+  end
+  if moved > 0 then
+    stack.count = lying - moved
+  end
+  return moved, false
+end
 
 -- Pick up to PICK_MAX item-entities within PICK_R of character `e`; returns how many
 -- items went into her inventory.
@@ -35,13 +53,7 @@ function M.pick_near(e)
     end
     if it.valid and it.stack and it.stack.valid_for_read then
       seen = seen + 1
-      local moved = inv.insert(it.stack)
-      if moved >= it.stack.count then
-        it.destroy()
-      elseif moved > 0 then
-        it.stack.count = it.stack.count - moved
-      end
-      moved_total = moved_total + moved
+      moved_total = moved_total + M.take(inv, it)
     end
   end
   return moved_total

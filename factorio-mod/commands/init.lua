@@ -189,23 +189,7 @@ end
 -- entity that does not count as an obstacle (the walking character herself); `accept`: a
 -- further test of a candidate (commands/stand_spot.lua: no belt, no rail), nil for none.
 function M.dry_char_spot(surf, p, radius, ignore, accept)
-  local cx, cy = math.floor(p.x), math.floor(p.y)
-  local r = math.ceil(radius)
-  local cands = {}
-  for dx = -r, r do
-    for dy = -r, r do
-      local c = { x = cx + dx + 0.5, y = cy + dy + 0.5 }
-      local d2 = (c.x - p.x) ^ 2 + (c.y - p.y) ^ 2
-      if d2 <= radius * radius then
-        cands[#cands + 1] = { c = c, d2 = d2 }
-      end
-    end
-  end
-  table.sort(cands, function(a, b)
-    return a.d2 < b.d2
-  end)
-  for _, cand in ipairs(cands) do
-    local c = cand.c
+  for _, c in ipairs(geometry.tiles_round(p, radius)) do
     if
       not M.char_spot_blocked(surf, c)
       and not M.char_spot_taken(surf, c, ignore)
@@ -217,15 +201,16 @@ function M.dry_char_spot(surf, p, radius, ignore, accept)
   return nil
 end
 
--- Whether an entity a character collides with stands on the box (half 0.3) round the tile
--- centre c, `ignore` left out: its collision mask shares a layer with the character's
+-- Whether an entity a character collides with stands on the box (half-size `half`, default 0.3: her
+-- box 0.2 plus a margin) round c, `ignore` left out: its collision mask shares a layer with the character's
 -- (player, train, is_object -- an offshore pump on the shore has no "player" layer, a
 -- train neither), the game's own rule for two colliding masks.
-function M.char_spot_taken(surf, c, ignore)
+function M.char_spot_taken(surf, c, ignore, half)
+  local h = half or 0.3
   local mine = prototypes.entity["character"].collision_mask.layers
   for _, e in
     pairs(surf.find_entities_filtered({
-      area = { { c.x - 0.3, c.y - 0.3 }, { c.x + 0.3, c.y + 0.3 } },
+      area = { { c.x - h, c.y - h }, { c.x + h, c.y + h } },
     }))
   do
     if e ~= ignore then
@@ -399,7 +384,7 @@ end
 -- just do `q.approach_deadline = u.approach_deadline(c.entity.position, target_pos)`
 -- (or assign the return value to whatever deadline field they use, e.g.
 -- step_away_deadline) instead of repeating the math.max/math.floor expression. `length`: the
--- planned walk's length where it is no straight line (a way round: walk_nest_way.length).
+-- planned walk's length where it is no straight line (a way round: walk.lua's way_length).
 M.APPROACH_TICKS_PER_TILE = 25
 -- Tiles from a walking queue's goal within which she has arrived (walk_tick.lua).
 M.ARRIVE = 2

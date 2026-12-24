@@ -12,6 +12,7 @@ local Policy = require("commands.hand_craft_policy")
 local SideFeed = require("commands.upkeep_side_feed")
 local Carry = require("commands.upkeep_carry")
 local Dark = require("commands.upkeep_dark_plant")
+local SurplusAsk = require("commands.upkeep_surplus_ask")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -76,6 +77,10 @@ function M.status(cid)
   out.carry = Carry.status(cid)
   -- her base gone dark, started by hand (commands/upkeep_dark_plant.lua): {began, boilers, item}
   out.dark = Dark.status(cid)
+  -- the items no store and no surplus chest takes now, every companion's
+  -- (commands/upkeep_surplus_ask.lua): {[item] = count} -- Python decides where and when a chest
+  -- of each is built
+  out.no_chest = SurplusAsk.open()
   return out
 end
 

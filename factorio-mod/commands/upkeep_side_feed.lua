@@ -6,16 +6,15 @@
 --
 -- Why: a side-feed chest is a consumer's surplus chest (chest_roles "surplus" at "consumer"):
 -- her put-away (upkeep_surplus.lua) fills it with what she holds above her keep -- the pole's
--- wood that way. A chest Python registers here as a side feed is kept topped up from the
--- stores too, by the same put-away kind of task, so no Python trip fills it.
+-- wood that way. One with the chest register's feed mark (chest_roles.feed) is kept topped up from
+-- the stores too, by the same put-away kind of task, so no Python trip fills it.
 -- What:
--- - /fac_side_feed <x> <y> <item>: the chest at (x, y) registered as the side feed of `item`
---   (idempotent: one entry a chest, a new item replacing the old; Python: the mall's builds and
---   once a run for the standing mall) -> {item, unit} or {error}; with "-" for the item the
---   chest is dropped -> {dropped, unit}: Python registers a side chest only while no line makes
---   its material (P27, his answer 5) -- once one does, the chest is emptied and taken down and a
---   belt from the side feeds the cell, so it is no side feed of hers any more;
--- - scan(cid, c, acting, log_once): at most once per JUDGE_TICKS, the registered chests of
+-- - /fac_side_feed <x> <y> <item>: the chest at (x, y) marked as the side feed of `item`
+--   (idempotent, a new item replacing the old; Python: once the mall's circuit chain holds, and
+--   once a run for the standing mall) -> {item, unit} or {error}; with "-" for the item the mark
+--   is taken off -> {dropped, unit}. The mark goes with the chest when a belt from the side takes
+--   its place (P27, his answer 5);
+-- - scan(cid, c, acting, log_once): at most once per JUDGE_TICKS, the marked chests of
 --   her surface holding under LOW, the nearest to her first: the first whose item a store gives
 --   (chest_roles' chests she may walk to and take from: item_sources) gets one task -- a
 --   take_out from the store of it nearest the chest and an insert into the chest (never
@@ -37,7 +36,6 @@
 --   full, her own wood on its way) is logged and kept
 --   for the upkeep status (status(cid), read by Python: B1);
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
--- A registered chest gone is dropped at its next read (a save without the book starts empty).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
@@ -47,7 +45,6 @@ local Free = require("commands.free_stock")
 local roles = require("commands.chest_roles")
 local Sources = require("commands.item_sources")
 local FuelKeep = require("commands.upkeep_fuel_keep")
-local Book = require("commands.side_feed_book")
 
 local M = {}
 
@@ -61,41 +58,14 @@ M.JUDGE_TICKS = 3600 -- a game minute between two judgements of her side feeds
 M.PRIORITY = 1.01 -- an upkeep task's lowest need (upkeep_need.MIN_P)
 local WAIT_LOG_TICKS = 18000
 M.LOG_BOOKS = { side_wait = WAIT_LOG_TICKS }
-M.WOOD = Book.WOOD
+M.WOOD = "wood"
 
 function M.init()
-  -- storage.upkeep.side_feed = {chests = {[unit] = {entity, item}}, felled_from = {[cid] = her
-  --   wood when her felling was submitted}, tasks = {[cid] =
-  --   task_id}, into = {[cid] = unit}, backoff = {[unit] = its hold (upkeep_part.hold_off)},
-  --   judged = {[cid] = the tick of her last judgement}, waits = {[cid] = {[item] = why}}}
-  return Part.record(
-    "side_feed",
-    { "chests", "tasks", "into", "backoff", "judged", "waits", "felled_from" }
-  )
-end
-
--- Register `chest` as the side feed of `item`. Returns the reply table or nil, error.
-function M.register(chest, item)
-  if not (chest and chest.valid and chest.unit_number) then
-    return nil, "no chest"
-  end
-  if chest.type ~= "container" and chest.type ~= "logistic-container" then
-    return nil, "not a chest: " .. chest.name
-  end
-  if not (item and prototypes.item[item]) then
-    return nil, "unknown item: " .. tostring(item)
-  end
-  M.init().chests[chest.unit_number] = { entity = chest, item = item }
-  return { item = item, unit = chest.unit_number }
-end
-
--- Drop `chest` from the side feeds (her open top-up of it is cancelled at her next scan unless
--- being acted on). Returns the reply table.
-function M.unregister(chest)
-  local s = M.init()
-  local unit = chest.unit_number
-  s.chests[unit], s.backoff[unit] = nil, nil
-  return { dropped = true, unit = unit }
+  -- storage.upkeep.side_feed = {felled_from = {[cid] = her wood when her felling was submitted},
+  --   tasks = {[cid] = task_id}, into = {[cid] = unit}, backoff = {[unit] = its hold
+  --   (upkeep_part.hold_off)}, judged = {[cid] = the tick of her last judgement},
+  --   waits = {[cid] = {[item] = why}}}
+  return Part.record("side_feed", { "tasks", "into", "backoff", "judged", "waits", "felled_from" })
 end
 
 -- The count under which a side-feed chest of `item` is filled: one stack of wood (his answer
@@ -123,9 +93,9 @@ local function nearest_store(c, item, near)
   return best, best_share, closed
 end
 
--- The chest `unit` held off after a failure told as `why` (`err`: the task's error), logged.
-local function hold_off(s, unit, c, why, err)
-  local ticks = Part.hold_off(s.backoff, unit, err, c.entity)
+-- The chest `unit` held off after a failure told as `why` (`cause`: the task's), logged.
+local function hold_off(s, unit, c, why, cause)
+  local ticks = Part.hold_off(s.backoff, unit, cause, c.entity)
   log(
     string.format(
       "[ai-companion] upkeep side feed: the top-up of chest %d failed (%s) -- held off %d ticks",
@@ -153,7 +123,7 @@ local function prune(s, cid, c)
     if unit and t.status == "failed" then
       local got = felled_some(s, cid, c)
       local why = got > 0 and (tostring(t.error) .. "; short, " .. got .. " wood brought") or t.error
-      hold_off(s, unit, c, why, t.error)
+      hold_off(s, unit, c, why, t.cause)
     elseif unit and t.status == "done" then
       s.backoff[unit] = nil
     end
@@ -164,19 +134,16 @@ local function prune(s, cid, c)
   return open
 end
 
--- The registered chests of her surface under LOW, not held off and not under another
--- companion's open top-up, the nearest to her first: [{unit, entity, item, count}]; an entry
--- whose chest is gone dropped.
+-- The marked chests of her force on her surface under their low mark, not held off and not under
+-- another companion's open top-up, the nearest to her first: [{unit, entity, item, count}].
 local function low_chests(s, c)
   local out, pos, taken = {}, c.entity.position, {}
   for _, unit in pairs(s.into) do
     taken[unit] = true
   end
-  for unit, r in pairs(s.chests) do
-    local e = r.entity
-    if not (e and e.valid) then
-      s.chests[unit], s.backoff[unit] = nil, nil
-    elseif e.surface == c.entity.surface and not taken[unit] then
+  for _, r in ipairs(roles.entries(c.entity.surface, c.entity.force)) do
+    local e, unit = r.entity, r.entity.unit_number
+    if r.fed and not taken[unit] then
       local count = e.get_item_count(r.item)
       if count < low_mark(r.item) and not BackOff.held(s.backoff, unit) then
         local d = u.distance(pos, e.position)
@@ -317,9 +284,9 @@ function M.scan(cid, c, acting, log_once)
   local s = M.init()
   local open = prune(s, cid, c)
   if open then
-    -- (a chest gone under an open task: the task cancelled unless being acted on)
-    local r = s.chests[s.into[cid]]
-    local gone = not (r and r.entity and r.entity.valid)
+    -- (a chest gone or fed no more under an open task: the task cancelled unless being acted on)
+    local r = roles.of_unit(s.into[cid])
+    local gone = not (r and r.fed)
     if gone and Part.cancel_or_forget(s.tasks, cid, acting, "upkeep side feed: its chest is gone") then
       s.into[cid], s.felled_from[cid] = nil, nil
     end
@@ -363,11 +330,13 @@ commands.add_command("fac_side_feed", nil, function(cmd)
       return
     end
     if args[3] == "-" then
-      u.json_response(M.unregister(chest))
+      roles.unfeed(chest)
+      M.init().backoff[chest.unit_number] = nil
+      u.json_response({ dropped = true, unit = chest.unit_number })
       return
     end
-    local r, err = M.register(chest, args[3])
-    u.json_response(r or { error = err })
+    local r, err = roles.feed(chest, args[3])
+    u.json_response(r and { item = r.item, unit = chest.unit_number } or { error = err })
   end)
 end)
 

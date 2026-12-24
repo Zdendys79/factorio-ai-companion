@@ -10,8 +10,8 @@
 --    "status": "done" | "failed" | "cancelled", "error": reason or nil}
 -- The file holds the current session only (its first event rewrites it). seq grows by one
 -- per event and survives a save (storage.event_seq), so a reader tells
--- new lines from old ones. The last RING events are also kept in storage.events and read
--- by /fac_events <since_seq> -- the fallback when the file cannot be read.
+-- new lines from old ones. /fac_events answers that number: the sign that this version of the mod
+-- writes events; the file alone holds them.
 --
 -- The game's build and removal events feed the base map (commands/base_map.lua): every
 -- building of the players' forces, whoever built or removed it. on_object_destroyed is
@@ -81,7 +81,6 @@ end, attack_book.DAMAGE_FILTERS)
 script.on_event(defines.events.on_biter_base_built, nest_book.on_base_built)
 
 M.FILE = "ai-companion/events.jsonl"
-local RING = 200
 -- the first event after the game loaded (a server start, a save loaded) starts the file
 -- afresh, the later ones append: the file holds this session only and never grows past
 -- it. A module local -- not storage: it is no game state (the file is the server's own)
@@ -90,14 +89,8 @@ local session_started = false
 -- Record one event (the module header); its table gains seq and tick.
 function M.emit(ev)
   storage.event_seq = (storage.event_seq or 0) + 1
-  storage.events = storage.events or {}
   ev.seq = storage.event_seq
   ev.tick = game.tick
-  local ring = storage.events
-  ring[#ring + 1] = ev
-  if #ring > RING then
-    table.remove(ring, 1)
-  end
   local ok, err = pcall(function()
     helpers.write_file(M.FILE, helpers.table_to_json(ev) .. "\n", session_started, 0)
   end)
@@ -108,17 +101,10 @@ function M.emit(ev)
   end
 end
 
--- /fac_events <since_seq>: the kept events with seq above since_seq, oldest first.
-commands.add_command("fac_events", nil, function(cmd)
+-- /fac_events: the number of the last event (module header).
+commands.add_command("fac_events", nil, function(_cmd)
   u.safe_command(function()
-    local since = tonumber(cmd.parameter) or 0
-    local out = {}
-    for _, ev in ipairs(storage.events or {}) do
-      if ev.seq > since then
-        out[#out + 1] = ev
-      end
-    end
-    u.json_response({ seq = storage.event_seq or 0, events = out })
+    u.json_response({ seq = storage.event_seq or 0 })
   end)
 end)
 

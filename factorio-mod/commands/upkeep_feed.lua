@@ -5,11 +5,10 @@
 --
 -- Every furnace of her force on her surface (no recycler -- not a radius round her: a
 -- hand-fed unit far away was left to nobody), per its input item (its recipe's
--- ingredient), except one the controller marked its own (commands/upkeep_feed_regs.lua
--- -- it loads it itself):
+-- ingredient):
 -- - what it smelts: get_recipe(), else previous_recipe (live 2.1: a furnace that ran
---   keeps it -- {name, quality}), else the controller's registration (a fresh hand-fed
---   furnace); unknown: not served, listed;
+--   keeps it -- {name, quality}), else the controller's registration (a fresh furnace:
+--   commands/upkeep_feed_regs.lua); unknown: not served, listed;
 -- - Zdendys 2026-11-09 (factorio-ai docs/architecture_roles.md Decided 5): a furnace
 --   whose input holds more than FEED_SKIP_SHARE (half) of a stack is not fed; below it,
 --   it is fed to full. t = held / amount per craft x energy per craft / crafting speed
@@ -23,8 +22,11 @@
 --   no_fuel);
 -- - then a line that delivers the item (upkeep_lines.input_line) makes it not hers --
 --   that verdict kept LINE_RECHECK_TICKS (review: a line check per inserter-fed furnace
---   every scan); one delivering nothing at two scans in a row makes it hers once its
---   input lasts under LINE_DRY_S, logged as underfed; a furnace whose only source is
+--   every scan); one delivering nothing at two scans in a row, its input lasting under
+--   LINE_DRY_S, makes it hers only while no belt has brought the item yet and no drill of it
+--   drops into the furnace (P4: a working belt ends its hand feeding for good, the mark kept in
+--   `brought` for every companion; a dead drill gets a source) -- else its line is told
+--   underfed and it is not fed; a furnace whose only source is
 --   a drill with its resource gone (and no source proven dry beside it) is not hers
 --   (Zdendys 2026-11-09: no hand supply once drills exist -- the controller's to
 --   replace), logged once;
@@ -66,7 +68,6 @@ local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
-local task_pool = require("commands.task_pool")
 local lines = require("commands.upkeep_lines")
 local N = require("commands.upkeep_need")
 local Need = require("commands.upkeep_feed_need")
@@ -85,10 +86,6 @@ local HAND_KEEP_TICKS = 18000 -- a furnace fed by hand stays listed this long
 -- "underfed" is the fuel upkeep's book, shared)
 M.LOG_BOOKS = { noline = HAND_KEEP_TICKS }
 
--- her books kept per surface (review: a visit to another surface wiped them -- the
--- hand-fed list and the back-off doubling were lost)
-local SURFACE_BOOKS = { "down", "lines", "backoff", "hand", "filling", "mined", "foreign" }
-
 function M.init()
   -- storage.upkeep.feed = {tasks = {[cid] = {[key] = task_id}}; per surface index s:
   --   down = {[cid] = {[s] = {[key] = first tick its line delivered nothing}}}, lines =
@@ -97,12 +94,13 @@ function M.init()
   --   {[cid] = {[s] = {["x,y|item"] = {item, tick, supply}}}}, filling =
   --   {[cid] = {[s] = {[key] = true: a fill in chunks goes on to full}}}, mined = {[cid]
   --   = {[s] = {[key] = true: its drill mined out, logged}}}, foreign = {[cid] = {[s] =
-  --   {[key] = true: a drill of another ore drops into it, logged}}}; unknown =
+  --   {[key] = true: a drill of another ore drops into it, logged}}}; brought = {[s] = {[key] =
+  --   true: a belt brought the item, its hand feeding is over}} (every companion's); unknown =
   --   {[cid] = {[pos] = tick}} (rebuilt each scan; scanned = {[cid] = the surface index
   --   of her last scan}), picks = {[unit number]
-  --   = {tick, items}: what an inserter's pickup last held -- upkeep_lines},
-  --   books_version}; the registrations: upkeep_feed_regs.lua
-  local f = Part.record("feed", {
+  --   = {tick, items}: what an inserter's pickup last held -- upkeep_lines}}; the
+  --   registrations: upkeep_feed_regs.lua
+  return Part.record("feed", {
     "tasks",
     "down",
     "lines",
@@ -111,42 +109,11 @@ function M.init()
     "filling",
     "mined",
     "foreign",
+    "brought",
     "unknown",
     "scanned",
     "picks",
   })
-  -- (the hand cap's list of furnaces left unfed and its log book -- before 0.16.176:
-  -- gone with the cap)
-  f.unfed = nil
-  if storage.upkeep.logs then
-    storage.upkeep.logs.handcap = nil
-  end
-  -- (the first drafts kept these books without the surface level -- only in test saves;
-  -- they are transient, started afresh)
-  if f.books_version ~= 2 then
-    for _, k in ipairs(SURFACE_BOOKS) do
-      f[k] = {}
-    end
-    f.books_version = 2
-  end
-  -- (the first draft's per-companion registrations -- only in test saves: gone,
-  -- upkeep_feed_regs.lua keeps them now; dropped with a log line)
-  if f.regs then
-    local n = 0
-    for _, book in pairs(f.regs) do
-      for _ in pairs(type(book) == "table" and book or {}) do
-        n = n + 1
-      end
-    end
-    log(
-      "[ai-companion] upkeep feed: "
-        .. n
-        .. " registrations of the first draft "
-        .. "dropped (register those furnaces again)"
-    )
-    f.regs = nil
-  end
-  return f
 end
 
 -- The book `f`'s entries of the companion `cid` on the surface `s`.
@@ -161,7 +128,7 @@ local function prune(k)
   local off, down = k.off, k.b.down
   Part.ended_all(k.mine, function(key, t)
     if t.status == "failed" then
-      local ticks = Part.hold_off(off, key, t.error, k.c.entity)
+      local ticks = Part.hold_off(off, key, t.cause, k.c.entity)
       local text = "[ai-companion] upkeep feed: the task at %s failed (%s) -- held off %d ticks"
       log(string.format(text, key, tostring(t.error), ticks))
     elseif t.status == "done" then
@@ -267,7 +234,7 @@ local function collect(k)
         present[e.unit_number] = true
       end
       seen_pos[pos_key(e.position)] = true
-      local need = Need.need_of(e, k.b, k.seen, k.c, k.inv, k.unknown, k.owned)
+      local need = Need.need_of(e, k.b, k.seen, k.c, k.inv, k.unknown)
       local danger = need and hold_refusal.place_danger(k.surface.index, e.position)
       if danger then -- (P4: no feed walks her into a danger; its open task is cancelled)
         k.log_once("noline", k.cid, need.key .. "|danger", HAND_KEEP_TICKS,
@@ -286,7 +253,7 @@ end
 -- another surface wiped every registration)
 local function drop_gone(k, present, seen_pos)
   local b = k.b
-  for _, book in pairs({ b.down, b.lines, k.off, b.filling, b.mined, b.foreign }) do
+  for _, book in pairs({ b.down, b.lines, k.off, b.filling, b.mined, b.foreign, b.brought }) do
     for key in pairs(book) do
       if not k.seen[key] then
         book[key] = nil
@@ -342,23 +309,12 @@ local function fill_slots(k, needs)
   end
 end
 
--- the open tasks: priority kept up to date, those no longer needed cancelled -- one
--- for a furnace the controller now loads itself even while she acts on it (review:
--- she kept mining and inserting for it while the controller's loop filled it;
--- task_pool.cancel_task stops her step cleanly)
+-- the open tasks: priority kept up to date, those no longer needed cancelled
 local function refresh_open(k, by_key, acting)
   Part.refresh(k.mine, function(key, t)
     local need = by_key[key]
     if need then
       t.priority = need.p
-    elseif k.owned[key:match("^(.-)|")] then
-      task_pool.cancel_task(k.mine[key])
-      log(
-        "[ai-companion] upkeep feed: the task at "
-          .. key
-          .. " cancelled -- the "
-          .. "controller loads that furnace itself now"
-      )
     end
     return need ~= nil
   end, acting, "upkeep feed: no longer needed")
@@ -386,6 +342,7 @@ function M.scan(cid, c, acting, log_once)
   local s = surface.index
   local mine = Part.per(f.tasks, cid)
   local b = {
+    cid = cid,
     down = per_surface(f.down, cid, s),
     lines = per_surface(f.lines, cid, s),
     mine = mine,
@@ -393,6 +350,7 @@ function M.scan(cid, c, acting, log_once)
     filling = per_surface(f.filling, cid, s),
     mined = per_surface(f.mined, cid, s),
     foreign = per_surface(f.foreign, cid, s),
+    brought = Part.per(f.brought, s),
   }
   local off, hand = per_surface(f.backoff, cid, s), per_surface(f.hand, cid, s)
   -- (rebuilt every scan: a furnace gone leaves no entry behind; the status shows them
@@ -410,7 +368,6 @@ function M.scan(cid, c, acting, log_once)
     others = Served.by_others(f.tasks, cid),
     unknown = f.unknown[cid],
     seen = {},
-    owned = {},
     inv = c.entity.get_main_inventory(),
     log_once = log_once,
   }
@@ -498,8 +455,8 @@ end
 -- Upkeep switched off: its open feed tasks not being acted on cancelled (the record of
 -- one being acted on is cleared by a later call once it ended -- upkeep.tick calls it
 -- while the upkeep is off and a record is left), and its books of her dropped (review:
--- a stale unknown list stayed in the status); the registrations stay (the controller's
--- word on its furnaces holds for the next run).
+-- a stale unknown list stayed in the status); the registrations and the marks of what a belt
+-- brought stay (they hold for every companion and the next run).
 function M.stop(cid, acting)
   local f = M.init()
   Part.stop(Part.per(f.tasks, cid), acting)
@@ -510,6 +467,7 @@ function M.stop(cid, acting)
     "hand",
     "filling",
     "mined",
+    "foreign",
     "unknown",
     "scanned",
   }) do

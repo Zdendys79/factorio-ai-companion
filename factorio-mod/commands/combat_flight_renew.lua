@@ -89,7 +89,7 @@ function M.replanned(cid, e, rec, flight, group, kit, loop)
     flight.check = nil -- (her progress measured afresh once she moves again)
     return true
   end
-  local moved, could = check.progress(cid, e, rec, flight, group)
+  local moved, could = check.progress(cid, e, flight, group)
   local about, turn = check.renewal(rec, flight, group, moved)
   if about then
     renew_flight(cid, e, rec, group, kit, about, turn, loop)
@@ -99,6 +99,7 @@ function M.replanned(cid, e, rec, flight, group, kit, loop)
     -- (a goal behind her buildings, water or no path: a new leg straight away from the group,
     -- turned once more -- combat_flight.goal's `turn` --, no refuge; flee_on starts it)
     flight.turn, flight.refuge, flight.goal = (flight.turn or 0) + 1, nil, nil
+    check.turn_told(cid, e, flight, group, moved, could)
     loop.stop_walk(cid, e)
     flight.queue = false
   end

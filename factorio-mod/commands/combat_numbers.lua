@@ -69,17 +69,34 @@ function M.shot_damage(ammo_type, scale)
   return out
 end
 
--- `amount` of one damage type after a resistance (the game's rule, wiki "Damage"): the flat
--- decrease first, then the percent; a hit the decrease swallows still does 1 / (2 + d - amount).
+-- Whether the flat decrease of `resistance` swallows a hit of `amount` (the game's rule, wiki "Damage"):
+-- it leaves of it no more than the least share every hit does.
+local function swallows(resistance, amount)
+  local decrease = resistance and resistance.decrease or 0
+  return decrease > 0 and amount <= decrease + 1
+end
+
+-- `amount` of one damage type after a resistance (the same rule): the flat decrease first, then the
+-- percent; a hit the decrease swallows still does 1 / (2 + d - amount), one of 1 or less 1 / (1 + d).
 function M.after_resistance(amount, resistance)
   if not resistance then
     return amount
   end
   local decrease, percent = resistance.decrease or 0, resistance.percent or 0
-  if amount > decrease then
-    return (amount - decrease) * (1 - percent)
+  if swallows(resistance, amount) then
+    return (1 - percent) / (2 + decrease - math.max(1, amount))
   end
-  return (1 - percent) / (2 + decrease - amount)
+  return (amount - decrease) * (1 - percent)
+end
+
+-- Whether `resistances` swallow every part of a hit ({[type] = amount}): it hardly hurts.
+function M.swallowed(damage, resistances)
+  for kind, amount in pairs(damage) do
+    if not swallows((resistances or {})[kind], amount) then
+      return false
+    end
+  end
+  return true
 end
 
 -- A hit ({[type] = amount}) against `resistances` ({[type] = {decrease, percent}}): its damage.

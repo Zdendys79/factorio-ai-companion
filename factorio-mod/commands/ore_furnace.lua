@@ -4,10 +4,8 @@
 -- neither within reach it goes into the nearest furnace that smelts that ore now -- its
 -- recipe (the one it runs, else the one it ran last) takes the ore, or its input already
 -- holds it -- and whose input takes some more (never a furnace that never ran: the other
--- ore in a drill-fed furnace standing empty would stop its drill), not a controller-owned
--- one and not held off.
+-- ore in a drill-fed furnace standing empty would stop its drill), and not held off.
 local base_map = require("commands.base_map")
-local Regs = require("commands.upkeep_feed_regs")
 local Need = require("commands.upkeep_feed_need")
 
 local M = {}
@@ -43,7 +41,7 @@ end
 -- caller's back-off). Returns the furnace or nil.
 function M.nearest(c, item, pos, radius, skip)
   return base_map.nearest(c.entity.surface, pos, radius, "furnace", c.entity.force, function(e)
-    return not Regs.own(e) and not skip(e) and M.room(e, item) > 0 and smelts(e, item)
+    return not skip(e) and M.room(e, item) > 0 and smelts(e, item)
   end)
 end
 

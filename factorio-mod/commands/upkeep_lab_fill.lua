@@ -74,7 +74,7 @@ local function prune(s, cid, c)
   local key = s.lab[cid]
   local open = Part.ended(s.tasks, cid, function(t)
     if key and t.status == "failed" then
-      local ticks = Part.hold_off(s.backoff, key, t.error, c.entity)
+      local ticks = Part.hold_off(s.backoff, key, t.cause, c.entity)
       local text = "[ai-companion] [WHY] upkeep lab fill: the fill %s failed (%s) -- held off %d ticks"
       log(string.format(text, key, tostring(t.error), ticks))
     elseif key and t.status == "done" then

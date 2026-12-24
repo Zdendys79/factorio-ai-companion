@@ -10,6 +10,7 @@ local clearing = require("commands.clearing")
 local inv_watch = require("commands.inventory_watch")
 local repair = require("commands.nest_backline_repair")
 local tools = require("commands.combat_tools")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -37,7 +38,8 @@ local function repairs(cid, c, active, target)
 end
 
 -- One cycle of the pick-up.
--- @return boolean true while it goes on; else false and ok (boolean), err (string or nil)
+-- @return boolean true while it goes on; else false, ok (boolean), err (string or nil) and a failure's
+--   cause (step_cause.lua; nil: none known)
 function M.tick(cid, c, active)
   local target = active.remove_target
   local over = game.tick >= active.remove_deadline
@@ -63,7 +65,7 @@ function M.tick(cid, c, active)
   if over or not (st and st.room_failed) and st and next(st.skip or {}) then
     return false, false, "could not reach: not reached or not mined in time"
   end
-  return false, false, "Cannot remove (inventory full?)"
+  return false, false, "Cannot remove (inventory full?)", step_cause.no_room(target.name)
 end
 
 return M

@@ -17,10 +17,11 @@ local walks = require("commands.walk")
 
 local M = {}
 
--- The step of `active` failed with `why`: the task's own failure handling (ledger.step_failed),
--- the companion's active step released.
-function M.fail_step(cid, active, why)
-  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked)
+-- The step of `active` failed with `why`, in words, and its `cause` in fields (step_cause.lua; nil:
+-- none known): the task's own failure handling (ledger.step_failed), the companion's active step
+-- released.
+function M.fail_step(cid, active, why, cause)
+  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked, cause)
   storage.active_step[cid] = nil
 end
 

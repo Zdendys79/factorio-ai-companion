@@ -11,7 +11,7 @@
 --      anchor on a tie, the lowest id after that.
 -- A recalled helper (commands/home_recall.lua: out of the base, on her way home) is picked last,
 -- only with no other helper standing, and an idle partner takes her tasks not started whatever
--- her load and their distance (hand_over) -- her work does not wait for her walk home.
+-- her load (hand_over) -- her work does not wait for her walk home.
 -- The helpers are INTERCHANGEABLE (Zdendys): any of them can do any task, so nothing is bound to
 -- a named one -- a helper that is gone (dead, unavailable) is simply not picked, a task of it
 -- that failed is submitted again and lands on another. Only two things tie a task to a helper:
@@ -28,10 +28,6 @@ local M = {}
 M.WORD = "team"
 M.AREA_R = 14 -- tiles: the same area (their reach, a build's footprint and routes)
 M.HAND_OVER_EVERY = 60 -- ticks between two looks of an idle helper at the others' tasks
--- tiles: the farthest task an idle helper takes from another (two of the build queue's group
--- radii, Python's build_queue.GROUP_RADIUS 32 -- a few seconds' run; a farther task stays with
--- the helper it was given to, who works near it)
-M.HAND_OVER_R = 64
 
 -- The first place a step list works at ({x, y}), or nil: the first step with a position, the
 -- first piece of an expanded plan.
@@ -161,14 +157,11 @@ local function may_take(cid, surface, task_id, t, open, ledger)
     and ledger.movable(task_id, t)
 end
 
--- The distance from companion `c` to where task `t` works first (its anchor), or nil when it has
--- none (a task with no place is not handed over: its distance is not known).
+-- The distance from companion `c` to where task `t` works first (its anchor); without one the
+-- farthest of all: a task whose place is not known is taken last.
 local function task_distance(c, t)
   local anchor = t.anchor or M.anchor_of(t.steps)
-  if not anchor then
-    return nil
-  end
-  return u.distance(c.entity.position, anchor)
+  return anchor and u.distance(c.entity.position, anchor) or math.huge
 end
 
 -- Whether candidate (`id`, distance `d`, `t`) beats the best so far: the nearer, then the higher
@@ -187,11 +180,9 @@ end
 -- An idle helper gets the next build (P2, P25: a helper standing idle is a bug): companion
 -- `cid` (record `c`, no ready task of her own) takes the nearest task not started of another
 -- helper who has more to do (her load at least 2) or is recalled -- a team task on her surface with
--- nothing of it in that helper's hands (ledger.movable), anchored within HAND_OVER_R tiles of her
--- (a recalled helper's at any distance); among
--- equally near ones the highest priority, then the oldest. A scout, or a helper recalled or
--- stranded out there (home_recall.away), takes none. Returns the task
--- id moved, or nil.
+-- nothing of it in that helper's hands (ledger.movable), however far; among equally near ones the
+-- highest priority, then the oldest. A scout, or a helper recalled or stranded out there
+-- (home_recall.away), takes none. Returns the task id moved, or nil.
 function M.hand_over(cid, c, ledger)
   if game.tick % M.HAND_OVER_EVERY ~= 0 or not eligible(c) or recall.away(cid) then
     return nil
@@ -200,10 +191,11 @@ function M.hand_over(cid, c, ledger)
   local surface = c.entity.surface.name
   local best_id, best, best_d = nil, nil, nil
   for task_id, t in task_book.open_of() do
-    local d = may_take(cid, surface, task_id, t, open, ledger) and task_distance(c, t)
-    local near = d and (d <= M.HAND_OVER_R or recall.away(t.cid))
-    if near and better(task_id, d, t, best_id, best_d, best) then
-      best_id, best, best_d = task_id, t, d
+    if may_take(cid, surface, task_id, t, open, ledger) then
+      local d = task_distance(c, t)
+      if better(task_id, d, t, best_id, best_d, best) then
+        best_id, best, best_d = task_id, t, d
+      end
     end
   end
   if best_id and ledger.move_task(best_id, cid) then

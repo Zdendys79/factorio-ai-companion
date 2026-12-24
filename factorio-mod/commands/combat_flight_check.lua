@@ -1,18 +1,26 @@
 -- The checks of a companion's flight (commands/combat_loop.lua; factorio-ai docs/combat.md 3.7):
 -- its progress, why it cannot go on among units in her watch, and the bound of a fight's hold (B2:
 -- a hold past its bound is a fault).
---   progress(cid, e, rec, flight, group) -- her move over the last PROGRESS_TICKS and the run she
---                               could have made (nil between two checks); every FLIGHT_TOLD ticks
---                               of the fight's flights a progress line
---   told(cid, e, rec, word, detail, group) -- a progress line of her fight every FLIGHT_TOLD ticks
+--   progress(cid, e, flight, group) -- her move over the last PROGRESS_TICKS and the run she
+--                               could have made at the speed she had at each look -- her gun slows
+--                               her while she shoots -- (nil between two checks); at each check a progress
+--                               line with her walk's state (combat_still_line.walk_of)
+--   told(cid, e, rec, word, detail, group) -- a progress line of her fight every TOLD_TICKS ticks
 --                               (combat_log.progress; `rec.told`: the last one's tick and place)
---   stalled(cid, e, flight) -- a walk that left her in place STALL_TICKS: a fault, path asked again
+--   route_told(cid, e, rec)  -- the ticks its first answered walk waited for its route and whether the
+--                               answer was one, one line a flight: how long she runs before she
+--                               knows her way
+--   turn_told(cid, e, flight, group, moved, could) -- one line of a flight turned for the little way it
+--                               made
+--   stalled(cid, e, flight) -- a walk that left her in place STALL_TICKS: a fault (on a route the
+--                               walker asks another: walk_steer.lua; without one it asks again at its
+--                               own pace: walk_path.lua)
 --   at_haven(cid, e, rec, flight, group, stand_tiles, bound) -- at her refuge from units that do
 --                               not catch her: "circle" (she runs round it, units in her watch,
 --                               at most `bound` ticks a fight -- rec.refuge_since, kept across
 --                               its flights --: past it a [HOLD FAULT] and "fight", her
---                               engagement there) or "land" (no unit, escaped); off it, held by
---                               adjacent units: "break" (combat_breakout); else nil
+--                               engagement there) or "land" (no unit sees her, escaped); off it,
+--                               held by adjacent units: "break" (combat_breakout); else nil
 --   arcs(cid, e, rec, flight, group, circling, bound) -- armed, units faster than her that she
 --                               outlives, no refuge: she circles (no goal), every look, at
 --                               most `bound` ticks a fight (past it a [HOLD FAULT]: she
@@ -53,6 +61,8 @@ local threat = require("commands.combat_threat")
 local way_walk = require("commands.combat_way_walk")
 local dodge = require("commands.combat_dodge")
 local breakout = require("commands.combat_breakout")
+local still = require("commands.combat_still")
+local still_line = require("commands.combat_still_line")
 local seen_map = require("commands.seen_map")
 local walks = require("commands.walk")
 
@@ -61,7 +71,7 @@ local M = {}
 M.PROGRESS_TICKS = way_walk.CHECK_TICKS -- a flight's progress looked at this often
 M.PROGRESS_SHARE = 0.5 -- under this share of the run she could have made: the flight turns
 M.STUCK_TILES = 1 -- under this moved over a check with units in her watch: she is stuck
-M.FLIGHT_TOLD = 300 -- ticks between two progress lines of a flight
+M.TOLD_TICKS = 300 -- ticks between two progress lines of an engagement
 M.STAND_LOOKS = 4 -- looks a held stand lasts at most before she searches again
 M.STALL_TICKS = 60 -- ticks her flight's walk may leave her in place before it is a fault
 M.STALL_TILES = 0.2 -- under this moved over STALL_TICKS: her walk did not move her
@@ -69,26 +79,47 @@ M.STALL_TILES = 0.2 -- under this moved over STALL_TICKS: her walk did not move 
 function M.told(cid, e, rec, word, detail, group)
   local p = e.position
   rec.told = rec.told or { tick = game.tick, x = p.x, y = p.y }
-  if game.tick - rec.told.tick >= M.FLIGHT_TOLD then
+  if game.tick - rec.told.tick >= M.TOLD_TICKS then
     combat_log.progress(cid, e, word, detail, u.distance(p, rec.told), group)
     rec.told = { tick = game.tick, x = p.x, y = p.y }
   end
 end
 
-function M.progress(cid, e, rec, flight, group)
+function M.progress(cid, e, flight, group)
   local p = e.position
   flight.check = flight.check or { tick = game.tick, x = p.x, y = p.y }
-  local goal = flight.queue and flight.queue.target
-  local detail = goal and string.format("goal=(%.1f,%.1f)", goal.x, goal.y) or "goal=none"
-  M.told(cid, e, rec, "fleeing", detail, group)
   M.stalled(cid, e, flight)
-  local span = game.tick - flight.check.tick
-  if span < M.PROGRESS_TICKS then
+  local last = flight.check
+  last.could = (last.could or 0) + threat.run_speed(e) * (game.tick - (last.looked or last.tick))
+  last.looked = game.tick
+  if game.tick - last.tick < M.PROGRESS_TICKS then
     return nil
   end
-  local moved = u.distance(p, flight.check)
+  local moved = u.distance(p, last)
   flight.check = { tick = game.tick, x = p.x, y = p.y }
-  return moved, threat.run_speed(e) * span
+  combat_log.progress(cid, e, "fleeing", still_line.walk_of(cid), moved, group)
+  return moved, last.could
+end
+
+-- what the first answer to a walk's route request was (walk_path.lua: q.route_answer)
+local ANSWERS = { found = "was answered", none = "found no route", later = "was put off (try again later)" }
+
+function M.route_told(cid, e, rec)
+  local walk = rec.flight.queue
+  if rec.route_told or not (walk and walk.route_wait) then
+    return
+  end
+  rec.route_told = true
+  local goal = string.format("goal=(%.1f,%.1f)", walk.target.x, walk.target.y)
+  local answer = ANSWERS[walk.route_answer] or ANSWERS.found -- (a walk of an older save names none)
+  local why = string.format("its route request %s after %d ticks", answer, walk.route_wait)
+  combat_log.change(cid, e, "flee-route", goal, why)
+end
+
+function M.turn_told(cid, e, flight, group, moved, could)
+  local about = string.format("turn=%d %s", flight.turn, combat_log.about(group))
+  local why = "she moved %.1f tiles since the last check, could have made %.1f: a new leg"
+  combat_log.change(cid, e, "flee-turn", about, string.format(why, moved, could))
 end
 
 function M.standing(rec, group, e)
@@ -101,36 +132,29 @@ function M.standing(rec, group, e)
     and game.tick - stand.since < M.STAND_LOOKS * threat.LOOK_TICKS
 end
 
--- A flight's walk that left her in place for STALL_TICKS: a fault, logged, and its path asked
--- afresh (the walking queue set anew: the walker plans its route again).
+-- A flight's walk that left her in place for STALL_TICKS: a fault, logged.
 function M.stalled(cid, e, flight)
-  local p = e.position
-  local still = flight.still
-  if not walks.is_mine(cid, flight.queue) or not still or u.distance(p, still) > M.STALL_TILES then
-    flight.still = { tick = game.tick, x = p.x, y = p.y }
-    return
-  end
-  if game.tick - still.tick < M.STALL_TICKS then
+  local stood = walks.is_mine(cid, flight.queue) and flight.still or {}
+  flight.still = stood
+  if walks.moved_since(stood, e.position, M.STALL_TILES) or game.tick - stood.since < M.STALL_TICKS then
     return
   end
   local goal = flight.queue.target
+  local why = "FAULT: her walk left her in place %d ticks"
   combat_log.change(cid, e, "walk-stalled", string.format("goal=(%.1f,%.1f)", goal.x, goal.y),
-    string.format("FAULT: her walk left her in place %d ticks; its path asked again", game.tick - still.tick))
-  local queue = {}
-  for key, value in pairs(flight.queue) do
-    queue[key] = value
-  end
-  flight.queue, flight.still = walks.set(cid, queue, "combat flight"), nil
+    string.format(why, game.tick - stood.since))
+  flight.still = nil
 end
 
 -- At her flight's refuge (within `stand_tiles`) from units that do not catch her: "circle" -- she
 -- runs round the refuge at a turret spot's gap, never a new goal off it (P28: at our turrets she
--- stays, moving) -- while units are in her watch, at most `bound` ticks from the flight's start
+-- stays, moving) -- while a unit in her watch sees her, at most `bound` ticks from the flight's start
 -- (B2: past it a [HOLD FAULT], logged once, and "fight": the flight ends in an engagement there,
--- round the refuge, never a new flight to it); "land" once no unit is in her watch
--- (nothing for the turrets to kill: worms or a nest's reach are no reason to circle) or the flight
--- escaped. Off it, held by units next to her: "break" (combat_breakout.move: she steps out of
--- their ring). nil elsewhere, or with units on her at it (her turn decides the fight there).
+-- round the refuge, never a new flight to it); "land" once no unit in her watch sees her (a group
+-- that stood still or lost her: none comes for the turrets to kill; worms or a nest's reach are no
+-- reason to circle) or the flight escaped. Off it, held by units next to her: "break"
+-- (combat_breakout.move: she steps out of their ring). nil elsewhere, or with units on her at it (her
+-- turn decides the fight there).
 function M.at_haven(cid, e, rec, flight, group, stand_tiles, bound)
   local refuge = flight.refuge
   if not refuge or u.distance(e.position, refuge) > stand_tiles then
@@ -139,7 +163,7 @@ function M.at_haven(cid, e, rec, flight, group, stand_tiles, bound)
   if #group.units > 0 and not flight_way.escapes(e, group) then
     return nil
   end
-  if #group.units == 0 or flight_way.escaped(e, flight, group) then
+  if not still.sees_her(group) or flight_way.escaped(e, flight, group) then
     return "land"
   end
   rec.refuge_since = rec.refuge_since or game.tick -- (the fight's first circle: B2, the total counts)

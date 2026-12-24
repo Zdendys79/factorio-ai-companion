@@ -13,12 +13,16 @@
 --                            in it or a target it shoots at (a turret firing its last loaded
 --                            magazine is armed though its inventory reads empty)
 --   per_hit(damage, proto) -- the damage `damage` does to enemy prototype `proto` (its resistances)
+--   hardly_hurts(turret, proto) -- whether the shot of `turret` (turret's answer: the damage research
+--                            in it) is swallowed by the resistances of `proto` (combat_numbers.swallowed)
+--   side_by_side(turret)  -- the most turrets of which each reaches what bites any other: as many as
+--                            stand within its range of one another
+--   damage_techs(force, ammo) -- the names of the researches the force can start now that raise that
+--                            ammo's damage or the gun turret's (an "ammo-damage" effect of its
+--                            category, a "turret-attack" one of the gun turret), sorted
 --   lifts(force, ammo)    -- what would lift a refusal of the fight with `ammo` (B1: a refusal names
---                            it): " -- lifted by: " the force's researches it can start now that
---                            raise that ammo's damage or the gun turret's (an "ammo-damage" effect
---                            of its category, a "turret-attack" one of the gun turret) and the
---                            magazines of its category whose turret shot does more damage; ""
---                            when none
+--                            it): " -- lifted by: " its damage_techs and the
+--                            magazines of its category whose turret shot does more damage; "" when none
 --   enabled(force, item)  -- whether the force's recipe of `item` is unlocked
 --   held(e, item)         -- how many of `item` her body `e` holds in its main inventory
 --   usable(group, item)   -- whether the companions `group` may use `item` in a clearing: its recipe
@@ -105,6 +109,15 @@ function M.per_hit(damage, proto)
   return numbers.hit_against(damage, proto.resistances)
 end
 
+function M.hardly_hurts(turret, proto)
+  return numbers.swallowed(turret.round, proto.resistances)
+end
+
+function M.side_by_side(turret)
+  local proto = prototypes.entity[turret.item]
+  return math.floor(math.pi * (turret.range / 2) ^ 2 / (proto.tile_width * proto.tile_height))
+end
+
 -- Whether research `tech` raises the damage of ammo `category` or the gun turret's attack.
 local function raises(tech, category)
   for _, effect in ipairs(tech.prototype.effects or {}) do
@@ -139,17 +152,31 @@ local function shot_total(item)
   return total
 end
 
-function M.lifts(force, ammo_name)
+-- The category of ammo item `ammo_name`, nil when it is no ammo.
+local function category_of(ammo_name)
   local ammo = prototypes.item[ammo_name]
-  local category = ammo and ammo.type == "ammo" and ammo.ammo_category.name
+  return ammo and ammo.type == "ammo" and ammo.ammo_category.name or nil
+end
+
+function M.damage_techs(force, ammo_name)
+  local category, names = category_of(ammo_name), {}
+  for name, tech in pairs(category and force.technologies or {}) do
+    if startable(tech) and raises(tech, category) then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  return names
+end
+
+function M.lifts(force, ammo_name)
+  local ammo, category = prototypes.item[ammo_name], category_of(ammo_name)
   if not category then
     return ""
   end
   local names = {}
-  for name, tech in pairs(force.technologies) do
-    if startable(tech) and raises(tech, category) then
-      names[#names + 1] = name .. " research"
-    end
+  for _, tech in ipairs(M.damage_techs(force, ammo_name)) do
+    names[#names + 1] = tech .. " research"
   end
   local own = shot_total(ammo)
   for name, item in pairs(prototypes.get_item_filtered({ { filter = "type", type = "ammo" } })) do

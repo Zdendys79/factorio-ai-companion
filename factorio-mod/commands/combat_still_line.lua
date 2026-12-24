@@ -5,9 +5,9 @@
 -- What: tell(cid, e, rec, since, danger, seen) logs her place, the reach (the structure `danger`,
 -- else the units of `seen` that see her and the nearest one's distance), her fight's state and
 -- step, her task id, step type and status, her walking and mining state, her walk (walk_of: its
--- target, who set it, its path request, its next waypoint and the steering's stuck counts -- told
--- by the backline's stalled walk too), her crafting queue and the owners of her walk (her fight,
--- her task, her queues holding work, her charting spiral).
+-- target, who set it, its path request, its next waypoint and the steering's stuck counts -- told by a
+-- flight's progress, a stalled walk and the backline's too), her crafting queue and the owners of her
+-- walk (her fight, her task, her queues holding work, her charting spiral).
 local activity = require("commands.activity")
 local walks = require("commands.walk")
 
@@ -37,8 +37,21 @@ local function waypoint_of(q)
     node.needs_destroy_to_reach and ", destroy" or "")
 end
 
--- Her walk now: its target, who set it, its path request, its next waypoint and the steering's
--- stuck counts -- or "no walk".
+-- Her route: its state, whether one is asked for, its next waypoint.
+local function route_of(q)
+  local path = q.path and "yes" or (q.path_failed_tick and "missed") or "no"
+  return string.format("path=%s pending=%s%s", path, tostring(q.path_pending == true), waypoint_of(q))
+end
+
+-- How she comes on along it: the updates she did not move, the ticks she came no nearer to the waypoint,
+-- her bypasses and the updates left of the one under way.
+local function steering_of(q)
+  return string.format("stuck=%d stall=%d bypass=%d left=%d", q.stuck_ticks or 0, q.waypoint_stall_ticks or 0,
+    q.bypass_attempts or 0, q.bypass_ticks or 0)
+end
+
+-- Her walk now: its target, who set it, its route (path: yes, no, or missed -- the last request found
+-- none or was put off), her way along it -- or "no walk".
 function M.walk_of(cid)
   local q = walks.get(cid)
   if not q then
@@ -46,9 +59,8 @@ function M.walk_of(cid)
   end
   local t = q.target
   local target = t and string.format("(%.1f,%.1f)", t.x or t[1] or 0, t.y or t[2] or 0) or "none"
-  return string.format("walk to %s by=%s path=%s pending=%s%s stuck=%d bypass=%d no_path=%s", target,
-    tostring(q.by or "?"), q.path and "yes" or "no", tostring(q.path_pending == true), waypoint_of(q),
-    q.stuck_ticks or 0, q.bypass_attempts or 0, tostring(q.no_path_tick or "none"))
+  return string.format("walk to %s by=%s %s %s no_path=%s", target, tostring(q.by or "?"), route_of(q),
+    steering_of(q), tostring(q.no_path_tick or "none"))
 end
 
 -- the job books the line tells of apart: her walk, her fight

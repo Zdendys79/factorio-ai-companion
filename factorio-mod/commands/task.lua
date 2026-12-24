@@ -14,6 +14,7 @@ local team = require("commands.team")
 local enemies = require("commands.enemies")
 local pick = require("commands.task_pool_pick")
 local task_resumes = require("commands.task_resumes")
+local dead_restart = require("commands.dead_restart")
 
 -- Usage: /fac_upkeep <id> [on|off|arms] -- the mod's own upkeep for the companion
 -- (commands/upkeep.lua: fuel, feed, stock): switched on / off / off but for her arms (the
@@ -44,13 +45,10 @@ commands.add_command("fac_upkeep", nil, function(cmd)
   end)
 end)
 
--- Usage: /fac_upkeep_feed <id> <x> <y> <recipe | own | loading | release> -- what a
--- fresh hand-fed furnace at (x, y) smelts, for the feed upkeep (commands/
--- upkeep_feed_regs.lua) until the furnace knows it itself (its previous recipe, once it
--- ran); "own": the controller loads that furnace itself -- the feed and stock upkeep
--- neither feed it nor take from it (the fuel upkeep still fuels it); "loading" /
--- "release": the same for a loop of the controller's, dropped when upkeep is switched.
-local FEED_USAGE = "Usage: fac_upkeep_feed <id> <x> <y> <recipe|own|loading|release>"
+-- Usage: /fac_upkeep_feed <id> <x> <y> <recipe> -- what a fresh furnace at (x, y) smelts, for the
+-- feed upkeep (commands/upkeep_feed_regs.lua) until the furnace knows it itself (its previous
+-- recipe, once it ran).
+local FEED_USAGE = "Usage: fac_upkeep_feed <id> <x> <y> <recipe>"
 commands.add_command("fac_upkeep_feed", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)$", cmd.parameter)
@@ -69,7 +67,7 @@ commands.add_command("fac_upkeep_feed", nil, function(cmd)
       u.error_response(FEED_USAGE)
       return
     end
-    local out = feed_regs.register(c, x, y, args[4], id)
+    local out = feed_regs.register(c, x, y, args[4])
     out.id = id
     u.json_response(out, id)
   end)
@@ -207,6 +205,17 @@ local function requested_priority(kind, requested, id)
   return true, build_p
 end
 
+-- The strings of a parsed JSON list, whatever else it holds left out.
+local function strings_of(list)
+  local out = {}
+  for _, value in ipairs(list) do
+    if type(value) == "string" then
+      out[#out + 1] = value
+    end
+  end
+  return out
+end
+
 -- The fetched stocks a submit takes over (its "stock_owners": the owner names of the holds
 -- factorio-ai hands over to this task), nil for none: its own steps may use them
 -- (free_stock.lua).
@@ -216,31 +225,51 @@ local function stock_owners_of(raw)
   if not (type(raw) == "table" and type(raw.stock_owners) == "table") then
     return nil
   end
-  local owners = {}
-  for _, owner in ipairs(raw.stock_owners) do
-    if type(owner) == "string" then
-      owners[#owners + 1] = owner
+  return strings_of(raw.stock_owners)
+end
+
+-- The tick the build a submit goes on with ages from (its "since": now, less the time its earlier
+-- stages were in the mod, factorio-ai BuildRequest.aged_ticks), nil for none, a tick to come or no
+-- number: the task ages from its own submit then.
+-- @param raw any the parsed JSON
+-- @return number|nil
+local function given_tick_of(raw)
+  local since = type(raw) == "table" and tonumber(raw.since)
+  return since and since >= 0 and since <= game.tick and since or nil
+end
+
+-- The counts of a parsed JSON table {item: count}: known items, counts above 0 alone.
+local function counts_of(raw)
+  local out = {}
+  for item, count in pairs(raw) do
+    if type(count) == "number" and count > 0 and prototypes.item[item] then
+      out[item] = count
     end
   end
-  return owners
+  return out
 end
 
 -- The items a submit's build makes ("makes": the plates of a plate line, factorio-ai
 -- BuildRequest.plates), kept on the task: no claim of a higher-ranked task on such an item holds
--- it (task_pool_claims -- it raises the supply the claim waits for).
+-- it (task_pool_claims -- it raises the supply the claim waits for) --, and those of them nobody
+-- makes now ("restarts": dead_restart); and the parts of the build that follows it ("later":
+-- factorio-ai BuildRequest.follow_parts), claimed at its rank beside its own needs (task_pool_claims).
 -- @param result table the submit_task reply
 -- @param raw any the parsed JSON
-local function keep_makes(result, raw)
-  if not (result.task_id and type(raw) == "table" and type(raw.makes) == "table") then
+local function keep_claims(result, raw)
+  if not (result.task_id and type(raw) == "table") then
     return
   end
-  local items = {}
-  for _, item in ipairs(raw.makes) do
-    if type(item) == "string" then
-      items[#items + 1] = item
-    end
+  local t = storage.tasks[result.task_id]
+  if type(raw.makes) == "table" then
+    t.makes = strings_of(raw.makes)
   end
-  storage.tasks[result.task_id].makes = items
+  if type(raw.later) == "table" then
+    t.later = counts_of(raw.later)
+  end
+  if type(raw.restarts) == "table" then
+    dead_restart.keep(t, strings_of(raw.restarts))
+  end
 end
 
 -- A team task no body is named for (no primary, no stock of one helper's) is kept so: an idle
@@ -276,8 +305,11 @@ end
 -- (commands/priority.lua). An optional "priority": p beside "kind" (kind build only; a
 -- finite number, clamped to [2, 2.9], commands/priority.lua build_request) raises a
 -- build above the plain build; anything else is refused. Echoed by fac_task_status. An optional
--- "makes": [item, ...] names what the build makes (keep_makes); an optional "resumes": task_id the
--- try it resumes, ended whatever its end -- cancelled, failed (task_resumes.keep).
+-- "makes": [item, ...] names what the build makes and "restarts": [item, ...] what of it nobody makes
+-- now, "later": {item: count} the parts of the build that follows it (keep_claims); an optional
+-- "resumes": task_id the
+-- try it resumes, ended whatever its end -- cancelled, failed (task_resumes.keep); an optional
+-- "since": tick the build it goes on with ages from (given_tick_of).
 -- json_step_list is a JSON array of step objects, e.g.
 --   [{"type":"set_position","x":10.5,"y":20.5},
 --    {"type":"verify_tile","resource":"iron-ore"},
@@ -336,10 +368,10 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     if not p_ok then
       return
     end
-    local claim = { stock_owners = stock_owners_of(raw) }
+    local claim = { stock_owners = stock_owners_of(raw), given_tick = given_tick_of(raw) }
     local result = task_pool.submit_task(id, steps, kind, build_p, claim)
     keep_name_anchor(result, name, anchor)
-    keep_makes(result, raw)
+    keep_claims(result, raw)
     task_resumes.keep(result, raw)
     keep_team_task(result, args[1] == team.WORD and not primary and not raw.stock_owners, surface)
     result.id = id
@@ -403,12 +435,14 @@ commands.add_command("fac_task_cancel", nil, function(cmd)
 end)
 
 -- Usage: /fac_task_turn <task_id> [over] -- the task waited for its turn past its submitter's
--- bound: her upkeep chores below it in the one order (priority.chore_below; `over`: it goes over
--- every chore but a burner about to go dry -- P23's power and lab) go only when nothing else is
+-- bound, or is a turret group's in an attack: her upkeep chores below it in the one order
+-- (priority.chore_below; `over`: it goes over every chore but a burner about to go dry -- P23's power
+-- and lab) and the builds of a lower rank (task_pool_pick.below_due) go only when nothing else is
 -- ready, until its step starts, and her running chore below it is ended -- a hand-mining one, or
 -- any with `over` (what she carries she keeps; task_pool_pick.chore_to_end; factorio-ai
--- build_queue_cancel). {turn_due = true, ended =
--- the ended chore's id or nil}, or {turn_due = false} for a task that is not active.
+-- build_queue_cancel). {turn_due = true, ended = the ended chore's id or nil, why = why the chore
+-- that holds her now ends its one trip first, or nil}, or {turn_due = false, why}, nothing marked:
+-- that chore does not go below it, or it is not active.
 commands.add_command("fac_task_turn", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d+)%s*(%a*)$", cmd.parameter)
@@ -417,21 +451,22 @@ commands.add_command("fac_task_turn", nil, function(cmd)
       u.error_response("Usage: fac_task_turn <task_id> [over]")
       return
     end
-    local due = pick.mark_turn_due(task_id, args[2] == "over")
+    local due, why = pick.mark_turn_due(task_id, args[2] == "over")
     local ended = due and pick.chore_to_end(task_id) or nil
     if ended then
       task_pool.cancel_task(ended)
       log("[ai-companion] [WHY] task turn: upkeep chore " .. ended .. " ended for task " .. task_id)
     end
-    u.json_response({ turn_due = due, ended = ended })
+    u.json_response({ turn_due = due, ended = ended, why = why })
   end)
 end)
 
 -- Usage: /fac_task_rank <task_id> <priority> -- an active task's base priority set to its
 -- submitter's new rank (a turret group whose rank rose in a wave): what it gathered, placed and
 -- reserved stays -- a cancel and a new submit would start it from nothing. Its claims are ranked
--- anew at the next refresh (the reservation epoch). {ranked = true, priority} or {ranked = false}
--- for a task that is not active.
+-- anew at the next refresh (the reservation epoch). The rank is validated and clamped as a submit's
+-- (priority.build_request: a build's alone). {ranked = true, priority}, {ranked = false} for a task
+-- that is not active, or an error.
 commands.add_command("fac_task_rank", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d+)%s+([%d%.]+)$", cmd.parameter)
@@ -445,9 +480,35 @@ commands.add_command("fac_task_rank", nil, function(cmd)
       u.json_response({ ranked = false })
       return
     end
-    t.priority = rank
+    local build_p, err = priority.build_request(t.kind, rank)
+    if not build_p then
+      u.error_response(err .. " (task " .. task_id .. ")", "task_rank")
+      return
+    end
+    t.priority = build_p
     reservations.look_again()
-    u.json_response({ ranked = true, priority = rank })
+    u.json_response({ ranked = true, priority = build_p })
+  end)
+end)
+
+-- Usage: /fac_task_restarts <task_id> <json_item_list> -- the items an active task restarts now, as its
+-- submitter reads them (the submit's "restarts" kept up to date: a plate made again, or dead again,
+-- while the task goes on). {told = true} or {told = false} for a task that is not active.
+commands.add_command("fac_task_restarts", nil, function(cmd)
+  u.safe_command(function()
+    local args = u.parse_args("^(%d+)%s+(%[.*%])$", cmd.parameter)
+    local task_id = tonumber(args[1])
+    local ok, items = pcall(helpers.json_to_table, args[2] or "")
+    if not task_id or not ok or type(items) ~= "table" then
+      u.error_response("Usage: fac_task_restarts <task_id> <json_item_list>")
+      return
+    end
+    local t = storage.tasks[task_id]
+    local active = t ~= nil and t.status == "active"
+    if active then
+      dead_restart.keep(t, strings_of(items))
+    end
+    u.json_response({ told = active })
   end)
 end)
 

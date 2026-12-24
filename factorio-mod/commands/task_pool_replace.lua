@@ -10,8 +10,8 @@
 -- machine's contents stay, the OLD building comes back into her inventory -- and the NEW
 -- item is NOT taken from it by the engine, so the step takes it before the build (never a free
 -- build: a replaced building cannot be put back) and hands it back when the engine refuses.
--- The NEW building must share OLD's fast-replaceable group (checked). A chest's role
--- (chest_roles: kept by unit number, so the engine's replace would drop it) goes over to the
+-- The NEW building must share OLD's fast-replaceable group (checked). A chest's role and its feed
+-- mark (chest_roles: kept by unit number, so the engine's replace would drop them) go over to the
 -- NEW chest (factorio-ai P5, P9: a wooden chest upgraded to an iron or steel one keeps its job).
 
 local u = require("commands.init")
@@ -55,18 +55,13 @@ local function stands_at(surf, force, name, pos)
   return false
 end
 
--- The role entry of `old` copied (nil: none), before the replace drops it with the old chest.
-local function role_of(old)
-  local r = chest_roles.get(old)
-  return r and { role = r.role, item = r.item, at = r.at } or nil
-end
-
--- `role` (role_of) set on the chest `new`; a refusal is logged (the chest stands on with no role).
+-- `role` (chest_roles.words_of the old chest; nil: none) set on the chest `new`; a refusal is logged
+-- (the chest stands on with no role).
 local function carry_role(new, role)
   if not role then
     return
   end
-  local entry, err = chest_roles.set(new, role.role, role.item, role.at)
+  local entry, err = chest_roles.apply(new, role)
   if not entry then
     local what = "replace: the chest role " .. role.role .. " did not carry over: "
     u.log_error(what .. tostring(err), "task_pool")
@@ -101,7 +96,7 @@ local function fast_replace(char, new_name, old)
   return new, nil
 end
 
--- @return boolean ok, string|nil err
+-- @return boolean ok, string|nil err, table|nil its cause (step_cause.lua)
 function M.run_replace(c, t, step)
   local pos = targeting.step_target_pos(t, step)
   if not pos then
@@ -125,12 +120,12 @@ function M.run_replace(c, t, step)
   -- (what comes back to her: the OLD building -- one that does not fit her inventory
   -- is spilled by the engine, logged below)
   local back_before = inv.get_item_count(step.old)
-  local role = role_of(old)
+  local role = chest_roles.words_of(old)
   -- (the item that places the new building and how many: rail_parts.item_of)
   local item, n = rail_parts.item_of(step.entity)
-  local taken, missing = piece_place.take(c.entity, item, n)
+  local taken, missing, cause = piece_place.take(c.entity, item, n)
   if not taken then
-    return false, "replace: " .. missing
+    return false, "replace: " .. missing, cause
   end
   local new, refused = fast_replace(c.entity, step.entity, old)
   if not new then

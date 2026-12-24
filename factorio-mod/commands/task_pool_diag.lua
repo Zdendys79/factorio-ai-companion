@@ -4,6 +4,7 @@ local queues = require("commands.queues")
 local dispatch = require("commands.task_pool_dispatch")
 local walks = require("commands.walk")
 local u = require("commands.init")
+local Gathered = require("commands.task_pool_ensure_gathered")
 
 local M = {}
 
@@ -62,7 +63,7 @@ local function task_part(active)
     status = t.status,
     cursor = t.cursor,
     total_steps = #t.steps,
-    needs = t.needs,
+    needs = Gathered.open_needs(t),
     step_type = t.steps[t.cursor] and t.steps[t.cursor].type,
   }
 end

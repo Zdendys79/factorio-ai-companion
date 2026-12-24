@@ -5,11 +5,11 @@
 -- what is dangerous (nest_book, roam_book), so the one test of a new site lives here and Python
 -- asks it for its candidate tiles.
 -- What:
---   /fac_site_danger <margin> <x,y> [<x,y> ...] -> {dangers = {{x, y, why}, ...}, count}: each
+--   /fac_site_danger <margin> <x,y> [<x,y> ...] -> {dangers = {{x, y, why, danger}, ...}, count}: each
 --   given tile whose ground within `margin` (0 or more) lies in a danger of a new site
---   (task_pool_hold_refusal.site_dangers: a seen nest's, a camp's, a group's she fled from), the
---   tile's centre tested; the safe tiles not listed. The whole band is answered in one step: its
---   tiles are tested only against the dangers that touch its box.
+--   (task_pool_hold_refusal.site_dangers: a seen nest's, a camp's, a group's she fled from; `danger`: it
+--   as {x, y, kind}, step_cause.source), the tile's centre tested; the safe tiles not listed. The whole
+--   band is answered in one step: its tiles are tested only against the dangers that touch its box.
 local u = require("commands.init")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 
@@ -40,11 +40,11 @@ commands.add_command("fac_site_danger", nil, function(cmd)
       u.json_response({ error = "not a tile: " .. points })
       return
     end
-    local whys = hold_refusal.site_dangers(game.surfaces[1].index, points, margin)
+    local whys, named = hold_refusal.site_dangers(game.surfaces[1].index, points, margin)
     local dangers = {}
     for i, tile in ipairs(tiles) do
       if whys[i] then
-        dangers[#dangers + 1] = { x = tile.x, y = tile.y, why = whys[i] }
+        dangers[#dangers + 1] = { x = tile.x, y = tile.y, why = whys[i], danger = named[i] }
       end
     end
     u.json_response({ dangers = dangers, count = #dangers })

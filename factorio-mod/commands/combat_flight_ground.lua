@@ -17,9 +17,12 @@
 -- - group_on_leg(e, from, to, walk, start): the booked group (a camp, or a group on its way where
 --   it is now) that bars the walk and whose sight a straight leg enters first -- never one whose
 --   sight the leg starts in when the leg is her way out of it: it brings her no nearer to the
---   group's centre than the way's `start` (nil: the leg's), her arrival aside (a waypoint beside
+--   group's ground than the way's `start` (nil: the leg's), her arrival aside (a waypoint beside
 --   the group lies a little ahead of her) --, as a keep-off record {name, x, y, passing, on}
 --   (`passing`: a group on its way; `on`: its record), or nil;
+-- - group_on_way(si, way): the booked group whose sight the way `way` (roam_book.way) of hers enters,
+--   or nil -- the one test of her steps' walks and of their ways round: a group she stands in the
+--   sight of is passed over only by a way that leads her out of it (leaves), never by one nearer to it;
 -- - group_at(e, q, walk): the booked group whose sight holds point `q` and that bars the walk, as
 --   that record, or nil;
 -- - beside(e, a, b, rec, offsets): the points a way round the danger `rec` on the leg a -> b is tried
@@ -45,6 +48,7 @@ local threat = require("commands.combat_threat")
 local nest_book = require("commands.nest_book")
 local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
+local roam_look = require("commands.roam_look")
 local seen_map = require("commands.seen_map")
 
 local M = {}
@@ -242,15 +246,49 @@ function M.nest_on_leg(e, from, to, skip, sight_only)
   return best
 end
 
+-- How far the leg `from` -> `to` keeps from the ground the units of the booked group `rec` may stand on.
+local function gap(rec, from, to)
+  return roam_look.gap(rec, roam_book.centre(rec), from.x, from.y, to.x, to.y)
+end
+
+-- Whether the point `p` lies in the sight of the booked group `rec`.
+local function in_sight(rec, p)
+  return gap(rec, p, p) <= (rec.sight or 0)
+end
+
+-- Whether the leg `from` -> `to` of a way from `start` comes no nearer to the booked group `rec` than its
+-- start (her arrival aside).
+local function no_nearer(rec, from, to, start)
+  return gap(rec, from, to) >= gap(rec, start, start) - u.ARRIVE
+end
+
 -- Whether the leg `from` -> `to` of a way from `start` is her way out of the booked group `rec`
 -- (module header: group_on_leg).
 local function leaves(rec, from, to, start)
-  local at = roam_book.centre(rec)
-  if u.distance(at, from) > sight_of(rec) then
+  return in_sight(rec, from) and no_nearer(rec, from, to, start)
+end
+
+-- Whether the whole way `way` is her way out of the booked group `rec`, whose sight it starts in.
+local function way_leaves(rec, way)
+  local start = { x = way.xs[1], y = way.ys[1] }
+  if not in_sight(rec, start) then
     return false
   end
-  local _, nearest2 = geometry.leg_share(at.x, at.y, from.x, from.y, to.x, to.y)
-  return math.sqrt(nearest2) >= u.distance(at, start) - u.ARRIVE
+  local from = start
+  for i = 2, way.n do
+    local to = { x = way.xs[i], y = way.ys[i] }
+    if not no_nearer(rec, from, to, start) then
+      return false
+    end
+    from = to
+  end
+  return true
+end
+
+function M.group_on_way(si, way)
+  return roam_book.in_sight_along(si, way, 0, function(rec)
+    return way_leaves(rec, way)
+  end)
 end
 
 function M.group_on_leg(e, from, to, walk, start)
@@ -286,7 +324,7 @@ end
 -- The spot at `point` she can stand on, moved by u.ARRIVE at most, or nil (a lake, a building): a
 -- waypoint no route leads to would end her walk to a place she can reach. Ground never seen is not
 -- read: the point stays, for its planner to judge.
-local function stand_near(e, point)
+function M.stand_near(e, point)
   if not seen_map.is_seen(e.surface.index, point.x, point.y) then
     return point
   end
@@ -298,7 +336,7 @@ function M.beside(e, a, b, rec, offsets)
   local points = {}
   for _, off in ipairs(length > 0 and offsets or {}) do
     for _, side in ipairs({ 1, -1 }) do
-      points[#points + 1] = stand_near(e, { x = rec.x - uy * side * off, y = rec.y + ux * side * off })
+      points[#points + 1] = M.stand_near(e, { x = rec.x - uy * side * off, y = rec.y + ux * side * off })
     end
   end
   return points

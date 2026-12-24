@@ -75,6 +75,7 @@ local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
 local way = require("commands.nest_backline_way")
 local still_line = require("commands.combat_still_line")
+local walks = require("commands.walk")
 local closest_in = require("commands.nearest").closest_in
 local HOME_BACK = backline_of.HOME_BACK
 local MOVED = 0.5 -- tiles: a smaller change of her place while she walks is no move
@@ -110,7 +111,7 @@ local function next_spot(order, e, i)
   local found = backline.moved <= spots.TRIES * #backline.spots
     and spots.pick(e.surface, e.force, backline.centre, spot, radius, 1, taken)
   if not found then
-    return false, string.format("turret: no spot left for the backline (%d given up)", backline.moved)
+    return false, string.format("place: no spot left for the backline (%d given up)", backline.moved)
   end
   found[1].placer, found[1].forward = spot.placer, spot.forward
   backline.spots[i] = found[1]
@@ -142,7 +143,7 @@ local function out_of_sight(order, e, spot, seen)
     return "wait", string.format("%d unit(s) in sight of the spot at (%.0f,%.0f): the backline %s",
       #seen, spot.x, spot.y, moved and "moved" or "searched on")
   end
-  local text = "turret: %d unit(s) in sight of the backline's spot at (%.0f,%.0f), the nearest at "
+  local text = "place: %d unit(s) in sight of the backline's spot at (%.0f,%.0f), the nearest at "
     .. "(%.0f,%.0f): nothing set -- %s"
   return string.format(text, #seen, spot.x, spot.y, seen[1].position.x, seen[1].position.y, why)
 end
@@ -197,9 +198,10 @@ end
 -- state (combat_still_line.walk_of: its path, waypoint and stuck counts name what holds it).
 local function walk_to(order, cid, e, stand)
   order.walking = order.walking or {}
+  order.walking[cid] = order.walking[cid] or {}
   local last, p = order.walking[cid], e.position
-  if not last or u.distance(last, p) > MOVED then
-    order.walking[cid] = { x = p.x, y = p.y, since = game.tick }
+  if walks.moved_since(last, p, MOVED) then
+    last.told = nil
   elseif game.tick - last.since >= STALL_TICKS and not last.told then
     last.told = true
     waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her since tick %d: %s",
@@ -227,7 +229,7 @@ local function clear_spot(order, cid, e, i, obstacle)
   if move then
     return move
   end
-  why = string.format("turret: the spot at (%.0f,%.0f) not cleared: %s", spot.x, spot.y, why)
+  why = string.format("place: the spot at (%.0f,%.0f) not cleared: %s", spot.x, spot.y, why)
   log(string.format("[ai-companion] backline: #%d gives a spot up -- %s", cid, why))
   return give_up(order, e, i, why)
 end

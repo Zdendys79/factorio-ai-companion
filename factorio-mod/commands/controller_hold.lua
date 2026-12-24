@@ -27,7 +27,7 @@ local M = {}
 M.DEFAULT_OWNER = "controller"
 -- The owner of what the queued builds claim (factorio-ai queue_parts_hold.QUEUE_OWNER).
 M.QUEUE_OWNER = "queue"
--- The owners of a build's fetched stock (factorio-ai build_stock_keep.stock_owner): what
+-- The owners of a build's fetched stock (factorio-ai build_parts_hold.stock_owner): what
 -- they hold is that build's plates, no other task's to craft from (held_stock).
 M.STOCK_PREFIX = "stock:"
 

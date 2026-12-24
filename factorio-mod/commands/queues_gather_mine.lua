@@ -13,6 +13,7 @@ local find = require("commands.queues_gather_find")
 local Room = require("commands.upkeep_room")
 local hand_mining = require("commands.hand_mining")
 local closest_in = require("commands.nearest").closest_in
+local step_cause = require("commands.step_cause")
 
 local _tile_key = core.tile_key
 local TICK_INTERVAL = core.TICK_INTERVAL
@@ -174,15 +175,15 @@ function M.stalled(q)
 end
 
 -- The gather is done: she stops mining (an obstacle's clearing ends too). `why`: the cause of an end
--- short of the target.
-local function finish(cid, c, q, why)
+-- short of the target, `cause` its fields (step_cause.lua; nil: none known).
+local function finish(cid, c, q, why, cause)
   hand_mining.stop(cid, c.entity)
   q.run_end_tick = game.tick
   if q.obs_clear then
     clearing_release(cid, c)
     q.obs_clear = nil
   end
-  q.none_why = why
+  q.none_why, q.none_cause = why, cause
   q.state = "done"
 end
 
@@ -196,7 +197,7 @@ local function no_room(cid, c, q, gathered)
     string.format("gather mine-state: %s -- the gather ends with %d of %d", why, gathered, q.target),
     "gather_queue"
   )
-  finish(cid, c, q, why)
+  finish(cid, c, q, why, step_cause.no_room(q.product))
 end
 
 -- (she is clearing an obstacle off the ore tile: nothing else of this state runs;

@@ -7,14 +7,15 @@
 -- What: fighting(cid, stepping), fought_worm(cid, stepping) -- the one worm her technique's own
 -- step fights while that step moved her at her last look ({[unit] = true}; standing, or a
 -- neighbour's spit on her, is a threat: combat_worm_hit),
--- unroused(cid, e, group) (also in the lure at the backline's home: units that stayed home), backed(cid),
--- lined(cid), luring(cid),
+-- unroused(cid, e, group) (also in the lure at the backline's home: units that stayed home), backed(cid)
+-- (her order's backline's home once it stands armed: her flights' refuge), lined(cid) (whether her order
+-- has a backline at all: its turrets are kept for it, no stand of her own), luring(cid),
 -- round(cid, e, reach), expects(cid, e, group, kit), expected(cid, group) -- each nil or false with
 -- no current order; refused(cid, group): why the order's own judge refuses the fight with `group`
 -- as she sees it (a camp's: nest_safety.judge_camp again, the units seen by name and every armed
 -- member of the order -- one unit more than it counted is no reason by itself; a nest's: more
 -- units than it reckoned with and not won when judged anew: beyond), or nil; beyond(order, seen,
--- names): why the order no longer wins once `seen` units (kinds `names`) pass its reckoning --
+-- names): why the order no longer wins once `seen` units (`names`: name -> count) pass its reckoning --
 -- judged anew by the judge that gave it (nest_units_judge.defenders_why: its armed members beside
 -- its backline as it stands -- the planned turrets and magazines before the fight, the armed
 -- placed ones and the rounds they hold in it, at least nest_backline.MIN_TURRETS), nil when
@@ -146,7 +147,7 @@ local function backline_now(order, turret)
   return count, rounds
 end
 
--- Why the order's fight of `seen` units of kinds `names` is not won now (beyond), or nil.
+-- Why the order's fight of `seen` units (`names`: name -> count) is not won now (beyond), or nil.
 local function judged_anew(order, seen, names)
   local group = armed(order)
   local turret = #group > 0 and order.backline and tools.turret(group[1].e.force, order.backline.ammo)
@@ -181,21 +182,10 @@ function M.beyond(order, seen, names)
   return why or nil
 end
 
--- The kinds of a list of units (each with its name), once each.
-local function kinds(list)
-  local out, had = {}, {}
-  for _, one in ipairs(list) do
-    if not had[one.name] then
-      had[one.name], out[#out + 1] = true, one.name
-    end
-  end
-  return out
-end
-
 function M.overrun(order)
   local seen = order.backline and fight.units_of(order) or {}
   local holds = M.reckoned(order)
-  local why = M.beyond(order, #seen, kinds(seen))
+  local why = M.beyond(order, #seen, units_judge.counted(seen))
   local text = "units: %d in the nest, it reckoned %d; judged anew: %s"
   return why and string.format(text, #seen, holds, why) or nil
 end
@@ -212,12 +202,8 @@ function M.refused(cid, group)
   elseif order.camp then
     return safety.judge_camp(armed(order), (roam_book.names_of(group)))
   end
-  local reckoned, names = M.reckoned(order), {}
-  for name in pairs((roam_book.names_of(group))) do
-    names[#names + 1] = name
-  end
-  local seen = #group.units
-  local why = M.beyond(order, seen, names)
+  local reckoned, seen = M.reckoned(order), #group.units
+  local why = M.beyond(order, seen, (roam_book.names_of(group)))
   return why and string.format("%d units, it reckoned %d; judged anew: %s", seen, reckoned, why) or nil
 end
 

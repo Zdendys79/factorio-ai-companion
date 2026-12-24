@@ -51,7 +51,8 @@
 --               filter's item leaves on, P20; commands/splitter_settings.lua),
 --               "chest_role": "store" | "surplus" | nil, "chest_item": ITEM (with
 --               chest_role), "chest_at": "consumer" | "belt" | "central" (a surplus
---               chest's place; a store has none),
+--               chest's place; a store has none), "chest_fed": true | nil (a mall's side chest
+--               built again with the feed mark it had: chest_roles.lua),
 --               "replaces": OLD | nil, "lanes": {"left": [ITEM], "right": [ITEM],
 --               "accepts": [ITEM] | nil} | nil (a belt piece's planned lanes and what it takes
 --               as its own, checked where it is placed: lane_check.lua)},
@@ -71,6 +72,7 @@ local belt_runs = require("commands.belt_runs")
 local build_plan_check = require("commands.build_plan_check")
 local landfill_tile = require("commands.landfill_tile")
 local rail_parts = require("commands.rail_parts")
+local seen_map = require("commands.seen_map")
 
 local M = {}
 
@@ -108,51 +110,50 @@ local function footprint_tiles(p, proto)
   return out
 end
 
--- The tile at {x, y} `t` on `surface`, or nil where the map has not generated it yet.
-local function generated_tile(surface, t)
-  if surface.is_chunk_generated({ math.floor(t.x / 32), math.floor(t.y / 32) }) then
+-- The tile at {x, y} `t` on `surface`, or nil on a chunk nobody saw (or not generated yet: never
+-- seen): what lies there is unknown (P28) and shows when she comes to build on it.
+local function seen_tile(surface, t)
+  if seen_map.is_seen(surface.index, t.x, t.y) then
     return surface.get_tile(t.x, t.y)
   end
   return nil
 end
 
 -- The water tiles under the pieces of `plan` (water_under), by "x,y" key, each once; the
--- first piece on water the landfill may not fill, or nil; the first piece on ground not
--- generated yet, or nil.
+-- first piece on water the landfill may not fill, or nil.
 local function water_tiles(plan, surface)
   local result = landfill_tile.result()
-  local water, seen, bad, unseen = {}, {}, nil, nil
+  local water, asked, bad = {}, {}, nil
   for i, p in ipairs(plan.pieces) do
     local proto = prototypes.entity[p.entity]
     if needs_ground(proto) and not p.optional then
       for _, t in ipairs(footprint_tiles(p, proto)) do
         local key = t.x .. "," .. t.y
-        if not seen[key] then
-          seen[key] = true
-          local tile = generated_tile(surface, t)
-          if not (tile and tile.valid) then
-            unseen = unseen or i
-          elseif landfill_tile.fillable(tile, result) then
+        if not asked[key] then
+          asked[key] = true
+          local tile = seen_tile(surface, t)
+          if tile and landfill_tile.fillable(tile, result) then
             water[key] = { x = t.x, y = t.y }
-          elseif tile.collides_with("water_tile") and not bad then
+          elseif tile and tile.collides_with("water_tile") and not bad then
             bad = i
           end
         end
       end
     end
   end
-  return water, bad, unseen
+  return water, bad
 end
 
 -- The tiles of `water` (by "x,y" key) in their order from the shore outward (water_under).
 local function shore_outward(water, surface)
-  -- (outward from the shore: breadth first from the tiles beside ground)
+  -- (outward from the shore: breadth first from the tiles beside ground seen)
   local out, done = {}, {}
   local function beside_ground(t)
     for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
-      local k = (t.x + d[1]) .. "," .. (t.y + d[2])
-      local nb = not done[k] and not water[k] and surface.get_tile(t.x + d[1], t.y + d[2])
-      if done[k] or (nb and nb.valid and not nb.collides_with("water_tile")) then
+      local beside = { x = t.x + d[1], y = t.y + d[2] }
+      local k = beside.x .. "," .. beside.y
+      local nb = not done[k] and not water[k] and seen_tile(surface, beside)
+      if done[k] or (nb and not nb.collides_with("water_tile")) then
         return true
       end
     end
@@ -189,12 +190,11 @@ end
 -- landfill must fill first (landfill_tile.fillable), each once -- under every piece that
 -- cannot stand on water, an optional one left out (it is skipped if it cannot stand) --
 -- from the shore outward (each tile after one beside it that is ground or filled
--- before it, so she always stands within reach of the next); the first piece (its
--- index) on water the landfill may not fill, or nil; and the first piece on ground the
--- map has not generated yet (no tile to read there), or nil.
+-- before it, so she always stands within reach of the next); and the first piece
+-- (its index) on water the landfill may not fill, or nil.
 local function water_under(plan, surface)
-  local water, bad, unseen = water_tiles(plan, surface)
-  return shore_outward(water, surface), bad, unseen
+  local water, bad = water_tiles(plan, surface)
+  return shore_outward(water, surface), bad
 end
 
 -- the prefix of a plan refused for a recipe not unlocked yet -- not "build plan:" (a
@@ -203,16 +203,9 @@ M.LOCKED_PREFIX = "build plan recipe locked:"
 
 -- The steps of a plan (M.expand), one helper per stage of this file's header, in its order.
 
--- Why the plan cannot be built for the ground under it (`water`, `bad`, `unseen`:
--- water_under) or the landfill recipe (`force`), or nil.
-local function expand_refusal(plan, force, water, bad, unseen)
-  if unseen then
-    return "build plan: piece "
-      .. unseen
-      .. " ("
-      .. plan.pieces[unseen].entity
-      .. ") on ground the map has not generated yet"
-  end
+-- Why the plan cannot be built for the ground under it (`water`, `bad`: water_under) or the
+-- landfill recipe (`force`), or nil.
+local function expand_refusal(plan, force, water, bad)
   if bad then
     return "build plan: piece "
       .. bad
@@ -364,6 +357,7 @@ local function add_group(steps, g)
       role = p.chest_role,
       item = p.chest_item,
       at = p.chest_at,
+      fed = p.chest_fed or nil,
     },
   }
   -- (an assembler's recipe right after it stands -- 0.16.174)
@@ -424,11 +418,11 @@ function M.expand(plan, force, surface)
   if err then
     return nil, (locked and M.LOCKED_PREFIX or "build plan:") .. " " .. err
   end
-  local water, bad, unseen = {}, nil, nil
+  local water, bad = {}, nil
   if surface then
-    water, bad, unseen = water_under(plan, surface)
+    water, bad = water_under(plan, surface)
   end
-  local refusal = expand_refusal(plan, force, water, bad, unseen)
+  local refusal = expand_refusal(plan, force, water, bad)
   if refusal then
     return nil, refusal
   end

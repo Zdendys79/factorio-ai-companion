@@ -13,6 +13,9 @@
 -- - left(cid): the count (commands/free_stock.lua, opts.fetched).
 local M = {}
 
+-- the steps that bring coal from a store: out of a chest, off a full belt's end
+M.TAKES = { take = true, take_belt = true }
+
 local function book()
   storage.upkeep = storage.upkeep or {}
   storage.upkeep.fetched = storage.upkeep.fetched or {}
@@ -35,21 +38,25 @@ function M.clear(cid)
   book()[cid] = nil
 end
 
--- What the takes `t` has passed brought, those that failed left out.
+-- What the takes `t` has passed brought, those that failed left out: what a step tells it took, else
+-- what it was to take.
 local function taken(t)
-  local failed, count = {}, 0
+  local got, count = {}, 0
+  for _, result in ipairs(t.step_results or {}) do
+    got[result.step] = result.extracted
+  end
   for _, err in ipairs(t.step_errors or {}) do
-    failed[err.step] = true
+    got[err.step] = 0
   end
   for i = 1, math.min(#t.steps, (t.cursor or 1) - 1) do
-    count = count + (failed[i] and 0 or t.steps[i].count)
+    count = count + (got[i] or t.steps[i].count)
   end
   return count
 end
 
 function M.book_ended(cid, inv, item, t, got)
   local first = t.steps[1]
-  if first.type == "take" then
+  if M.TAKES[first.type] then
     M.add(cid, taken(t))
     return
   end

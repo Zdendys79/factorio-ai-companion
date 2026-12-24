@@ -16,23 +16,19 @@
 -- furnace is not walked to again every scan); a source another companion's stock task takes the
 -- item from is left to her.
 -- The gate (Zdendys: "when she is not building"): no stock task while a build /
--- relocate / dismantle task of hers is ready (its needs reserved -- a task Python
--- submitted ahead, waiting for its parts, is no building); an open one not being acted
--- on is cancelled when one becomes ready. At most MAX_TASKS stock tasks per companion.
+-- relocate / dismantle task of hers is ready (task_pool_ready_builds.building); an open one not
+-- being acted on is cancelled when one becomes ready. At most MAX_TASKS stock tasks per companion.
 local u = require("commands.init")
 local base_map = require("commands.base_map")
-local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
-local targeting = require("commands.task_pool_targeting")
+local ReadyBuilds = require("commands.task_pool_ready_builds")
 local Sources = require("commands.item_sources")
 local N = require("commands.upkeep_need")
 local roles = require("commands.chest_roles")
-local machine_steps = require("commands.task_pool_machine_steps")
-local rail_parts = require("commands.rail_parts")
-local Fit = require("commands.recipe_fit")
+local belt_stock = require("commands.belt_stock")
 local pos_key = require("commands.map_keys").pos_key
 
 local M = {}
@@ -51,9 +47,6 @@ M.LOW_SHARE = N.STOCK_LOW_SHARE -- below this share of a stack: a need
 M.TARGET_SHARE = N.STOCK_TARGET_SHARE -- what a stock task fills up to
 M.MAX_TASKS = 2
 local NOSOURCE_LOG_TICKS = 18000
-local BUILDING = { build = true, relocate = true, dismantle = true }
--- the recipe levels a ready build's part is followed down (a belt: its gears, their plates)
-local PART_DEPTH = 3
 -- a belt carrying the item is searched within this many tiles of her (the area of one
 -- surface search per scan, not a rule of the game: a farther belt is left to the furnace
 -- or store sources) -- and only nearer than the furnace or store found (Zdendys: she takes
@@ -72,65 +65,6 @@ end
 -- The stock priority of a shortfall of `want` items.
 local function priority_of(want)
   return math.log(math.max(2, want), 2)
-end
-
--- Whether her open task `t` is a build / relocate / dismantle that is ready to run.
-local function ready_build(t)
-  return BUILDING[t.kind or "build"]
-    and t.cursor <= #t.steps
-    and targeting.task_ready(t)
-end
-
--- Whether a build / relocate / dismantle task of hers is ready to run (the gate).
-function M.building(cid)
-  for _, t in task_book.open_of(cid) do
-    if ready_build(t) then
-      return true
-    end
-  end
-  return false
-end
-
--- the steps whose entity only tells the machine a hand-over goes to: it is no item of hers
-local HANDED_TO = { take_out = true, fill = true }
-
--- The items one step names: what it places, takes up, lays, fills or gathers.
-local function step_items(s)
-  local out = {}
-  for _, item in ipairs({ s.item or false, s.belt or false }) do
-    if item then
-      out[#out + 1] = item
-    end
-  end
-  if s.entity and not HANDED_TO[s.type] then
-    out[#out + 1] = (rail_parts.item_of(s.entity))
-  end
-  for _, piece in ipairs(s.pieces or {}) do
-    out[#out + 1] = (rail_parts.item_of(piece.entity))
-  end
-  return out
-end
-
--- Why: the surplus put-away may not take what a ready build of hers still places or crafts its
--- parts from, yet a base that builds all the time must still put the rest away (P8). What: the
--- set {item = true} of every item the steps still ahead of her ready build tasks name, with the
--- ingredients of each PART_DEPTH recipe levels down; empty while no build of hers is ready.
-function M.build_parts(cid)
-  local parts = {}
-  for _, t in task_book.open_of(cid) do
-    if ready_build(t) then
-      for i = t.cursor, #t.steps do
-        for _, item in ipairs(step_items(t.steps[i])) do
-          Fit.parts_of(item, PART_DEPTH, parts)
-        end
-      end
-    end
-  end
-  local set = {}
-  for item in pairs(parts) do
-    set[item] = true
-  end
-  return set
 end
 
 -- What `e` holds of `item` for her: a furnace's output, or the plate STORE chest of its
@@ -171,7 +105,7 @@ end
 -- The nearest belt END within BELT_SEARCH_R (and nearer than `limit`) whose full lanes of
 -- the item carry at least `least` of it, with the count -- or nil (a player's pick-up off a
 -- belt: the stock's source when it is nearer than a furnace or a store; only a backed-up
--- belt end -- task_pool_machine_steps.run_take_belt -- open to her: item_sources); and why one
+-- belt end -- belt_stock.lua -- open to her: item_sources); and why one
 -- that would do is closed to her, or nil.
 local function belt_source(c, item, least, limit)
   local pos = c.entity.position
@@ -186,12 +120,12 @@ local function belt_source(c, item, least, limit)
     })
   do
     local d = u.distance(pos, b.position)
-    if d < best_d and machine_steps.belt_end(b) then
-      -- (only a full lane, backed up -- task_pool_machine_steps.run_take_belt)
+    if d < best_d and belt_stock.belt_end(b) then
+      -- (only a full lane, backed up)
       local n = 0
       for i = 1, b.get_max_transport_line_index() do
         local line = b.get_transport_line(i)
-        if line.get_item_count(item) >= machine_steps.BELT_FULL_LANE then
+        if line.get_item_count(item) >= belt_stock.FULL_LANE then
           n = n + line.get_item_count(item)
         end
       end
@@ -215,7 +149,7 @@ local function prune(k)
   Part.ended_all(k.mine, function(item, t)
     local key = from[item] and (from[item] .. "|" .. item)
     if key and t.status == "failed" then
-      local ticks = Part.hold_off(off, key, t.error, k.c.entity)
+      local ticks = Part.hold_off(off, key, t.cause, k.c.entity)
       local text = "[ai-companion] upkeep stock: the take of %s at %s failed (%s) -- held off %d ticks"
       log(string.format(text, item, from[item], tostring(t.error), ticks))
     elseif key and t.status == "done" then
@@ -343,7 +277,7 @@ function M.scan(cid, c, acting, log_once)
   }
   prune(k)
   k.open = Part.open_count(k.mine)
-  local building = M.building(cid)
+  local building = ReadyBuilds.building(cid)
   if not building then
     for _, item in ipairs(M.STOCK_ITEMS) do
       judge_item(k, item)

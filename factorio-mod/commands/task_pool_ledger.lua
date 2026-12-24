@@ -144,6 +144,7 @@ local function release_reservations(t)
   for item in pairs(t.reserved or {}) do
     R.add(t.cid, item, -own_unused(t, item))
   end
+  t.needs = Gathered.open_needs(t) -- (an ended task's status names what it still lacked)
   Gathered.release(t)
   t.reserved = {}
   t.consumed = {}
@@ -153,7 +154,7 @@ local function release_reservations(t)
 end
 
 -- The stock owners task `t` (id `task_id`) names that no other open task of its helper names
--- (a build lends one owner's stock to every task it submits: build_stock_keep.build_on_stock).
+-- (a build may lend one owner's stock to every task it submits).
 local function sole_owners(task_id, t)
   local out = {}
   for _, owner in ipairs(t.stock_owners or {}) do
@@ -172,18 +173,19 @@ local function sole_owners(task_id, t)
   return out
 end
 
--- An open task's one end, `status` "done", "failed" or "cancelled" with its `reason`: what it held
+-- An open task's one end, `status` "done", "failed" or "cancelled" with its `reason` in words and its
+-- `cause` in fields (step_cause.lua; nil: none known): what it held
 -- is released -- its reservations, and the holds of the fetched stocks only it took over or
 -- borrowed (controller_hold.release_owners: the rest is surplus now, P8) --, then it is written
 -- into the journal and the book and told as an event. Whether it was open.
-local function end_task(task_id, status, reason)
+local function end_task(task_id, status, reason, cause)
   local t = storage.tasks[task_id]
   if not t or t.status ~= "active" then
     return false
   end
   release_reservations(t)
   Hold.release_owners(t.cid, sole_owners(task_id, t), task_id, t.created_tick or 0)
-  t.status, t.error, t.done_tick = status, reason, game.tick
+  t.status, t.error, t.cause, t.done_tick = status, reason, cause, game.tick
   journal.add(task_id, t)
   task_book.ended(task_id, t)
   events.emit({
@@ -192,12 +194,13 @@ local function end_task(task_id, status, reason)
     cid = t.cid,
     status = status,
     error = reason and tostring(reason) or nil,
+    cause = cause,
   })
   return true
 end
 
-local function fail_task(task_id, reason)
-  if end_task(task_id, "failed", reason) then
+local function fail_task(task_id, reason, cause)
+  if end_task(task_id, "failed", reason, cause) then
     u.log_error(string.format("task %d failed: %s", task_id, tostring(reason)), "task_pool")
   end
 end
@@ -232,11 +235,15 @@ local function reserve_needs(t, c, needs)
   return reserved, remaining
 end
 
+-- Whether anything of task `t` lies in its helper's hands: reserved, got by its step, or a step run.
+local function in_hand(t)
+  return next(t.reserved or {}) ~= nil or next(t.step_ticks or {}) ~= nil or Gathered.holds_any(t)
+end
+
 -- Whether task `t` may pass to another helper (P2, P25: an idle helper gets the next build):
 -- a team task given to no body in particular (t.shared), not started (its first step never
--- ran, nothing placed) and holding no reservation -- nothing of it lies in its helper's hands --
--- or, its helper called home or stranded (home_recall.away), nothing of it placed; a task moves
--- at most once in its life.
+-- ran, nothing placed) and nothing of it in its helper's hands (in_hand) -- or, its helper called
+-- home or stranded (home_recall.away), nothing of it placed; a task moves at most once in its life.
 function M.movable(task_id, t)
   if not (t.status == "active" and t.shared and t.cursor == 1 and (t.moves or 0) == 0) then
     return false
@@ -246,7 +253,7 @@ function M.movable(task_id, t)
   end
   -- (her helper called home or stranded: a step begun and held by her fight goes with the task --
   -- its needs reserved anew from the partner, M.move_task)
-  if not recall.away(t.cid) and (next(t.reserved or {}) or next(t.step_ticks or {})) then
+  if in_hand(t) and not recall.away(t.cid) then
     return false
   end
   local active = storage.active_step and storage.active_step[t.cid]
@@ -273,6 +280,7 @@ function M.move_task(task_id, cid)
   if t.ctx then
     M.clear_ensure_ctx(t) -- (defined below)
   end
+  task_book.unpark(t) -- (the new helper has not looked at its items yet)
   t.cid = cid
   t.reserved, t.needs = reserve_needs(t, c, derive_needs(t.steps))
   -- (no event: the mod's events end a job on the Python side, and the task goes on)
@@ -290,7 +298,8 @@ end
 -- request may carry its own `p` (already validated by priority.build_request).
 -- `claim`: what gives the task a right to stock the controller holds, known before its needs are
 -- reserved -- {stock_owners: the fetched stocks it takes over or borrows (controller_hold); comes_first,
--- dry_tick: the burner it feeds (upkeep_need)}.
+-- dry_tick: the burner it feeds (upkeep_need); given_tick: the tick the build ages from
+-- (priority.task_aged; nil: from its own submit)}.
 function M.submit_task(cid, steps, kind, p, claim)
   local c = u.get_companion(cid)
   if not c then
@@ -329,6 +338,7 @@ function M.submit_task(cid, steps, kind, p, claim)
     comes_first = claim.comes_first,
     dry_tick = claim.dry_tick,
     created_tick = game.tick,
+    given_tick = claim.given_tick,
     -- step_ticks (2026-07-28, action-timing instrumentation): populated by
     -- task_pool.lua's M.tick at each cursor advance -- {[step_index] =
     -- {type=.., start=.., done=..}} -- see that file's own comment for the
@@ -357,6 +367,7 @@ function M.get_task_status(task_id)
     active = t.status == "active",
     status = t.status,
     error = t.error,
+    cause = t.cause, -- (why in fields: step_cause.lua; nil: none known)
     cursor = t.cursor,
     -- the type of the step at the cursor: the one running, the one a failed task
     -- failed on, the one a cancelled task stopped in (nil once every step is done) --
@@ -366,7 +377,7 @@ function M.get_task_status(task_id)
     -- (lane_check.lua: the request is planned again; nil: none)
     lane = step.lane_refusal,
     total_steps = t.steps and #t.steps or t.total_steps,
-    needs = t.needs,
+    needs = Gathered.open_needs(t),
     ctx = t.ctx, -- px/py/sx/sy/dir: useful for diagnosing placement failures externally
     -- when it was made and ended, and each step's record (step_record; nil: a task from an
     -- older save, or one ended long ago)
@@ -376,7 +387,7 @@ function M.get_task_status(task_id)
     -- its kind and base priority (commands/priority.lua; nil: a task from an older save)
     kind = t.kind,
     priority = t.priority,
-    -- the optional steps that failed, [{step = index, error = reason}] (step_failed;
+    -- the optional steps that failed, [{step = index, error = reason, cause}] (step_failed;
     -- nil: none failed, or a task from an older save)
     step_errors = t.step_errors,
     -- a build plan's name (commands/build_plan.lua; nil: a plain step list)
@@ -399,7 +410,7 @@ end
 -- "tried"). One place for both ends (0.16.173 review: a failed optional ensure, now in
 -- every plan's fills, kept its fetch books). The gather attempts and the wood chop count and
 -- its bound (gather_attempts, wood_chop_count, wood_chop_max) and the last search's reason
--- (gather_none_why) are cleared too (0.16.187): each
+-- (gather_none_why, gather_none_cause) are cleared too (0.16.187): each
 -- ensure step gets its own bound -- a plan ensures each part twice (before and after its
 -- removals), and the second pass had only what the first left of the attempts (factorio-ai
 -- STATUS item 8h). The trees found unreachable (wood_tried) stay excluded for the whole task.
@@ -407,7 +418,7 @@ local function clear_ensure_ctx(t)
   t.ctx.ensure_stack = nil
   t.ctx.ensure_since = nil
   t.ctx.gather_attempts, t.ctx.wood_chop_count, t.ctx.wood_chop_max = nil, nil, nil
-  t.ctx.gather_none_why = nil
+  t.ctx.gather_none_why, t.ctx.gather_none_cause = nil, nil
   t.ctx.smelt_wait_deadline, t.ctx.raw_wait_deadline = nil, nil
   t.ctx.room_wait_deadline = nil
   t.ctx.fetch, t.ctx.fetch_tried, t.ctx.fetch_next_scan = nil, nil, nil
@@ -448,7 +459,8 @@ end
 -- need is recomputed for the steps ahead (step_passed, 0.16.173). The caller clears the
 -- companion's active step.
 -- @param start_tick the tick the step started (active.step_start_tick), for step_ticks
-local function step_failed(task_id, reason, start_tick, walked_from)
+-- @param cause the failure in fields (step_cause.lua), nil when none is known
+local function step_failed(task_id, reason, start_tick, walked_from, cause)
   local t = storage.tasks[task_id]
   if not t or t.status ~= "active" then
     return
@@ -456,7 +468,7 @@ local function step_failed(task_id, reason, start_tick, walked_from)
   local step = t.steps[t.cursor]
   if step and step.optional then
     t.step_errors = t.step_errors or {}
-    t.step_errors[#t.step_errors + 1] = { step = t.cursor, error = tostring(reason) }
+    t.step_errors[#t.step_errors + 1] = { step = t.cursor, error = tostring(reason), cause = cause }
     Gathered.hand_over(t) -- (the step ended: what it gathered to the steps ahead)
     clear_ensure_ctx(t)
     step_record(t, step, start_tick, walked_from, true)
@@ -469,7 +481,7 @@ local function step_failed(task_id, reason, start_tick, walked_from)
     if step then
       step_record(t, step, start_tick, walked_from, true)
     end
-    fail_task(task_id, reason)
+    fail_task(task_id, reason, cause)
   end
 end
 
@@ -482,12 +494,12 @@ local function steps_ahead(t)
   return out
 end
 
--- How much more of `item` the steps still ahead that are NOT optional need than the task's
--- own unused reservation holds -- what it waits for (a fill does not: the upkeep need not
--- hold its coal back for it).
+-- How much more of `item` the steps still ahead that are NOT optional need than what is
+-- the task's own already (free_stock.own_of) -- what it waits for (a fill does not: the upkeep need
+-- not hold its coal back for it).
 local function required_missing(t, item)
-  local own = own_unused(t, item)
-  return math.max(0, (derive_needs(steps_ahead(t), nil, "required")[item] or 0) - own)
+  local ahead = derive_needs(steps_ahead(t), nil, "required")[item] or 0
+  return math.max(0, ahead - Free.own_of(t, item))
 end
 
 -- What a passed take_out brought (`n` of `item`) is the task's for its steps ahead, at once: no other
@@ -534,20 +546,22 @@ local function step_passed(t, step, result)
   t.needs[item] = deficit > 0 and deficit or nil
 end
 
--- Up to `n` of task `t`'s own unused reservation of `item` given back to her free stock and
--- owed again as its need (a short task lends what it cannot use yet to a burner about to go
--- dry -- task_pool_claims.lend); the others look again (reservations.look_again). Returns how many.
+-- Up to `n` of what is task `t`'s own of `item` -- its unused reservation first, then what its step
+-- got -- given back to her free stock and owed again as its need (a short task lends what it cannot
+-- use yet to a burner about to go dry -- task_pool_claims.lend); the others look again
+-- (reservations.look_again). Returns how many.
 local function unreserve(t, item, n)
-  local own = own_unused(t, item)
-  local back = math.min(own, math.max(0, n))
-  if back <= 0 then
-    return 0
+  local back = math.min(own_unused(t, item), math.max(0, n))
+  if back > 0 then
+    t.reserved[item] = t.reserved[item] - back
+    R.add(t.cid, item, -back)
+    t.needs = t.needs or {}
+    t.needs[item] = (t.needs[item] or 0) + back
   end
-  t.reserved[item] = t.reserved[item] - back
-  R.add(t.cid, item, -back)
-  t.needs = t.needs or {}
-  t.needs[item] = (t.needs[item] or 0) + back
-  R.look_again()
+  back = back + Gathered.give_back(t, item, n - back)
+  if back > 0 then
+    R.look_again()
+  end
   return back
 end
 

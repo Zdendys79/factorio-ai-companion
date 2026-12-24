@@ -19,9 +19,11 @@ M.BUILD_MAX = 2.9
 -- time a burner's fuel lasts, its output's fill) and kept up to date by the upkeep
 M.UPKEEP_KIND = "upkeep"
 -- what an upkeep chore's comes_first names (upkeep_need.comes_first): the plant's own fuel
--- (P15) and a burner about to go dry (P25)
+-- (P15), a burner about to go dry (P25), and such a burner while a dead plate's restart is open that
+-- it does not feed (restart_fires.gives_way)
 M.FIRST_PLANT = "plant"
 M.FIRST_DRY = "dry"
+M.FIRST_DRY_YIELDS = "dry_yields"
 
 -- The base priority of a task kind (nil for an unknown kind).
 -- @param kind string|nil
@@ -77,16 +79,18 @@ end
 -- A task's aged priority and its age in ticks -- one aging rule a task: a task with
 -- `aged_from` carries its own aging in its priority, kept up to date by its submitter
 -- (upkeep_surplus: doubled since its surplus rose), its age counted from that tick; any
--- other task is aged by M.aged since its creation (a task from an older save with no
--- priority: a build's).
+-- other task is aged by M.aged since its creation, a later stage of a build the controller hands over
+-- in stages by the time the earlier ones were in the mod too (`given_tick`, /fac_task_submit "since" --
+-- a build begun would else lose its age at each stage, and its last pole to every nearer work); a
+-- task from an older save with no priority: a build's.
 -- @param t table the task
 -- @return number, number
 function M.task_aged(t)
   if t.aged_from then
     return t.priority, math.max(0, game.tick - t.aged_from)
   end
-  local p = M.aged(t.priority or M.base(M.DEFAULT_KIND), t.created_tick)
-  return p, t.created_tick and (game.tick - t.created_tick) or 0
+  local since = t.given_tick or t.created_tick
+  return M.aged(t.priority or M.base(M.DEFAULT_KIND), since), since and (game.tick - since) or 0
 end
 
 -- A task's rank for her held items: its base priority (a defence build's above the other builds,
@@ -111,7 +115,9 @@ end
 
 -- The one order of her upkeep chores against a task whose turn is due (/fac_task_turn: it waited
 -- for its turn past its submitter's bound; factorio-ai src/rl/power_first.py): first a burner
--- about to go dry (t.comes_first "dry", P25) -- never held; then a task marked over the chores
+-- about to go dry (t.comes_first "dry", P25) -- never held, unless it feeds neither the plant nor
+-- the open restart of an item nobody makes (t.comes_first "dry_yields"): it goes after that restart
+-- (t.restarts: dead_restart.keep), before every other task --; then a task marked over the chores
 -- (t.turn_over_chores: P23's power, lab and first research -- the plant's build and repair, the
 -- first lab, the coal line that ends her hand-mining for the plant); then the plant's own fuel
 -- (t.comes_first "plant", P15) -- served first until such a task's wait reached its bound, one
@@ -119,19 +125,40 @@ end
 -- and the coal line, the real remedy, for good -- but once a chore was ended for such a task
 -- (due.chore_ended), one whose burners would run dry within the task's steps left (runs_dry_within)
 -- goes before its next step: a restart of many steps would end the boilers' fuelling at each turn
--- until the power failed; then by base priority (task_rank). Whether `chore` is an upkeep chore
--- that goes below the due task `due`.
+-- until the power failed -- that trip alone, her other chores stay below the task; then by base
+-- priority (task_rank). Whether `chore` is an upkeep chore
+-- that goes below the due task `due`, and why not when it does not: the one judge of it, its
+-- reason told to the task's submitter (task_pool_pick.mark_turn_due).
 -- @param chore table the chore's task
 -- @param due table the task whose turn is due
--- @return boolean
+-- @return boolean, string|nil, boolean|nil whether it goes below; when it does not, the reason and
+--   whether it goes first for this one trip only (the task's turn is given all the same)
 function M.chore_below(chore, due)
-  if chore.kind ~= M.UPKEEP_KIND or chore.comes_first == M.FIRST_DRY then
-    return false
+  if chore.kind ~= M.UPKEEP_KIND then
+    return false, "is no upkeep chore"
   end
-  if due.turn_over_chores == true then
-    return not (due.chore_ended and M.runs_dry_within(chore, due))
+  local first, over = chore.comes_first, due.turn_over_chores == true
+  local yields = first == M.FIRST_DRY_YIELDS and over and due.restarts ~= nil
+  if yields then
+    return true
   end
-  return not chore.comes_first and M.task_rank(chore) < M.task_rank(due)
+  if first == M.FIRST_DRY or first == M.FIRST_DRY_YIELDS then
+    return false, "is fuel that comes first (a burner about to go dry)"
+  end
+  if over then
+    if due.chore_ended and M.runs_dry_within(chore, due) then
+      return false, "feeds burners that would run dry within the task's steps left", true
+    end
+    return true
+  end
+  if first then
+    return false, "is the plant's own fuel, first but for power, the lab, its coal line and a restart"
+  end
+  local rank = M.task_rank(chore)
+  if rank >= M.task_rank(due) then
+    return false, string.format("ranks %g, not below it", rank)
+  end
+  return true
 end
 
 -- Tiles that count as one unit of distance in the nearness root (Zdendys: the nearness was too

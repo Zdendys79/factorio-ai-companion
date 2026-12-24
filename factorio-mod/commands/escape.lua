@@ -119,8 +119,9 @@ function M.traps(character, entity_name, position, direction, b)
   return flood(sx, sy, b, base) and not flood(sx, sy, b, with_box)
 end
 
--- A spot within `reach` of `position` she reaches now and from which, with the piece
--- standing, she still reaches outside the bounds -- the nearest to her -- or nil.
+-- A spot within `reach` of `position` she reaches now, can stand on and may stop at
+-- (stand_spot.stands_free) and from which, with the piece standing, she still reaches outside the
+-- bounds -- the nearest to her -- or nil.
 function M.safe_spot(character, entity_name, position, direction, b, reach)
   M.last_miss = nil
   local proto = prototypes.entity[entity_name]
@@ -135,11 +136,10 @@ function M.safe_spot(character, entity_name, position, direction, b, reach)
   local surf = character.surface
   for _, t in pairs(now) do
     local cx, cy = t[1] + 0.5, t[2] + 0.5
-    local inside = (cx > box[1] and cx < box[3] and cy > box[2] and cy < box[4])
-      -- (no belt, no rail: on a belt she is carried, on a rail a train hits her -- stand_spot)
-      or stand_spot.why_not(surf, { x = cx, y = cy }) ~= nil
+    local inside = cx > box[1] and cx < box[3] and cy > box[2] and cy < box[4]
     local d = math.sqrt((cx - position.x) ^ 2 + (cy - position.y) ^ 2)
-    if not inside and d <= reach - 1 then
+    -- (the engine's placement answers a wet shore tile as free, her walk onto it does not)
+    if not inside and d <= reach - 1 and stand_spot.stands_free(surf, { x = cx, y = cy }, character) then
       cands[#cands + 1] = { t = t, dist = (cx - p.x) ^ 2 + (cy - p.y) ^ 2 }
     end
   end

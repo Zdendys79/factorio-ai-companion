@@ -13,13 +13,12 @@
 --   moves the stop);
 -- - full_chests(c, off): the buffers of her force on her surface holding FILL_SHARE of what they
 --   may hold or more, that no inserter takes from (a chest emptied onto a belt or into a machine
---   feeds that consumer -- its plates are never taken), not the controller's own and not held off
---   in `off`, open to her (item_sources) -- [{e, item, n, d}], nearest to her first;
+--   feeds that consumer -- its plates are never taken), not held off in `off`, open to her
+--   (item_sources) -- [{e, item, n, d}], nearest to her first;
 -- - take_bound(item): what one trip takes from such a chest at most (TAKE_STACKS stacks).
 local u = require("commands.init")
 local roles = require("commands.chest_roles")
-local F = require("commands.upkeep_feeds")
-local Regs = require("commands.upkeep_feed_regs")
+local links = require("commands.machine_links")
 local Sources = require("commands.item_sources")
 local BackOff = require("commands.back_off")
 local pos_key = require("commands.map_keys").pos_key
@@ -29,15 +28,12 @@ local M = {}
 M.FILL_SHARE = 0.75 -- a buffer this full (of what its bar lets it hold) is emptied
 M.TAKE_STACKS = 8 -- what one trip takes from a buffer at most, in stacks of its item
 
--- Whether an inserter of the map round `chest` drops into it what it picks from a furnace.
+-- Whether an inserter drops into `chest` what it picks from a furnace.
 local function furnace_fills(chest)
-  local sources, box = F.sources_around(chest)
-  for _, ins in pairs(sources) do
-    if ins.type == "inserter" and F.drops_into(ins, box) then
-      local from = F.pickup_source(ins)
-      if from and from.valid and from.type == "furnace" then
-        return true
-      end
+  for _, source in ipairs(links.into(chest)) do
+    local from = source.type == "inserter" and links.source_of(source)
+    if from and from.type == "furnace" then
+      return true
     end
   end
   return false
@@ -70,7 +66,7 @@ end
 local function emptiable(r, off)
   local chest = r.entity
   local share, n = fill_of(chest, r.item)
-  if share < M.FILL_SHARE or Regs.own(chest) then
+  if share < M.FILL_SHARE then
     return nil
   end
   if BackOff.held(off, pos_key(chest.position) .. "|" .. r.item) then
@@ -79,7 +75,7 @@ local function emptiable(r, off)
   if not buffer_kind(r) or not Sources.open_place(chest) then
     return nil
   end
-  if F.picked_from(chest) or not furnace_fills(chest) then
+  if links.picked_from(chest) or not furnace_fills(chest) then
     return nil
   end
   return n

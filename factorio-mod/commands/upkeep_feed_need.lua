@@ -1,13 +1,15 @@
 -- What a furnace needs fed by hand (the feed upkeep, commands/upkeep_feed.lua -- its
 -- module header has the rules; factorio-ai docs/mod_upkeep_supply.md A): its recipe,
 -- its input's seconds left and their priority, the reasons it stands out of the feed,
--- the line that feeds it, a wrong item jamming its output.
+-- the line that feeds it and whether that ended its hand feeding for good (P4: judge_line),
+-- a wrong item jamming its output.
 local u = require("commands.init")
 local R = require("commands.reservations")
 local Free = require("commands.free_stock")
 local lines = require("commands.upkeep_lines")
 local N = require("commands.upkeep_need")
 local Regs = require("commands.upkeep_feed_regs")
+local Logs = require("commands.upkeep_logs")
 local Fit = require("commands.recipe_fit")
 local pos_key = require("commands.map_keys").pos_key
 
@@ -38,12 +40,8 @@ end
 
 -- The recipe a furnace smelts: get_recipe(), else previous_recipe (live 2.1: a furnace
 -- that ran keeps it -- {name, quality}), else the controller's registration; nil when
--- unknown; the registration OWN: false. (Also ore_furnace.lua: what a furnace smelts.)
+-- unknown. (Also ore_furnace.lua: what a furnace smelts.)
 function M.recipe_of(e)
-  local reg = Regs.get(e)
-  if reg == Regs.OWN then
-    return false
-  end
   local ok, r = pcall(e.get_recipe)
   if not ok then
     u.log_error(
@@ -61,7 +59,7 @@ function M.recipe_of(e)
   elseif type(pr) == "string" then
     name = pr
   end
-  name = name or reg
+  name = name or Regs.get(e)
   return name and prototypes.recipe[name] or nil
 end
 
@@ -193,16 +191,50 @@ local function on_foreign(b, key, e, item, why)
   end
 end
 
+-- Whether a belt ended the hand feeding of the furnace's input `key` for good (P4): marked once one is
+-- seen bringing the item (`belt`: lines.input_line's answer) -- a sparse belt is empty at many a scan
+-- --, and unmarked once no inserter into the furnace picks from a belt any more.
+local function belt_ended_it(b, key, belt)
+  if belt == lines.BRINGS then
+    b.brought[key] = true
+  elseif not belt then
+    b.brought[key] = nil
+  end
+  return b.brought[key] == true
+end
+
+-- Why: a save of an older version keeps the end of a furnace's hand feeding (P4) as a registration, not
+-- as the mark judge_line reads. What: that registration of the furnace `e`, smelting `item`, made its
+-- mark, whatever keeps it from being judged at this scan.
+local function carry_over_end(e, item, b)
+  if item and Regs.belt_ended(e) then
+    b.brought[pos_key(e.position) .. "|" .. item] = true
+  end
+end
+
+-- The fault of a line that delivers nothing into the furnace `e` whose hand feeding is over, told once
+-- in a while (`t`: the seconds its input lasts).
+local function tell_underfed(e, item, b, key, t, why)
+  Logs.log_once("underfed", b.cid, key, N.UNDERFED_LOG_TICKS, string.format(
+    "[UNDERFED] %s at %s: its %s line delivers nothing (%s), %.0f s of input left -- "
+      .. "not fed by hand: its line is to be repaired",
+    e.name, pos_key(e.position), item, table.concat(why, " "), t))
+end
+
 -- What feeds the furnace's input by line (lines.input_line): the verdict, its why and
--- whether she feeds it by hand. `t`: the seconds its input lasts.
+-- whether she feeds it by hand. `t`: the seconds its input lasts. A line that delivers nothing leaves
+-- the furnace to her hands only while no belt has brought the item yet and no drill of it drops into
+-- the furnace (P4: a furnace whose drill is dead is given a source, never hand-mined ore).
 local function judge_line(e, item, b, key, t)
   local seen_line = b.lines[key]
   if seen_line and game.tick - seen_line < M.LINE_RECHECK_TICKS then
     return nil, nil, false
   end
   b.lines[key] = nil
-  local line, why = lines.input_line(e, item, b.picks)
-  if line == "line" then
+  local line, why, belt = lines.input_line(e, item, b.picks)
+  local over = belt_ended_it(b, key, belt) or line == "drill_dry"
+  if line == "line" or line == "surplus" then
+    -- (its own surplus chest feeds it -- P9: it smelts only what is put away, not hers)
     on_line(b, key)
     return line, why, false
   elseif line == "mined_out" then
@@ -211,25 +243,24 @@ local function judge_line(e, item, b, key, t)
   elseif line == "foreign" then
     on_foreign(b, key, e, item, why)
     return line, why, false
-  elseif line == "surplus" then
-    -- (its own surplus chest feeds it -- P9: it smelts only what is put away, not hers)
-    on_line(b, key)
-    return line, why, false
-  elseif line == "dry" then
-    b.down[key] = b.down[key] or game.tick
-    -- (two scans in a row delivering nothing, and its input running low)
-    if b.down[key] == game.tick or t >= N.LINE_DRY_S then
-      return line, why, false
-    end
-  else
+  elseif line ~= "dry" and not over then
     b.down[key] = nil
+    return line, why, true
   end
-  return line, why, true
+  b.down[key] = b.down[key] or game.tick
+  -- (two scans in a row delivering nothing, and its input running low)
+  if b.down[key] == game.tick or t >= N.LINE_DRY_S then
+    return line, why, false
+  end
+  if over then
+    tell_underfed(e, item, b, key, t, why)
+  end
+  return line, why, not over
 end
 
 -- A furnace's feed need {key, e, item, p, t, want, gap (what it lacks to full), raw,
 -- line, why} or nil. `b`: the companion's books {down, lines, mine, picks, filling,
--- mined};
+-- mined, foreign}, her id (cid) and the surface's marks of the inputs a belt brought (brought);
 -- `seen`: the keys judged this scan; `c`: the companion (her free stock
 -- of a smelted input).
 local function feed_need(e, recipe, b, seen, c)
@@ -290,18 +321,14 @@ end
 local NEVER_BY_HAND = { ["steel-plate"] = true }
 
 -- The furnace `e`'s need: a clear of a wrong output item, a feed, or nil. Registers the
--- furnace in `unknown` when it cannot tell what it smelts, in `owned` when the
--- controller loads it itself. `inv`: her main inventory.
-function M.need_of(e, b, seen, c, inv, unknown, owned)
+-- furnace in `unknown` when it cannot tell what it smelts. `inv`: her main inventory.
+function M.need_of(e, b, seen, c, inv, unknown)
   local recipe = M.recipe_of(e)
   if recipe == nil then
     unknown[pos_key(e.position)] = game.tick
     return nil
   end
-  if not recipe then
-    owned[pos_key(e.position)] = true
-    return nil
-  end
+  carry_over_end(e, input_of(recipe), b)
   local bad, n = wrong_output(e, recipe)
   if bad then
     local key = pos_key(e.position) .. "|clear"

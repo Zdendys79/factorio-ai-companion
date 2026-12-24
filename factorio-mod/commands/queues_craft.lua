@@ -1,18 +1,22 @@
--- AI Companion -- CRAFT queue (2026-07-19 size-refactor split out of queues.lua).
--- Fully self-contained: owns storage.craft_queues exclusively, no cross-section calls.
-
+-- Her hand crafts under way: the one place a craft of hers is begun, watched, ended and booked.
+--
+-- Why: P3 counts what she really made by hand, and the engine fires no craft research trigger for
+-- a scripted craft. A craft begun beside this book is missing from the count; one booked as it
+-- begins counts what her death or a stop takes back, and researches what is not made yet.
+-- What: storage.craft_queues[cid] = {[recipe] = run}, no entry while she crafts nothing. Her own
+-- crafting queue takes a run whole and crafts it in game time while she walks and places. A run is
+-- booked (hand_crafts: her count, the research triggers) once her queue holds none of its recipe
+-- any more, for what was made of it. A run past its deadline is told as over (a craft whose result
+-- finds no room stands still) and stays recorded until it leaves her queue.
+--   run = {recipe, target (crafts), crafted (made so far), deadline (tick), force}
 local HandCrafts = require("commands.hand_crafts")
 local core = require("commands.queues_core")
 
 local M = {}
 
 local MIN_ACTION_TICKS = 30
-
--- A craft run starts at once: her own crafting queue takes the whole count and crafts it in
--- game time while she walks and places. The queue record watches its own recipe in her queue:
--- the run ends when none of it is queued any more, or at its deadline (its own crafting time,
--- doubled for the intermediates the game queues before it, plus a margin). What was made is
--- counted at the end -- the research triggers and the hand-craft book get only real crafts.
+-- A run's deadline: its own crafting time, doubled for the intermediates the game queues before
+-- it, after the runs ahead of it, plus this margin.
 local DEADLINE_MARGIN_TICKS = 1200
 
 -- How many of `recipe` her crafting queue still holds (the intermediates the game queued for
@@ -27,128 +31,177 @@ function M.queued_of(c, recipe)
   return n
 end
 
--- The run's end: what was made booked once -- its target less what of it is still queued
--- (her queue is first in, first out: what is left of the recipe is the newest, this run's).
-local function finish(cid, q, c)
-  local made = q.target - math.min(q.target, M.queued_of(c, q.recipe))
-  if made > 0 then
-    -- headless: fire craft-item research triggers the scripted craft would otherwise miss
-    HandCrafts.fire_triggers(c.entity.force, q.recipe, made)
-    HandCrafts.note(cid, q.recipe, made)
+-- Her runs by recipe, or nil; an older save's single record is read as her one run.
+local function runs_of(cid)
+  local runs = storage.craft_queues[cid]
+  if runs and type(runs.recipe) == "string" then
+    runs = { [runs.recipe] = runs }
+    storage.craft_queues[cid] = runs
   end
-  q.crafted = made
-  q.run_end_tick = game.tick
+  return runs
 end
 
+-- What is made of `run` read from her queue (first in, first out: what is left of the recipe is
+-- the newest, this run's). Kept on the run, so it is known when she has no body any more.
+local function see(c, run)
+  run.crafted = run.target - math.min(run.target, M.queued_of(c, run.recipe))
+  run.force = c.entity.force
+end
+
+-- What was made of `run` as last seen, booked once: the run goes on with the rest.
+local function book(cid, run)
+  local made = run.crafted
+  if made < 1 then
+    return
+  end
+  HandCrafts.fire_triggers(run.force, run.recipe, made)
+  HandCrafts.note(cid, run.recipe, made)
+  run.target, run.crafted = run.target - made, 0
+end
+
+-- Why `count` crafts of `recipe` cannot be begun by `c`, or nil.
+local function refusal(c, recipe, count)
+  if not prototypes.recipe[recipe] then
+    return "Unknown recipe: " .. recipe
+  end
+  if not (count and count >= 1) then
+    return "Nothing to craft: " .. tostring(count) .. " " .. recipe .. " asked"
+  end
+  local unlocked = c.entity.force.recipes[recipe]
+  if not (unlocked and unlocked.enabled) then
+    return "Recipe not unlocked yet: " .. recipe
+  end
+  if c.entity.get_craftable_count(recipe) < 1 then
+    return "Missing ingredients"
+  end
+  return nil
+end
+
+-- The tick the last of `runs` is due, or now: her queue comes to a new craft after them.
+local function queue_due(runs)
+  local due = game.tick
+  for _, run in pairs(runs) do
+    due = math.max(due, (run.deadline or 0) - DEADLINE_MARGIN_TICKS)
+  end
+  return due
+end
+
+-- `count` crafts of `recipe` begun (at most what she holds the ingredients of): {started, recipe,
+-- target = crafts begun by this call, ticks_per}, or {error}.
 function M.start_craft(cid, recipe, count)
   local c = core.valid_companion(cid)
   if not c then
     return { error = "Invalid companion" }
   end
-
-  local proto = prototypes.recipe[recipe]
-  if not proto then
-    return { error = "Unknown recipe: " .. recipe }
-  end
-  if not (count and count >= 1) then
-    return { error = "Nothing to craft: " .. tostring(count) .. " " .. recipe .. " asked" }
+  local why = refusal(c, recipe, count)
+  if why then
+    return { error = why }
   end
 
-  local unlocked = c.entity.force.recipes[recipe]
-  if not (unlocked and unlocked.enabled) then
-    return { error = "Recipe not unlocked yet: " .. recipe }
-  end
-  local craftable = c.entity.get_craftable_count(recipe)
-  if craftable < 1 then
-    return { error = "Missing ingredients" }
-  end
-
-  -- (a run still recorded is booked now: one record a companion; of the same recipe, what
-  -- it still has queued is carried into this run, the rest booked)
-  local old = storage.craft_queues[cid]
-  local carried = 0
-  if old and old.recipe == recipe then
-    carried = math.min(old.target, M.queued_of(c, recipe))
-    old.target = old.target - carried
-  end
-  if old then
-    finish(cid, old, c)
-  end
-  local actual = math.min(count, craftable)
-  local ticks = math.max(MIN_ACTION_TICKS, (proto.energy or 0.5) * 60)
-  local queued = c.entity.begin_crafting { recipe = recipe, count = actual }
+  local runs = runs_of(cid) or {}
+  local run = runs[recipe] or { recipe = recipe, target = 0 }
+  see(c, run)
+  book(cid, run) -- (what an earlier run of the recipe made; its rest is this run's too)
+  local crafts = math.min(count, c.entity.get_craftable_count(recipe))
+  local queued = c.entity.begin_crafting { recipe = recipe, count = crafts }
   if queued < 1 then
     return { error = "Crafting could not start: " .. recipe }
   end
 
-  storage.craft_queues[cid] = {
-    recipe = recipe,
-    target = queued + carried,
-    crafted = 0,
-    ticks_per = ticks,
-    tick_start = game.tick,
-    -- run_start_tick: a stable whole-run marker for the action-timing instrumentation
-    -- (the entry is deleted the same tick the run ends, see tick_craft_queues)
-    run_start_tick = game.tick,
-    deadline = game.tick + 2 * (queued + carried) * ticks + DEADLINE_MARGIN_TICKS,
-  }
-
+  local ticks = math.max(MIN_ACTION_TICKS, (prototypes.recipe[recipe].energy or 0.5) * 60)
+  run.target = run.target + queued
+  run.deadline = queue_due(runs) + 2 * queued * ticks + DEADLINE_MARGIN_TICKS
+  runs[recipe] = run
+  storage.craft_queues[cid] = runs
   return { started = true, recipe = recipe, target = queued, ticks_per = ticks }
 end
 
-function M.tick_craft_queues()
-  core.process_queue("craft_queues", function(cid, q, c)
-    -- while her queue holds the run's recipe the universal stale backstop must not count the
-    -- flat inventory against the run (a batch's first product can be more than its stale
-    -- limit away)
-    if M.queued_of(c, q.recipe) > 0 and game.tick < (q.deadline or 0) then
-      q._stale_ticks = 0
-      return false
+-- Companion `cid`'s runs one pass on: those her queue holds no more end, and all of them once she
+-- has no body -- booked for what was made by then.
+local function advance(cid)
+  local c = core.valid_companion(cid)
+  local runs = runs_of(cid)
+  for recipe, run in pairs(runs) do
+    if c then
+      see(c, run)
     end
-    finish(cid, q, c)
-    return true
-  end)
+    if not c or run.crafted >= run.target then
+      book(cid, run)
+      runs[recipe] = nil
+    end
+  end
+  if next(runs) == nil then
+    storage.craft_queues[cid] = nil
+  end
 end
 
-function M.get_craft_status(cid)
-  local q = storage.craft_queues[cid]
-  if not q then
+function M.tick_craft_queues()
+  for cid in pairs(storage.craft_queues or {}) do
+    advance(cid)
+  end
+end
+
+-- The run her queue comes to last, or nil.
+local function newest(runs)
+  local last = nil
+  for _, run in pairs(runs) do
+    if not last or (run.deadline or 0) > (last.deadline or 0) then
+      last = run
+    end
+  end
+  return last
+end
+
+-- How her run of `recipe` stands (nil: her newest run); not active once it ended or is overdue.
+function M.get_craft_status(cid, recipe)
+  local runs = runs_of(cid) or {}
+  local run = runs[recipe]
+  if recipe == nil then
+    run = newest(runs)
+  end
+  if not run or game.tick >= (run.deadline or 0) then
     return { active = false }
   end
   return {
     active = true,
-    recipe = q.recipe,
-    crafted = q.crafted,
-    target = q.target,
-    progress = math.min(
-      100,
-      math.floor((game.tick - q.tick_start) / (q.ticks_per * math.max(1, q.target)) * 100)
-    ),
-    run_start_tick = q.run_start_tick,
-    run_end_tick = q.run_end_tick,
+    recipe = run.recipe,
+    crafted = run.crafted,
+    target = run.target,
+    progress = math.floor(run.crafted / math.max(1, run.target) * 100),
   }
 end
 
+-- The crafts of `runs` still in her queue cancelled, from the back (the ingredients return).
+local function cancel(c, runs)
+  for i = c.entity.crafting_queue_size, 1, -1 do
+    local queue = c.entity.crafting_queue
+    local item = queue and queue[i]
+    if item and runs[item.recipe] and not item.prerequisite then
+      c.entity.cancel_crafting { index = item.index, count = item.count }
+    end
+  end
+end
+
+-- Every run of hers ended: what was made booked, the rest cancelled. {stopped, crafted}.
 function M.stop_craft(cid)
-  local q = storage.craft_queues[cid]
-  if not q then
+  local runs = runs_of(cid)
+  if not runs then
     return { stopped = false }
   end
   local c = core.valid_companion(cid)
-  if c then
-    -- the run's own crafts still queued end with it, from the back (the ingredients return);
-    -- what was made is booked, other crafts in her queue stay
-    for i = c.entity.crafting_queue_size, 1, -1 do
-      local cq = c.entity.crafting_queue
-      local item = cq and cq[i]
-      if item and item.recipe == q.recipe and not item.prerequisite then
-        c.entity.cancel_crafting { index = item.index, count = item.count }
-      end
+  local crafted = 0
+  for _, run in pairs(runs) do
+    if c then
+      see(c, run)
     end
-    finish(cid, q, c)
+    crafted = crafted + run.crafted
+    book(cid, run)
+  end
+  if c then
+    cancel(c, runs)
   end
   storage.craft_queues[cid] = nil
-  return { stopped = true, crafted = q.crafted }
+  return { stopped = true, crafted = crafted }
 end
 
 return M

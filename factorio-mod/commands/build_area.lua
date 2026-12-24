@@ -79,6 +79,12 @@ function M.outside(name, pos, dir)
   return not (M.REACH_KINDS[name] and in_reach(pos, hw, hh) and (CROSSING[name] or not on_ring(pos, hw, hh)))
 end
 
+-- Whether an `entity_name` of the companion `c` is the scout's chest for what she gathers on her way:
+-- her spiral leads her outside the build area, so her chest has no such bound (P8, scout_surplus.lua).
+function M.scouts_chest(c, entity_name)
+  return c.role == "scout" and entity_name == "wooden-chest"
+end
+
 -- The failure text for a placement outside the build area, or nil inside it.
 function M.refusal(name, pos, dir)
   if not M.outside(name, pos, dir) then

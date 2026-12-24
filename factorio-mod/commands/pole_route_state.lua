@@ -1,6 +1,10 @@
 -- AI Companion -- the state of one pole route search (commands/pole_route.lua): made from
 -- the parameters of /fac_pole_route_start (each checked, an error named), and ended with
--- its reason. Also the tile key and the constants the search and its parameters share.
+-- its reason. Also the tile key and the constants the search and its parameters share, and the
+-- dangers its spots lay in.
+local hold_refusal = require("commands.task_pool_hold_refusal")
+local step_cause = require("commands.step_cause")
+
 local M = {}
 
 M.HOP_MARGIN = 0.1 -- a hop stays this far inside the wire reach
@@ -221,6 +225,18 @@ function M.new_search(p)
     s.avoid[key(math.floor(gx), math.floor(gy))] = true
   end
   return s
+end
+
+-- Whether the pole's `centre` lies in a danger: counted in the search `s`, the first one kept as its
+-- cause (step_cause.lua) -- a route none was found for names it, its danger's end frees it (P28).
+function M.in_danger(surf, s, centre)
+  local why, danger = hold_refusal.place_danger(surf.index, centre)
+  if not why then
+    return false
+  end
+  s.danger = (s.danger or 0) + 1
+  s.cause = s.cause or step_cause.danger(step_cause.IN_IT, centre, danger)
+  return true
 end
 
 -- The search ended: its reason, route and start kept, its working state dropped.

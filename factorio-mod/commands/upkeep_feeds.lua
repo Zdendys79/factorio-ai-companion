@@ -3,12 +3,10 @@
 -- supplies a production or a chest no belt with that material reaches yet).
 local u = require("commands.init")
 local roles = require("commands.chest_roles")
-local nearest = require("commands.nearest")
+local links = require("commands.machine_links")
 
 local M = {}
 
--- a source whose drop position lies within this many tiles of a box drops into it
-local FEED_MARGIN = 0.3
 -- the chests she fills: plain containers (logistic chests are the robots' to supply)
 local CHEST_TYPES = { container = true }
 -- the other chests an inserter may pick from: judged by what they hold, never hers
@@ -20,19 +18,6 @@ local OTHER_STORES = {
 }
 -- the vehicles an inserter may unload, with their inventory
 local VEHICLE_STORES = { ["cargo-wagon"] = defines.inventory.cargo_wagon, car = defines.inventory.car_trunk }
--- a source's pickup entity is searched within this radius of its pickup position
-local PICKUP_RADIUS = 0.6
--- what is never a pickup source (review: a ghost or a corpse at the spot made the
--- inserter count as a supply line)
-local NOT_SOURCES = {
-  resource = true,
-  ["entity-ghost"] = true,
-  ["tile-ghost"] = true,
-  character = true,
-  corpse = true,
-  ["character-corpse"] = true,
-  ["item-request-proxy"] = true,
-}
 -- the belts whose lanes tell what an inserter picking from them carries
 local BELT_TYPES = {
   ["transport-belt"] = true,
@@ -96,63 +81,17 @@ local function makes_fuel(machine)
   return false
 end
 
--- Whether `src` drops into `box` (its drop position within FEED_MARGIN of the box).
-local function drops_into(src, box)
-  local d = src.drop_position
-  return d ~= nil
-    and d.x >= box.left_top.x - FEED_MARGIN
-    and d.x <= box.right_bottom.x + FEED_MARGIN
-    and d.y >= box.left_top.y - FEED_MARGIN
-    and d.y <= box.right_bottom.y + FEED_MARGIN
-end
-
--- The inserters and drills around a box (3 tiles out).
-local function sources_around(entity)
-  local box = entity.bounding_box
-  local area = {
-    { box.left_top.x - 3, box.left_top.y - 3 },
-    { box.right_bottom.x + 3, box.right_bottom.y + 3 },
-  }
-  return entity.surface.find_entities_filtered { area = area, type = { "inserter", "mining-drill" } }, box
-end
-
--- The entity standing at an inserter's spot `p`: one whose box holds it (a 2x2 furnace's
--- centre lies 0.7 from it -- live: an iron furnace feeding a steel furnace was no source by
--- a radius search), else the nearest within PICKUP_RADIUS, of no type in `skip`; or nil.
-local function standing_at(ins, p, skip)
-  local function is_one(s)
-    return s.valid and s ~= ins and not NOT_SOURCES[s.type] and s.type ~= skip
-  end
-  local surface = ins.surface
-  return nearest.closest_in(surface.find_entities_filtered { position = p }, p, is_one)
-    or nearest.closest_in(surface.find_entities_filtered { position = p, radius = PICKUP_RADIUS }, p, is_one)
-end
-
--- The entity an inserter picks up from, or nil.
-local function pickup_source(ins)
-  return standing_at(ins, ins.pickup_position)
-end
-
--- The entity an inserter drops into, read from the ground (drop_target is nil until it acted:
--- a new or unpowered one), or nil -- an item it dropped on the ground is none.
-local function drop_into(ins)
-  return standing_at(ins, ins.drop_position, "item-entity")
-end
-
 -- What fills the chest: "fuel" (an inserter or a fuel-mining drill drops into it -- a
 -- supply of its own: a belt line, a coal pair v2's drill; live: an emptied fuel chest
 -- had coal back before any task), "ore" (only drills mining no fuel -- an ore buffer,
 -- review: no fuel chest, coal is not to go into it), or nil (nothing: hers to fill).
 local function chest_filled_by(chest)
-  local sources, box = sources_around(chest)
   local ore = false
-  for _, src in pairs(sources) do
-    if drops_into(src, box) then
-      if src.type == "inserter" or M.mines_fuel(src) then
-        return "fuel"
-      end
-      ore = true
+  for _, src in ipairs(links.into(chest)) do
+    if src.type == "inserter" or M.mines_fuel(src) then
+      return "fuel"
     end
+    ore = true
   end
   return ore and "ore" or nil
 end
@@ -338,7 +277,7 @@ end
 -- An inserter (or other non-drill source) dropping into the burner `e`, judged by what it
 -- picks up from.
 local function judge_inserter(f, seen, src, e)
-  local from = pickup_source(src)
+  local from = links.source_of(src)
   local chest = from and CHEST_TYPES[from.type]
   -- (a chest a drill mining no fuel fills is an ore buffer: no fuel feed)
   local filled = chest and chest_filled_by(from)
@@ -361,8 +300,48 @@ local function judge_inserter(f, seen, src, e)
   end
 end
 
+-- Whether the coal drill `drill` feeds `burner`: it drops into it, or into a chest an inserter hands
+-- it from (the chest-fed pair).
+local function drill_feeds(drill, burner)
+  if links.drops_into(drill, burner) then
+    return true
+  end
+  local chest = links.target_of(drill)
+  for _, ins in ipairs(chest and CHEST_TYPES[chest.type] and links.out_of(chest) or {}) do
+    if links.target_of(ins) == burner then
+      return true
+    end
+  end
+  return false
+end
+
+-- The drills behind the fuel source `src` of a burner: itself, or those that fill the chest it takes from.
+local function drills_behind(src)
+  if src.type == "mining-drill" then
+    return { src }
+  end
+  local from = links.source_of(src)
+  return from and CHEST_TYPES[from.type] and links.into(from) or {}
+end
+
+-- The partner of the coal drill `e` in a pair, or nil: the coal drill among its fuel's `sources` that
+-- lives on e's coal in turn (factorio-ai P4: a pair needs no refuelling).
+local function pair_partner(e, sources)
+  if e.type ~= "mining-drill" or not M.mines_fuel(e) then
+    return nil
+  end
+  for _, src in ipairs(sources) do
+    for _, drill in ipairs(drills_behind(src)) do
+      if drill ~= e and drill.type == "mining-drill" and M.mines_fuel(drill) and drill_feeds(e, drill) then
+        return drill
+      end
+    end
+  end
+  return nil
+end
+
 -- What feeds the burner its fuel: {other, other_ok, why, chests, chest_ok, chest_waits,
--- chest_why} (chest_waits: chest_ok only because its inserter waits for the slot to
+-- chest_why, partner} (chest_waits: chest_ok only because its inserter waits for the slot to
 -- empty -- waits_for_slot -- the LINE_MIN_ITEMS rule not applied).
 -- - other: a supply line of its own -- an inserter from a belt or a chest an inserter
 --   / a fuel-mining drill fills (unless it carries only items that are no fuel: an ore
@@ -377,22 +356,19 @@ end
 --   nothing) inserters feed it from -- hers to fill -- nearest first;
 -- - chest_ok: one of the inserters from them supplies it and its fuel slot holds at
 --   least LINE_MIN_ITEMS, or one waits only for its slot to empty (waits_for_slot --
---   chest_waits, the slot's count not judged); chest_why: what does not supply.
+--   chest_waits, the slot's count not judged); chest_why: what does not supply;
+-- - partner: the drill of its pair (pair_partner), nil for any other burner.
 -- An iron drill's ore, an inserter from an ore belt, an ore chest, an ore buffer or a
 -- furnace making plates is no fuel feed: such a burner counts as having none.
 function M.feeds(e)
-  local sources, box = sources_around(e)
   local f = { other = false, other_ok = false, why = nil, chests = {}, chest_ok = false }
-  local seen = {}
-  for _, src in pairs(sources) do
-    if src ~= e and drops_into(src, box) then
-      if src.type == "mining-drill" then
-        if M.mines_fuel(src) then
-          note_line(f, src)
-        end
-      else
-        judge_inserter(f, seen, src, e)
-      end
+  local seen, sources = {}, links.into(e)
+  f.partner = pair_partner(e, sources)
+  for _, src in ipairs(sources) do
+    if src.type ~= "mining-drill" then
+      judge_inserter(f, seen, src, e)
+    elseif M.mines_fuel(src) then
+      note_line(f, src)
     end
   end
   local n = e.burner.inventory.get_item_count()
@@ -409,34 +385,18 @@ function M.feeds(e)
 end
 
 -- the burners a chest feeds through its inserters
-local FED_TYPES = { "furnace", "mining-drill", "boiler" }
-
--- The burner of the inserter's force it drops into (the nearest covering its drop position), or nil.
-local function fed_burner(ins)
-  local d = ins.drop_position
-  local covering = ins.surface.find_entities_filtered {
-    area = { { d.x - 0.1, d.y - 0.1 }, { d.x + 0.1, d.y + 0.1 } },
-    type = FED_TYPES,
-    force = ins.force,
-  }
-  return nearest.closest_in(covering, d, function(b)
-    return b.burner ~= nil
-  end)
-end
+local FED_TYPES = { furnace = true, ["mining-drill"] = true, boiler = true }
 
 -- The burners (furnace, mining drill, boiler) the inserters picking up from the chest
 -- drop into -- all that the chest feeds (review: a group of only the burners under the
 -- scan's cheap check overrated its time left), each once.
 function M.chest_burners(chest)
   local out, seen = {}, {}
-  local sources = sources_around(chest)
-  for _, ins in pairs(sources) do
-    if ins.type == "inserter" and pickup_source(ins) == chest then
-      local best = fed_burner(ins)
-      if best and not seen[best.unit_number or best] then
-        seen[best.unit_number or best] = true
-        out[#out + 1] = best
-      end
+  for _, ins in ipairs(links.out_of(chest)) do
+    local into = links.target_of(ins)
+    if into and FED_TYPES[into.type] and into.burner and not seen[into.unit_number or into] then
+      seen[into.unit_number or into] = true
+      out[#out + 1] = into
     end
   end
   return out
@@ -454,7 +414,7 @@ function M.inserter_self_fed(ins)
   if held and held.valid_for_read and is_fuel(held.name) then
     return true
   end
-  local from = pickup_source(ins)
+  local from = links.source_of(ins)
   if not from then
     return false
   end
@@ -475,24 +435,6 @@ function M.inserter_self_fed(ins)
   return kind == "fuel" or (kind == "empty" and not holds_no_fuel(ins))
 end
 
--- Whether the inserter `ins` picks up from `e` and delivers it somewhere; one with nothing
--- at its drop spot (its chest gone) feeds nothing. The one test of picked_from and of
--- Python's makers read (rebuild_bootstrap.MAKERS_LUA, through remote "fac_feeds").
-function M.takes_from(ins, e)
-  return ins.type == "inserter" and pickup_source(ins) == e and drop_into(ins) ~= nil
-end
-
--- Whether an inserter takes from the chest (or machine) on to a machine or a line: "may she
--- take from this output", the one answer every taker asks.
-function M.picked_from(chest)
-  for _, ins in pairs(sources_around(chest)) do
-    if M.takes_from(ins, chest) then
-      return true
-    end
-  end
-  return false
-end
-
 -- Whether a mining drill mines `item` (its resource's products hold it).
 function M.mines_item(drill, item)
   local res = drill.mining_target
@@ -507,9 +449,8 @@ end
 
 -- Whether a drill mining `item` drops into the chest (its output chest).
 local function drill_fills(chest, item)
-  local sources, box = sources_around(chest)
-  for _, src in pairs(sources) do
-    if src.type == "mining-drill" and drops_into(src, box) and M.mines_item(src, item) then
+  for _, src in ipairs(links.into(chest)) do
+    if src.type == "mining-drill" and M.mines_item(src, item) then
       return true
     end
   end
@@ -543,7 +484,7 @@ function M.store_share(chest, item)
   if by_role then
     return by_role
   end
-  if not M.picked_from(chest) then
+  if not links.picked_from(chest) then
     return n
   end
   if is_fuel(item) and drill_fills(chest, item) then
@@ -559,7 +500,7 @@ function M.is_store(chest, item)
   if by_role ~= nil then
     return by_role
   end
-  if not M.picked_from(chest) then
+  if not links.picked_from(chest) then
     return true
   end
   return is_fuel(item) and drill_fills(chest, item)
@@ -576,13 +517,10 @@ function M.inventory_fuel(inv)
 end
 
 -- (shared with the feed upkeep's input lines, commands/upkeep_lines.lua)
-M.drops_into = drops_into
-M.sources_around = sources_around
-M.pickup_source = pickup_source
 M.supplying = supplying
 M.status_name = status_name
 M.BELT_TYPES = BELT_TYPES
-remote.add_interface("fac_feeds", { takes_from = M.takes_from })
+remote.add_interface("fac_feeds", { takes_from = links.takes_from })
 
 -- Whether a drill's resource is gone: its status says so, or no resource lies in its
 -- mining area (0.16.188: a burner drill mined out while it had no fuel -- her hand

@@ -12,6 +12,8 @@
 --   0, 30 and 60 degrees towards its rear -- a flight's first candidate ways (combat_flight.goal
 --   judges them as every other: free end, known ground, nests, waves, failed places, threat);
 --   else none;
+-- - across(e, group, hx, hy): the unit vector across the run (hx, hy) of `group` on her own side of
+--   its line;
 -- - cover(points, q): how many of `points` (our armed turrets) stand within a gun turret's range
 --   of `q` (its prototype's attack range; it counts itself).
 local u = require("commands.init")
@@ -37,6 +39,14 @@ local function heading(record, wave, group)
   return dx, dy
 end
 
+function M.across(e, group, hx, hy)
+  local p, nx, ny = e.position, -hy, hx
+  if (p.x - group.x) * nx + (p.y - group.y) * ny < 0 then
+    return -nx, -ny
+  end
+  return nx, ny
+end
+
 function M.side_ways(e, group)
   if not (group.units and #group.units > 0 and group.x) then
     return {}
@@ -50,11 +60,7 @@ function M.side_ways(e, group)
   if not hx then
     return {}
   end
-  local p = e.position
-  local nx, ny = -hy, hx -- (across its heading)
-  if (p.x - group.x) * nx + (p.y - group.y) * ny < 0 then
-    nx, ny = -nx, -ny -- (her own side of its line)
-  end
+  local nx, ny = M.across(e, group, hx, hy)
   local out = {}
   for _, degrees in ipairs(TURNS) do
     local a = math.rad(degrees)

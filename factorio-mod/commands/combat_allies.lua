@@ -30,6 +30,7 @@ local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local safety = require("commands.nest_safety")
 local nest_clear = require("commands.nest_clear")
+local rest = require("commands.combat_rest")
 
 local M = {}
 
@@ -40,8 +41,9 @@ end
 
 -- Whether member `cid` fights beside `by` now or comes when called: in the fight one of them
 -- called the other to (a standing call between the two), else held by nothing of her own --
--- none of her loop's states but a walk to the base's defence (a call outranks it:
--- combat_defend.goal) and no nest clearing owning her (its order is the group's: combat_errand).
+-- none of her loop's states but her steps aside (out of no rest: combat_rest.under_way) or a walk to the
+-- base's defence (a call outranks it: combat_defend.goal) and no nest clearing owning her (its order is
+-- the group's: combat_errand).
 local function comes(cid, by)
   local rec = storage.combat_loop and storage.combat_loop[cid]
   local mine, theirs = calls()[cid], calls()[by]
@@ -49,7 +51,8 @@ local function comes(cid, by)
   if linked and rec and rec.state == "engage" then
     return true
   end
-  return (rec == nil or rec.state == "defend") and not nest_clear.owns(cid)
+  local free = rec == nil or rec.state == "defend" or rec.state == "aside"
+  return free and not rest.under_way(rec) and not nest_clear.owns(cid)
 end
 
 -- The seconds member `m` takes to bring her gun's range to `group`'s centre, or nil when she

@@ -11,7 +11,7 @@
 -- pick-up, task_pool_remove.lua: its contents and the chest go into her inventory); then the
 -- belt NAME is placed on its spot facing `dir` (north, east, south, west) from her inventory.
 -- When the belt cannot stand there, the chest is put back on its spot with the contents it held
--- and its role (chest_roles), and the step fails with the reason. Nothing is touched when she
+-- and its role and feed mark (chest_roles), and the step fails with the reason. Nothing is touched when she
 -- holds no belt or the chest is not there.
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
@@ -39,11 +39,10 @@ end
 
 -- What the chest holds and its role, kept for its putting back.
 local function snapshot(chest)
-  local r = chest_roles.get(chest)
   return {
     name = chest.name,
     contents = chest.get_inventory(defines.inventory.chest).get_contents(),
-    role = r and { role = r.role, item = r.item, at = r.at } or nil,
+    role = chest_roles.words_of(chest),
   }
 end
 
@@ -75,7 +74,7 @@ local function put_back(c, pos, saved)
     end
   end
   if saved.role then
-    local _, err = chest_roles.set(chest, saved.role.role, saved.role.item, saved.role.at)
+    local _, err = chest_roles.apply(chest, saved.role)
     if err then
       u.log_error("swap_belt: the chest's role not put back: " .. tostring(err), "task_pool")
     end
@@ -83,30 +82,30 @@ local function put_back(c, pos, saved)
   return true
 end
 
--- The belt placed on `pos` once the chest is gone: ok, err.
+-- The belt placed on `pos` once the chest is gone: ok, err, its cause (step_cause.lua).
 local function place_belt(c, t, step, pos)
   local spec = { name = step.belt, position = pos, direction = defines.direction[DIRS[step.dir + 1]] }
-  local belt, why = piece_place.put(c.entity, spec, step.belt, 1)
+  local belt, why, cause = piece_place.put(c.entity, spec, step.belt, 1)
   if not belt then
-    return false, "swap_belt: " .. why
+    return false, "swap_belt: " .. why, cause
   end
   ledger.put_down(t, belt)
   return true, nil
 end
 
--- The pick-up's end: the belt placed, or the chest put back. ok, err.
+-- The pick-up's end: the belt placed, or the chest put back. ok, err, its cause.
 local function finish(c, active, t, step, pos)
   local res, saved = active.remove_result, active.swap_saved
   active.remove_result, active.swap_saved = nil, nil
   if not res.ok then
-    return false, "swap_belt: the chest not picked up: " .. tostring(res.err)
+    return false, "swap_belt: the chest not picked up: " .. tostring(res.err), res.cause
   end
-  local ok, err = place_belt(c, t, step, pos)
+  local ok, err, cause = place_belt(c, t, step, pos)
   if ok then
     return true, nil
   end
   local back = put_back(c, pos, saved) and "the chest put back" or "the chest NOT put back"
-  return false, err .. " -- " .. back
+  return false, err .. " -- " .. back, cause
 end
 
 -- The step: begun (the chest's pick-up) or, the pick-up ended, finished. ok, err.

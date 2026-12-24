@@ -12,6 +12,8 @@
 -- its first plate). No machine's feed is guessed.
 --
 --   working(force, surface, item) -> boolean
+--   loaded(furnace, item) -> whether it holds an ingredient it makes `item` from, fuel or none
+--   ores_of(force, surface, items) -> {[name] = true}: what our furnaces there make the items from
 
 local base_map = require("commands.base_map")
 local Fit = require("commands.recipe_fit")
@@ -89,9 +91,21 @@ local function crafting(e, item)
 end
 
 -- Whether furnace `e` holds an ingredient it makes `item` from.
-local function loaded(e, item)
+function M.loaded(e, item)
   local input = e.get_inventory(defines.inventory.crafter_input)
   return input ~= nil and holds_ore(e, input, item)
+end
+
+function M.ores_of(force, surface, items)
+  local ores = {}
+  for _, furnace in ipairs(base_map.find { surface = surface, force = force, type = "furnace" }) do
+    for _, item in ipairs(items) do
+      for name in pairs(inputs_of(furnace, item)) do
+        ores[name] = true
+      end
+    end
+  end
+  return ores
 end
 
 -- Whether a crafting machine of `force` on `surface`, with fuel or power, crafts `item` now or
@@ -99,7 +113,7 @@ end
 local function machine_making(force, surface, item)
   local machines = { surface = surface, force = force, type = { "furnace", "assembling-machine" } }
   for _, e in ipairs(base_map.find(machines)) do
-    if powered(e) and (crafting(e, item) or (e.type == "furnace" and loaded(e, item))) then
+    if powered(e) and (crafting(e, item) or (e.type == "furnace" and M.loaded(e, item))) then
       return true
     end
   end

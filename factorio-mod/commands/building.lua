@@ -75,10 +75,7 @@ local function site_refusal(c, name, pos, dir)
   if proto and proto.collision_box and body_collision.blocks(c.entity, name, pos, dir) then
     return "companion on build site -- move off first"
   end
-  -- the scout's own wooden chest may stand on her way, outside the build area too
-  -- (factorio-ai game rule 118: she puts her surplus wood into it and walks on)
-  local outside = not (c.role == "scout" and name == "wooden-chest") and build_area.refusal(name, pos, dir)
-  return outside or nil
+  return build_area.refusal(name, pos, dir)
 end
 
 commands.add_command("fac_building_place", nil, function(cmd)

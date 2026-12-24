@@ -21,6 +21,8 @@
 --   body: storage.arms_keep.met, by her character's unit number) or the base was attacked (the
 --   attack book);
 -- known(c, full): the same from the book alone, changing nothing (a threat in sight now aside);
+-- asked_beyond(c, full): what of known(c, full) only a clearing asks, beyond her own keep -- no need of
+--   the base while its kit is refused (factorio-ai production_stock.kept_magazines);
 -- gear(c, item): 1 of an UPGRADES item or of her own gun turret (TURRET: each companion carries
 --   one with its magazines as soon as they can be made, P28) once she is armed and its recipe is
 --   unlocked and no better one of it is carried, else 0 (arms_kept.gear_at, her level read afresh)
@@ -30,13 +32,15 @@
 --   the group's;
 -- AMMO, MAGAZINE_KEEP, PISTOL_KEEP, TURRET, UPGRADES, carries, is_gear: arms_kept's (her own arms
 --   read only, and kept/givable: what she may give away);
--- for_clearing(c, magazines): the magazines a clearing needs her to carry -- the
--- fewest of the nests refused for her ammo, the one she can clear first (nil: none);
--- for_items(c, items): a clearing's items ({[item] = count}: grenades, the backline's turrets) a
--- clearing needs her to carry, the fewest of the nests so refused per item (nil: none);
--- item(c, item): that count of `item` (0: none, and none before a clearing may ask); asked(c, item):
--- what a clearing asks her to carry of `item` (her magazines or a technique's item; 0: none) --
--- the carry upkeep tops it up whole, not only under its low share;
+-- for_clearing(c, magazines): the magazines a refused nest needs her to carry (nil: no clearing asks
+--   any more); for_items(c, items): its items ({[item] = count}: grenades, the backline's turrets and
+--   repair packs; nil: none any more). Nothing is gathered for them here: the clearing's kit gets
+--   them through the build queue (factorio-ai clearing_kit.py). Of each two counts are kept: the
+--   fewest any refused nest asks, the production plan's demand (known, item), and the most
+--   (storage.arms_keep.most), what she does not put away: a kit is sized to one of those nests;
+-- item(c, item): the fewest of `item` (0: none, and none before a clearing may ask);
+-- asked(c, item): the most of `item`, magazines too (0 as item) -- read by her put-aways
+--   (commands/upkeep_surplus.lua).
 
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
@@ -97,7 +101,7 @@ local function askable(c)
   return armed(c) or (book and book.met and book.met[c.entity.unit_number]) or base_attacked()
 end
 
--- The magazines a clearing asks her to carry, read only (askable).
+-- The fewest magazines a refused nest asks her to carry, read only (askable).
 local function clearing_ask(c)
   local book = storage.arms_keep
   if not askable(c) then
@@ -112,11 +116,15 @@ function M.known(c, full)
   return math.max(gun_keep(c, full) + turret_load(c), clearing_ask(c))
 end
 
+function M.asked_beyond(c, full)
+  return M.known(c, full) - gun_keep(c, full) - turret_load(c)
+end
+
 -- The book (made, and its parts added, on first use: nil-safe for any older save).
 local function book_of()
   local book = storage.arms_keep or { met = {}, researched = false }
   book.met, book.clear, book.items = book.met or {}, book.clear or {}, book.items or {}
-  book.rest = book.rest or {}
+  book.rest, book.most = book.rest or {}, book.most or {}
   storage.arms_keep = book
   return book
 end
@@ -168,29 +176,52 @@ function M.gear(c, item)
   return count > 0 and FirstGroup.goes_first(c.entity) and 0 or count
 end
 
+-- The `count` of `item` a refused nest asks of her body `id` noted when it is the most yet.
+local function note_most(book, id, item, count)
+  local most = book.most[id] or {}
+  most[item] = math.max(count, most[item] or 0)
+  book.most[id] = most
+end
+
+-- What was asked of her body `id` forgotten: her magazines (`ammo`), or every other item.
+local function forget_most(book, id, ammo)
+  for item in pairs(book.most[id] or {}) do
+    if (item == M.AMMO) == ammo then
+      book.most[id][item] = nil
+    end
+  end
+end
+
 function M.for_clearing(c, magazines)
-  local clear, id = book_of().clear, c.entity.unit_number
-  clear[id] = magazines and math.min(magazines, clear[id] or magazines)
+  local book, id = book_of(), c.entity.unit_number
+  if not magazines then
+    book.clear[id] = nil
+    forget_most(book, id, true)
+    return
+  end
+  book.clear[id] = math.min(magazines, book.clear[id] or magazines)
+  note_most(book, id, M.AMMO, magazines)
 end
 
 function M.for_items(c, items)
   local book, id = book_of(), c.entity.unit_number
   if not items then
     book.items[id] = nil
+    forget_most(book, id, false)
     return
   end
   local kept = book.items[id] or {}
   for item, count in pairs(items) do
     kept[item] = math.min(count, kept[item] or count)
+    note_most(book, id, item, count)
   end
   book.items[id] = kept
 end
 
 function M.asked(c, item)
-  if item == M.AMMO then
-    return clearing_ask(c)
-  end
-  return M.item(c, item)
+  local most = (storage.arms_keep or {}).most
+  local count = most and (most[c.entity.unit_number] or {})[item]
+  return count and askable(c) and count or 0
 end
 
 function M.item(c, item)

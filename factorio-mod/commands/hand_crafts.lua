@@ -11,7 +11,7 @@ local M = {}
 
 -- Count a companion's hand crafts per recipe (docs/production_for_every_item.md, factorio-ai:
 -- hand crafting is to be minimised -- the count per episode is its metric; /fac_item_
--- hand_crafts reads it): storage.hand_crafts = {[cid] = {[recipe] = crafts begun}}.
+-- hand_crafts reads it): storage.hand_crafts = {[cid] = {[recipe] = crafts made}}.
 function M.note(cid, recipe, crafted)
   if not cid or not recipe or (crafted or 0) < 1 then
     return

@@ -2,13 +2,34 @@
 -- Python plans for later parts. A search asks for them together with the reserved tiles, less its
 -- own (kept_ground.lua: the pole routes, the emergency chest, Python's route and site searches);
 -- the builds one owner's ground refuses: queues_build.STRICT_KEEP_OFF. This file owns the
--- register; a run's start clears it.
+-- register and the one test of a point against such rectangles (on_rect, covers); a run's start
+-- clears it.
 -- /fac_keep_off <owner> add x1 y1 x2 y2 | remove | list; /fac_keep_off clear
 --   (owner not "clear"; an identical rectangle is added once) -> {owner, rects} or
 --   {cleared} or {error}
 local u = require("commands.init")
 
 local M = {}
+
+local HALF_TILE = 0.5 -- a rectangle of tile centres covers its outer tiles whole
+
+-- Whether the point (x, y) lies on the ground of `rect` ({x1, y1, x2, y2}, tile centres).
+function M.on_rect(rect, x, y)
+  return x >= rect[1] - HALF_TILE
+    and x <= rect[3] + HALF_TILE
+    and y >= rect[2] - HALF_TILE
+    and y <= rect[4] + HALF_TILE
+end
+
+-- Whether the point (x, y) lies on the ground of one of `rects` (nil: none).
+function M.covers(x, y, rects)
+  for _, rect in ipairs(rects or {}) do
+    if M.on_rect(rect, x, y) then
+      return true
+    end
+  end
+  return false
+end
 
 -- Every rectangle of the register with its owner {{owner = name, rect = {x1, y1, x2, y2}}, ...},
 -- those of the owners `passes(owner)` accepts left out.

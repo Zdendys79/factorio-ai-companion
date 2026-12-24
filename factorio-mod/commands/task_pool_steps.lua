@@ -13,6 +13,7 @@ local machine_empty = require("commands.machine_empty")
 local machine_fill = require("commands.machine_fill")
 local machine_recipe = require("commands.machine_recipe")
 local nearest = require("commands.nearest")
+local step_cause = require("commands.step_cause")
 
 local step_target_pos = targeting.step_target_pos
 
@@ -88,6 +89,52 @@ local function log_coal_put(removed, target, t)
   )
 end
 
+-- A swap's room check: every item of the inventory `held` other than `item` fits her inventory `inv`.
+-- @return nil, or the error naming the one that does not fit
+local function no_room_for_others(inv, held, item)
+  for _, it in pairs(held.get_contents()) do
+    if it.name ~= item and inv.get_insertable_count({ name = it.name, quality = it.quality }) < it.count then
+      return "swap -- no room in her inventory for the " .. it.name
+    end
+  end
+  return nil
+end
+
+-- A swap's move: every stack of the inventory `held` other than `item` into her inventory `inv`; one she
+-- has no room for stays, and the step ends there.
+-- @return nil (done) or the error
+local function move_out_others(c, inv, held, item)
+  for i = 1, #held do
+    local stack = held[i]
+    if stack.valid_for_read and stack.name ~= item then
+      local name, count = stack.name, stack.count
+      if inv.get_insertable_count({ name = name, quality = stack.quality.name }) < count then
+        u.log_error(string.format("swap -- %d %s do not fit her inventory", count, name), "task_pool")
+        return "swap -- no room in her inventory for the " .. name
+      end
+      give_back.give(c.entity, stack, c.entity.position, "task_pool")
+      stack.clear()
+    end
+  end
+  return nil
+end
+
+-- An insert step's swap: the other ammo of `target` moved into her inventory, when she holds the `count`
+-- of `item` free (`have`).
+-- @return nil (done) or the error
+local function swap_ammo(c, target, item, count, have)
+  local held = target.get_inventory(defines.inventory.turret_ammo)
+  if not held then
+    return "insert: swap -- the " .. target.name .. " has no ammo inventory"
+  end
+  if have < count then
+    return string.format("insert: swap -- %d %s free with her, the step needs %d", have, item, count)
+  end
+  local inv = c.entity.get_main_inventory()
+  local failed = no_room_for_others(inv, held, item) or move_out_others(c, inv, held, item)
+  return failed and "insert: " .. failed
+end
+
 -- {type="insert", x=, y=, entity=NAME, item=NAME, count=N}: N of the item from her
 -- inventory into the entity of that name at (x, y) (nearest.hand_target) -- e.g.
 -- the fuel chest an inserter feeds a burner from (commands/upkeep.lua: Zdendys -- she
@@ -95,7 +142,9 @@ end
 -- in leaves the task's reservations (ledger.consume); what could not be taken from her
 -- inventory is taken back out of the target. With brought=true only what the task's own
 -- take_out brought goes in: a take that brought less is not made up from what she fetched
--- for a build.
+-- for a build. With swap=true (commands/upkeep_turret.lua: a gun turret has one slot, which takes no other
+-- magazine than the one it holds) what else its ammo inventory holds comes out first, once she holds
+-- the step's whole count free, so the target is never left emptier than it was.
 -- @return boolean ok, string|nil err
 function M.run_insert(c, t, step)
   local pos = step_target_pos(t, step)
@@ -132,6 +181,10 @@ function M.run_insert(c, t, step)
   if not target then
     return false, "insert: no " .. tostring(step.entity or "entity") .. " at the target"
   end
+  local refused = step.swap and swap_ammo(c, target, step.item, count, have)
+  if refused then
+    return false, refused
+  end
   local put, taken = machine_fill.put(c, target, step.item, math.min(count, have))
   if not put then
     return false, "insert: the " .. target.name .. " refused " .. step.item
@@ -151,37 +204,6 @@ end
 
 -- a fuel step's swap: its target is the burner this near its position
 local SWAP_RADIUS = 0.5
-
--- The swap's room check: every other fuel of the fuel inventory `fi` fits her inventory.
--- @return nil, or the error naming the fuel that does not fit
-local function no_room_for_other_fuel(inv, fi, item)
-  -- (per entry -- the fuel slot of every burner the upkeep keeps is a single one)
-  for _, it in pairs(fi.get_contents()) do
-    if it.name ~= item and inv.get_insertable_count({ name = it.name, quality = it.quality }) < it.count then
-      return "fuel: swap -- no room in her inventory for the " .. it.name
-    end
-  end
-  return nil
-end
-
--- The swap's move: every stack of the fuel inventory `fi` other than `item` into her
--- inventory; one she has no room for stays, and the step ends there.
--- @return nil (done) or the error
-local function move_out_other_fuel(c, inv, fi, item)
-  for i = 1, #fi do
-    local stack = fi[i]
-    if stack.valid_for_read and stack.name ~= item then
-      local name, count = stack.name, stack.count
-      if inv.get_insertable_count({ name = name, quality = stack.quality.name }) < count then
-        u.log_error(string.format("fuel: swap -- %d %s do not fit her inventory", count, name), "task_pool")
-        return "fuel: swap -- no room in her inventory for the " .. name
-      end
-      give_back.give(c.entity, stack, c.entity.position, "task_pool")
-      stack.clear()
-    end
-  end
-  return nil
-end
 
 -- A fuel step's swap ({type="fuel", ..., swap=true} -- commands/upkeep.lua: a slot
 -- holding wood takes no coal; topping it up with wood drained the wood she keeps for
@@ -217,11 +239,8 @@ function M.swap_at_target(c, step, target, pos, have)
   if have < count then
     return string.format("fuel: swap -- %d %s free with her, the step needs %d", have, step.item, count)
   end
-  local no_room = no_room_for_other_fuel(inv, fi, step.item)
-  if no_room then
-    return no_room
-  end
-  return move_out_other_fuel(c, inv, fi, step.item)
+  local failed = no_room_for_others(inv, fi, step.item) or move_out_others(c, inv, fi, step.item)
+  return failed and "fuel: " .. failed
 end
 
 -- {type="set_recipe", x=, y=, entity=NAME, recipe=NAME} (0.16.174): the recipe of her
@@ -238,18 +257,20 @@ function M.run_set_recipe(c, t, step)
   return machine_recipe.set(c, pos, step.recipe, step.entity, "task_pool")
 end
 
--- How many of the take step's item the chest gives (a store: its share, machine_empty.share).
--- @return number|nil avail (> 0), string|nil err
-local function take_avail(t, step, chest, inv)
+-- How many of the take step's item, `count` of it asked, the chest gives (a store: its share,
+-- machine_empty.share).
+-- @return number|nil avail (> 0), string|nil err, table|nil its cause (step_cause.lua)
+local function take_avail(t, step, chest, inv, count)
+  local avail, why = inv.get_item_count(step.item), nil
   if step.store then
-    local share, why = machine_empty.share(chest, step.item, t.id)
-    return share, why and "take: " .. why
+    avail, why = machine_empty.share(chest, step.item, t.id)
+  elseif avail <= 0 then
+    avail, why = nil, "the " .. chest.name .. " holds no " .. step.item
   end
-  local avail = inv.get_item_count(step.item)
-  if avail <= 0 then
-    return nil, "take: the " .. chest.name .. " holds no " .. step.item
+  if avail then
+    return avail
   end
-  return avail, nil
+  return nil, "take: " .. why, step_cause.short(step.item, count)
 end
 
 -- {type="take", x=, y=, entity=NAME, item=NAME, count=N, store=true|nil}: up to N of
@@ -259,7 +280,7 @@ end
 -- store: the chest must still be a store on her arrival, she takes only its share
 -- (machine_empty.share: a drill's output chest less what its partner's inserter keeps; none from a
 -- chest an inserter picks from otherwise).
--- @return boolean ok, string|nil err
+-- @return boolean ok, string|nil err, table|nil its cause (step_cause.lua)
 function M.run_take(c, t, step)
   local pos = step_target_pos(t, step)
   if not pos then
@@ -276,13 +297,13 @@ function M.run_take(c, t, step)
     return false, "take: no " .. tostring(step.entity or "chest") .. " at the target"
   end
   local inv = chest.get_inventory(defines.inventory.chest)
-  local avail, none = take_avail(t, step, chest, inv)
+  local avail, none, lacks = take_avail(t, step, chest, inv, count)
   if not avail then
-    return false, none
+    return false, none, lacks
   end
-  local got, why = machine_empty.move(c, inv, chest, step.item, math.min(count, avail))
+  local got, why, cause = machine_empty.move(c, inv, chest, step.item, math.min(count, avail))
   if got <= 0 then
-    return false, "take: " .. tostring(why)
+    return false, "take: " .. tostring(why), cause
   end
   return true, nil
 end

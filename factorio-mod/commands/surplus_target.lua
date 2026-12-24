@@ -1,25 +1,23 @@
 -- Where her surplus can go: the chest search of the surplus put-away (upkeep_surplus.lua).
 --
--- Why: the put-away (upkeep_surplus) and the relief of her full inventory or a full furnace
--- (clearing.lua, upkeep_relief.lua through upkeep_surplus.relief_chest) look for the same
+-- Why: the put-away (upkeep_surplus, a clearing's too) and the relief of a full output
+-- (upkeep_relief.lua through upkeep_surplus.relief_chest) look for the same
 -- targets; the search itself holds no state.
 -- What: RADIUS; store_for(c, item, off, near) the best chest of `item` by role within RADIUS
 -- (chest_roles.target_rank: its store, else a surplus chest of it at a consumer or a belt's
--- start, else a central one; the nearest within a rank; not the controller's own, not held off
--- in `off`, not closed to her -- item_sources.open_place --, never a unit's output chest), or nil
--- and why one with room is closed to her: that surplus waits, no further chest is wanted for it;
+-- start, else a central one; the nearest within a rank; not held off in `off`, not closed to her
+-- -- item_sources.open_place --, never a unit's output chest), or nil and why one with room is
+-- closed to her: that surplus waits, no further chest is wanted for it;
 -- store_anywhere the same on the whole surface;
 -- relief_for(c, item, near) the same for what her relief takes out of a full output, by
 -- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near, off) the nearest
 -- furnace smelting the ore with room in its input, open to her and not held off. Her wood
--- (Zdendys's answer B, P8) goes by wood_rank: the small pole cell's wood chest (side_feed_book)
+-- (Zdendys's answer B, P8) goes by wood_rank: the small pole cell's wood chest (a side feed: chest_roles)
 -- first, then any surplus chest of fuel -- wood's own, or coal's at a belt's start or at a boiler
 -- (wood burns there as coal does) --, then wood's store, then a central one.
 local u = require("commands.init")
-local Regs = require("commands.upkeep_feed_regs")
 local roles = require("commands.chest_roles")
 local OreFurnace = require("commands.ore_furnace")
-local Book = require("commands.side_feed_book")
 local UnitChests = require("commands.upkeep_relief_chests")
 local BackOff = require("commands.back_off")
 local Sources = require("commands.item_sources")
@@ -28,19 +26,19 @@ local pos_key = require("commands.map_keys").pos_key
 local M = {}
 
 M.RADIUS = 300 -- the stores looked for first within this many tiles of her (then anywhere)
-local WOOD = Book.WOOD
+local WOOD = "wood"
 -- wood's rank by chest_roles.target_rank of a chest of wood: a surplus chest of it (a boiler's
 -- or any other) is a fuel chest (1), its store next (2), a central one last (3)
 local WOOD_BY_ROLE_RANK = { [0] = 1, [1] = 2, [2] = 1, [3] = 3 }
 
 -- The rank of `chest` for her wood (module header), or nil: no target for it.
 function M.wood_rank(chest)
-  if Book.feeds(chest, WOOD) then
-    return 0
-  end
   local r = roles.get(chest)
   if not r then
     return nil
+  end
+  if r.item == WOOD and r.fed then
+    return 0
   end
   if r.item == WOOD then
     return WOOD_BY_ROLE_RANK[roles.target_rank(chest, WOOD)]
@@ -61,18 +59,15 @@ local function rank_for(chest, item)
 end
 
 -- The candidate chests of `item`: those with a role for it (chest_roles.chests_of: the role book,
--- cheap enough for every call); for wood also the pole cell's wood chest and the coal chests.
+-- cheap enough for every call); for wood also the coal chests.
 local function candidates(c, item)
   local surface, force = c.entity.surface, c.entity.force
   local out = roles.chests_of(surface, force, item)
   if item ~= WOOD then
     return out
   end
-  local more_of = { Book.chests_of(surface, WOOD), roles.chests_of(surface, force, "coal") }
-  for _, more in ipairs(more_of) do
-    for _, e in ipairs(more) do
-      out[#out + 1] = e
-    end
+  for _, e in ipairs(roles.chests_of(surface, force, "coal")) do
+    out[#out + 1] = e
   end
   return out
 end
@@ -110,17 +105,16 @@ function M.relief_rank(chest, item)
   return chest.get_item_count(item) < prototypes.item[item].stack_size and 1 or 2
 end
 
--- Whether `chest` has room for some of `item`, is not the controller's own and not held off (`off`).
+-- Whether `chest` has room for some of `item` and is not held off (`off`).
 local function takes(chest, item, off)
   local inv = chest.get_inventory(defines.inventory.chest)
   return inv
     and inv.get_insertable_count(item) > 0
     and not BackOff.held(off, pos_key(chest.position) .. "|" .. item)
-    and not Regs.own(chest)
 end
 
 -- The best of `chests` for `item`: a chest of it ranked by `rank_of(chest, item)` (nil: no
--- target) with room for some, not the controller's own, not held off (`off`) and never a
+-- target) with room for some, not held off (`off`) and never a
 -- unit's output chest (upkeep_relief_chests.is_buffer: that only moves its production's stop,
 -- and her relief empties it again); the best rank, the nearest to `pos` within it -- or nil, and
 -- why one that would have been is closed to her (P4: she waits; nil: none is).
@@ -162,10 +156,10 @@ function M.store_anywhere(c, item, off, near)
   return best_chest(role_chests(c, item, pos, nil), item, off, pos, rank_for)
 end
 
--- The chest for what her relief takes out of a full output of `item` at `near` (or what her
--- full inventory sheds, near her): best_chest by relief_rank within RADIUS; a chest of a better
--- rank anywhere before a nearer one of a worse rank (a store far off before a consumer's chest
--- that is not short); else anywhere -- or nil, and why one with room is closed to her.
+-- The chest for what her relief takes out of a full output of `item` at `near`: best_chest by
+-- relief_rank within RADIUS; a chest of a better rank anywhere before a nearer one of a worse rank (a
+-- store far off before a consumer's chest that is not short); else anywhere -- or nil, and why one with
+-- room is closed to her.
 function M.relief_for(c, item, near)
   local pos = near or c.entity.position
   local close = best_chest(role_chests(c, item, pos, M.RADIUS), item, {}, pos, M.relief_rank)

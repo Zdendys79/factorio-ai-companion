@@ -9,8 +9,8 @@
 -- with its emergency surplus chest, upkeep_emergency.lua, when nothing else takes a surplus
 -- while she is at FLOOR; nothing is discarded). At most one per REPORT_GAP ticks a
 -- companion while she stays tight (in storage, made lazily here: whether an event is
--- emitted changes storage.events, so a module local would desync a joining client --
--- review). M.report also tells its caller whether she is tight.
+-- emitted changes storage.event_seq, so a module local would desync a joining client).
+-- M.report also tells its caller whether she is tight.
 local events = require("commands.events")
 local R = require("commands.reservations")
 

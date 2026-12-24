@@ -19,15 +19,17 @@
 local arms_ready = require("commands.arms_ready")
 local camp_hold = require("commands.camp_hold")
 local carry = require("commands.inventory_carry")
+local aside = require("commands.combat_aside")
 local combat_loop = require("commands.combat_loop")
 local dispatch = require("commands.task_pool_dispatch")
 local hand_mining = require("commands.hand_mining")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local relief = require("commands.upkeep_relief")
-local roam_book = require("commands.roam_book")
+local marks = require("commands.roam_marks")
 local step_end = require("commands.task_pool_tick_common")
 local stand_in = require("commands.upkeep_stand_in")
+local surplus = require("commands.upkeep_surplus")
 local task_pool = require("commands.task_pool")
 local walks = require("commands.walk")
 
@@ -168,12 +170,14 @@ function M.forget(cid)
   storage.companions[cid] = nil
   task_pool.fail_orphans() -- (before the books: a failed task gives back what it had reserved)
   camp_hold.forget(cid)
+  aside.forget(cid)
   arms_ready.forget(cid)
-  roam_book.forget(cid)
+  marks.forget(cid)
   if storage.upkeep then
     (storage.upkeep.arms_only or {})[cid] = nil -- (a new companion's upkeep is switched anew)
     stand_in.forget(cid)
     relief.forget(cid)
+    surplus.forget(cid)
   end
   for _, name in ipairs(M.BOOKS) do
     if storage[name] then

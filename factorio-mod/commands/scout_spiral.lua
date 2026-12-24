@@ -32,6 +32,13 @@
 -- loop's defence calls her home to guard the base (commands/combat_defend.lua). A camp sitting in
 -- the base holds it the same whatever the bound (combat_defend.camp_in_base: the defence calls her
 -- home for it, and a spiral walking her out again would turn that call on and off at every look).
+-- While she stands in for the base's hand upkeep (commands/upkeep_stand_in.lua) and the restart of a
+-- dead plate is open (commands/dead_restart.lua) she charts nothing: the base's work is hers meanwhile.
+-- (Standing in for helpers away or fighting she charts between the chores.)
+-- It is held the same while the chest for what she gathered is made (commands/scout_surplus.lua).
+-- Held with nothing to do she waits under the base's turrets that face the threat (combat_defend.post;
+-- P28), by a way clear of every danger and with a way home from there: a task or a fight ends that walk,
+-- one given up is set again only once she was called away or another place is hers.
 --
 -- /fac_scout_spiral <cid> on [cx cy]  -> her spiral on (kept where it was; the centre once)
 -- /fac_scout_spiral <cid> bound <none|hold|home> -> the charting's bound set
@@ -51,6 +58,9 @@ local wave_guard = require("commands.wave_guard")
 local arms_ready = require("commands.arms_ready")
 local walks = require("commands.walk")
 local task_book = require("commands.task_book")
+local StandIn = require("commands.upkeep_stand_in")
+local dead_restart = require("commands.dead_restart")
+local ScoutSurplus = require("commands.scout_surplus")
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -130,7 +140,7 @@ end
 local function start_walk(cid, s, e, p, clipped)
   -- (her queue kept: only a walk of the spiral's own is judged, timed or stopped by it)
   s.queue = walks.set(cid, { target = { x = p.x, y = p.y }, giveup_enabled = true }, "scout spiral")
-  s.target = { x = p.x, y = p.y }
+  s.target, s.post = { x = p.x, y = p.y }, nil
   s.deadline = game.tick + math.max(M.MIN_TICKS, M.SLACK * u.distance(e.position, p) / M.SPEED)
   s.started = game.tick
   s.clipped = clipped
@@ -248,6 +258,29 @@ local function past_flight(cid, s)
   log(string.format("[ai-companion] [combat] #%d spiral: the waypoint she fled at skipped", cid))
 end
 
+-- A walker with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
+local function yield_walk(cid, c, s)
+  walks.drop(cid, s.queue, c.entity)
+  s.target, s.queue, s.post = nil, nil, nil
+end
+
+-- Her spiral held where it is, she waits at her post (module header; s.post: the place her last walk
+-- there was set to) -- there once the post's turret is her refuge (combat_aside: from there she steps out of
+-- no group's way), not merely near the place behind it.
+local function wait_at_post(cid, e, s)
+  s.hold = true
+  local post = not walks.get(cid) and defend.post(e)
+  if not post or u.distance(e.position, post.refuge) <= flight_way.STAND then
+    return
+  end
+  local tried = s.post and u.distance(s.post, post) < u.ARRIVE
+  if tried or crosses_nest(e, e.position, post) or not home_from(cid, e, post) then
+    return
+  end
+  s.post = post
+  s.queue = walks.set(cid, { target = { x = post.x, y = post.y }, giveup_enabled = true }, "guard post")
+end
+
 local function step(cid, c, s)
   local e = c.entity
   if storage.active_step and storage.active_step[cid] then
@@ -263,12 +296,10 @@ local function step(cid, c, s)
     past_flight(cid, s)
   end
   if s.bound == "hold" or s.bound == "home" then
-    s.hold = true -- (the ring holds: no new waypoint until the bound lifts)
-    return
+    return wait_at_post(cid, e, s) -- (the ring holds: no new waypoint until the bound lifts)
   end
   if arms_ready.waits(cid, c, "charting") then
-    s.hold = true -- (her magazines topped up at the base first: arms_ready)
-    return
+    return wait_at_post(cid, e, s) -- (her magazines topped up at the base first: arms_ready)
   end
   if not s.hold then
     s.theta = next_theta(s.theta)
@@ -281,12 +312,6 @@ local function has_task(cid)
   return task_book.open_of(cid)() ~= nil
 end
 
--- A walker with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
-local function yield_walk(cid, c, s)
-  walks.drop(cid, s.queue, c.entity)
-  s.target, s.queue = nil, nil
-end
-
 -- Whether a camp in the base holds her spiral (module header); the tick it began held in
 -- s.camp_since while it lasts (her status: the controller's bounded hold of it), read by the
 -- spiral's tick while it is on and by every status read.
@@ -297,6 +322,17 @@ local function camp_hold(c, s)
   end
   s.camp_since = s.camp_since or game.tick
   return true
+end
+
+-- Whether the restart of a dead plate keeps her at the base's work (module header).
+local function restart_hold(cid)
+  return StandIn.on(cid) and #dead_restart.items() > 0
+end
+
+-- Whether her spiral stands though she has no task: a camp in the base, a dead plate's restart, or
+-- her own chest being made (module header).
+local function is_held(cid, c, s)
+  return camp_hold(c, s) or restart_hold(cid) or ScoutSurplus.holds(cid)
 end
 
 function M.tick()
@@ -313,9 +349,11 @@ function M.tick()
         s.fled_here = s.fled_here or combat_loop.state(cid) == "flee"
       elseif has_task(cid) then
         yield_walk(cid, c, s)
-      elseif camp_hold(c, s) then
-        yield_walk(cid, c, s) -- (held as by the bound "home": module header)
-        s.hold = true
+      elseif is_held(cid, c, s) then
+        if s.target then
+          yield_walk(cid, c, s) -- (held as by the bound "home": module header)
+        end
+        wait_at_post(cid, c.entity, s)
       else
         step(cid, c, s)
       end

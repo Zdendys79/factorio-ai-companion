@@ -177,8 +177,9 @@ local function find_reachable_resource(surf, from, resource, blacklist, barred)
     )
 end
 
--- Nothing usable found: looked at again within the retry, then the gather is done.
-local function none_found(cid, q, why)
+-- Nothing usable found (`why`, and its `cause` in fields: step_cause.lua, nil when none is known):
+-- looked at again within the retry, then the gather is done.
+local function none_found(cid, q, why, cause)
   -- Bounded retry (2026-07-08, live-caught: gather("coal") returned {gathered=0,
   -- done=true, blacklist=[]} on the VERY FIRST check on one fresh map -- 5
   -- follow-up trials with the same map-gen settings all found 400-600+ reachable
@@ -194,33 +195,34 @@ local function none_found(cid, q, why)
     return
   end
   u.log_error(why, "gather_queue")
-  q.none_why = why -- (the step that asked for it names it in its failure)
+  q.none_why, q.none_cause = why, cause -- (the step that asked for it names them in its failure)
   q.run_end_tick = game.tick
   walks.drop(cid, q.walk) -- (its own walk ends with it)
   q.state = "done" -- no reachable patch left after retrying -> done, return what we have
 end
 
--- The tile at `position`, no way round the seen dangers leads to it now (`why`): skipped for this
--- gather with its neighbours (is_barred), the cause kept for its end (barred_why), never a tile
--- condemned; told once a gather.
-function M.bar(cid, q, position, why)
+-- The tile at `position`, no way round the seen dangers leads to it now (`why`, and its `cause` in
+-- fields: step_cause.lua, nil when none is known): skipped for this gather with its neighbours
+-- (is_barred), both kept for its end (barred_why, barred_cause), never a tile condemned; told once a
+-- gather.
+function M.bar(cid, q, position, why, cause)
   if not q.barred then
     q.barred = {}
     log(string.format("[ai-companion] gather: #%d skips the %s at (%.1f,%.1f): %s -- the next one tried",
       cid, q.resource, position.x, position.y, why))
   end
   q.barred[#q.barred + 1] = { x = position.x, y = position.y }
-  q.barred_why = why
+  q.barred_why, q.barred_cause = why, cause
 end
 
 -- The way of her walk to the ore tile `e` (she stands at `stand` to mine it): walk_nest_way's
 -- waypoints, or nil when no safe way leads there -- the tile skipped (bar).
 local function way_to(cid, q, c, e, stand)
-  local ways, refused = nest_way.plan(c.entity, stand)
+  local ways, refused, cause = nest_way.plan(c.entity, stand)
   if ways then
     return ways
   end
-  M.bar(cid, q, e.position, refused)
+  M.bar(cid, q, e.position, refused, cause)
   q._stale_ticks = 0 -- (she stands while she looks: no stall, each look ends some tiles)
   return nil
 end
@@ -235,7 +237,7 @@ function M.tick(cid, q, c, surf, inv)
   local from = c.entity.position
   local e, why = find_reachable_resource(surf, from, q.resource, q.blacklist, q.barred)
   if not e then
-    none_found(cid, q, q.barred_why or why)
+    none_found(cid, q, q.barred_why or why, q.barred_cause)
     return
   end
   local mp = e.prototype.mineable_properties
@@ -274,7 +276,7 @@ function M.tick(cid, q, c, surf, inv)
   -- distance-scaled deadline: 25 ticks/tile (~3.7x the expected walk) so a legit long walk is
   -- never aborted, but a companion STUCK on an obstacle (standable != path-reachable) bails fast
   -- instead of hanging the whole 180s (the "3 min and 0 coal" bug).
-  q.approach_deadline = u.approach_deadline(from, stand, nest_way.length(from, ways, stand))
+  q.approach_deadline = u.approach_deadline(from, stand, walks.way_length(from, ways, stand))
   -- (her stop within mining reach of the tile, never on a belt or a rail: stand_spot)
   -- (kept as its own walk: the pathfinder's verdict on it)
   local walk = stand_spot.walk(stand, core.MINE_ADJACENT_RANGE, q.entity_pos)

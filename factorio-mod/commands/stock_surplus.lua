@@ -4,10 +4,10 @@
 -- Why: parts are made ahead only from a surplus of raw material (Zdendys's words under P8) and
 -- her stock never takes what a build needs. The mod does not know the builds the controller
 -- will queue next, so a stock craft uses only an ingredient that is available -- one whose raw
--- inputs a production makes or she fells -- and only what she holds beyond one stack of it (her
--- working stock, P8; what other tasks reserved is already out of what she holds). Of a material
--- that is not available -- the opening's plates, which come only from salvage and hand smelting
--- -- none is used: it belongs to the builds.
+-- inputs a production makes or she fells -- and only what she holds beyond her working stock of it
+-- (upkeep_need.WORKING_STACKS, P8; what other tasks reserved is already out of what she holds). Of a
+-- material that is not available -- the opening's plates, which come only from salvage and hand
+-- smelting -- none is used: it belongs to the builds.
 -- What:
 -- - hand_craftable(recipe): whether a recipe prototype is one she crafts by hand;
 -- - available(cid, c, item): wood (she fells it, P8); a raw material a drill mines
@@ -15,7 +15,7 @@
 --   a recipe of it whose item ingredients are available, or a hand-craftable item whose
 --   ingredients all are -- judged down to the raw inputs, kept for her pass (new_pass);
 -- - new_pass(cid): her judgements dropped (upkeep_carry's scan, once a pass);
--- - surplus_of(cid, c, item, held): what she holds of an available item beyond one stack of it;
+-- - surplus_of(cid, c, item, held): what she holds of an available item beyond that stock;
 -- - plan(cid, c, need, held, recipe, craft_count): the stock craft of `need` -- how many of the
 --   `craft_count` crafts her surplus makes now, and when it makes none the deeper stock need to
 --   push (an available hand-craftable ingredient, asked for only what the crafts miss of it,
@@ -24,16 +24,13 @@ local base_map = require("commands.base_map")
 local Stores = require("commands.supply_stores")
 local FeedNeed = require("commands.upkeep_feed_need")
 local Fit = require("commands.recipe_fit")
+local Need = require("commands.upkeep_need")
 
 local M = {}
 
 local MAKERS = { "furnace", "assembling-machine" }
-local HAND_CRAFTABLE_CATEGORIES = { ["crafting"] = true, ["hand-crafting"] = true }
 
--- (module header)
-function M.hand_craftable(recipe)
-  return Fit.in_categories(recipe, HAND_CRAFTABLE_CATEGORIES, { "crafting" })
-end
+M.hand_craftable = Fit.hand_craftable
 
 -- storage.stock_surplus = {[cid] = {[item] = available}}, dropped at her pass
 local function book(cid)
@@ -107,12 +104,12 @@ function M.available(cid, c, item)
   return known[item]
 end
 
--- (module header) What she holds of `item` beyond one stack of it when it is available, else 0.
+-- (module header) What she holds of `item` beyond her working stock when it is available, else 0.
 function M.surplus_of(cid, c, item, held)
   if not M.available(cid, c, item) then
     return 0
   end
-  return math.max(0, held(item) - prototypes.item[item].stack_size)
+  return math.max(0, held(item) - Need.WORKING_STACKS * prototypes.item[item].stack_size)
 end
 
 -- What the stock craft of `need` may use of `item`: its surplus (surplus_of), and at least what

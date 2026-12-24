@@ -22,13 +22,14 @@
 -- - open_count(book), open_list(book, extra): how many tasks a book holds; the open ones for the
 --   status, {task_id, priority} and the fields extra(t, key) names;
 -- - has_tasks(name, cid): whether the companion has a task record of the part `name` left;
--- - hold_off(off, key, err, body): a failure of `key` booked in the back-off book `off` by RULE; the
---   place of the danger a fight's refusal `err` names kept with it, on the surface of her `body`
---   (nil: she is gone); the ticks it waits and the failures in a row;
--- - tidy_holds(off, si, danger_at): of a back-off book and of the books by companion or surface
---   within it, the holds of a danger on the surface `si` that is gone (danger_at(si, place) names
---   none) ended -- what a fight refused is hers again at once --, and what is not worth keeping
---   dropped: a count that would start afresh (back_off.over), an entry of an older save's shape.
+-- - hold_off(off, key, cause, body): a failure of `key` booked in the back-off book `off` by RULE; the
+--   place of the danger its `cause` names (step_cause.lua; nil: none known) kept with it, on the
+--   surface of her `body` (nil: she is gone); the ticks it waits and the failures in a row;
+-- - tidy_holds(off, si, stands): of a back-off book and of the books by companion or surface
+--   within it, the holds of a danger on the surface `si` that is gone (stands(si, place) false:
+--   task_pool_hold_refusal.refusal_stands) ended -- what a fight refused is hers again at once --,
+--   and what is not worth keeping dropped: a count that would start afresh (back_off.over), an
+--   entry of an older save's shape.
 -- Whether a key waits now is back_off.held(off, key).
 local ledger = require("commands.task_pool_ledger")
 local BackOff = require("commands.back_off")
@@ -142,46 +143,37 @@ function M.has_tasks(name, cid)
   return mine ~= nil
 end
 
--- The place of the danger a fight-held refusal names last ("at (x,y)": a camp's, a nest's, a
--- worm's -- the words of camp_hold, walk_nest_way and task_pool_hold_refusal; Python's
--- build_queue_retry.named_at reads the same) on the surface of her `body`, or nil.
-local function danger_named(err, body)
-  local text = tostring(err)
-  if not text:find("a fight holds the step", 1, true) then
+-- The place of the danger `cause` names, on the surface of her `body`, or nil.
+local function danger_named(cause, body)
+  local danger = cause and cause.danger
+  if not danger then
     return nil
   end
-  local x, y
-  for mx, my in text:gmatch("at %((%-?[%d.]+),(%-?[%d.]+)%)") do
-    x, y = mx, my
-  end
-  if not x then
-    return nil
-  end
-  return { x = tonumber(x), y = tonumber(y), surface = body and body.surface.index }
+  return { x = danger.x, y = danger.y, surface = body and body.surface.index }
 end
 
-function M.hold_off(off, key, err, body)
+function M.hold_off(off, key, cause, body)
   local entry = BackOff.hold_off(off, key, M.RULE)
-  entry.danger = danger_named(err, body)
+  entry.danger = danger_named(cause, body)
   return entry.until_tick - game.tick, entry.n
 end
 
 -- Whether the hold `entry` named a danger on the surface `si` that is gone: the camp's booking
--- ended, the nest or worm dead.
-local function danger_gone(entry, si, danger_at)
+-- ended, the nest or worm dead, the wave at rest.
+local function danger_gone(entry, si, stands)
   local danger = entry.danger
-  return danger ~= nil and (danger.surface or si) == si and not danger_at(si, danger)
+  return danger ~= nil and (danger.surface or si) == si and not stands(si, danger)
 end
 
-function M.tidy_holds(off, si, danger_at)
+function M.tidy_holds(off, si, stands)
   for key, entry in pairs(off) do
     local gone
     if type(entry) ~= "table" then
       gone = true
     elseif entry.until_tick then
-      gone = BackOff.over(off, key, M.RULE) or danger_gone(entry, si, danger_at)
+      gone = BackOff.over(off, key, M.RULE) or danger_gone(entry, si, stands)
     else
-      M.tidy_holds(entry, si, danger_at)
+      M.tidy_holds(entry, si, stands)
       gone = next(entry) == nil
     end
     if gone then

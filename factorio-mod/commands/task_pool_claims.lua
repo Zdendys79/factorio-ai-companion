@@ -8,13 +8,16 @@
 -- the top rank waited for steam engines while the turrets below it used every plate she got).
 -- What: `above(t, item, inv)` -- what the open tasks of `t`'s helper that rank above it (no
 -- upkeep task: her upkeep ranks by its own rule), still miss part of their needs and can run now
--- (ready, its step's place in no wave: a task whose start is refused claims nothing) claim of
+-- (ready, its step's place in no wave: a task whose start is refused claims nothing) and the parts
+-- of the build that follows it (its submit's "later": the opening plant's block after its pump, P23:
+-- it never waits for them itself) claim of
 -- `item`: of each missing item what she holds free of it (her stock less every reservation --
--- never a task's own reserved part), and for the rest of it the ingredients of its hand recipe,
+-- never a task's own reserved part), and for the rest of it the ingredients of its hand recipe, less
+-- what its own step has got of either already (task_pool_ensure_gathered: held for it, not free),
 -- level by level (a steam engine: its gears and pipes, their plates) -- so a plate she holds free
 -- goes to the highest-ranked short task first. An arms step's item (ensure_item `arms`: a
--- clearing kit's, which never waits) is claimed as a need, but never from a task at or above
--- ARMS_FLOOR (power, the first lab, the red line: P23). A task that builds a
+-- clearing kit's, which never waits) is claimed as a need, by the kit's rank as every claim (its
+-- submitter ranks it below power and the first lab). A task that builds a
 -- maker of `item` (its submit's "makes": a plate line) is held by no claim on it: it raises the
 -- very supply the claims wait for -- but not while an attack hits her surface and a machine of
 -- ours still makes the item (attack_book.hot, smelt_makers.working): the turret group at the
@@ -30,8 +33,9 @@
 -- its submitter ends it, and the burners are not held back without end for it. The upkeep gives no
 -- coal to a burner with fuel left while it stands and yields its open top-ups to it
 -- (upkeep_scan_tasks). A burner about to go dry is about to break and comes first:
--- `lend(cid, item, n, claimers)` gives it what those claimers hold reserved and cannot use
--- yet -- never the one she is acting on (a restart walking to its furnace keeps its coal).
+-- `lend(cid, item, n, claimers)` gives it what those claimers hold (reserved, or got by
+-- their waiting step) and cannot use yet -- never the one she is acting on (a restart walking to
+-- its furnace keeps its coal).
 local u = require("commands.init")
 local task_book = require("commands.task_book")
 local ledger = require("commands.task_pool_ledger")
@@ -49,10 +53,6 @@ local M = {}
 
 -- recipe levels a claim is followed down (a bound against a recipe loop)
 local MAX_DEPTH = 6
--- the build rank of power and the first lab (factorio-ai src/rl/request_ranks.py "power_plant",
--- "first_lab"; the red line's science cell ranks above it): an arms step claims nothing from a
--- task at or above it, whatever its own rank (P23: power, the lab and the red line first)
-M.ARMS_FLOOR = 2.5
 
 -- Whether an attack hits the surface of `t`'s helper while a machine of ours makes `item` (module
 -- header: its maker's build is held by the claims then).
@@ -85,12 +85,20 @@ local function hand_recipe(item)
   return recipe.ingredients, Fit.yield_of(recipe, item)
 end
 
--- `count` of `item` claimed into `book.claims`: what she holds free of it (`book.left`, counted
--- down), and for the rest its hand recipe's ingredients.
+-- `count` of `item` less what the claimer's own step has got of it (`book.got`, counted down).
+local function still_missing(book, item, count)
+  local got = math.min(count, book.got[item] or 0)
+  book.got[item] = (book.got[item] or 0) - got
+  return count - got
+end
+
+-- `count` of `item` claimed into `book.claims`: what she holds free of it (`book.free_of`, counted
+-- down in `book.left`), and for the rest its hand recipe's ingredients.
 local function claim(book, item, count, depth)
+  count = still_missing(book, item, count)
   local free = book.left[item]
   if free == nil then
-    free = math.max(0, (Free.balance(book.cid, item, book.inv.get_item_count(item))))
+    free = math.max(0, book.free_of(item))
   end
   local taken = math.min(count, free)
   book.left[item] = free - taken
@@ -111,6 +119,25 @@ local function claim(book, item, count, depth)
   end
 end
 
+-- What the `wants` ([{item = count}], the first served first) claim of what she holds free
+-- (free_of(item)), item -> count: of each item itself, and for what is missing of it of its hand
+-- recipe's ingredients, level by level -- the one expansion of a need into her stock (her put-aways
+-- leave her ready builds' needs by it: task_pool_ready_builds). `got` (nil: none): what the step of
+-- each want's task has got itself, [{item = count}] in the order of `wants`: no part of the claim.
+function M.of_free(wants, free_of, got)
+  local book = { free_of = free_of, left = {}, claims = {} }
+  for i, want in ipairs(wants) do
+    book.got = {}
+    for item, count in pairs(got and got[i] or {}) do
+      book.got[item] = count
+    end
+    for item, count in pairs(want) do
+      claim(book, item, count, 0)
+    end
+  end
+  return book.claims
+end
+
 -- Whether task `t` can run now: ready, and the place of its step in no wave at the base (the
 -- dispatch would refuse its start).
 local function can_run(t)
@@ -126,16 +153,20 @@ local function can_run(t)
   return wave_guard.on_way(c.entity, pos, pos and targeting.step_reach(c.entity, step), t.cid) == nil
 end
 
--- What task `t` claims from a task of `rank` (item -> count): its needs, and -- below ARMS_FLOOR
--- -- the item of each arms step ahead of it (ensure_item with `arms`: it never waits for plates
--- -- where they are not there it fails at once -- so a lower task must leave them for its turn:
--- a clearing kit's turrets, magazines, armour or gun).
-local function claimed(t, rank)
+-- What task `t` claims from a task ranked below it (item -> count; what its step has got of it still
+-- counted: of_free takes that off, `got`): its needs, the parts of the build that follows it, and the
+-- item of each arms step ahead of it (ensure_item with `arms`: it never waits for plates -- where they
+-- are not there it fails at once -- so a lower task must leave them for its turn: a clearing kit's
+-- turrets, magazines, armour or gun).
+local function claimed(t)
   local out = {}
   for item, count in pairs(t.needs or {}) do
     out[item] = count
   end
-  for i = t.cursor, rank < M.ARMS_FLOOR and #t.steps or 0 do
+  for item, count in pairs(t.later or {}) do
+    out[item] = (out[item] or 0) + count
+  end
+  for i = t.cursor, #t.steps do
     local step = t.steps[i]
     if step.type == "ensure_item" and step.arms then
       out[step.item] = (out[step.item] or 0) + step.count
@@ -149,7 +180,7 @@ local function claims_above(t, rank)
   return t.kind ~= priority.UPKEEP_KIND
     and priority.task_rank(t) > rank
     and t.cursor <= #t.steps
-    and next(claimed(t, rank)) ~= nil
+    and next(claimed(t)) ~= nil
     and can_run(t)
 end
 
@@ -182,13 +213,14 @@ local function claims_of(cid, rank, inv)
   end
   local key = cid .. ":" .. rank
   if cache.by[key] == nil then
-    local book = { cid = cid, inv = inv, left = {}, claims = {} }
-    for _, task_id in ipairs(claimers(cid, rank)) do
-      for need, count in pairs(claimed(storage.tasks[task_id], rank)) do
-        claim(book, need, count, 0)
-      end
+    local wants, got = {}, {}
+    for i, task_id in ipairs(claimers(cid, rank)) do
+      wants[i] = claimed(storage.tasks[task_id])
+      got[i] = storage.tasks[task_id].gathered or {}
     end
-    cache.by[key] = book.claims
+    cache.by[key] = M.of_free(wants, function(item)
+      return (Free.balance(cid, item, inv.get_item_count(item)))
+    end, got)
   end
   return cache.by[key]
 end
@@ -254,7 +286,7 @@ local function gathered(t, item)
   return false
 end
 
--- Up to `n` of `item` the claimers `short` (short_of's) of helper `cid` hold reserved given back to
+-- Up to `n` of `item` the claimers `short` (short_of's) of helper `cid` hold as their own given back to
 -- her free stock for a burner about to go dry (module header) -- the task she is acting on and
 -- a task past its gather of the item (a restart waiting for its turn keeps its coal) excepted;
 -- each owes it again as its need. Returns how many.

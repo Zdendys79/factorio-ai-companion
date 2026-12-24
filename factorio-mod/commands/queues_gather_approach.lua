@@ -16,6 +16,7 @@ local MINE_ADJACENT_RANGE = core.MINE_ADJACENT_RANGE
 -- (near the ore tile, standing still this long: something may block her -- gather_obstruction)
 local APPROACH_CLEAR_RANGE = 6
 local APPROACH_STILL_TICKS = 90
+local APPROACH_STILL_TILES = 0.3 -- (moved no more than this: standing still)
 -- how many tiles in a row she may stand still on the way to before her gather ends: one is the
 -- tile's fault, two are where she stands
 local MAX_STALLS = 2
@@ -44,17 +45,16 @@ end
 -- near the tile but not moving: something may stand on or beside it -- its clearing
 -- started (true: she stopped for it), once per tile
 local function stands_still_near(cid, q, c)
-  local p = c.entity.position
-  if not q._appr_pos or u.distance(q._appr_pos, p) >= 0.3 then
-    q._appr_pos, q._appr_tick = { x = p.x, y = p.y }, game.tick
-    return false
-  end
-  if game.tick - q._appr_tick < APPROACH_STILL_TICKS then
+  q.approach_still = q.approach_still or {}
+  if
+    walks.moved_since(q.approach_still, c.entity.position, APPROACH_STILL_TILES)
+    or game.tick - q.approach_still.since < APPROACH_STILL_TICKS
+  then
     return false
   end
   local tile = _tile_key(q.entity_pos)
   local res = ore_on_tile(c, q)
-  q._appr_pos = nil
+  q.approach_still = nil
   if res and res.valid and not (q.obs_tried and q.obs_tried[tile]) and obstruction.start(c, q, res, tile) then
     walks.stop(cid, c.entity)
     return true
@@ -182,9 +182,9 @@ end
 -- it condemned stay.
 function M.afresh(_cid, q)
   q.state = "find"
-  q.walk, q.obs_clear, q._appr_pos = nil, nil, nil
+  q.walk, q.obs_clear, q.approach_still = nil, nil, nil
   q.find_retry_deadline, q.find_next_tick = nil, nil
-  q.barred, q.barred_why = nil, nil
+  q.barred, q.barred_why, q.barred_cause = nil, nil, nil
 end
 
 -- Why the leg of her walk to the tile she is on leads nowhere (its first verdict: walk_path.no_route)

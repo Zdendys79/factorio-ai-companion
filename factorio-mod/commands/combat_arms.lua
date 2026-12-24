@@ -9,7 +9,9 @@
 --                        main inventory when empty or a better one is there -- a gun only with
 --                        ammo she carries for it (the game takes the next magazine from the
 --                        ammo slot; her best armour by its resistances)
---   loadout(e)        -- {gun, ammo, armor, rounds} of her selected gun, or nil (no gun or ammo)
+--   loadout(e)        -- {gun, ammo, armor, rounds} of her selected gun, or nil (no gun or ammo);
+--                        rounds: every magazine she carries for the gun, one of a weaker kind than the
+--                        one in it counted by its damage against that one's (arm takes it next)
 --   armed(e)          -- her usable kit and its numbers (combat_numbers.for_her), or nil, nil: no gun,
 --                        no ammo, or ammo her gun has no numbers for -- the one test of "armed"
 --   categories(gun)   -- the ammo categories the gun item `gun` fires, as a set
@@ -89,6 +91,21 @@ function M.arm(e)
   end
 end
 
+-- The rounds of `main`'s magazines the gun `gun` fires, in rounds of the magazine kind `wielded`.
+local function rounds_in(main, gun, wielded)
+  local categories, full = M.categories(gun), numbers.round_damage(wielded)
+  local rounds = 0
+  for i = 1, main and #main or 0 do
+    local stack = main[i]
+    local item = stack.valid_for_read and prototypes.item[stack.name]
+    if item and item.type == "ammo" and categories[item.ammo_category.name] then
+      local worth = stack.name == wielded and 1 or math.min(1, numbers.round_damage(stack.name) / full)
+      rounds = rounds + stack.count * item.magazine_size * worth
+    end
+  end
+  return math.floor(rounds)
+end
+
 function M.loadout(e)
   local index = e.selected_gun_index
   local guns = e.get_inventory(defines.inventory.character_guns)
@@ -100,9 +117,8 @@ function M.loadout(e)
   local armor_inventory = e.get_inventory(defines.inventory.character_armor)
   local worn = armor_inventory and armor_inventory[1]
   local armor = worn and worn.valid_for_read and worn.name or nil
-  local main = e.get_main_inventory()
-  local spare = (magazine.count - 1) + (main and main.get_item_count(magazine.name) or 0)
-  local rounds = spare * prototypes.item[magazine.name].magazine_size + magazine.ammo
+  local rounds = (magazine.count - 1) * prototypes.item[magazine.name].magazine_size + magazine.ammo
+    + rounds_in(e.get_main_inventory(), gun.name, magazine.name)
   return { gun = gun.name, ammo = magazine.name, armor = armor, rounds = rounds }
 end
 

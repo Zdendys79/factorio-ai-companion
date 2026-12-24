@@ -13,7 +13,7 @@
 --   (nest_clear.lined: its turrets, kept for it and set beforehand off the trigger distance, are
 --   her refuge once armed); none against a group whose nearest unit does not see her
 --   (combat_threat.sees: it does not come to the turrets, which she would leave behind as she
---   walks on, P6);
+--   walks on, P6); second, for a refusal: its kind (below);
 -- - ready(cid, e, group, kit, nums, reach): whether she fights `group` beside her turrets now --
 --   check's plan carried out (commands/combat_loop.lua's decide, when she cannot kill the group
 --   alone). Her turrets of this
@@ -27,15 +27,28 @@
 --   up the same way, the stand logged ("[combat] #cid stand"). Every refusal
 --   is logged once a fight with its reason ("[combat] #cid stand-refused": no turret carried, her
 --   ammo not a turret's, the judge's "gun", "ammo" or "strong", no ground, the fight's turrets
---   spent farther off);
--- - standing(cid, e, reach): whether a turret of her stand stands within `reach` of her (its
---   fight goes on whatever a new judge says);
+--   spent farther off); second, for a refusal: its kind (check's);
+-- - beside(cid, e, reach): the middle {x, y, spread} of her stand's turrets within `reach` of her
+--   (`spread`: tiles to the farthest of them), or nil with none: what she fights beside and circles
+--   (commands/combat_engage_rule.lua);
+-- - wins(cid, e, group, kit, nums): whether `group` falls to her beside gun turrets she carries
+--   free, wherever it meets her -- the judge alone, no ground asked, nothing set down (a member
+--   asks it before she goes to an attack: commands/combat_defend.lua);
+-- - holds_at(cid, e, at, group, kit, nums): whether she and our gun turrets that fire on what
+--   comes to the place `at` (she stands there) beat `group` -- the camp's reckoning
+--   (nest_safety.camp_at) with those turrets as they are loaded (what is in them, not what she
+--   carries: the weakest magazine where they differ), their rounds and hers enough for it, and
+--   she left above her reserve, or alive when the units see her and outrun her (as the judge's stand: no
+--   flight succeeds): whether a group that comes at her there is theirs, or she leaves (combat_aside,
+--   combat_engage_rule.stays). She is reckoned alone: another companion at the same turrets may be
+--   called off them any time, and a step aside too many costs less than a fight lost;
 -- - release(cid): her fight over -- its turrets still standing booked for her pick-up
 --   (commands/nest_turret_left.lua: her own mining as a task of hers once their place is off every
 --   seen nest's and wave's danger, at most its TRIES, then a fault); the record dropped.
 -- storage.combat_stand[cid] = {turrets = {{turret}}, told = {[kind] = true}}
 local u = require("commands.init")
 local geometry = require("commands.geometry")
+local numbers = require("commands.combat_numbers")
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 local combat_log = require("commands.combat_log")
@@ -56,17 +69,17 @@ local function stands()
   return storage.combat_stand
 end
 
--- The refusal `why` of `kind` logged once in her fight; false (she does not stand).
+-- The refusal `why` of `kind` logged once in her fight; false (she does not stand) and `kind`.
 local function refuse(cid, e, st, group, kind, why)
   if not st.told[kind] then
     st.told[kind] = true
     combat_log.change(cid, e, "stand-refused", combat_log.about(group), why)
   end
-  return false
+  return false, kind
 end
 
 -- Her turrets of this fight standing within `reach` of her, and how many stand farther off.
-local function beside(st, e, reach)
+local function near_and_off(st, e, reach)
   local out, off = {}, 0
   for _, rec in ipairs(st.turrets) do
     if rec.turret.valid and u.distance(rec.turret.position, e.position) <= reach then
@@ -168,17 +181,22 @@ local function camp_holds(m)
   return backline.free_turrets(m) + standing_count(m.cid)
 end
 
+-- The units of `group` counted by name.
+local function names_of(group)
+  local names = {}
+  for _, one in ipairs(group.units) do
+    names[one.entity.name] = (names[one.entity.name] or 0) + 1
+  end
+  return names
+end
+
 -- Her stand at a camp she clears with `members` (nest_clear.camp_members): the order's one
 -- reckoning (nest_safety.camp_fight) of `group`'s units beside every member's stand, her share of
 -- its turrets and their loads (camp_stand) -- the plan, or a refusal: the reckoning's why, the
 -- stands short of its turrets, her share more than her turrets beside her and those she carries
 -- free (`carried`), her rounds short of her gun's and her turrets' share.
 local function camp_plan(cid, e, st, group, kit, nums, near, carried, members)
-  local names = {}
-  for _, one in ipairs(group.units) do
-    names[one.entity.name] = (names[one.entity.name] or 0) + 1
-  end
-  local turrets, seconds, rounds, turret = safety.camp_fight(members, names)
+  local turrets, seconds, rounds, turret = safety.camp_fight(members, names_of(group))
   if not turrets then
     return refuse(cid, e, st, group, seconds:match("^%a+"), seconds)
   end
@@ -206,6 +224,26 @@ local function camp_plan(cid, e, st, group, kit, nums, near, carried, members)
   return plan
 end
 
+-- The gun turret as it fires her ammo (combat_tools.turret), or nil when it does not fire it.
+local function turret_for(e, kit)
+  return judge.fires(kit.ammo) and tools.turret(e.force, kit.ammo) or nil
+end
+
+-- The judge's plan with the fewest turrets, those of `near` beside her counted, at most `most` in
+-- all; or nil and the last refusal (nil: none asked).
+local function fewest(e, group, kit, nums, turret, near, most)
+  local why
+  for guns = math.max(1, #near), most do
+    local ok, plan = judge.judge(e, group, kit, nums, turret, counted(near, guns, turret, kit.ammo))
+    if ok then
+      plan.new, plan.near = guns - #near, near
+      return plan
+    end
+    why = plan
+  end
+  return nil, why
+end
+
 function M.check(cid, e, group, kit, nums, reach)
   local st = stands()[cid] or { turrets = {}, told = {} }
   stands()[cid] = st
@@ -213,11 +251,11 @@ function M.check(cid, e, group, kit, nums, reach)
     return refuse(cid, e, st, group, "backline", "her turrets are her clearing's backline (P28)")
   end
   local carried = backline.free_turrets({ cid = cid, e = e })
-  local near, off = beside(st, e, reach)
+  local near, off = near_and_off(st, e, reach)
   if #near + carried == 0 then
     return refuse(cid, e, st, group, "none", "she carries no gun turret")
   end
-  local turret = judge.fires(kit.ammo) and tools.turret(e.force, kit.ammo)
+  local turret = turret_for(e, kit)
   if not turret then
     return refuse(cid, e, st, group, "fires", "a gun turret does not fire " .. kit.ammo)
   end
@@ -232,31 +270,79 @@ function M.check(cid, e, group, kit, nums, reach)
   end
   -- (a fight's turrets standing anywhere count towards MAX_TURRETS: her kiting scatters none)
   local most = math.min(judge.MAX_TURRETS - off, #near + carried)
-  local why = string.format("spent: %d turret(s) of this fight stand beyond %d tiles", off, reach)
-  for guns = math.max(1, #near), most do
-    local ok, plan = judge.judge(e, group, kit, nums, turret, counted(near, guns, turret, kit.ammo))
-    if ok then
-      plan.new, plan.near = guns - #near, near
-      return plan
-    end
-    why = plan
+  local plan, why = fewest(e, group, kit, nums, turret, near, most)
+  if plan then
+    return plan
   end
+  why = why or string.format("spent: %d turret(s) of this fight stand beyond %d tiles", off, reach)
   return refuse(cid, e, st, group, why:match("^%a+"), why)
 end
 
-function M.ready(cid, e, group, kit, nums, reach)
-  local plan = M.check(cid, e, group, kit, nums, reach)
-  return plan and set_down(cid, e, stands()[cid], group, kit, plan, plan.new, reach) or false
+function M.wins(cid, e, group, kit, nums)
+  local turret = turret_for(e, kit)
+  local most = math.min(judge.MAX_TURRETS, backline.free_turrets({ cid = cid, e = e }))
+  return turret ~= nil and fewest(e, group, kit, nums, turret, {}, most) ~= nil
 end
 
-function M.standing(cid, e, reach)
-  local st = stands()[cid]
-  for _, rec in ipairs(st and st.turrets or {}) do
-    if rec.turret.valid and u.distance(rec.turret.position, e.position) <= reach then
-      return true
+-- Her body as the camp's reckoning reads it, which keeps her reserve: from units that see her and outrun
+-- her the reserve on top of her health, so that her whole health is its bar.
+local function body_for(e, group)
+  if not threat.sees(e, group.nearest) or flight_way.escapes(e, group) then
+    return e
+  end
+  local reserve = threat.RESERVE_SHARE * e.max_health
+  return { force = e.force, health = e.health + reserve, max_health = e.max_health }
+end
+
+-- The gun turrets loaded with magazines they fire that reach `at`: how many, the rounds in them and
+-- their weakest magazine (nil: none stands).
+local function loaded_at(e, at)
+  local count, rounds, weakest = 0, 0, nil
+  local range = prototypes.entity[tools.TURRET].attack_parameters.range
+  for _, one in ipairs(flight_way.armed_turrets(e, at, range)) do
+    local held = one.get_inventory(defines.inventory.turret_ammo).get_contents()[1]
+    if held and judge.fires(held.name) then
+      count, rounds = count + 1, rounds + held.count * prototypes.item[held.name].magazine_size
+      local weaker = not weakest or numbers.round_damage(held.name) < numbers.round_damage(weakest)
+      weakest = weaker and held.name or weakest
     end
   end
-  return false
+  return count, rounds, weakest
+end
+
+function M.holds_at(cid, e, at, group, kit, nums)
+  local count, loaded, ammo = loaded_at(e, at)
+  if count == 0 then
+    return false
+  end
+  local her = { cid = cid, e = body_for(e, group), kit = kit, nums = nums }
+  local lost, seconds, rounds = safety.camp_at({ her }, names_of(group), count, false, ammo)
+  -- (what her rounds do not last for is the turrets' to fire)
+  return not lost and rounds + math.max(0, seconds * nums.rate - kit.rounds) <= loaded
+end
+
+function M.ready(cid, e, group, kit, nums, reach)
+  local plan, kind = M.check(cid, e, group, kit, nums, reach)
+  if not plan then
+    return false, kind
+  end
+  return set_down(cid, e, stands()[cid], group, kit, plan, plan.new, reach)
+end
+
+function M.beside(cid, e, reach)
+  local st = stands()[cid]
+  local near = st and near_and_off(st, e, reach) or {}
+  if #near == 0 then
+    return nil
+  end
+  local middle = { x = 0, y = 0, spread = 0 }
+  for _, one in ipairs(near) do
+    middle.x, middle.y = middle.x + one.position.x / #near, middle.y + one.position.y / #near
+  end
+  for _, one in ipairs(near) do
+    middle.spread = math.max(middle.spread, u.distance(middle, one.position))
+  end
+  return middle
 end
 
 function M.release(cid)

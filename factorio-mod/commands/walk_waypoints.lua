@@ -1,43 +1,58 @@
 -- Following the pathfinder's route (control.lua's walking queues): which waypoint of
 -- q.path she heads for (a shifted start walked onto, a tight waypoint reached only close
--- by), and her direction toward it.
+-- by), her direction toward it, and what blocks her near a point (blockers).
 local u = require("commands.init")
 local walk_clearing = require("commands.walk_clearing")
 
 local M = {}
 
 -- a TIGHT path waypoint -- a cliff within WAYPOINT_CLIFF_R, or anything that blocks her
--- within WAYPOINT_TIGHT_R tiles of it (a gap between machines) -- counts as reached only
--- within WAYPOINT_TIGHT_REACH (the others within 2), and she is steered onto it with
--- WAYPOINT_TIGHT_LATERAL slack across her way: no corner cut into a cliff's end or a
--- machine's corner. The reach covers get_direction's 0.5 dead zone on both axes (0.71),
+-- within WAYPOINT_TIGHT_R tiles of it (a gap between machines, a lake's shore) -- counts as
+-- reached only within WAYPOINT_TIGHT_REACH (the others within 2), and she is steered onto it with
+-- WAYPOINT_TIGHT_LATERAL slack across her way: no corner cut into a cliff's end, a machine's
+-- corner or a lake's. The reach covers get_direction's 0.5 dead zone on both axes (0.71),
 -- so she never stands within the dead zone of a waypoint not yet reached.
 local WAYPOINT_CLIFF_R = 2.5
 local WAYPOINT_TIGHT_R = 1
 local WAYPOINT_TIGHT_REACH = 0.75
 local WAYPOINT_TIGHT_LATERAL = 0.3
 
--- Whether a path waypoint is tight: a cliff within WAYPOINT_CLIFF_R, or an entity whose
--- collision mask meets her own within WAYPOINT_TIGHT_R tiles (belts, ghosts, items on the
--- ground and characters do not block her: not counted).
+-- Whether the collision mask of `other` meets her own (belts, ghosts and items on the ground do not).
+local function blocks(e, other)
+  local mine = e.prototype.collision_mask.layers
+  for layer in pairs(other.prototype.collision_mask.layers) do
+    if mine[layer] then
+      return true
+    end
+  end
+  return false
+end
+
+-- The entities that block her within `r` tiles of `at`, another's body among them.
+function M.blockers(e, at, r)
+  local out = {}
+  local area = { { at.x - r, at.y - r }, { at.x + r, at.y + r } }
+  for _, other in pairs(e.surface.find_entities_filtered({ area = area })) do
+    if other ~= e and blocks(e, other) then
+      out[#out + 1] = other
+    end
+  end
+  return out
+end
+
+-- Whether a path waypoint is tight: a cliff within WAYPOINT_CLIFF_R, a tile that blocks her or what
+-- else blocks her within WAYPOINT_TIGHT_R tiles of it (no character: it moves on).
 local function waypoint_tight(e, wp)
-  local s = e.surface
-  if s.count_entities_filtered { type = "cliff", position = wp, radius = WAYPOINT_CLIFF_R } > 0 then
+  local cliffs = { type = "cliff", position = wp, radius = WAYPOINT_CLIFF_R }
+  if e.surface.count_entities_filtered(cliffs) > 0 then
     return true
   end
-  local mine = e.prototype.collision_mask.layers
-  local r = WAYPOINT_TIGHT_R
-  for _, other in
-    pairs(s.find_entities_filtered {
-      area = { { wp.x - r, wp.y - r }, { wp.x + r, wp.y + r } },
-      type = "character",
-      invert = true,
-    })
-  do
-    for layer in pairs(other.prototype.collision_mask.layers) do
-      if mine[layer] then
-        return true
-      end
+  if u.char_spot_blocked(e.surface, wp, WAYPOINT_TIGHT_R) then
+    return true
+  end
+  for _, other in ipairs(M.blockers(e, wp, WAYPOINT_TIGHT_R)) do
+    if other.type ~= "character" then
+      return true
     end
   end
   return false

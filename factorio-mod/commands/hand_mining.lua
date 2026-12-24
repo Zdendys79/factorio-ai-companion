@@ -12,12 +12,15 @@
 --   stop(cid, e)                    -- whatever she mines, she stops
 --   mining(cid)                     -- whether a job holds her mining now
 --   HELD_TICKS                      -- how long a hold lasts that nobody renews
+--   REACH                           -- tiles: from this near a thing (a tree, a rock, a building) comes down
 -- `cid` is the companion's id, `e` her character. Which entity, how long at most and which ones are
 -- given up is the caller's. This module requires nothing: every job that mines requires it.
 local M = {}
 
 -- ticks: a job that has not held her mining for this long mines no more (each job's cycle is 5)
 M.HELD_TICKS = 60
+-- (the engine's own mining reach is ~2.7: a tree 3.3 off never came down)
+M.REACH = 2.5
 
 function M.renew(cid)
   storage.hand_mining = storage.hand_mining or {}

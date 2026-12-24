@@ -1,6 +1,6 @@
 -- Where the build queue (queues_build.lua) has her stand: the approach spot within reach
--- of a build, the step-away spot off its footprint, and how far a belt under her carries
--- her during the build wait; with the bounds of those moves and the failure record.
+-- of a build, the step-away spot off its footprint, and her walk onto one very spot; with the
+-- bounds of those moves and the failure record.
 local u = require("commands.init")
 local clearing = require("commands.clearing")
 local stand_spot = require("commands.stand_spot")
@@ -10,133 +10,70 @@ local M = {}
 
 M.BUILD_TICKS = 60
 
--- Entity types that block character movement (used for approach-position search).
--- These MUST be valid Factorio 2.0 prototype TYPE names, not entity names -- a
--- single invalid string makes find_entities_filtered{type=...} raise and (without
--- the pcall in control.lua) would crash the whole tick scheduler. Notably:
--- steam-engine's type is "generator"; chests are "container"/"logistic-container".
-local SOLID_TYPES = {
-  "offshore-pump",
-  "boiler",
-  "generator",
-  "pipe",
-  "pipe-to-ground",
-  "mining-drill",
-  "furnace",
-  "assembling-machine",
-  "inserter",
-  "transport-belt",
-  "splitter",
-  "underground-belt",
-  "lab",
-  "wall",
-  "gate",
-  "electric-pole",
-  "container",
-  "logistic-container",
-  "storage-tank",
-  "beacon",
-  "radar",
-  "solar-panel",
-  "accumulator",
-  "roboport",
-  "pump",
-  "cliff",
-}
+-- The ring of spots she builds from, in tiles from the build: never nearer than MIN_APPROACH -- a placed
+-- entity lands up to half a tile off its spot and must not catch her body.
+local MIN_APPROACH = 4
+local APPROACH_RING = { 5, 4, 6, 7 }
+-- how far inside her build reach the fallback's spot lies
+local REACH_SPARE = 2
 
--- Find a walkable tile near build_pos from which the character can reach it
---
--- Minimum distance raised 3->4 (2026-07-16, Zdendys: "aby companion pri stavbe byl
--- alespon 4 ctverce daleko od plochy, kterou bude budova zabirat... aby ho snap
--- nezachytil" -- a placed entity can land up to ~0.5 tile from its requested position
--- due to Factorio's own snap_to_grid behavior on grid-aligned entity types, already
--- root-caused for the bridge-pipe case, see task_pool.lua's own "sub-tile snap
--- variance" comments; margin against her own body ending up inside the final
--- footprint). Flat distance from `build_pos` (not per-entity footprint-aware) --
--- Zdendys explicitly asked for the simple version, flagging a valid concern first
--- (checked directly against this Factorio install's own prototype data, not assumed):
--- `position` is the collision_box CENTER for every entity type this project places
--- EXCEPT offshore-pump (asymmetric collision_box, position offset ~0.375 tiles from
--- its true center) -- a full 1-tile margin increase here comfortably covers that one
--- outlier too (4 - 0.375 = 3.625, still well above the old 3-tile floor). 3 dropped
--- from the candidate list entirely (not just de-prioritized) so it can never be
--- chosen even as a last resort among these candidates; the all-candidates-blocked
--- fallback below has its own check too. Candidates on tiles that
--- block characters (u.char_spot_blocked: water, out-of-map) are skipped too. Since
--- 0.16.175 every candidate is a tile centre checked over its tile's area (a belt is
--- found), and one whose real distance after that snap is under 4 is skipped: the
--- candidates lie 4 to ~7.7 tiles from build_pos.
-function M.find_approach_pos(surf, char_pos, build_pos, reach)
-  local candidates = {}
-  for _, dist in ipairs({ 5, 4, 6, 7 }) do
+-- Why: a build's approach on a building, a belt or water sends her walk elsewhere, out of her reach.
+-- What: the spot `e` (her character) walks to for a build at `build_pos` -- the tile centre of
+-- the ring nearest to her where she can stand and may stop (stand_spot.stands_free), else the nearest
+-- one round the build's north side between MIN_APPROACH and `reach` less REACH_SPARE of it, else that
+-- north side itself (the walker's own goal check moves her off what stands there).
+function M.find_approach_pos(e, build_pos, reach)
+  local surf, best, best_dist = e.surface, nil, math.huge
+  for _, dist in ipairs(APPROACH_RING) do
     for _, angle in ipairs({ 0, 45, 90, 135, 180, 225, 270, 315 }) do
       local rad = math.rad(angle)
-      -- the TILE CENTRE and its tile's area (live 2026-11-09: a tile corner with a
-      -- radius-0.5 search never found a 1x1 belt -- its centre is 0.71 from any corner
-      -- -- so she was sent to stand on a belt field, which carried her out of reach)
       local p = {
         x = math.floor(build_pos.x + dist * math.sin(rad)) + 0.5,
         y = math.floor(build_pos.y - dist * math.cos(rad)) + 0.5,
       }
-      local blocked = surf.find_entities_filtered {
-        area = { { p.x - 0.45, p.y - 0.45 }, { p.x + 0.45, p.y + 0.45 } },
-        type = SOLID_TYPES,
-      }
-      -- (the snap to a tile centre can bring a spot up to ~0.7 nearer: one under the
-      -- 4-tile minimum is skipped -- review)
-      if #blocked == 0 and u.distance(p, build_pos) >= 4 and not u.char_spot_blocked(surf, p) then
-        candidates[#candidates + 1] = { pos = p, dist = u.distance(char_pos, p) }
+      local from_her = u.distance(e.position, p)
+      local nearer = from_her < best_dist and u.distance(p, build_pos) >= MIN_APPROACH
+      if nearer and stand_spot.stands_free(surf, p, e) then
+        best, best_dist = p, from_her
       end
     end
   end
-  if #candidates > 0 then
-    table.sort(candidates, function(a, b)
-      return a.dist < b.dist
-    end)
-    return candidates[1].pos
+  if best then
+    return best
   end
-  -- every candidate blocked: the dry free spot round the old fallback, kept between 4
-  -- tiles from the build (her body off any footprint) and reach-2 (independent review:
-  -- an unbounded search could leave her out of reach, or inside a big footprint)
-  local fallback = { x = build_pos.x, y = build_pos.y - 5 }
-  local free = u.dry_char_spot(surf, fallback, 5)
-  local dist = free and u.distance(free, build_pos)
-  if free and dist >= 4 and dist <= (reach or 10) - 2 then
-    return free
+  local north = { x = build_pos.x, y = build_pos.y - 5 }
+  local function in_ring(spot)
+    local dist = u.distance(spot, build_pos)
+    return dist >= MIN_APPROACH and dist <= (reach or 10) - REACH_SPARE
   end
-  return fallback
+  return stand_spot.free(surf, north, 5, in_ring, e) or north
 end
 
--- The step-away target after a self-collision (the old fixed south-east diagonal could
--- lie in a lake -- a power-plant piece on the shore). For each diagonal at distance d,
--- then d+1: the spot itself if it is dry land, else the nearest free dry tile centre
--- within 2 that still keeps at least d-0.5 from the build. Entities on the spot are NOT
--- a reason to skip it: belts are walked over, and the walk-target fix moves her round
--- the rest (independent review: a belt-dense base rejected every diagonal and failed the
--- build). nil only when none of these exists.
-local function step_away_spot(surf, build_pos, d, her_pos)
+-- The step-away target after a self-collision (`e`: her character): the nearest spot to one of the
+-- build's diagonals at distance d, then d + 1, where she can stand and may stop, within 2 tiles of the
+-- diagonal and no nearer to the build than d - 0.5 -- the diagonal nearest to her first; with none, the
+-- nearest such spot farther off (stand_spot.free_widening), or nil.
+local function step_away_spot(e, build_pos, d)
+  local surf = e.surface
+  local function clear_of_build(spot)
+    return u.distance(spot, build_pos) >= d - 0.5
+  end
   for _, dd in ipairs({ d, d + 1 }) do
-    -- the diagonals nearest to her first (not a fixed order: checklist first-vs-nearest)
-    local diag = {}
+    local diagonals = {}
     for _, s in ipairs({ { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }) do
-      local p = { x = build_pos.x + s[1] * dd, y = build_pos.y + s[2] * dd }
-      diag[#diag + 1] = { p = p, dist = u.distance(her_pos, p) }
+      diagonals[#diagonals + 1] = { x = build_pos.x + s[1] * dd, y = build_pos.y + s[2] * dd }
     end
-    table.sort(diag, function(a, b)
-      return a.dist < b.dist
+    table.sort(diagonals, function(a, b)
+      return u.distance(e.position, a) < u.distance(e.position, b)
     end)
-    for _, c in ipairs(diag) do
-      -- (never a spot on a belt or a rail: stand_spot)
-      if not u.char_spot_blocked(surf, c.p) and stand_spot.why_not(surf, c.p) == nil then
-        return c.p
-      end
-      local free = stand_spot.free(surf, c.p, 2)
-      if free and u.distance(free, build_pos) >= d - 0.5 then
+    for _, diagonal in ipairs(diagonals) do
+      local free = stand_spot.free(surf, diagonal, 2, clear_of_build, e)
+      if free then
         return free
       end
     end
   end
-  return nil
+  return (stand_spot.free_widening(surf, build_pos, d, clear_of_build, e))
 end
 
 -- (The footprint's trees, rocks and loose items are cleared by her own hands, in real
@@ -187,12 +124,22 @@ M.MAX_ESCAPE_MOVES = 2
 -- deadline -- bounded so a build cannot loop approaching/clearing/building forever
 M.MAX_REAPPROACH = 3
 
+-- Why: a build that needs her at one very spot -- off its footprint, on the open side of the gap it
+-- closes -- goes on only once she stands there. What: her walk onto `spot` (stand_spot.walk_onto) starts;
+-- the build's `state` (stepping_away, escaping: queues_build.lua) waits for its end or its deadline.
+function M.step_to(cid, c, q, spot, state)
+  walks.set(cid, stand_spot.walk_onto(c.entity, spot), "build step-away")
+  q.step_away_target = spot
+  q.state = state
+  q.step_away_deadline = u.approach_deadline(c.entity.position, spot)
+end
+
 -- Her body off the footprint before a placement (Zdendys: "the companion must never block
 -- her own construction, whatever the building is"): when her body overlaps it
 -- (commands/body_collision.lua, a read of the prototypes), she walks to a step-away spot
 -- (`counted`: it counts against M.MAX_SELF_COLLISION_STEP_AWAY); false when no spot exists.
-function M.step_off_footprint(cid, c, q, surf, counted)
-  local spot = step_away_spot(surf, q.position, step_away_distance(q.entity), c.entity.position)
+function M.step_off_footprint(cid, c, q, counted)
+  local spot = step_away_spot(c.entity, q.position, step_away_distance(q.entity))
   if not spot then
     return false
   end
@@ -201,17 +148,14 @@ function M.step_off_footprint(cid, c, q, surf, counted)
   end
   clearing.release(cid, c) -- (a clearing's walk or mining ends here)
   q.clear = nil
-  walks.set(cid, { target = spot }, "build step-away")
-  q.step_away_target = spot
-  q.state = "stepping_away"
-  q.step_away_deadline = u.approach_deadline(c.entity.position, spot)
+  M.step_to(cid, c, q, spot, "stepping_away")
   return true
 end
 
 -- She walks to a fresh approach spot within reach of the build (a new deadline): the
 -- build goes on from "approaching".
-function M.reapproach(cid, c, q, surf, reach)
-  local approach = M.find_approach_pos(surf, c.entity.position, q.position, reach)
+function M.reapproach(cid, c, q, reach)
+  local approach = M.find_approach_pos(c.entity, q.position, reach)
   walks.set(cid, stand_spot.walk(approach, reach, q.position), "build approach")
   q.approach = approach
   q.state = "approaching"
@@ -219,9 +163,10 @@ function M.reapproach(cid, c, q, surf, reach)
   q.approach_deadline = u.approach_deadline(c.entity.position, approach)
 end
 
--- The build ends failed with `why` (kept until get_build_status reads it).
-function M.fail(q, why)
-  q.failed = why
+-- The build ends failed with `why` and its `cause` (step_cause.lua; nil: none known), kept until
+-- get_build_status reads them.
+function M.fail(q, why, cause)
+  q.failed, q.cause = why, cause
   q.run_end_tick = game.tick
   q.state = "failed"
 end

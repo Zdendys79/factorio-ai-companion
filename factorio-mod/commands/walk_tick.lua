@@ -19,39 +19,18 @@ local inv_watch = require("commands.inventory_watch")
 
 local M = {}
 
--- How far a target on water or under a building may be moved to ground she can stand on: a tile
--- or two into an obstacle is rescued, a badly chosen target is not sent somewhere else.
-local WALK_TARGET_WALKABLE_RADIUS = 3
+-- How far a target on water or under a building may be moved to ground she can stand on.
+local GOAL_RADIUS = 3
 
--- The walk's target made one she can stand on, once per walk (q.target_checked) and for every
--- setter alike: the pathfinder answers a target on water or inside a building with no path at
--- all. With no such ground near it stays, and the pathfinder gives its verdict. A follow walk's
--- target is a player's own position, set anew each update.
+-- The walk's target made one she can stand on and may stop on (stand_spot.fix_goal), once per walk
+-- (q.target_checked) and for every setter alike. A follow walk's target is a player's own position,
+-- set anew each update.
 local function check_target(cid, q, e)
   if q.follow_player or q.target_checked then
     return
   end
   q.target_checked = true
-  local ok, corrected = u.guarded("walk_target", function()
-    return e.surface.find_non_colliding_position("character", q.target, WALK_TARGET_WALKABLE_RADIUS, 0.5)
-  end)
-  if ok and corrected and u.distance(corrected, q.target) > 0.1 then
-    u.log_error(
-      string.format(
-        "walk target (%.1f,%.1f) for companion %d was not walkable -- retargeting to "
-          .. "nearest walkable position (%.1f,%.1f)",
-        q.target.x,
-        q.target.y,
-        cid,
-        corrected.x,
-        corrected.y
-      ),
-      "walk_target_retargeted"
-    )
-    q.target = { x = corrected.x, y = corrected.y }
-  end
-  -- (never a goal on a belt or a rail: commands/stand_spot.lua)
-  stand_spot.fix_goal(cid, q, e, WALK_TARGET_WALKABLE_RADIUS)
+  stand_spot.fix_goal(cid, q, e, GOAL_RADIUS)
 end
 
 -- The walk's target this update (a follow_player walk's: the player's position); false
@@ -83,10 +62,10 @@ local function walk_on(cid, q, e, dist)
     return
   end
   local goal = walk_waypoints.goal(cid, q, e)
-  walk_steer.track_waypoint_stall(q)
+  walk_steer.track_waypoint_stall(q, e)
   local moved = walk_steer.moved(q, e)
   walk_clearing.stuck_scan(cid, q, e, moved)
-  walk_steer.count_stuck(q, moved)
+  walk_steer.count_stuck(q, e, moved)
   walk_steer.steer(cid, q, e, walk_waypoints.direction(q, e, goal))
 end
 

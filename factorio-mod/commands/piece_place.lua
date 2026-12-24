@@ -7,23 +7,28 @@
 -- mod's own map told, because a create_entity raises no event.
 -- What:
 -- - put(char, spec, item, count): the piece stands and its items are gone, or nothing stands and
---   she holds what she held;
+--   she holds what she held, the reason and its cause with it;
 -- - put_back(char, spec, item, count): the same for a building of hers taken off that spot this very
 --   tick: the ground is not asked, because what refuses its successor there would refuse it too, and
 --   the plant would lose what it had;
 -- - take(char, item, count), hand_back(char, item, count): the two halves of that promise, for the
 --   one placement the engine does in its own way (task_pool_replace.lua: a fast replace);
--- - spot_text(char, name, position, note): what stands where a piece is refused.
+-- - refused_spot(char, name, position, direction): what stands where a piece is refused, in words and
+--   as the refusal's cause (step_cause.lua).
 -- The build area's bound (build_area.lua) is not asked here: the scout's chest, the rails and a
 -- fight's turrets may stand outside it, so the callers it holds for ask it.
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local give_back = require("commands.give_back")
+local body_collision = require("commands.body_collision")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
 -- the longest list of what stands round a refused spot a reason carries
 local NEARBY_CHARS = 200
+-- a tile no building stands on, whoever stands there: every water tile's name holds "water"
+local NOT_LAND = { "water", "out-of-map" }
 
 -- The area a build at `position` covers (its collision box, as a square of its larger half side:
 -- any direction) plus her body's half side: a neighbour whose box overlaps the footprint is found
@@ -43,23 +48,43 @@ local function footprint_area(name, position)
   return { { position.x - half, position.y - half }, { position.x + half, position.y + half } }
 end
 
--- The refused spot in words: the piece, its place, the tile, the caller's `note` and what stands
--- on the footprint (a tile alone may refuse it: water, the map's edge). The controller reads the
--- failure's cause from it (factorio-ai src/rl/body_block.py: " at (x,y)", "tile=", " nearby: ").
-function M.spot_text(char, name, position, note)
+-- Whose body alone keeps a piece off land (step_cause.HERS when `hers`: her own lies on its footprint;
+-- OTHERS: another character stands there), or nil: the ground's own fault, or no land.
+local function body_on(around, hers)
+  for _, water in ipairs(NOT_LAND) do
+    if around.tile:find(water, 1, true) then
+      return nil
+    end
+  end
+  if hers then
+    return step_cause.HERS
+  end
+  for _, one in ipairs(around.nearby) do
+    if one == "character" then -- (her own is marked: dump_context)
+      return step_cause.OTHERS
+    end
+  end
+  return nil
+end
+
+-- The refused spot in words -- the piece, its place, the tile, whether her body lies on it and what
+-- stands there (a tile alone may refuse it: water, the map's edge) -- and its cause.
+function M.refused_spot(char, name, position, direction)
+  local hers = body_collision.blocks(char, name, position, direction)
   local around = u.dump_context(char.surface, position, {
     area = footprint_area(name, position),
     companion = char,
   })
-  return string.format(
-    "%s at (%.1f,%.1f) tile=%s%s nearby: %s",
+  local text = string.format(
+    "%s at (%.1f,%.1f) tile=%s body=%s nearby: %s",
     name,
     position.x,
     position.y,
     around.tile,
-    note or "",
+    tostring(hers),
     table.concat(around.nearby, ","):sub(1, NEARBY_CHARS)
   )
+  return text, step_cause.collision(name, position, body_on(around, hers))
 end
 
 -- What was taken for a piece that does not stand, in her hands again.
@@ -67,7 +92,7 @@ function M.hand_back(char, item, count)
   give_back.give(char, { name = item, count = count }, char.position, "piece_place")
 end
 
--- The items of one piece taken from her main inventory: true, or false and the reason with
+-- The items of one piece taken from her main inventory: true, or false, the reason and its cause with
 -- nothing taken.
 function M.take(char, item, count)
   local got = char.get_main_inventory().remove { name = item, count = count }
@@ -77,7 +102,8 @@ function M.take(char, item, count)
   if got > 0 then
     M.hand_back(char, item, got)
   end
-  return false, string.format("only %d of %d %s in her inventory", got, count, item)
+  return false, string.format("only %d of %d %s in her inventory", got, count, item),
+    step_cause.short(item, count - got)
 end
 
 -- The entity of `spec` created, or nil and why (a logged error of the engine; an underground belt
@@ -103,11 +129,12 @@ local function create(char, spec)
   return piece
 end
 
--- The piece paid for, created and told to the map, the ground not asked: it, or nil and why.
+-- The piece paid for, created and told to the map, the ground not asked: it, or nil, why and its
+-- cause (nil: none known).
 local function set_down(char, spec, item, count)
-  local taken, missing = M.take(char, item, count)
+  local taken, missing, cause = M.take(char, item, count)
   if not taken then
-    return nil, missing
+    return nil, missing, cause
   end
   local piece, why = create(char, spec)
   if not piece then
@@ -124,7 +151,7 @@ end
 --   type (an underground belt's side, "input" | "output") nil where the piece has none
 -- @param item string the item that places it
 -- @param count number how many of it one placement takes
--- @return LuaEntity|nil, string|nil the piece standing, or nil and why
+-- @return LuaEntity|nil, string|nil, table|nil the piece standing, or nil, why and its cause
 function M.put(char, spec, item, count)
   local free = char.surface.can_place_entity {
     name = spec.name,
@@ -134,7 +161,8 @@ function M.put(char, spec, item, count)
     force = char.force,
   }
   if not free then
-    return nil, "Cannot place " .. M.spot_text(char, spec.name, spec.position)
+    local spot, cause = M.refused_spot(char, spec.name, spec.position, spec.direction)
+    return nil, "Cannot place " .. spot, cause
   end
   return set_down(char, spec, item, count)
 end

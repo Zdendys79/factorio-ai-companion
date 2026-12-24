@@ -1,16 +1,18 @@
 -- The stand-in of the base's hand upkeep (factorio-ai docs/mod_upkeep_supply.md; P4: upkeep is
 -- the helpers' own -- fuel, the feeds, collecting the outputs; P25: a plate nobody makes or
--- collects is dead).
+-- collects is dead, and its restart comes before everything else).
 --
 -- Why: the hand upkeep is the job of the companions whose upkeep is on; the scout's keeps only
 -- her arms (upkeep.set_arms_only) while she charts. When every companion with upkeep on was away
 -- or fighting -- a nest clearing far out -- nobody fuelled a burner or emptied a full furnace, and
--- the base's plates stopped while the scout, free, served nothing.
+-- the base's plates stopped while the scout, free, served nothing. While a plate or the coal has no
+-- maker, its restart takes the builder's time from the hand upkeep, and charting gains nothing.
 -- What:
 -- - due(cid): whether the arms-only companion `cid` does the whole upkeep now -- she is in no fight
 --   herself and every companion with upkeep on is unable (in a fight, away from the base:
---   arms_ready.at_base -- a clearing's backline is no base --, or dead); once begun it lasts KEEP_TICKS past
---   the last scan that found it due (no switching at each short fight); logged when it begins.
+--   arms_ready.at_base -- a clearing's backline is no base --, or dead), or the restart of an item
+--   nobody makes is open (dead_restart.items); once begun it lasts KEEP_TICKS past the last scan that
+--   found it due (no switching at each short fight); logged when it begins.
 -- - ended(cid): whether her stand-in ended at this scan (logged): her upkeep's tasks are then
 --   stopped as an arms-only companion's (upkeep.lua).
 -- - on(cid): whether she stands in now (the upkeep's stop of the parts of a companion whose upkeep
@@ -18,6 +20,7 @@
 -- storage.upkeep.stand_in = {[cid] = tick until which she stands in}
 local combat_loop = require("commands.combat_loop")
 local arms_ready = require("commands.arms_ready")
+local dead_restart = require("commands.dead_restart")
 local u = require("commands.init")
 
 local M = {}
@@ -51,12 +54,24 @@ local function nobody_serves()
   return any
 end
 
+-- Why the arms-only companion `cid` does the whole upkeep now (module header), or nil.
+local function why_due(cid)
+  if combat_loop.busy(cid) then
+    return nil
+  end
+  if nobody_serves() then
+    return "every companion with upkeep on is away or fighting"
+  end
+  local dead = dead_restart.items()
+  return #dead > 0 and "nobody makes " .. table.concat(dead, ", ") .. ", its restart is open" or nil
+end
+
 function M.due(cid)
   local stand = book()
-  if not combat_loop.busy(cid) and nobody_serves() then
+  local why = why_due(cid)
+  if why then
     if not stand[cid] then
-      log(string.format("[ai-companion] upkeep: #%d stands in for the base's upkeep -- every "
-        .. "companion with upkeep on is away or fighting", cid))
+      log(string.format("[ai-companion] upkeep: #%d stands in for the base's upkeep -- %s", cid, why))
     end
     stand[cid] = game.tick + M.KEEP_TICKS
     return true
@@ -70,8 +85,8 @@ function M.ended(cid)
     return false
   end
   stand[cid] = nil
-  log(string.format("[ai-companion] upkeep: #%d's stand-in ended -- a companion with upkeep on "
-    .. "serves the base again", cid))
+  log(string.format("[ai-companion] upkeep: #%d's stand-in ended -- the base's upkeep is served and "
+    .. "no restart is open", cid))
   return true
 end
 

@@ -27,6 +27,7 @@
 --   test here (roam_motion.watch): asked once a look, in every state
 --   (commands/combat_look_read.lua); every flight from units goes by its answer
 --   (commands/combat_loop.lua's decide).
+-- - sees_her(group): whether a unit of the look's `group` sees her (its `threat`, that answer).
 -- - read_of(kind, rec, group, hers, at_refuge): the read her look decides on -- `hers` alone (a
 --   read of its own: combat_threat.group_of) on "units", or when she heals in their sight off a
 --   refuge (at_refuge(): her turrets, an armed guard, her backline; a heal is out of every enemy's
@@ -47,9 +48,11 @@ local motion = require("commands.roam_motion")
 local line = require("commands.combat_still_line")
 local course = require("commands.threat_course")
 local knots = require("commands.roam_knots")
+local walks = require("commands.walk")
 
 local M = {}
 
+local SEES = "it sees her" -- (threat's answer when a unit of the group sees her)
 M.MOVED = motion.MOVED -- tiles: a smaller change of her place is standing
 M.STILL_TICKS = 60 -- ticks standing in reach before the line and the step out
 M.FAILED_STEPS = 2 -- steps out that left her standing before another side is tried
@@ -75,8 +78,8 @@ local function stand_of(cid, p, inside)
     st = { told = {}, near = {} } -- (a record of an older shape is started afresh)
     storage.combat_still[cid] = st
   end
-  if not st.since or u.distance(st, p) > M.MOVED then
-    st.x, st.y, st.since, st.stepped, st.failed = p.x, p.y, game.tick, nil, 0
+  if walks.moved_since(st, p, M.MOVED) then
+    st.stepped, st.failed = nil, 0
   end
   return st
 end
@@ -170,7 +173,7 @@ function M.threat(cid, e, group)
   local seen = M.seen_by(e, group.units)
   if #seen > 0 then
     roam_book.note_standing(cid, si, threat.group_of(seen, 0))
-    return "it sees her"
+    return SEES
   end
   for _, part in ipairs(knots.knots(group)) do
     if course.comes(cid, e, part) then
@@ -179,6 +182,10 @@ function M.threat(cid, e, group)
   end
   roam_book.note_seen(cid, si, group, e.position)
   return nil
+end
+
+function M.sees_her(group)
+  return group.threat == SEES
 end
 
 function M.read_of(kind, rec, group, hers, at_refuge)

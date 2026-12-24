@@ -1,31 +1,22 @@
 -- AI Companion -- the task pool's machine steps: loading a machine or a chest ("fill")
 -- and taking out of one ("take_out"), the mod walking there (task_pool.lua's acting
 -- state, a hand step within her reach). Their result is the step's result
--- (fac_task_status step_results). factorio-ai: CompanionAPI.fill / fill_many,
--- item_fetch.fetch_planned.
+-- (fac_task_status step_results). factorio-ai: CompanionAPI.fill / fill_many.
 
 local targeting = require("commands.task_pool_targeting")
+local step_cause = require("commands.step_cause")
 local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
-local give_back = require("commands.give_back")
 local machine_fill = require("commands.machine_fill")
 local machine_empty = require("commands.machine_empty")
 
 local M = {}
-
--- a lane of one straight belt tile holds 4 items; full at a belt's last tile means backed up
-M.BELT_FULL_LANE = 4
 
 -- the belts an item may be stuck on, and how far round its spot they are asked for
 local PURGE_TYPES = { "transport-belt", "underground-belt", "splitter" }
 local PURGE_HALF = 0.3
 -- how far a belt's last tile may lie from the spot she takes from
 local BELT_END_RADIUS = 1.5
-
--- Whether `b` is a belt's last tile: a transport belt with no belt after it.
-function M.belt_end(b)
-  return b.type == "transport-belt" and #b.belt_neighbours.outputs == 0
-end
 
 -- The step's position, item and whole count >= 1 -- or the reason it has none.
 -- @return table|nil pos, string|nil item, number|nil count, string|nil err
@@ -89,27 +80,13 @@ function M.run_take_out(c, t, step)
   local from = { entity = step.entity, store = step.store, task = t.id }
   local r = machine_empty.empty(c, pos, item, count, from)
   if r.error then
-    return false, r.error
+    return false, r.error, r.cause
   end
   return true, nil, r
 end
 
--- The belts a take_belt step takes from: with `purge` every one covering `pos`, else the last
--- tiles of the belts at it and next to it; the nearest first.
-local function belts_at(c, pos, purge)
-  local surface, force = c.entity.surface, c.entity.force
-  local belts = {}
-  if purge then
-    belts = base_map.covering(surface, pos, PURGE_HALF, PURGE_TYPES, force)
-  else
-    local near =
-      { surface = surface, force = force, type = "transport-belt", position = pos, radius = BELT_END_RADIUS }
-    for _, b in ipairs(base_map.find(near)) do
-      if M.belt_end(b) then
-        belts[#belts + 1] = b
-      end
-    end
-  end
+-- The buildings of the list `belts`, the nearest to `pos` first.
+local function nearest_first(belts, pos)
   table.sort(belts, function(a, b)
     return (a.position.x - pos.x) ^ 2 + (a.position.y - pos.y) ^ 2
       < (b.position.x - pos.x) ^ 2 + (b.position.y - pos.y) ^ 2
@@ -117,14 +94,45 @@ local function belts_at(c, pos, purge)
   return belts
 end
 
--- {type="take_belt", x=, y=, item=NAME, count=N}: up to N of the item taken off the belts
--- at (x, y) and next to it (within 1.5 tiles), lane by lane, into her inventory -- a
--- player's pick-up off a belt (factorio-ai: her stock taken from a belt nearer than any
--- furnace or store). Only off a belt's LAST tile (no belt after it: what reaches it passed
--- every consumer upstream) and only a lane full of the item there (BELT_FULL_LANE: it stands
--- backed up) -- a production fed by the belt keeps priority (factorio-ai game rule 11
--- answer 2). Never more than her inventory takes; taking none fails the step (the
--- upkeep's back-off). Result {extracted, item}.
+-- Up to `count` of `item` off every lane of the belts covering `pos`. Returns how many.
+local function purge(c, pos, item, count)
+  local got = 0
+  local covering = base_map.covering(c.entity.surface, pos, PURGE_HALF, PURGE_TYPES, c.entity.force)
+  for _, b in ipairs(nearest_first(covering, pos)) do
+    for i = 1, b.get_max_transport_line_index() do
+      if got < count then
+        got = got + machine_empty.from_lane(c, b.get_transport_line(i), item, count - got)
+      end
+    end
+  end
+  return got
+end
+
+-- Up to `count` of `item` off the full ends of the belts at `pos` and next to it. Returns how many.
+local function take_ends(c, pos, item, count)
+  local got = 0
+  local near = base_map.find {
+    surface = c.entity.surface,
+    force = c.entity.force,
+    type = "transport-belt",
+    position = pos,
+    radius = BELT_END_RADIUS,
+  }
+  for _, b in ipairs(nearest_first(near, pos)) do
+    if got < count then
+      got = got + machine_empty.from_belt(c, b, item, count - got)
+    end
+  end
+  return got
+end
+
+-- {type="take_belt", x=, y=, item=NAME, count=N, reach=R|nil}: up to N of the item taken off the
+-- full belt ends at (x, y) and next to it (within 1.5 tiles) into her inventory -- a player's
+-- pick-up off a belt, by the one rule of what is hers there (belt_stock: only what stands
+-- backed up behind a belt's last tile, a production fed by the belt keeps priority -- factorio-ai
+-- game rule 11 answer 2). Never more than her inventory takes; taking none fails the step (the
+-- upkeep's back-off). `reach`: how near she comes (task_pool_targeting.step_reach). Result
+-- {extracted, item}.
 -- purge=true (factorio-ai's belt auditor: an item no consumer of the belt takes, stuck on
 -- it): the item off every lane of the belt, underground or splitter covering the tile at
 -- (x, y), wherever on the run and however few -- taking none is no failure then (the
@@ -135,28 +143,14 @@ function M.run_take_belt(c, t, step)
   if err then
     return false, err
   end
-  local inv = c.entity.get_main_inventory()
-  local left = math.min(count, inv.get_insertable_count(item))
-  local got = 0
-  for _, b in ipairs(belts_at(c, pos, step.purge)) do
-    for i = 1, b.get_max_transport_line_index() do
-      if left < 1 then
-        break
-      end
-      local line = b.get_transport_line(i)
-      local n = 0
-      if step.purge or line.get_item_count(item) >= M.BELT_FULL_LANE then
-        n = line.remove_item { name = item, count = left }
-      end
-      if n > 0 then
-        -- (never onto a belt: a spill there is the contamination this takes off)
-        give_back.give(c.entity, { name = item, count = n }, c.entity.position, "take_belt", true)
-        got, left = got + n, left - n
-      end
-    end
+  if not step.purge and c.entity.get_main_inventory().get_insertable_count(item) < 1 then
+    return false, "take_belt: no room in her inventory for " .. item, step_cause.no_room(item)
   end
+  local from = step.purge and purge or take_ends
+  local got = from(c, pos, item, count)
   if got < 1 and not step.purge then
-    return false, "take_belt: no belt end with a full lane of " .. item .. " there (nothing taken)"
+    local why = "take_belt: no belt end with a full lane of " .. item .. " there (nothing taken)"
+    return false, why, step_cause.short(item, count)
   end
   return true, nil, { extracted = got, item = item }
 end

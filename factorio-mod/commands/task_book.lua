@@ -17,6 +17,10 @@
 -- dropped for it (task_pool_pick). Its turn is told as held by the wave (held_now) only until the
 -- tick `told`: a hold not looked at since -- the wave may be over, her chores winning the pick --
 -- lets its submitter see whose step holds her and mark its turn due (task_pool_dispatch.turn_holder).
+--
+-- A task whose waiting step gave her away is parked: park(t, ticks) -- resting that long, left out of
+-- the picks (task_pool_pick), and parked until it starts again or what it waits for is there (unpark):
+-- meanwhile it waits for its items, not for its turn (task_pool_dispatch.turn_holder).
 -- storage.open_tasks = {[task_id] = true}; storage.ended_tasks = {first, last, ids = {[n] = task_id}},
 -- the ended submitted tasks still whole, in the order they ended. Both are made anew from
 -- storage.tasks when missing (a save of an older version).
@@ -159,6 +163,26 @@ end
 
 function M.held_now(t)
   return M.held(t) and t.wave_told ~= nil and game.tick < t.wave_told
+end
+
+function M.park(t, ticks)
+  t.parked, t.wait_held_until = true, game.tick + ticks
+end
+
+function M.unpark(t)
+  if t.parked then
+    t.parked, t.wait_held_until = nil, nil
+  end
+end
+
+function M.parked(t)
+  return t.parked == true
+end
+
+-- Whether task `t` is left out of the picks for now: parked lately, or its round lets a dry burner go
+-- first (upkeep_fetch).
+function M.resting(t)
+  return t.wait_held_until ~= nil and game.tick < t.wait_held_until
 end
 
 return M

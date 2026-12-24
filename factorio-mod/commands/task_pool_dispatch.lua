@@ -26,7 +26,6 @@ local stand_spot = require("commands.stand_spot")
 local wave_guard = require("commands.wave_guard")
 local camp_hold = require("commands.camp_hold")
 local nest_way = require("commands.walk_nest_way")
-local priority = require("commands.priority")
 local recall = require("commands.home_recall")
 local walks = require("commands.walk")
 local defend = require("commands.combat_defend")
@@ -153,7 +152,7 @@ local function start_step(cid, c, task_id)
   if wave and wave.refused then
     task_book.release(t)
     log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, wave.refused))
-    ledger.step_failed(task_id, wave.refused, game.tick, activity.walked(cid))
+    ledger.step_failed(task_id, wave.refused, game.tick, activity.walked(cid), wave.cause)
   elseif wave then
     wave_guard.hold_task(t) -- (it alone waits: the next task meanwhile)
   end
@@ -170,10 +169,10 @@ local function start_step(cid, c, task_id)
       end
       return false, true
     end
-    local ways, refused = nest_way.plan(c.entity, pos, camp_hold.round(cid, task_id))
+    local ways, refused, cause = nest_way.plan(c.entity, pos, camp_hold.round(cid, task_id))
     if not ways then
       log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, refused))
-      ledger.step_failed(task_id, refused, game.tick, activity.walked(cid))
+      ledger.step_failed(task_id, refused, game.tick, activity.walked(cid), cause)
       if not (c.entity.surface.peaceful_mode or defend.is_home(cid, c.entity)) then
         recall.book(cid, refused, nil, c.entity.position) -- (not home: home first; none on a peaceful map)
       end
@@ -184,7 +183,7 @@ local function start_step(cid, c, task_id)
     -- u.walk_grace alone -- instead of holding her and her task for ever; step_start_tick covers
     -- the walk too: a step's duration is told wall to wall)
     local from = c.entity.position
-    local walk_deadline = u.approach_deadline(from, pos, nest_way.length(from, ways, pos))
+    local walk_deadline = u.approach_deadline(from, pos, walks.way_length(from, ways, pos))
     storage.active_step[cid] = {
       task_id = task_id,
       state = "walking",
@@ -201,6 +200,7 @@ local function start_step(cid, c, task_id)
     }
   end
   t.turn_due = nil -- (its turn taken: task_pool_pick.mark_turn_due)
+  task_book.unpark(t) -- (it looks at its wait again itself)
   return true
 end
 
@@ -321,32 +321,27 @@ function M.dispatch_idle()
   end
 end
 
--- The turn_holder record of the task `task_id` whose step holds her: its id, kind and base
--- priority (the one ranking of her upkeep and the submitted tasks).
+-- The turn_holder record of the task `task_id` whose step holds her: its id and kind.
 local function step_holder(task_id)
   local holder = storage.tasks[task_id]
-  if not holder then
-    return { task = task_id, kind = "task" }
-  end
-  return {
-    task = task_id,
-    kind = holder.kind or "task",
-    priority = priority.task_rank(holder),
-    comes_first = holder.comes_first or nil,
-  }
+  return { task = task_id, kind = holder and holder.kind or "task" }
 end
 
 -- What holds the helper of task `t` (id `task_id`) while it waits only for its turn -- active
 -- and ready, its step not the one running: another task's step ({task = its id, kind = its
--- kind, priority = its base priority}; her upkeep's chores too), else {kind = "walk"}, a fight
+-- kind}; her upkeep's chores too), else {kind = "walk"}, a fight
 -- ("fight"), a job of another queue or the controller's walk ("job"); a step a wave or a camp
 -- holds is held by that alone while its last look is recent ("wave", whatever else she does:
 -- task_book.held_now); nil when it
--- does not wait for its turn. Why: factorio-ai build_queue_cancel -- such a wait is
--- no stuck task, and at its bound the request holding her is made to yield, or an upkeep chore
--- ranked below it is ranked below it (/fac_task_turn), or the holder named as why it cannot.
+-- does not wait for its turn: a parked task waits for its items (task_book.parked), and whoever she
+-- works for meanwhile takes nothing from it. Why: factorio-ai build_queue_cancel -- such a wait is
+-- no stuck task, and at its bound the request holding her is made to yield, or her upkeep chores
+-- below it are held for it (/fac_task_turn), or the holder named as why it cannot.
 function M.turn_holder(task_id, t)
   if not (t and t.status == "active" and t.cursor <= #t.steps and targeting.task_ready(t)) then
+    return nil
+  end
+  if task_book.parked(t) then
     return nil
   end
   local cid = t.cid

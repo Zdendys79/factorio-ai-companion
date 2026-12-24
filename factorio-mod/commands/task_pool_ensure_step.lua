@@ -13,17 +13,19 @@ local common = require("commands.task_pool_tick_common")
 local nearest = require("commands.nearest")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local walks = require("commands.walk")
+local task_book = require("commands.task_book")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
--- an ensure_item craft waits at most this long for her crafting queue to empty
+-- an ensure_item craft that is overdue waits at most this long for what of it is still queued
 local CRAFT_QUEUE_WAIT_TICKS = 1800
 -- An ensure_item step ends within this many ticks from its first pick (kept in its task's ctx:
 -- a wait it yields and takes up again counts on): each of its gathers, crafts, fetches and
 -- waits is bounded, a cycle of them is not (point 3 of the pre-commit checklist). Above its
 -- longest healthy sum: two raw waits and a smelt wait (3 x 14400) with their gathers and crafts.
 local ENSURE_STEP_MAX_TICKS = 108000
--- a waiting step that gave way is left out of the picks this long (t.wait_held_until)
+-- a waiting step that gave way is left out of the picks this long (task_book.park)
 local WAIT_YIELD_TICKS = 600
 
 -- The tree standing at `pos` (the nearest of those within a tile), or nil.
@@ -38,6 +40,17 @@ local function begin_chop(c, active, t)
   active.chop_wood_before = c.entity.get_main_inventory().get_item_count("wood")
   Gathered.start(active, "wood", c.entity.get_main_inventory()) -- (what it fells is the step's)
   active.chop_tree = nearest_tree(c.entity.surface, t.ctx.wood_target)
+end
+
+-- What the need on top of the step's stack still lacks, as a cause (step_cause.lua), or nil.
+local function top_short(c, t)
+  local stack = t.ctx and t.ctx.ensure_stack
+  local need = stack and stack[#stack]
+  if not (need and need.item and need.count) then
+    return nil
+  end
+  local held = c.entity.get_main_inventory().get_item_count(need.item)
+  return step_cause.short(need.item, math.max(need.count - held, 0))
 end
 
 -- The reason an ensure_item step failed at its bound: its age, its action and the need
@@ -73,10 +86,10 @@ function M.timed_out(cid, c, active, t, step)
   if game.tick - t.ctx.ensure_since.tick <= bound then
     return false
   end
-  local why = timeout_why(active, t)
+  local why, cause = timeout_why(active, t), top_short(c, t)
   common.drop_step(cid, c, active, t)
   u.log_error(why, "task_pool")
-  common.fail_step(cid, active, why)
+  common.fail_step(cid, active, why, cause)
   return true
 end
 
@@ -163,30 +176,41 @@ local function on_satisfied(cid, active, t, step)
   -- already "acting".
 end
 
--- Waiting on an already-running furnace to top up a smelted ingredient
--- (2026-07-27, see task_pool_ensure_item.lua's own SMELT_WAIT_TICKS
--- docstring), or on the drills' chests for a raw one (RAW_WAIT_TICKS) -- no
--- state change, same as "push": reassess next tick until either the stock
--- arrives (kind flips to "satisfied") or the bounded wait deadline passes
--- (kind flips to a genuine failure). Any other ready step with a position takes
--- the wait over (wait_preempted -- review: a 14400-tick wait held her while a
--- hand-fed boiler ran dry); the task keeps its cursor and its ctx (the
--- wait's deadline), the next pick starts the other one.
+-- Why: a step waiting for something to be made -- a smelted ingredient (task_pool_ensure_item's
+-- SMELT_WAIT_TICKS), a raw one from the drills, room, the end of the crafts of others
+-- (task_pool_ensure_waits) -- does nothing until it comes, and must not hold her from work that can go
+-- on.
+-- What: at the wait's first look and every PREEMPT_CHECK_TICKS it gives her away when a task may take
+-- her (task_pool_pick.wait_preempted): the task is parked (task_book.park) with its cursor, its ctx (the
+-- wait's deadline) and all it holds; no state change else -- the next tick judges the step afresh.
 local function on_wait(cid, c, active, t)
+  if game.tick < (t.next_wait_look or 0) then
+    return
+  end
+  t.next_wait_look = game.tick + pick.PREEMPT_CHECK_TICKS
+  if not pick.wait_preempted(cid, c, active) then
+    return
+  end
+  storage.active_step[cid] = nil
+  -- (held out of the picks: else its full priority picked it again at once and the other step never
+  -- started)
+  task_book.park(t, WAIT_YIELD_TICKS)
+  storage.wait_yields = storage.wait_yields or {}
+  storage.wait_yields[cid] = (storage.wait_yields[cid] or 0) + 1
+end
+
+-- Why: a gather that gave her away goes on as soon as its items can be had, and from then on waits for
+-- its turn like any other task. What: every PREEMPT_CHECK_TICKS each parked task whose wait is over
+-- (task_pool_ensure_item.wait_over) is unparked.
+function M.look_at_parked()
   if game.tick % pick.PREEMPT_CHECK_TICKS ~= 0 then
     return
   end
-  local yields, to = pick.wait_preempted(cid, c, active)
-  if yields then
-    storage.active_step[cid] = nil
-    -- (the task given way to, at its cursor now: no wait of it gives way back before it moves)
-    local other = to and storage.tasks[to]
-    t.yielded_to = other and { task = to, cursor = other.cursor } or nil
-    -- (held out of the picks WAIT_YIELD_TICKS: else its full priority picked it
-    -- again at once and the other step never started)
-    t.wait_held_until = game.tick + WAIT_YIELD_TICKS
-    storage.wait_yields = storage.wait_yields or {}
-    storage.wait_yields[cid] = (storage.wait_yields[cid] or 0) + 1
+  for _, t in task_book.open_of() do
+    local c = task_book.parked(t) and u.get_companion(t.cid)
+    if c and ensure_item.wait_over(c, t) then
+      task_book.unpark(t)
+    end
   end
 end
 
@@ -196,7 +220,7 @@ end
 -- generic ok/err fall-through below the same way "place" is.
 function M.act(cid, c, active, t, step)
   init_stack(c, t, step)
-  local kind, err2 = ensure_item.start_ensure_item_action(c, cid, t)
+  local kind, err2, cause = ensure_item.start_ensure_item_action(c, cid, t)
   if kind == "push" then
     -- A deeper ingredient need was pushed -- reassess next tick against the
     -- new top of stack, same as "satisfied"'s implicit re-entry above.
@@ -208,10 +232,10 @@ function M.act(cid, c, active, t, step)
     -- (an arms top-up ranks above every build: any wait of it -- a furnace, the drills, room --
     -- would hold her builds; it fails at once, the carry upkeep holds it off and logs it; the
     -- count she lacks named, so the controller waits for that shortfall alone)
-    local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
-    local short = need.count - c.entity.get_main_inventory().get_item_count(need.item)
-    local why = string.format("%s (it would wait: %d short)", need.item, math.max(short, 0))
-    common.fail_step(cid, active, ensure_item.ARMS_REASON .. why)
+    local short = top_short(c, t)
+    short.waited = true
+    local why = string.format("%s (it would wait: %d short)", short.item, short.count)
+    common.fail_step(cid, active, ensure_item.ARMS_REASON .. why, short)
   elseif kind == "wait" then
     on_wait(cid, c, active, t)
   elseif kind == "craft" and t.ctx.ensure_stack[#t.ctx.ensure_stack].until_queued then
@@ -232,22 +256,18 @@ function M.act(cid, c, active, t, step)
     active.state = "ensuring"
     begin_chop(c, active, t)
   else
-    common.fail_step(cid, active, err2 or "ensure_item failed")
+    common.fail_step(cid, active, err2 or "ensure_item failed", cause or top_short(c, t))
   end
 end
 
--- The step's craft: done once the craft queue ended and her own crafting queue is empty
--- (or CRAFT_QUEUE_WAIT_TICKS passed).
-local function craft_done(cid, c, active)
-  local st = queues.get_craft_status(cid)
-  -- (and her own crafting queue empty: the craft queue ends with its last
-  -- begin_crafting, the product comes a craft's time later -- live: the step saw
-  -- 4 of 5 gears and crafted 5 more; bounded: crafts the controller queued too
-  -- count there -- after CRAFT_QUEUE_WAIT_TICKS the step judges her stock anyway)
-  if st.active then
+-- The step's craft of `recipe`: done once its run ended -- her other crafts are not the step's
+-- -- or, overdue with some of it still in her crafting queue, once CRAFT_QUEUE_WAIT_TICKS more
+-- passed: the step then judges her stock anyway.
+local function craft_done(cid, c, active, recipe)
+  if queues.get_craft_status(cid, recipe).active then
     return false
   end
-  if c.entity.crafting_queue_size > 0 then
+  if queues.queued_of(c, recipe) > 0 then
     active.craft_queue_until = active.craft_queue_until or game.tick + CRAFT_QUEUE_WAIT_TICKS
     if game.tick < active.craft_queue_until then
       return false
@@ -288,11 +308,12 @@ function M.poll(cid, c, active, t)
     local st = queues.get_gather_status(cid)
     if not st.active then
       Gathered.finish(active, t, c.entity.get_main_inventory())
-      t.ctx.gather_none_why = st.none_why -- (ensure_item's failure names the last one)
+      -- (ensure_item's failure names the last one)
+      t.ctx.gather_none_why, t.ctx.gather_none_cause = st.none_why, st.none_cause
       active.state = "acting"
     end
   elseif kind == "craft" then
-    if craft_done(cid, c, active) then
+    if craft_done(cid, c, active, t.ctx.ensure_stack[#t.ctx.ensure_stack].item) then
       Gathered.finish(active, t, c.entity.get_main_inventory())
       active.state = "acting"
     end
