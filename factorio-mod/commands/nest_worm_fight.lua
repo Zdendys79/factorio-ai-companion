@@ -67,17 +67,6 @@ local function out_of(cid, e, worm)
   return dodge.circle(cid, e, u.toward(worm.position, e.position, reach + u.ARRIVE))
 end
 
--- Whether a member of the order still holds a grenade.
-local function any_grenade(order)
-  for cid in pairs(order.members) do
-    local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid and tools.held(c.entity, tools.GRENADE) > 0 then
-      return true
-    end
-  end
-  return false
-end
-
 -- One grenade thrown at `at` from her inventory; whether one was (a grenade left her, or the use
 -- made something -- then one is taken, a capsule whose use keeps its stack).
 local function throw(e, at)
@@ -123,7 +112,7 @@ local function grenade_move(order, cid, e, worm, distance)
     st.out = false
   end
   if tools.held(e, tools.GRENADE) == 0 then
-    if not any_grenade(order) then
+    if not tools.any_holds(order.members, tools.GRENADE) then
       return false, "grenade: none left in the group, " .. worm.name .. " stands"
     end
     return out_of(cid, e, worm) or { stand = true }

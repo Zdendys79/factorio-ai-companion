@@ -1,7 +1,7 @@
 -- Whether a step a fight holds is refused rather than held again (factorio-ai docs/combat.md 3.7;
 -- P4: no step walks her back into a danger she met, P8: a held step ends; commands/task_pool.lua
 -- hold_for_fight). Its cause, or nil (held):
--- - its place lies in a seen nest's danger (the siting rule's, nest_book.danger_at) or a camp's
+-- - its place lies in a seen nest's danger (the siting rule's, nest_book.danger_among) or a camp's
 --   (roam_book.camp_at): at once -- the camp a refusal names marked as holding base work
 --   while it is booked (roam_marks.lua), so its clearing takes it first (P28); in the danger of a
 --   camp being cleared now (`cleared`(camp)) it is held instead, for that fight;
@@ -13,7 +13,7 @@
 -- - fights held it HOLD_LIMIT times (counted per task and step, with the places she stood at:
 --   t.fight_holds[cursor]) -- named by the danger those places lay in, judged on the way she
 --   really walked: a seen nest's, a camp's or a group's she fled from (the point test of
---   site_danger). One fight of the base's defence (a wave, over how many chunks ever:
+--   site_dangers). One fight of the base's defence (a wave, over how many chunks ever:
 --   attack_book.wave_of: errand_fight) counts once, however often she sets
 --   out for it anew. A hold by the group's clearing order (`ordered`: commands/nest_clear.lua) is
 --   not counted: the order holds every step she has, none of them met a danger on its way.
@@ -33,13 +33,12 @@
 --                                 was seen empty since: the rest may bar the step --, a group she
 --                                 fled from, or a wave at the base whose hits' area holds `p`
 --                                 (attack_book, as wave_guard refused by it)
---   site_danger(si, p, margin) -- the danger a new site's ground within `margin` of `p` lies in (its
+--   site_dangers(si, points, margin) -- the one test of a new site (/fac_site_danger): for each of
+--                                 `points` the danger the ground within `margin` of it lies in (its
 --                                 centre and eight points on that circle): place_danger's, or a
 --                                 group she fled from (a site is built there over minutes: a
---                                 roaming group's pursuit danger counts) -- or nil: the one test of
---                                 a new site (/fac_site_danger)
---   site_dangers(si, points, margin) -- site_danger's answer for each of `points` ([i] = why, nil
---                                 when safe) and each one's danger ([i] = step_cause.source's): the
+--                                 roaming group's pursuit danger counts) -- [i] = why, nil when safe,
+--                                 and each one's danger ([i] = step_cause.source's): the
 --                                 books' dangers that may touch the band's box
 --                                 are picked once and its points tested against those alone (a
 --                                 band far from every danger is answered at once)
@@ -167,10 +166,6 @@ function M.site_dangers(si, points, margin)
     out[i], dangers[i] = site_why(read.point, p, margin)
   end
   return out, dangers
-end
-
-function M.site_danger(si, p, margin)
-  return M.site_dangers(si, { p }, margin)[1]
 end
 
 -- The fight of the base's defence companion `cid` walks to (her loop's errand: an attack's wave --

@@ -28,6 +28,7 @@
 --   holds a pack): the backline phase ends only after it.
 local u = require("commands.init")
 local command_args = require("commands.command_args")
+local load = require("commands.nest_backline_load")
 local nearest = require("commands.nearest")
 local tools = require("commands.combat_tools")
 local threat = require("commands.combat_threat")
@@ -70,8 +71,8 @@ end
 
 -- Whether placed record `rec` is a backline turret whose repair is due (worn).
 local function needs_repair(order, rec)
-  local spot = rec.spot and order.backline and order.backline.spots[rec.spot]
-  return not rec.move and not (spot and spot.forward) and worn(order, rec.turret)
+  -- (one left nearer the nest too: it fires on, and she takes it back once the nest is done)
+  return load.stands(order, rec, "left") and worn(order, rec.turret)
 end
 
 function M.damaged(order, e)
@@ -122,21 +123,10 @@ local function progressing(order, cid, turret)
   return false
 end
 
--- Whether a member of the order holds a pack.
-local function packs_held(order)
-  for cid in pairs(order.members) do
-    local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid and tools.held(c.entity, M.PACK) > 0 then
-      return true
-    end
-  end
-  return false
-end
-
 function M.pending(order)
   for _, rec in ipairs(order.placed or {}) do
     if needs_repair(order, rec) then
-      return packs_held(order)
+      return tools.any_holds(order.members, M.PACK)
     end
   end
   return false

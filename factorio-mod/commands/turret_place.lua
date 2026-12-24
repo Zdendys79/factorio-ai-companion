@@ -6,23 +6,20 @@
 -- nothing (no cheating); one place does it for both. Each keeps its own book of what it set down
 -- (commands/clearing_turrets.lua reads them all: a fight's turret is no guard of the base).
 -- What:
--- - place(e, spot, ammo, magazines, inventories): one turret of her main inventory set down at
---   `spot` (commands/piece_place.lua), then filled with up to `magazines` of `ammo` moved from
---   `inventories` in their order (default: her main inventory) as real stacks, a half-used magazine
---   as it is; the turret, or nil and why (she still holds it);
--- - fill(inventories, turret, ammo, magazines): a standing turret topped up the same way (the
---   stand's turret below its share of a fight).
+-- - place(e, spot, ammo, magazines): one turret of her main inventory set down at `spot`
+--   (commands/piece_place.lua), then filled (fill); the turret, or nil and why (she still holds it);
+-- - fill(e, turret, ammo, magazines): up to `magazines` of `ammo` moved into a standing turret from her main
+--   inventory, then from her ammo slots, as real stacks, a half-used magazine as it is.
 local tools = require("commands.combat_tools")
 local piece_place = require("commands.piece_place")
 
 local M = {}
 
--- Up to `magazines` of `ammo` moved into `turret` from `inventories` in order: the real stacks
--- (LuaItemStack.transfer_stack), so a half-used magazine goes in as it is.
-function M.fill(inventories, turret, ammo, magazines)
+function M.fill(e, turret, ammo, magazines)
   local target = turret.get_inventory(defines.inventory.turret_ammo)
   local left = magazines
-  for _, inventory in ipairs(inventories) do
+  local sources = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
+  for _, inventory in ipairs(sources) do
     for i = 1, #inventory do
       local slot = inventory[i]
       local dest = target and (target.find_item_stack(ammo) or target.find_empty_stack())
@@ -42,13 +39,13 @@ function M.fill(inventories, turret, ammo, magazines)
   end
 end
 
-function M.place(e, spot, ammo, magazines, inventories)
+function M.place(e, spot, ammo, magazines)
   local spec = { name = tools.TURRET, position = spot }
   local turret, why = piece_place.put(e, spec, tools.TURRET, 1)
   if not turret then
     return nil, "turret: " .. why
   end
-  M.fill(inventories or { e.get_main_inventory() }, turret, ammo, magazines)
+  M.fill(e, turret, ammo, magazines)
   return turret
 end
 

@@ -214,12 +214,12 @@ end
 -- Whether a fight brings companion `cid`, no guard, from any work, as the controller's home call
 -- does (module header).
 function M.helps(cid)
-  local c = storage.companions and storage.companions[cid]
-  local nums = c and select(2, arms.armed(c.entity))
+  local e = u.body(cid)
+  local nums = e and select(2, arms.armed(e))
   if not nums then
     return false
   end
-  return fight_of(cid, c.entity, nums, false) ~= nil
+  return fight_of(cid, e, nums, false) ~= nil
 end
 
 function M.goal(cid, e, nums, guard)
@@ -312,7 +312,8 @@ commands.add_command("fac_home_call", nil, function(cmd)
       return
     end
     if w[2] == "on" then
-      recall.book(cid, "the controller's call", "controller", known.entity and known.entity.position)
+      local body = u.body(cid)
+      recall.book(cid, "the controller's call", "controller", body and body.position)
     else
       recall.clear(cid, "controller")
     end

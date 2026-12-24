@@ -8,6 +8,7 @@
 --   keeps (`techniques`: {[item] = count}, the production plan's demand of them): the worm techniques'
 --   items the companions' keeps ask for (arms_keep.item) and the stronger magazines of the turrets
 --   (upkeep_turret.stronger_magazines).
+local u = require("commands.init")
 local combat_log = require("commands.combat_log")
 local Turret = require("commands.upkeep_turret")
 local ArmsKeep = require("commands.arms_keep")
@@ -35,11 +36,7 @@ remote.add_interface("fac_companions", {
     return read
   end,
   position = function(cid)
-    -- (the record itself: init.get_companion books a death, a read must change nothing)
-    local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid then
-      return { x = c.entity.position.x, y = c.entity.position.y }
-    end
-    return nil
+    local e = u.body(cid)
+    return e and { x = e.position.x, y = e.position.y } or nil
   end,
 })

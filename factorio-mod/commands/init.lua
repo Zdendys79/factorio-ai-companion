@@ -279,9 +279,16 @@ function M.safe_command(callback)
   end
 end
 
+-- The living, valid entity of companion `cid`, nil else: a read that changes nothing (get_companion
+-- books a death).
+function M.body(cid)
+  local c = storage.companions and storage.companions[cid]
+  return c and c.entity and c.entity.valid and c.entity or nil
+end
+
 function M.get_companion(id)
   local c = storage.companions[id]
-  if c and c.entity and c.entity.valid then
+  if M.body(id) then
     return c
   end
   -- Record exists but the character entity is gone => the companion DIED (e.g. biters).

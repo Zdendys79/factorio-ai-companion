@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.368
+  Changes:
+    - A gun turret a player loaded with uranium rounds counts as loaded and keeps them.
+    - The record of the waves each nest sent no longer grows with the length of the game.
+    - The commands /fac_inserter_set_filter and /fac_nest_plan are removed: nothing used them.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.367
   Changes:
     - An attack on a nest with gun turrets: the turrets are set out of the sight of the nest's resting units too, which lie

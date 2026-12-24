@@ -246,21 +246,6 @@ function M.reload_short(group, parts, evo, magazines)
   return false, why, need, spare
 end
 
--- Whether member `m` lacks the arms `upgrade` (arms_keep.UPGRADES): its recipe unlocked, and
--- neither its keep nor one that supersedes it in her inventory or her slots.
-local function lacks(m, upgrade)
-  local recipe = m.e.force.recipes[upgrade.item]
-  if not (recipe and recipe.enabled) or ArmsKept.carried(m.e, upgrade.item) >= (upgrade.keep or 1) then
-    return false
-  end
-  for _, better in ipairs(upgrade.above or {}) do
-    if ArmsKeep.carries(m.e, better) then
-      return false
-    end
-  end
-  return true
-end
-
 -- The refusal `why` that no item changes: the fight asks for none any more (arms_asks.none) -- but one the
 -- next order may lift, another gather point or the arc's search carried on (nest_approach).
 local function no_item(group, why)
@@ -284,8 +269,8 @@ local function arms_short(group, why)
   for _, upgrade in ipairs(ArmsKeep.UPGRADES) do
     local words, short
     for _, m in ipairs(group) do
-      if lacks(m, upgrade) then
-        local keep = upgrade.keep or 1
+      local keep = ArmsKept.gear_at(m.c, upgrade.item, 1)
+      if ArmsKept.carried(m.e, upgrade.item) < keep then
         words = words or string.format("arms: #%d needs %d %s (%s)", m.cid, keep, upgrade.item, why)
         short = step_cause.also(short, step_cause.need("arms", m.cid, upgrade.item, keep, 0))
       end

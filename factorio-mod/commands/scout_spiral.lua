@@ -436,7 +436,7 @@ function M.tick()
   end
   for cid, s in pairs(storage.scout_spiral) do
     local c = storage.companions and storage.companions[cid]
-    if s.on and c and combat_loop.guards(c) and c.entity and c.entity.valid then
+    if s.on and c and combat_loop.guards(c) and u.body(cid) then
       look(cid, c, s)
     end
   end
@@ -534,7 +534,7 @@ commands.add_command("fac_scout_spiral", nil, function(cmd)
     elseif w[2] == "status" then
       -- (asked at every read, her spiral on or off: a look of the controller's turns it off,
       -- and a camp that came meanwhile must still hold her)
-      if c and c.entity and c.entity.valid then
+      if u.body(id) then
         camp_hold(c, s)
       end
       u.json_response(status(id, s))

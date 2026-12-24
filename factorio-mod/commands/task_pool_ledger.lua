@@ -442,9 +442,9 @@ local function step_record(t, step, start_tick, walked_from, failed)
   if walked_from then -- (a record made again mid-step counts from 0: never below)
     e.walked = math.max(0, math.floor((activity.walked(t.cid) - walked_from) * 10 + 0.5) / 10)
   end
-  local c = storage.companions and storage.companions[t.cid]
-  if c and c.entity and c.entity.valid then
-    e.at = { math.floor(c.entity.position.x * 10) / 10, math.floor(c.entity.position.y * 10) / 10 }
+  local body = u.body(t.cid)
+  if body then
+    e.at = { math.floor(body.position.x * 10) / 10, math.floor(body.position.y * 10) / 10 }
   end
   t.step_ticks[t.cursor] = e
 end

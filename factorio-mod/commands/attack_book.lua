@@ -64,10 +64,9 @@ local Fit = require("commands.recipe_fit")
 
 local M = {}
 
-M.GAP = 1800 -- ticks: damage in a chunk within this of its last hit is the same attack
 M.RING = 200 -- attacks kept
 M.RUINS_MAX = 32 * 32 -- lost buildings an attack keeps as they stood: a chunk of one-tile ones
-M.HOT_TICKS, M.hot = attack_hot.TICKS, attack_hot.hot
+M.GAP, M.HOT_TICKS, M.hot = attack_hot.GAP, attack_hot.TICKS, attack_hot.hot -- (GAP: module header)
 M.WAY_STEP = 16 -- tiles between the points of a way looked at
 M.REPLY_MAX = 20 -- attacks one /fac_threats reply carries (RCON's reply stays small)
 local ENEMY = "enemy"

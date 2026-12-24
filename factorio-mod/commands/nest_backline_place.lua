@@ -63,6 +63,7 @@
 --   as lost, not as a pick-up that gave nothing back;
 -- - order.placed = {{turret, spot, placer, move, left}}; order.picking[cid] = her pick-up under way.
 local u = require("commands.init")
+local arms_kept = require("commands.arms_kept")
 local command_args = require("commands.command_args")
 local tools = require("commands.combat_tools")
 local spots = require("commands.nest_turret_spots")
@@ -242,8 +243,7 @@ local function at_spot(order, cid, e, i)
   end
   local turret, why
   if ready then
-    local inventories = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
-    turret, why = turret_place.place(e, spot, backline.ammo, backline.each, inventories)
+    turret, why = turret_place.place(e, spot, backline.ammo, backline.each)
   end
   if not turret then
     return give_up(order, e, i, why)
@@ -398,11 +398,9 @@ function M.placed(order, forward)
   return true
 end
 
--- Whether a backline turret `rec` of the order stands armed (combat_tools.armed): no forward or
--- moving one, nor one she leaves behind.
+-- Whether `rec` is a backline turret of the order (nest_backline_load.stands) and armed (combat_tools.armed).
 function M.armed_one(order, rec)
-  local spot = rec.spot and order.backline.spots[rec.spot] -- (none: one adopted from an earlier order)
-  return not ((spot and spot.forward) or rec.move or rec.left) and tools.armed(rec.turret)
+  return load.stands(order, rec) and tools.armed(rec.turret)
 end
 
 -- The backline's turrets as read (place, valid, ammo), logged once when an armed backline reads
@@ -449,25 +447,14 @@ end
 -- What she holds of the turret and its ammo (her main inventory and her ammo slots: a picked-up
 -- magazine may go to either).
 local function counts(e, ammo)
-  return e.get_main_inventory().get_item_count(tools.TURRET), ammo and load.held(e, ammo) or 0
-end
-
--- The ammo a placed turret holds: the backline's, else (one adopted by an order with no backline)
--- the item in its ammo slot, nil when empty.
-local function ammo_of(order, turret)
-  if order.backline then
-    return order.backline.ammo
-  end
-  local inventory = turret.get_inventory(defines.inventory.turret_ammo)
-  local slot = inventory and inventory[1]
-  return slot and slot.valid_for_read and slot.name or nil
+  return e.get_main_inventory().get_item_count(tools.TURRET), ammo and arms_kept.carried(e, ammo) or 0
 end
 
 -- Her pick-up under way checked once its turret is gone: the turret and its magazines in her
 -- inventory, else a fault logged.
 local function checked(order, cid, e)
   local picking = order.picking and order.picking[cid]
-  if not (e and e.valid) or not picking or picking.turret.valid then
+  if not e or not picking or picking.turret.valid then
     return
   end
   order.picking[cid] = nil
@@ -492,8 +479,7 @@ end
 
 function M.check(order)
   for cid in pairs(order.picking or {}) do
-    local c = storage.companions and storage.companions[cid]
-    checked(order, cid, c and c.entity)
+    checked(order, cid, u.body(cid))
   end
 end
 
@@ -514,9 +500,8 @@ local function picking_of(order, cid, e, turret)
   if picking and picking.turret == turret and picking.clock then
     return picking
   end
-  local name = ammo_of(order, turret)
+  local inside, name = arms_kept.loaded(turret)
   local turrets, ammo = counts(e, name)
-  local inside = name and turret.get_item_count(name) or 0
   picking = { turret = turret, turrets = turrets, ammo = ammo, inside = inside, ammo_name = name,
     unit = turret.unit_number, position = turret.position, clock = {} }
   order.picking[cid] = picking

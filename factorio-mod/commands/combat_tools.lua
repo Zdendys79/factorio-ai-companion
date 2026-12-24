@@ -25,11 +25,15 @@
 --                            magazines of its category whose turret shot does more damage; "" when none
 --   enabled(force, item)  -- whether the force's recipe of `item` is unlocked
 --   held(e, item)         -- how many of `item` her body `e` holds in its main inventory
+--   any_holds(members, item) -- whether one of the companions `members` ({[cid] = ...}: an order's) holds one
+--                            so
 --   usable(group, item)   -- whether the companions `group` may use `item` in a clearing: its recipe
 --                            is unlocked, or a member holds one
 --   worm_stream(name)     -- {lead, speed, radius} of worm `name`'s spit (the speed its aim leads
 --                            for, its stream's speed a tick, its splash radius -- data-final-fixes
 --                            .lua copies them, the run-time API exposes none), or nil
+local u = require("commands.init")
+local arms_kept = require("commands.arms_kept")
 local numbers = require("commands.combat_numbers")
 
 local M = {}
@@ -101,8 +105,7 @@ function M.armed(turret)
   if not turret.valid then
     return false
   end
-  local ammo = turret.get_inventory(defines.inventory.turret_ammo)
-  return (ammo ~= nil and not ammo.is_empty()) or turret.shooting_target ~= nil
+  return arms_kept.loaded(turret) > 0 or turret.shooting_target ~= nil
 end
 
 function M.per_hit(damage, proto)
@@ -201,6 +204,16 @@ end
 function M.held(e, item)
   local main = e.get_main_inventory()
   return main and main.get_item_count(item) or 0
+end
+
+function M.any_holds(members, item)
+  for cid in pairs(members) do
+    local e = u.body(cid)
+    if e and M.held(e, item) > 0 then
+      return true
+    end
+  end
+  return false
 end
 
 function M.usable(group, item)

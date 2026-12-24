@@ -30,7 +30,7 @@
 -- the book's rest ({[unit_number] = {[item] = count}}: arms_kept.rest_had) is read afresh with her
 --   keep: her own turret and its load, as far as she has them; what comes in while a group is built is
 --   the group's;
--- AMMO, MAGAZINE_KEEP, PISTOL_KEEP, TURRET, UPGRADES, carries, is_gear: arms_kept's (her own arms
+-- AMMO, MAGAZINE_KEEP, PISTOL_KEEP, TURRET, UPGRADES, is_gear: arms_kept's (her own arms
 --   read only, and kept/givable: what she may give away);
 -- note_asks(target, group): what the judged fight of `target` asks of its `group` booked (arms_asks.note),
 --   and the gun turrets each member has for it (arms_kept.note_had). Nothing is gathered for them here:
@@ -55,7 +55,6 @@ M.MAGAZINE_KEEP = Kept.MAGAZINE_KEEP
 M.PISTOL_KEEP = Kept.PISTOL_KEEP
 M.TURRET = Kept.TURRET
 M.UPGRADES = Kept.UPGRADES
-M.carries = Kept.carries
 M.is_gear = Kept.is_gear
 local armed, gun_keep, turret_load = Kept.armed, Kept.gun_keep, Kept.turret_load
 

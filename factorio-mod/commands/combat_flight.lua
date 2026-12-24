@@ -531,11 +531,11 @@ end
 
 -- Whether the guard whose place is the flight's refuge went away from it, not to meet her.
 local function guard_left(e, flight)
-  local c = flight.guard and storage.companions[flight.guard]
   if not (flight.guard and flight.refuge) then
     return false
   end
-  local at = c and c.entity and c.entity.valid and c.entity.position
+  local guard = u.body(flight.guard)
+  local at = guard and guard.position
   return not at or (u.distance(at, flight.refuge) > M.STAND
     and u.distance(at, e.position) > u.distance(flight.refuge, e.position))
 end

@@ -97,9 +97,9 @@ local function finish(order, outcome, why, need)
     if outcome ~= "done" and why ~= "stopped" then -- (a stop is the controller's own decision)
       recall.book(cid, string.format("her clearing at (%.0f,%.0f) %s: %s", order.x, order.y, outcome, why))
     end
-    local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid then
-      combat_log.change(cid, c.entity, "clear-" .. outcome, about, why)
+    local e = u.body(cid)
+    if e then
+      combat_log.change(cid, e, "clear-" .. outcome, about, why)
     end
   end
 end
@@ -409,11 +409,11 @@ end
 local function bodies(order)
   local out = {}
   for cid in pairs(order.members) do
-    local c = storage.companions and storage.companions[cid]
-    if not (c and c.entity and c.entity.valid) then
+    local e = u.body(cid)
+    if not e then
       return nil
     end
-    out[#out + 1] = c.entity
+    out[#out + 1] = e
   end
   return out
 end

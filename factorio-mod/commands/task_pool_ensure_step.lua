@@ -110,9 +110,8 @@ local function more_count(c, t, step)
     return fixed.count
   end
   local left = step.more
-  local before = fixed and (storage.companions or {})[fixed.cid]
-  if before and before.entity and before.entity.valid then
-    left = math.max(0, fixed.count - had_of(before, step))
+  if fixed and u.body(fixed.cid) then
+    left = math.max(0, fixed.count - had_of(storage.companions[fixed.cid], step))
   end
   step.fixed = { cid = t.cid, count = had_of(c, step) + left }
   return step.fixed.count

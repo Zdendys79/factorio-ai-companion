@@ -317,8 +317,8 @@ end
 
 -- The dark state of companion `cid`'s surface for /fac_upkeep: {began}, or nil.
 function M.status(cid)
-  local c = (storage.companions or {})[cid]
-  local si = c and c.entity and c.entity.valid and c.entity.surface.index
+  local e = u.body(cid)
+  local si = e and e.surface.index
   local st = si and storage.upkeep and (storage.upkeep.dark or {})[si]
   return st and st.on and { began = st.began } or nil
 end

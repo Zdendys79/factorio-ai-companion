@@ -12,6 +12,7 @@
 -- - note(cid, key, t, serving): a finished fuel task booked;
 -- - hand_mode(surface): whether the base on `surface` is fed by hand now;
 -- - status(cid): the list for /fac_upkeep, of her current surface.
+local u = require("commands.init")
 local base_map = require("commands.base_map")
 local pos_key = require("commands.map_keys").pos_key
 local kinds = require("commands.entity_kinds")
@@ -26,8 +27,8 @@ local SAME_SPOT = 0.6
 
 -- The surface companion `cid` is on, or nil while she has no valid entity.
 local function surface_of(cid)
-  local c = storage.companions and storage.companions[cid]
-  return c and c.entity and c.entity.valid and c.entity.surface or nil
+  local e = u.body(cid)
+  return e and e.surface or nil
 end
 
 -- The base's book for the surface index `si`, made on first use.

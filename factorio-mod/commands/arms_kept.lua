@@ -11,7 +11,8 @@
 -- the group's first turret.
 -- What:
 -- MAGAZINES: the kinds of magazine her gun and the base's turrets fire, the weakest first; AMMO: the
---   first of them;
+--   first of them; FIRED: those a gun turret may be found loaded with, the weakest first -- a player's
+--   uranium rounds too, which the base neither makes nor loads;
 -- MAGAZINE_KEEP (with the submachine gun), PISTOL_KEEP (before it), TURRET (her own gun turret, carried
 --   like gear), UPGRADES (her arms in their order: the submachine gun, light armour -- none once she
 --   carries the heavy armour above it --, heavy armour, piercing rounds: `keep` of them beside her
@@ -19,8 +20,9 @@
 -- ORDER: {[item] = its turn} among arms equally short: her gun's magazines, the gun, what makes it
 --   stronger, the better armour before the weaker, her own turret last;
 -- is_ammo(item): whether it is a magazine kind of her keep;
--- loaded(turret): how many magazines gun turret `turret` holds and their kind (it has one slot), nil
---   for none;
+-- loaded(turret): how many magazines gun turret `turret` holds and their kind, whatever was put into its one
+--   slot, nil for none;
+-- stronger(magazine, other): the stronger of two of FIRED, either may be nil;
 -- armed(c): she keeps her arms by the book (not on a peaceful surface, the force researched by
 --   labs: storage.arms_keep.researched);
 -- in_slots(e, item): what her body `e` has of `item` in its gun, ammo and armour slots;
@@ -69,6 +71,7 @@ local M = {}
 
 M.MAGAZINES = { "firearm-magazine", "piercing-rounds-magazine" }
 M.AMMO = M.MAGAZINES[1]
+M.FIRED = { M.MAGAZINES[1], M.MAGAZINES[2], "uranium-rounds-magazine" }
 M.MAGAZINE_KEEP = 10
 M.PISTOL_KEEP = 6
 M.TURRET = "gun-turret"
@@ -115,13 +118,21 @@ end
 
 function M.loaded(turret)
   local inv = turret.get_inventory(defines.inventory.turret_ammo)
-  for _, magazine in ipairs(M.MAGAZINES) do
-    local count = inv and inv.get_item_count(magazine) or 0
-    if count > 0 then
-      return count, magazine
+  local slot = inv and inv[1]
+  if not (slot and slot.valid_for_read) then
+    return 0, nil
+  end
+  return slot.count, slot.name
+end
+
+function M.stronger(magazine, other)
+  for i = #M.FIRED, 1, -1 do
+    local one = M.FIRED[i]
+    if one == magazine or one == other then
+      return one
     end
   end
-  return 0, nil
+  return nil
 end
 
 -- The count of `item` in her body's inventories of `kinds`.

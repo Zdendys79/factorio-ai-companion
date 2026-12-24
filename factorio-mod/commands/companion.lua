@@ -47,13 +47,7 @@ local STARTING_ITEMS = {
 
 -- Whether the companion `req_id` (nil: none asked) already stands in the world.
 local function spawned_already(req_id)
-  if req_id and storage.companions[req_id] then
-    local c = storage.companions[req_id]
-    if c.entity and c.entity.valid then
-      return true
-    end
-  end
-  return false
+  return req_id ~= nil and u.body(req_id) ~= nil
 end
 
 -- The id a spawn takes (the asked one, else the next free), the id counter moved past it.

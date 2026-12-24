@@ -12,6 +12,9 @@
 -- - ended(book, key, on_end): the task of `key` when it is open, else nil with its record forgotten
 --   -- on_end(t) told first of a task that ended (its hold, its back-off's end: the part's own);
 -- - ended_all(book, on_end): the same for every key, on_end(key, t);
+-- - prune(k, places, what): of a companion's tasks by item (k.mine) the ended ones forgotten, with their
+--   chests or machines (places[item] = "x,y"); a failed one holds its place off for its item (k.off, by
+--   "x,y|item"; logged, `what` naming the part and its task), one done ends that place's back-off;
 -- - cancel_or_forget(book, key, acting, why): the task of `key` cancelled when it is open and its
 --   record forgotten; false when she is acting on it (kept: cleared by a later call);
 -- - refresh(book, keep, acting, why, forget): every open task kept while keep(key, t) -- which also
@@ -81,6 +84,24 @@ function M.ended_all(book, on_end)
     M.ended(book, key, function(t)
       on_end(key, t)
     end)
+  end
+end
+
+function M.prune(k, places, what)
+  M.ended_all(k.mine, function(item, t)
+    local key = places[item] and (places[item] .. "|" .. item)
+    if key and t.status == "failed" then
+      local ticks = M.hold_off(k.off, key, t.cause, k.c.entity)
+      local text = "[ai-companion] upkeep %s of %s at %s failed (%s) -- held off %d ticks"
+      log(string.format(text, what, item, places[item], tostring(t.error), ticks))
+    elseif key and t.status == "done" then
+      k.off[key] = nil
+    end
+  end)
+  for item in pairs(places) do
+    if not k.mine[item] then
+      places[item] = nil
+    end
   end
 end
 

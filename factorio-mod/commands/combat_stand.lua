@@ -129,10 +129,9 @@ end
 -- Her turrets beside her topped up to their share (plan.tops), then `new` turrets set down --
 -- every spot found first -- and loaded with `magazines` each; true, or a refusal.
 local function set_down(cid, e, st, group, kit, plan, new, reach)
-  local sources = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
   for i, turret in ipairs(plan.near) do
     if plan.tops[i] > 0 then
-      turret_place.fill(sources, turret, kit.ammo, plan.tops[i])
+      turret_place.fill(e, turret, kit.ammo, plan.tops[i])
     end
   end
   if new == 0 then
@@ -144,7 +143,7 @@ local function set_down(cid, e, st, group, kit, plan, new, reach)
     return refuse(cid, e, st, group, "ground", string.format(why, reach, new))
   end
   for _, at in ipairs(found) do
-    local turret, why = turret_place.place(e, at, kit.ammo, plan.magazines, sources)
+    local turret, why = turret_place.place(e, at, kit.ammo, plan.magazines)
     if not turret then
       return refuse(cid, e, st, group, "ground", why) -- (the spot was free a moment ago)
     end

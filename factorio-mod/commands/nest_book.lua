@@ -23,13 +23,11 @@
 --                                bound, x, y, name of the structure barring her way home,
 --                                walking: past its bound the hold is over, her least exposed way
 --                                home taken})}
--- danger_at(si, p)             -> the seen structure whose danger p lies within, or nil
--- dangers_near(si, box)        -> the seen structures whose danger may cover a point of the box
---                                {x1, y1, x2, y2} (danger_at's chunks round such a point, the
---                                danger reaching the box), in danger_at's order: a band's points
---                                are tested against these alone (danger_among)
--- danger_among(near, p)        -> danger_at's answer for point p from dangers_near of a box that
---                                holds p
+-- dangers_near(si, box)        -> the seen structures whose danger (combat_numbers.danger: the siting
+--                                rule's) may cover a point of the box {x1, y1, x2, y2}: its points are
+--                                tested against these alone (danger_among)
+-- danger_among(near, p)        -> the nearest of them whose danger point p of that box lies within, or
+--                                nil
 -- part_at(si, p)               -> the seen structure within NEST_GAP of p nearest to it, or nil: whether the
 --                                nest there still stands
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
@@ -277,12 +275,6 @@ function M.danger_among(near, p)
   return first
 end
 
--- The nearest seen structure on surface `si` whose danger (combat_numbers.danger: the siting
--- rule's) point `p` lies within, or nil.
-function M.danger_at(si, p)
-  return M.danger_among(M.dangers_near(si, { x1 = p.x, y1 = p.y, x2 = p.x, y2 = p.y }), p)
-end
-
 -- The nest of `first`: every structure linked to it by steps of at most NEST_GAP tiles.
 local function gather(si, first, taken)
   local members, open = {}, { first }
@@ -421,8 +413,7 @@ end
 local function stranded()
   local list = {}
   for cid, rec in pairs(storage.combat_stranded or {}) do
-    local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid then
+    if u.body(cid) then
       local at = { cid = cid, since = rec.since, bound = rec.bound, walking = rec.over == true }
       at.x, at.y, at.name = rec.x, rec.y, rec.name
       list[#list + 1] = at

@@ -54,6 +54,7 @@ local threat = require("commands.combat_threat")
 local safety = require("commands.nest_safety")
 local strengths = require("commands.nest_strength")
 local backline_load = require("commands.nest_backline_load")
+local backline_way = require("commands.nest_backline_way")
 local forward_rule = require("commands.nest_backline_forward")
 local place = require("commands.nest_backline_place")
 local fight = require("commands.nest_fight")
@@ -116,7 +117,7 @@ function M.fighting(cid, stepping)
     return nil
   end
   local step = stepping and order.technique_step and order.technique_step[cid]
-  local out = fight.spawner_units(order)
+  local out = backline_way.own_spawners(order)
   for _, rec in ipairs(order.parts) do
     if step and rec.type == "turret" and stepped_in(step, rec) then
       out[rec.unit] = true
@@ -249,7 +250,8 @@ local function backline_now(order, turret)
   end
   local count, rounds = 0, 0
   for _, rec in ipairs(order.placed or {}) do
-    if not (rec.left or rec.move) and tools.armed(rec.turret) then
+    -- (the ones inside the nest too: they fire on its units as the others do)
+    if backline_load.stands(order, rec, "forward") and tools.armed(rec.turret) then
       count = count + 1
       rounds = rounds + rec.turret.get_item_count(backline.ammo) * turret.magazine
     end
@@ -407,8 +409,8 @@ end
 local function strikes(order, group)
   local at = {}
   for member in pairs(order.members) do
-    local c = storage.companions and storage.companions[member]
-    at[#at + 1] = c and c.entity and c.entity.valid and c.entity.position or nil
+    local e = u.body(member)
+    at[#at + 1] = e and e.position or nil
   end
   for _, rec in ipairs(order.placed or {}) do
     at[#at + 1] = rec.turret.valid and rec.turret.position or nil

@@ -147,27 +147,6 @@ local function surplus_items(inv)
   return out
 end
 
--- Ended tasks forgotten; a failed one holds its chest off for its item (logged), a deposit made
--- ends that chest's back-off.
-local function prune(k)
-  local into, off = k.into, k.off
-  Part.ended_all(k.mine, function(item, t)
-    local key = into[item] and (into[item] .. "|" .. item)
-    if key and t.status == "failed" then
-      local ticks = Part.hold_off(off, key, t.cause, k.c.entity)
-      local text = "[ai-companion] upkeep surplus: the deposit of %s at %s failed (%s) -- held off %d ticks"
-      log(string.format(text, item, into[item], tostring(t.error), ticks))
-    elseif key and t.status == "done" then
-      off[key] = nil
-    end
-  end)
-  for item in pairs(into) do
-    if not k.mine[item] then
-      into[item] = nil
-    end
-  end
-end
-
 -- A fuel's keep (in stacks; nil: none of it put away now) and its target (in items).
 local function fuel_keep_of(k, item, stack)
   local keep = FuelKeep.keep(k.c, item)
@@ -483,7 +462,7 @@ end
 function M.scan(cid, c, acting, log_once)
   local k = look_at(cid, c)
   k.wanted, k.judged, k.log_once = {}, {}, log_once
-  prune(k)
+  Part.prune(k, k.into, "surplus: the deposit")
   k.open = Part.open_count(k.mine)
   for _, item in ipairs(surplus_items(k.inv)) do
     judge_item(k, item)

@@ -42,7 +42,6 @@
 --   spawner's keep-off of the order for her body `e` (combat_threat.structure_reach: its call for
 --   help, its units' gathering radius plus sight) -- a camp order's: within the camp's radius of
 --   its centre -- the nest's (the camp's) own units, not roused by her;
--- - spawner_units(order): its spawners by unit number ({[unit] = true});
 -- - target(order, e): the stage's shared target ({entity, distance} from her), or nil.
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
@@ -121,14 +120,6 @@ function M.left(order)
   return #worms + #spawners
 end
 
-function M.spawner_units(order)
-  local units = {}
-  for _, rec in ipairs(order.parts) do
-    units[rec.unit] = rec.type ~= "turret" or nil
-  end
-  return units
-end
-
 function M.stage(order)
   local worms, spawners = standing(order, home_of(order))
   if not (worms[1] or spawners[1]) then
@@ -172,7 +163,7 @@ end
 -- Her walk to `goal` in the lure off the order's own worms: straight there where the leg enters no
 -- keep-off, else her next place round the one it enters; nil when that leg enters one too.
 local function lure_walk(order, e, goal)
-  local skip = M.spawner_units(order)
+  local skip = backline_way.own_spawners(order)
   local bar = flight_way.nest_on_leg(e, e.position, goal, skip)
   if not bar then
     return { walk = goal }
@@ -270,10 +261,9 @@ end
 -- Whether member `other` is out of the reach of a fight at her body `e` (her watch): in a camp's fight
 -- wherever it stands so -- both come back to the gather point --, in a nest's while it fights there.
 local function apart(order, other, e)
-  local c = storage.companions and storage.companions[other]
-  local body = c and c.entity
+  local body = u.body(other)
   local counts = order.camp ~= nil or state_of(other) == "engage"
-  return counts and body and body.valid and u.distance(body.position, e.position) > threat.WATCH
+  return counts and body ~= nil and u.distance(body.position, e.position) > threat.WATCH
 end
 
 function M.held(order, cid, e)
@@ -390,7 +380,7 @@ local function off_worms(order, cid, e, target, move, was)
     return out
   end
   local crossed = move.walk
-    and flight_way.nest_on_leg(e, e.position, move.walk, M.spawner_units(order), true)
+    and flight_way.nest_on_leg(e, e.position, move.walk, backline_way.own_spawners(order), true)
   return crossed and { stand = true } or move
 end
 
@@ -412,9 +402,8 @@ end
 -- has no unit her own gun can lure.
 local function others_ready(order, cid)
   for other in pairs(order.members) do
-    local c, rec = storage.companions and storage.companions[other], lures.under_way(order, other)
-    local body = other ~= cid and c and c.entity
-    if body and body.valid and not (rec and (rec.out or rec.none) or place.at_backline(order, body)) then
+    local body, rec = other ~= cid and u.body(other), lures.under_way(order, other)
+    if body and not (rec and (rec.out or rec.none) or place.at_backline(order, body)) then
       return false
     end
   end

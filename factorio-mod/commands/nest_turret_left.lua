@@ -22,6 +22,7 @@
 --   ended with the turret still standing or was refused, at most TRIES times -- then a fault
 --   logged and the turret given up as lost: out of the book, a guard of the base while it stands
 --   (commands/clearing_turrets.lua).
+local u = require("commands.init")
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 local back_off = require("commands.back_off")
@@ -111,18 +112,12 @@ local function submit(rec)
   )
 end
 
--- The body of the companion who placed `rec`'s turret, or nil.
-local function body(rec)
-  local c = rec.holder and storage.companions and storage.companions[rec.holder]
-  return c and c.entity and c.entity.valid and c.entity or nil
-end
-
 -- Whether a pick-up of `rec` is due now -- whether its nest stands or not: every end she survives
 -- brings her turrets back with her (P6) --: its place off every seen nest's keep-off and wave's
 -- area for her body (none: the submit refuses it, counted as a try), no task of it open and its
 -- retry passed.
 local function due(rec)
-  local e = body(rec)
+  local e = u.body(rec.holder) -- (who placed it)
   return not (e and flight_way.in_danger(e, rec.turret.position))
     and not open(rec)
     and not back_off.held(rec, "pick_up")

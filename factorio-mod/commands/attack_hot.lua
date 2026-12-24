@@ -5,10 +5,11 @@
 -- everybody else ask is a module of its own, needing nothing.
 -- What: on(rec, si) -- whether the attack `rec` hits surface `si` now: damage dealt, its last hit within
 -- TICKS; hot(si, keep) -- the one of them whose last hit is the newest (of those `keep(rec)` takes, when
--- given), or nil.
+-- given), or nil; GAP -- how long after its last hit an attack, and its wave, still goes on.
 local M = {}
 
 M.TICKS = 1200 -- a wave is at the base while its last hit is this recent
+M.GAP = 1800 -- ticks: damage in a chunk within this of its last hit is the same attack
 
 function M.on(rec, si)
   return rec ~= nil

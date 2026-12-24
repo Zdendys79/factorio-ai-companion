@@ -39,6 +39,7 @@
 --   the lost fight (a camp: nil, its units are what they are), dry = true: no fight was lost to its units}}
 local u = require("commands.init")
 local arms = require("commands.combat_arms")
+local arms_kept = require("commands.arms_kept")
 local nest_book = require("commands.nest_book")
 local tools = require("commands.combat_tools")
 local units = require("commands.nest_units_judge")
@@ -144,13 +145,10 @@ function M.dry_lesson(share)
   return share < TWICE and math.min(TWICE, ROUNDS_MORE * share) or SPENT
 end
 
--- The rounds the magazines in the gun turret `turret` hold: of a backline's `ammo`, else of what it holds.
-local function loaded(turret, ammo)
-  if ammo then
-    return turret.get_item_count(ammo) * prototypes.item[ammo].magazine_size
-  end
-  local slot = turret.get_inventory(defines.inventory.turret_ammo)[1]
-  return slot.valid_for_read and slot.count * slot.prototype.magazine_size or 0
+-- The rounds the magazines in the gun turret `turret` hold.
+local function loaded(turret)
+  local count, magazine = arms_kept.loaded(turret)
+  return magazine and count * prototypes.item[magazine].magazine_size or 0
 end
 
 -- The rounds each member of `order` ("#<cid>") and each of its placed turrets (its unit number) has now;
@@ -158,15 +156,15 @@ end
 local function rounds_of(order)
   local rounds = {}
   for cid in pairs(order.members) do
-    local c = (storage.companions or {})[cid]
-    if c and c.entity and c.entity.valid then
-      local kit = arms.armed(c.entity)
+    local e = u.body(cid)
+    if e then
+      local kit = arms.armed(e)
       rounds["#" .. cid] = kit and kit.rounds or 0
     end
   end
   for _, rec in ipairs(order.placed or {}) do
     if rec.turret and rec.turret.valid then
-      rounds[rec.turret.unit_number] = loaded(rec.turret, order.backline and order.backline.ammo)
+      rounds[rec.turret.unit_number] = loaded(rec.turret)
     end
   end
   return rounds

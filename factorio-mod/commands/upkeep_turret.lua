@@ -17,7 +17,7 @@
 -- - which magazine a low turret gets: the one the sides it guards are reckoned with (base_fronts.asked_at)
 --   once a whole KEEP of it can be had, or whatever can be had to one that fires it already; else the kind
 --   that leaves it the most rounds -- never fewer than it holds, and never none while any kind can be had;
--- - with no turret low, one that holds another kind than the stronger its side asks for is loaded anew
+-- - with no turret low, one that holds a weaker kind than the one its side asks for is loaded anew
 --   with a whole KEEP (the insert's `swap`: what it held goes to her, for the next turret), the side that
 --   needs the most turrets with the rounds in them first, the nearest of them first. It fires meanwhile,
 --   and those rounds take her hands long to make: such a task ranks below the builds
@@ -274,14 +274,15 @@ local function fill_of(cid, c, turret)
   return kind, gets
 end
 
--- Of `turrets` the one to be loaded with `magazine`, which its side asks for and it does not hold
--- (module header), or nil.
+-- Of `turrets` the one to be loaded with `magazine`, which its side asks for and is stronger than what it
+-- holds (module header), or nil.
 local function first_without(turrets, magazine)
   local first, most = nil, -1
   for _, turret in ipairs(turrets) do
     local _, loaded = ArmsKept.loaded(turret)
     local asked, needs = asked_at(turret)
-    if loaded ~= magazine and asked == magazine and needs > most then
+    local weaker = loaded ~= magazine and ArmsKept.stronger(loaded, magazine) == magazine
+    if weaker and asked == magazine and needs > most then
       first, most = turret, needs
     end
   end

@@ -18,6 +18,7 @@
 --   order.no_way[unit] = true: no way led to it in this lure (nest_lure), asked again after her next
 --   fight.
 local u = require("commands.init")
+local arms_kept = require("commands.arms_kept")
 local command_args = require("commands.command_args")
 local load = require("commands.nest_backline_load")
 local lures = require("commands.nest_lure")
@@ -55,7 +56,7 @@ local function due_of(order, cid, e, fought)
   if (fought and low) or (#out == 0 and empty) then
     out = short
   end
-  return out, math.floor(load.held(e, order.backline.ammo) / (#out + 1))
+  return out, math.floor(arms_kept.carried(e, order.backline.ammo) / (#out + 1))
 end
 
 -- Her move filling up to `magazines` into the turret of `rec`; second, whether that is done; or false, done
@@ -65,14 +66,13 @@ local function serve(order, cid, e, rec, magazines)
     local move, why = way.go(order, cid, e, way.place_stand(order.backline, e, rec.turret.position))
     return move, move == false, why
   end
-  local sources = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
-  turret_place.fill(sources, rec.turret, order.backline.ammo, magazines)
+  turret_place.fill(e, rec.turret, order.backline.ammo, magazines)
   return { stand = true }, true
 end
 
 function M.fill(order, cid, e)
   local short = shorts(order, cid)[1]
-  if not short or load.held(e, order.backline.ammo) < 1 then
+  if not short or arms_kept.carried(e, order.backline.ammo) < 1 then
     return nil
   end
   local move, _, why = serve(order, cid, e, short, load.lacks(order, short, order.backline.each))
@@ -81,9 +81,9 @@ end
 
 function M.can_refill(order)
   for cid in pairs(order.members) do
-    local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid then
-      local due, part = due_of(order, cid, c.entity, false)
+    local e = u.body(cid)
+    if e then
+      local due, part = due_of(order, cid, e, false)
       if #due > 0 and part > 0 then
         return true
       end

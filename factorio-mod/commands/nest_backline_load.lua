@@ -3,21 +3,28 @@
 -- Why: the lure waits until every turret of the backline holds its magazines, and a backline that is to fire
 -- more than it was planned for is loaded with more while its members carry them.
 -- What:
+-- - stands(order, rec, also): whether the record `rec` of order.placed is a standing backline turret: none is
+--   one gone, one to be moved, one left where it stands nearer the nest (counted too with `also` "left"),
+--   one inside the nest (with `also` "forward");
 -- - lacks(order, rec, each): the magazines the standing backline turret `rec` of order.placed lacks of `each`
---   (none: one inside the nest, one to be moved, one left where it stands, one gone);
+--   (any other record: none);
 -- - left(order, each): member -> the magazines she still loads until every backline turret of hers holds
 --   `each`: those not placed yet, and what the placed ones lack.
--- - held(e, ammo): the magazines `ammo` a member's body `e` holds: her main inventory and her ammo slots.
 local M = {}
 
-function M.held(e, ammo)
-  local slots = e.get_inventory(defines.inventory.character_ammo)
-  return e.get_main_inventory().get_item_count(ammo) + (slots and slots.get_item_count(ammo) or 0)
+-- Whether the placed record `rec` of `order` is a standing backline turret; `also`, a field of a record's or
+-- a spot's: one the caller counts beside them.
+function M.stands(order, rec, also)
+  local spot = rec.spot and order.backline and order.backline.spots[rec.spot] -- (none: one adopted)
+  local forward = spot ~= nil and spot.forward == true
+  return rec.turret.valid
+    and not rec.move
+    and (not rec.left or also == "left")
+    and (not forward or also == "forward")
 end
 
 function M.lacks(order, rec, each)
-  local spot = rec.spot and order.backline.spots[rec.spot]
-  if not rec.turret.valid or (spot and spot.forward) or rec.move or rec.left then
+  if not M.stands(order, rec) then
     return 0
   end
   return math.max(0, each - rec.turret.get_item_count(order.backline.ammo))

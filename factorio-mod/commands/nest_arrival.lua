@@ -14,11 +14,12 @@
 -- - note(order, cid, e): her walk to the gather point is over: the place she stands on kept, her first
 --   there; false, nothing kept, where it ended farther than BESIDE off it: the others would gather
 --   without her, so the order gathers at her place instead (nest_clear);
--- - gathered(order): whether every member is there, none of them in flight;
+-- - gathered(order): whether every member is there, none of them in flight, none gone;
 -- - ungathered(order): why not, at the gather's deadline: "not gathered (companion C N tiles off; ...)"
 --   -- each member's distance from the gather point, "fleeing" for one in flight, and her walk's state
 --   for one not there (combat_still_line.walk_of): what held a walk too slow;
--- - each(order, tell): `tell(cid, e)` of every member in cid order: "companion C <text>; ...".
+-- - each(order, tell): `tell(cid, e)` of every member in cid order: "companion C <text>; ...", "gone" for
+--   one whose body is.
 local u = require("commands.init")
 local still_line = require("commands.combat_still_line")
 
@@ -81,7 +82,8 @@ end
 
 function M.gathered(order)
   for cid in pairs(order.members) do
-    if flees(cid) or not M.there(order, storage.companions[cid].entity) then
+    local e = u.body(cid)
+    if not e or flees(cid) or not M.there(order, e) then
       return false
     end
   end
@@ -95,7 +97,8 @@ function M.each(order, tell)
   end
   table.sort(cids)
   for i, cid in ipairs(cids) do
-    out[i] = string.format("companion %d %s", cid, tell(cid, storage.companions[cid].entity))
+    local e = u.body(cid)
+    out[i] = string.format("companion %d %s", cid, e and tell(cid, e) or "gone")
   end
   return table.concat(out, "; ")
 end

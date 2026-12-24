@@ -136,27 +136,6 @@ local function belt_source(k, item, least, limit)
   return best, best_n, closed
 end
 
--- Forget ended tasks; one that failed holds its source off for its item, every failure
--- logged (the back-off spaces them).
-local function prune(k)
-  local from, off = k.from, k.off
-  Part.ended_all(k.mine, function(item, t)
-    local key = from[item] and (from[item] .. "|" .. item)
-    if key and t.status == "failed" then
-      local ticks = Part.hold_off(off, key, t.cause, k.c.entity)
-      local text = "[ai-companion] upkeep stock: the take of %s at %s failed (%s) -- held off %d ticks"
-      log(string.format(text, item, from[item], tostring(t.error), ticks))
-    elseif key and t.status == "done" then
-      off[key] = nil
-    end
-  end)
-  for item in pairs(from) do
-    if not k.mine[item] then
-      from[item] = nil
-    end
-  end
-end
-
 -- The furnaces and the chests with a role on her surface: where her stock is taken from.
 local function stock_places(c)
   local furnaces = base_map.find {
@@ -272,7 +251,7 @@ function M.scan(cid, c, acting, log_once)
     wanted = {},
     log_once = log_once,
   }
-  prune(k)
+  Part.prune(k, k.from, "stock: the take")
   k.open = Part.open_count(k.mine)
   local building = ReadyBuilds.building(cid)
   if not building then

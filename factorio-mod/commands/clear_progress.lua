@@ -159,8 +159,8 @@ end
 -- Whether point `p` lies within her watch of a member of `order`.
 local function near_member(order, p)
   for cid in pairs(order.members) do
-    local c = storage.companions and storage.companions[cid]
-    if c and c.entity and c.entity.valid and u.distance(c.entity.position, p) <= threat.WATCH then
+    local e = u.body(cid)
+    if e and u.distance(e.position, p) <= threat.WATCH then
       return true
     end
   end

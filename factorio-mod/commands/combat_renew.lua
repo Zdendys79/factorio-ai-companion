@@ -4,6 +4,7 @@
 --                         guard's errand, a clearing's walk), not a step
 --   all()              -- every fighting companion's states renewed (on_tick)
 --   renew(cid, e)      -- her shooting and stepping as the look decided
+local u = require("commands.init")
 local walks = require("commands.walk")
 
 local M = {}
@@ -15,9 +16,8 @@ local WALKS = M.WALKS
 -- lua-api LuaControl.walking_state; her shooting state is renewed with it).
 function M.all()
   for cid, rec in pairs(storage.combat_loop or {}) do
-    local c = storage.companions and storage.companions[cid]
-    local e = c and c.entity
-    if rec and e and e.valid then
+    local e = u.body(cid)
+    if rec and e then
       M.renew(cid, e)
     end
   end

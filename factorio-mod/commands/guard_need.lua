@@ -25,14 +25,13 @@
 --   and as many such guards are needed as make the shares one: a single one loaded with weaker rounds is
 --   one weaker guard, not a whole side of them. least: the turrets needed even once each fires `magazine`,
 --   0 while no magazine hurts the units: further ones only stand in for rounds the packs bring;
--- - stronger(magazine, other): the stronger of two magazines, either may be nil;
 -- - reach(): the tiles from which a gun turret guards a place, its range;
 -- - guards_at(surface, p): the one count of the base's guards: the players' ammo turrets that reach `p` but
 --   the fights' own (clearing_turrets.units: they are picked up again); and how many of them hold each
 --   magazine ({[magazine] = turrets}, none for an empty one);
 -- - loaded_at(surface, p): what a fight at `p` is fought beside: the loaded ones of the turrets that reach
 --   it, the fights' own too -- how many, the rounds in them, their weakest magazine (nil: none);
---   a turret's load is read by arms_kept.loaded alone, a magazine kind it does not know is none.
+--   a turret's load is read by arms_kept.loaded alone, ammo no gun turret fires (arms_kept.FIRED) is none.
 -- What a place of the base needs against every nest it faces: commands/base_fronts.lua (asked_at).
 -- Every attack and front of one /fac_threats asks it, most of them of one nest: each nest and wave is
 -- reckoned once a tick for each magazine fired.
@@ -130,16 +129,6 @@ function M.of_wave(surface, wave, fired)
   end)
 end
 
-function M.stronger(magazine, other)
-  for i = #kept.MAGAZINES, 1, -1 do
-    local one = kept.MAGAZINES[i]
-    if one == magazine or one == other then
-      return one
-    end
-  end
-  return nil
-end
-
 function M.reach()
   return prototypes.entity[tools.TURRET].attack_parameters.range
 end
@@ -159,7 +148,7 @@ local function loads_of(turrets)
   local holders, magazines = {}, {}
   for _, turret in ipairs(turrets) do
     local held, magazine = kept.loaded(turret)
-    if magazine then
+    if kept.stronger(magazine) then -- (one a gun turret fires)
       holders[magazine] = (holders[magazine] or 0) + 1
       magazines[magazine] = (magazines[magazine] or 0) + held
     end
@@ -180,7 +169,7 @@ end
 -- The part of its need that `count` guards give, `holders` of them with each magazine (guard_of).
 local function share_given(count, holders, reckon)
   local share, empty = 0, count
-  for _, magazine in ipairs(kept.MAGAZINES) do
+  for _, magazine in ipairs(kept.FIRED) do
     local turrets = holders[magazine] or 0
     if turrets > 0 then
       share, empty = share + turrets / reckon(magazine).turrets, empty - turrets
@@ -206,7 +195,7 @@ end
 function M.loaded_at(surface, p)
   local holders, magazines = loads_of(reaching(surface, p))
   local count, rounds, weakest = 0, 0, nil
-  for _, magazine in ipairs(kept.MAGAZINES) do
+  for _, magazine in ipairs(kept.FIRED) do
     if holders[magazine] then
       count, weakest = count + holders[magazine], weakest or magazine
       rounds = rounds + magazines[magazine] * prototypes.item[magazine].magazine_size

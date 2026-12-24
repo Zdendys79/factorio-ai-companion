@@ -21,6 +21,7 @@
 --   (upkeep_turret.lua loads that magazine; factorio-ai defence_sides.py has the research done).
 -- storage.base_fronts = {{surface, x, y (the side), nest = {x, y}}}: the last list's.
 local u = require("commands.init")
+local arms_kept = require("commands.arms_kept")
 local chunk_key = require("commands.map_keys").chunk_key
 local guard_need = require("commands.guard_need")
 local nest_book = require("commands.nest_book")
@@ -84,10 +85,10 @@ local function add_nest(fronts, sides, surface, at)
   for _, part in ipairs(parts) do
     sides[part.unit] = taken
   end
-  local sent = nest_waves.sent(surface.index, parts)
-  add(fronts, taken, surface, at, edge_toward(surface, at.x, at.y) or at, #sent)
-  for _, wave in ipairs(sent) do
-    add(fronts, taken, surface, at, wave.hits[1], #sent)
+  local sent, firsts = nest_waves.sent(surface.index, parts)
+  add(fronts, taken, surface, at, edge_toward(surface, at.x, at.y) or at, sent)
+  for _, first in ipairs(firsts) do
+    add(fronts, taken, surface, at, first, sent)
   end
 end
 
@@ -127,7 +128,7 @@ function M.asked_at(surface, p, fired)
   local asked = {}
   local function ask(need)
     asked.turrets = need.turrets and math.max(asked.turrets or 0, need.turrets) or asked.turrets
-    asked.magazine = guard_need.stronger(asked.magazine, need.magazine)
+    asked.magazine = arms_kept.stronger(asked.magazine, need.magazine)
     asked.research = asked.research or need.research -- (every nest's is the strongest magazine's)
   end
   local nests, waves = faced(surface, p)

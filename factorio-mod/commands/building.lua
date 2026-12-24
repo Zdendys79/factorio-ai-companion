@@ -124,9 +124,7 @@ commands.add_command("fac_building_rotate", nil, function(cmd)
     if not pos then
       return
     end
-    -- Same nearest-not-first tie-break fix as fac_inserter_set_filter below (found while
-    -- fixing that one, 2026-07-04): a bare [1]/first-match pick over a radius=1 query can
-    -- land on the wrong entity when several rotatable things are packed tightly together.
+    -- The nearest one, never the first found: several rotatable things may stand within the radius.
     -- (her force's only: the ruin a destroyed belt leaves is rotatable too)
     local es =
       c.entity.surface.find_entities_filtered { position = pos, radius = 1, force = c.entity.force }
@@ -258,75 +256,5 @@ commands.add_command("fac_building_place_status", nil, function(cmd)
     local status = requests.status(id, "place") or queues.get_build_status(id)
     -- id passed as 2nd arg (2026-07-05): free queue-status attachment, see init.lua.
     u.json_response({ id = id, status = status }, id)
-  end)
-end)
-
--- The reply of fac_inserter_set_filter, read back from the inserter `t`.
-local function filter_reply(id, t, item)
-  local f = t.get_filter(1)
-  local on = t.use_filters == true and t.inserter_filter_mode == "whitelist"
-  return {
-    id = id,
-    filtered = (f ~= nil and f.name == item and on),
-    entity = t.name,
-    item = item,
-    got = f and f.name or nil,
-    use_filters = t.use_filters,
-  }
-end
-
--- fac_inserter_set_filter <cid> <x> <y> <item_name> -- 2026-07-04, belt/inserter
--- automation plan Stage 0.1. Wraps LuaEntity.set_filter/get_filter (generalized in
--- 2.1 to a table-valued {name=, quality=, comparator=} ItemFilter, not a bare string --
--- confirmed live via scripts/probe_inserter_filter_capability.py, PASS: burner-inserter
--- reports filter_slot_count=5 and accepts set_filter(1, item_name) with a plain string).
--- Read back via get_filter to confirm the filter actually stuck (mirrors
--- fac_building_rotate's read-back style), not just that the pcall didn't error.
-commands.add_command("fac_inserter_set_filter", nil, function(cmd)
-  u.safe_command(function()
-    local id, c, args = command_args.companion_args(cmd, "^(%S+)%s+([%d.-]+)%s+([%d.-]+)%s+(%S+)$")
-    if not id then
-      return
-    end
-    local pos, item = command_args.point_arg(args[2], args[3]), args[4]
-    if not pos then
-      return
-    end
-    -- Pick the NEAREST inserter to (x,y), not just find_entities_filtered's [1] (engine
-    -- result order is not guaranteed nearest-first) -- a radius=1 query can overlap several
-    -- 1x1 inserters packed in a tight row, silently configuring the wrong one (cubic dev ai
-    -- bot, 2026-07-04: same tie-break class already fixed in fac_building_empty/_fill below).
-    local es =
-      c.entity.surface.find_entities_filtered { position = pos, radius = 1, type = "inserter" }
-    local t = nearest.closest_in(es, pos, function(e)
-      return e.valid
-    end)
-    if not t then
-      u.json_response({ id = id, error = "No inserter" })
-      return
-    end
-    if not command_args.in_reach(c.entity, t.position) then
-      u.json_response({ id = id, error = "Too far" })
-      return
-    end
-    if (t.filter_slot_count or 0) < 1 then
-      u.json_response({ id = id, error = t.name .. " has no filter slots" })
-      return
-    end
-    -- use_filters + whitelist (2026-11-06): in 2.x a filter only acts when use_filters is
-    -- true, and it defaults to false. Live probe (data/probe_use_filters.py): a burner
-    -- inserter with filter 'coal' but use_filters=false moved 25 stone out of a coal+stone
-    -- chest; with use_filters=true it moved only coal. Every "coal only" inserter set
-    -- through here since 2026-07-04 was unfiltered.
-    local ok, err = pcall(function()
-      t.set_filter(1, item)
-      t.inserter_filter_mode = "whitelist"
-      t.use_filters = true
-    end)
-    if not ok then
-      u.json_response({ id = id, error = "set_filter failed: " .. tostring(err) })
-      return
-    end
-    u.json_response(filter_reply(id, t, item))
   end)
 end)
