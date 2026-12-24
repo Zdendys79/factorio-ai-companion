@@ -25,7 +25,6 @@ local clearing = require("commands.clearing")
 local piece_place = require("commands.piece_place")
 local stand_spot = require("commands.stand_spot")
 local lane_check = require("commands.lane_check")
-local piece_adopt = require("commands.piece_adopt")
 local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
 local nest_way = require("commands.walk_nest_way")
@@ -211,46 +210,9 @@ local function place_tile(c, t, p, done, total)
   return nil
 end
 
--- Whether task `t` holds a record of `e` in its placed list (a piece its resumed try laid,
--- handed to it at its submit: task_resumes.keep).
-local function laid_by_own_try(t, e)
-  for _, rec in ipairs(t.placed or {}) do
-    if rec.entity == e.name and math.abs(rec.x - e.position.x) <= 0.01
-      and math.abs(rec.y - e.position.y) <= 0.01 then
-      return true
-    end
-  end
-  return false
-end
-
--- Why: a task taken back and resumed lays its plan again over what its earlier try laid; that
--- piece collides with every new try of it. What: the piece standing on `p`'s spot, of its kind,
--- turn and underground side, nobody else's (piece_adopt.standing, the build steps' one rule),
--- that this build's own resumed try laid (its record handed over: laid_by_own_try) taken as
--- laid -- no item spent, its reservation ended; it stays this build's (a failure's pick-up takes
--- it). A piece of any other build or of none is not taken: it collides. Whether it was taken.
-local function adopted(cid, c, t, p, pos, dir)
-  local q = { entity = p.entity, position = pos, direction = dir, ug = p.ug }
-  local standing, not_taken = piece_adopt.standing(cid, c, q, c.entity.surface)
-  if standing and not laid_by_own_try(t, standing) then
-    standing, not_taken = nil, "no earlier try of this build laid it"
-  end
-  if not standing then
-    if not_taken then
-      log(string.format("[ai-companion] lay: %s at (%.1f,%.1f) stands already, not taken: %s",
-        p.entity, pos.x, pos.y, not_taken))
-    end
-    return false
-  end
-  log(string.format("[ai-companion] lay: %s at (%.1f,%.1f) stands already, laid by this build's "
-    .. "earlier try -- taken as laid", p.entity, pos.x, pos.y))
-  ledger.consume(t, p.entity, 1)
-  return true
-end
-
 -- Place the piece `p` where she stands within reach. Returns nil when it stands (its
--- item used, its reservation consumed, recorded in t.placed; or ours standing there already,
--- adopted), or the failure reason and its cause (nil: none known).
+-- item used, its reservation consumed, recorded in t.placed), or the failure reason and its cause
+-- (nil: none known).
 local function place(cid, c, t, p, done, total, st)
   if p.tile then
     return place_tile(c, t, p, done, total)
@@ -260,9 +222,6 @@ local function place(cid, c, t, p, done, total, st)
   local outside = build_area.refusal(p.entity, pos, dir)
   if outside then
     return outside
-  end
-  if adopted(cid, c, t, p, pos, dir) then
-    return nil
   end
   -- (the tile cleared by her, in real time: commands/clearing.lua -- not from afar)
   if clearing.step(cid, c, st, p.entity, pos, dir) == "busy" then
@@ -286,7 +245,7 @@ end
 
 -- Whether the lay made no progress for the queues' own limit (queues_core.advance_stale). Its
 -- progress is what she holds AND the pieces laid, both in the key: a walk through a forest brings
--- wood, a piece adopted costs no item, and a sum of the two would not change when a piece is laid.
+-- wood, and a sum of the two would not change when a piece is laid.
 local function stalled(c, active, laid)
   local held = c.entity.get_main_inventory().get_item_count()
   active.stale = active.stale or {}

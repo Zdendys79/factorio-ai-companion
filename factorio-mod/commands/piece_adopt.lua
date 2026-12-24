@@ -7,7 +7,9 @@
 -- belt of the other side, an assembler of another recipe, a piece marked for deconstruction or
 -- upgrade or with a ghost on its spot, or one another live task put down or will pick up (two
 -- owners: its pick-up takes it from under this build) is no such piece.
--- What: standing(cid, c, q, surf) -> the entity, or nil (and why not, for the log).
+-- What: as_planned(force, q, surf, own_task) -> the entity of ours as the plan's piece `q` puts it
+-- down, whatever its recipe, or nil (and why not, for the log); standing(cid, c, q, surf) -> that of the
+-- step she builds, its recipe the one its task sets.
 local u = require("commands.init")
 local piece_owners = require("commands.piece_owners")
 
@@ -35,20 +37,26 @@ local function wanted_recipe(t, name, p)
   return nil
 end
 
--- Why `e` is not the piece the step builds (its side, its recipe), or nil.
-local function other_kind(e, q, t)
+-- Why `e` stands otherwise than the piece `q` (its turn, its side), or nil.
+local function other_side(e, q)
   if e.supports_direction and q.direction ~= nil and e.direction ~= q.direction then
     return "turned otherwise"
   end
   if e.type == "underground-belt" and e.belt_to_ground_type ~= q.ug then
     return "an underground belt of the other side"
   end
-  if RECIPE_TYPES[e.type] then
-    local recipe = e.get_recipe()
-    local have = recipe and recipe.name or nil
-    if have ~= wanted_recipe(t, q.entity, q.position) then
-      return "another recipe (" .. tostring(have) .. ")"
-    end
+  return nil
+end
+
+-- Why the machine `e` works otherwise than task `t` sets the piece `q`, or nil.
+local function other_recipe(e, q, t)
+  if not RECIPE_TYPES[e.type] then
+    return nil
+  end
+  local recipe = e.get_recipe()
+  local have = recipe and recipe.name or nil
+  if have ~= wanted_recipe(t, q.entity, q.position) then
+    return "another recipe (" .. tostring(have) .. ")"
   end
   return nil
 end
@@ -67,19 +75,25 @@ local function marked(e, surf)
   return nil
 end
 
-function M.standing(cid, c, q, surf)
+function M.as_planned(force, q, surf, own_task)
   local e = surf.find_entity(q.entity, q.position)
-  if not (e and e.valid and e.force == c.entity.force) then
+  if not (e and e.valid and e.force == force) or u.distance(e.position, q.position) > 0.01 then
     return nil
   end
-  if u.distance(e.position, q.position) > 0.01 then
-    return nil
+  local owner = piece_owners.owner(e, own_task)
+  local why = other_side(e, q) or marked(e, surf) or (owner and ("held by " .. owner))
+  if why then
+    return nil, why
   end
+  return e
+end
+
+function M.standing(cid, c, q, surf)
   local active = storage.active_step and storage.active_step[cid]
   local task_id = active and active.task_id
   local t = task_id and storage.tasks and storage.tasks[task_id]
-  local owner = piece_owners.owner(e, task_id)
-  local why = other_kind(e, q, t) or marked(e, surf) or (owner and ("held by " .. owner))
+  local e, why = M.as_planned(c.entity.force, q, surf, task_id)
+  why = why or (e and other_recipe(e, q, t))
   if why then
     return nil, why
   end

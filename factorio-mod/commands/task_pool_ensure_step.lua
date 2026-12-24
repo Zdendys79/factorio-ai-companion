@@ -14,6 +14,8 @@ local nearest = require("commands.nearest")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local task_book = require("commands.task_book")
 local step_cause = require("commands.step_cause")
+local ArmsKept = require("commands.arms_kept")
+local Free = require("commands.free_stock")
 
 local M = {}
 
@@ -48,7 +50,8 @@ local function top_short(c, t)
   if not (need and need.item and need.count) then
     return nil
   end
-  local held = c.entity.get_main_inventory().get_item_count(need.item)
+  local held = need.own and ArmsKept.for_step(c, need.item, need)
+    or c.entity.get_main_inventory().get_item_count(need.item)
   return step_cause.short(need.item, math.max(need.count - held, 0))
 end
 
@@ -92,11 +95,10 @@ function M.timed_out(cid, c, active, t, step)
   return true
 end
 
--- What companion `c` has of a `more` step's item: in her inventory, and on an until_queued step in
+-- What companion `c` has of a `more` step's item (arms_kept.for_step), and on an until_queued step in
 -- her crafting queue too (a craft queued is the step's: task_pool_ensure_item.held_counter).
 local function had_of(c, step)
-  local n = c.entity.get_main_inventory().get_item_count(step.item)
-  return n + (step.until_queued and queues.queued_of(c, step.item) or 0)
+  return ArmsKept.for_step(c, step.item, step) + (step.until_queued and queues.queued_of(c, step.item) or 0)
 end
 
 -- The count a `more` step asks her to hold: fixed at its first start (step.fixed) and kept across
@@ -138,6 +140,7 @@ local function init_stack(c, t, step)
         no_wait = step.no_wait,
         stock = step.stock,
         arms = step.arms,
+        own = step.arms, -- (the step's own item, not an ingredient of it: arms_kept.for_step)
         keep = step.keep,
         until_queued = step.until_queued,
       },
@@ -146,12 +149,17 @@ local function init_stack(c, t, step)
 end
 
 -- An action of the step satisfied: off the stack; the step done with an empty stack.
-local function on_satisfied(cid, active, t, step)
+local function on_satisfied(cid, c, active, t, step)
   table.remove(t.ctx.ensure_stack)
   if #t.ctx.ensure_stack == 0 then
     -- (the step ended: what it gathered goes to the task's steps ahead, the rest given back --
     -- not at a fight's hold, which clears its ctx too: the held step keeps it)
     Gathered.hand_over(t)
+    if step.arms then
+      -- (hers alone: what another task of hers reserved is that task's)
+      local free = Free.of_step(t, step.item, ArmsKept.for_step(c, step.item, step))
+      ArmsKept.note_had(c, step.item, math.max(0, free))
+    end
     -- the step's shared ctx state cleared (ledger.clear_ensure_ctx): its
     -- ensure stack to nil, not just an empty table (2026-07-17, live-caught
     -- crash: t.ctx is shared across ALL steps of this task, and a task can have
@@ -226,7 +234,7 @@ function M.act(cid, c, active, t, step)
     return
   end
   if kind == "satisfied" then
-    on_satisfied(cid, active, t, step)
+    on_satisfied(cid, c, active, t, step)
   elseif kind == "wait" and t.ctx.ensure_stack[#t.ctx.ensure_stack].arms then
     -- (an arms top-up ranks above every build: any wait of it -- a furnace, the drills, room --
     -- would hold her builds; it fails at once, the carry upkeep holds it off and logs it; the

@@ -201,9 +201,9 @@ function M.break_out(cid, e, rec, group)
   if not (st and st.worm and moving) or st.failed < M.FAILED_STEPS then
     return
   end
-  local out, others = u.get_direction(e.position, st.goal), {}
+  local out, others = u.get_direction(e.position, st.goal, 0), {}
   for _, side in ipairs(breakout.sides(e, breakout.adjacent(group), st.goal)) do
-    local step = u.get_direction(e.position, side)
+    local step = u.get_direction(e.position, side, 0) -- (slowed, her run is less than the walk's dead zone)
     if step ~= out then -- (the way out itself failed)
       others[#others + 1] = step
     end

@@ -119,7 +119,11 @@ local function held_counter(c, inv, t, need)
     if need.raw and item == need.item then
       return inv.get_item_count(item)
     end
-    local balance = Free.balance(t.cid, item, inv.get_item_count(item), { task = t, hold = "stock" })
+    local has = inv.get_item_count(item)
+    if item == need.item and need.own then -- (her arms' own item: worn, wielded and loaded too)
+      has = ArmsKept.for_step(c, item, need)
+    end
+    local balance = Free.balance(t.cid, item, has, { task = t, hold = "stock" })
     local free = balance - Claims.above(t, item, inv)
     if item == need.item then
       free = free + queued

@@ -40,8 +40,7 @@
 --                                  `margin` holds point p on surface si, the one whose centre is
 --                                  nearest it (its area, wave = id, last), or nil
 -- wave_on_way(si, a, b, margin) -> the same for any point of the straight way from a to b
--- hot(si, keep)                 -> the attack record hitting surface si now, the newest (of those
---                                  keep(rec) takes, when given), or nil
+-- hot(si, keep), HOT_TICKS      -> commands/attack_hot.lua: the attack hitting surface si now
 -- raided(rec)                   -> the last tick a unit of no camp (roam_book.camp_with, asked now: one that
 --                                  joined a camp since is the camp's) struck in the attack `rec` -- a real
 --                                  wave, no camp's own attack --, or nil: the one answer to whose
@@ -50,6 +49,7 @@
 -- wave_of(id)                   -> the wave attack `id` belongs to: the id of its first attack
 local u = require("commands.init")
 local geometry = require("commands.geometry")
+local attack_hot = require("commands.attack_hot")
 local base_fronts = require("commands.base_fronts")
 local base_map = require("commands.base_map")
 local chest_roles = require("commands.chest_roles")
@@ -67,7 +67,7 @@ local M = {}
 M.GAP = 1800 -- ticks: damage in a chunk within this of its last hit is the same attack
 M.RING = 200 -- attacks kept
 M.RUINS_MAX = 32 * 32 -- lost buildings an attack keeps as they stood: a chunk of one-tile ones
-M.HOT_TICKS = 1200 -- a wave is at the base while its last hit is this recent
+M.HOT_TICKS, M.hot = attack_hot.TICKS, attack_hot.hot
 M.WAY_STEP = 16 -- tiles between the points of a way looked at
 M.REPLY_MAX = 20 -- attacks one /fac_threats reply carries (RCON's reply stays small)
 local ENEMY = "enemy"
@@ -171,15 +171,6 @@ local function attack_on(e)
   return rec
 end
 
--- Whether attack `rec` hits surface `si` now: damage dealt, its last hit within HOT_TICKS.
-local function hot_on(rec, si)
-  return rec ~= nil
-    and rec.surface == si
-    and rec.x1 ~= nil
-    and (rec.damage or 0) > 0
-    and game.tick - rec.last <= M.HOT_TICKS
-end
-
 function M.area(rec)
   local centre, spread = geometry.box_middle(rec)
   return { x = centre.x, y = centre.y, spread = spread }
@@ -189,7 +180,7 @@ function M.wave_at(si, p, margin)
   local best, best_d = nil, math.huge
   for _, id in pairs((storage.attack_book or {}).open or {}) do
     local rec = storage.attack_book.attacks[id]
-    local holds = hot_on(rec, si)
+    local holds = attack_hot.on(rec, si)
       and p.x >= rec.x1 - margin
       and p.x <= rec.x2 + margin
       and p.y >= rec.y1 - margin
@@ -201,19 +192,6 @@ function M.wave_at(si, p, margin)
         best_d, best = d, area
         best.wave, best.last = rec.id, rec.last
       end
-    end
-  end
-  return best
-end
-
--- The attack hitting surface `si` now whose last hit is the newest (an attack with damage within
--- HOT_TICKS) -- of those `keep(rec)` takes, when given --, or nil.
-function M.hot(si, keep)
-  local best
-  for _, id in pairs((storage.attack_book or {}).open or {}) do
-    local rec = storage.attack_book.attacks[id]
-    if hot_on(rec, si) and (not best or rec.last > best.last) and (not keep or keep(rec)) then
-      best = rec
     end
   end
   return best
@@ -240,7 +218,7 @@ end
 
 -- Whether `e` is a turret set down for a fight, not the base's (module header).
 local function fights_own(e)
-  return e.type == "ammo-turret" and clearing_turrets.units()[e.unit_number] == true
+  return e.type == "ammo-turret" and clearing_turrets.units()[e.unit_number] ~= nil
 end
 
 -- The attack event `ev` on a base building by the enemy force, or nil: only a hit whose cause is a

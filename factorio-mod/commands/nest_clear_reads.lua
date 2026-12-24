@@ -4,10 +4,16 @@
 -- Why: the loop asks the order, each look, what of the nest is her fight, where her backline's
 -- home is and whether a fight there is the one the judge expected; the order itself
 -- (commands/nest_clear.lua) keeps its phases and bounds.
--- What: fighting(cid, stepping), fought_worm(cid, stepping) -- the one worm her technique's own
--- step fights while that step moved her at her last look ({[unit] = true}; standing, or a
--- neighbour's spit on her, is a threat: combat_worm_hit),
--- unroused(cid, e, group) (also in the lure at the backline's home: units that stayed home), backed(cid)
+-- What: fighting(cid, stepping), fought_worm(cid, e, engaged) -- the one worm her technique's own step fights
+-- while her body `e` moves on by it, or, `engaged`, by the steps of a fight with the nest's units on the way
+-- of it: half a look's run in one of the last two looks (asked at every look, her place read there alone)
+-- ({[unit] = true}; standing, blocked, walking straight, or a neighbour's spit on her, is a threat:
+-- combat_worm_hit),
+-- fights_nest(cid) (whether her order is in its nest's fight, no camp's),
+-- unroused(cid, e, group) (also in the lure at the backline's home: units that stayed home),
+-- at_nest(cid, e, group) (whether her order attacks the nest's structures -- not the lure, whose units come
+-- to the turrets -- and `group` is the nest's own at home),
+-- backed(cid)
 -- (her order's backline's home once it stands armed: her flights' refuge), lined(cid) (whether her order
 -- has a backline at all: its turrets are kept for it, no stand of her own), luring(cid),
 -- round(cid, e, reach), expects(cid, e, group, kit), expected(cid, group) -- each nil or false with
@@ -44,10 +50,12 @@ local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local safety = require("commands.nest_safety")
+local strengths = require("commands.nest_strength")
 local backline_load = require("commands.nest_backline_load")
 local forward_rule = require("commands.nest_backline_forward")
 local place = require("commands.nest_backline_place")
 local fight = require("commands.nest_fight")
+local flight_way = require("commands.combat_flight")
 local roam_members = require("commands.roam_members")
 local units_judge = require("commands.nest_units_judge")
 local crowds = require("commands.nest_crowd")
@@ -68,11 +76,31 @@ local function stepped_in(step, rec)
   return rec.unit == step.unit or u.distance(rec, step) <= numbers.reach(rec.name) + step.off
 end
 
-function M.fought_worm(cid, stepping)
-  local order = stepping and order_of(cid)
-  local step = order and order.phase == "fight" and order.technique_step and order.technique_step[cid]
-  local moving = step and step.moving and game.tick - step.moving <= threat.LOOK_TICKS
-  return moving and { [step.unit] = true } or nil
+-- Her technique's booked step in her order's fight (nest_fight), or nil.
+local function step_of(order, cid)
+  return order and order.phase == "fight" and order.technique_step and order.technique_step[cid]
+end
+
+-- Whether `tick` lies no more than one look back.
+local function is_fresh(tick)
+  return tick ~= nil and game.tick - tick <= threat.LOOK_TICKS
+end
+
+function M.fought_worm(cid, e, engaged)
+  local step = step_of(order_of(cid), cid)
+  if not step then
+    return nil
+  end
+  if step.tick ~= game.tick then
+    local at = { x = e.position.x, y = e.position.y }
+    local moved = step.at ~= nil and u.distance(step.at, at) >= threat.look_run(e) / 2
+    if moved and is_fresh(step.tick) and (engaged or not step.line) then
+      step.moving = game.tick
+    end
+    step.at, step.tick = at, game.tick
+  end
+  -- (a turn back leaves her near her last look's place: she stands once a second look finds her there)
+  return is_fresh(step.moving) and { [step.unit] = true } or nil
 end
 
 function M.fighting(cid, stepping)
@@ -81,9 +109,9 @@ function M.fighting(cid, stepping)
     return nil
   end
   local step = stepping and order.technique_step and order.technique_step[cid]
-  local out = {}
+  local out = fight.spawner_units(order)
   for _, rec in ipairs(order.parts) do
-    if rec.type ~= "turret" or (step and stepped_in(step, rec)) then
+    if step and rec.type == "turret" and stepped_in(step, rec) then
       out[rec.unit] = true
     end
   end
@@ -128,15 +156,72 @@ function M.together(order, group)
   return true
 end
 
+-- What the judge takes of `seen` units (`names`: name -> count) the order meets at evolution `evo`
+-- (nest_units_judge.fought): at the strength its nest or camp proved, in parts only where the order's own
+-- judge took them so (order.in_parts).
+local function near_of(order, seen, names, evo)
+  local near = { live = seen, booked = 0, names = names }
+  near.strength, near.whole = strengths.of_order(order, evo), not order.in_parts
+  near.nest = order.in_parts
+  return near
+end
+
+-- The damage a second a worm really does where she stands: what the order's own judge took of it where
+-- its technique circles (nest_technique: reckoned at her run then -- her shots and the acid slow her for
+-- moments), she no nearer than it reckoned; nil for any other worm: whole.
+local function worm_fire(order)
+  local taken = {}
+  for _, rec in ipairs(order.technique and order.technique.worms or {}) do
+    taken[rec.unit] = rec.fire and rec
+  end
+  return function(worm)
+    local rec = taken[worm.entity.unit_number]
+    return rec and worm.distance >= rec.near and rec.fire or nil
+  end
+end
+
+-- Whether every one of `members` can still run from `group`, each from the unit nearest to herself: the
+-- bar is the group's, and the one farther off must not end the order of the one who fights.
+local function all_escape(members, group)
+  for _, m in ipairs(members) do
+    local gap = math.huge
+    for _, one in ipairs(group.units) do
+      gap = math.min(gap, u.distance(m.e.position, one.entity.position))
+    end
+    local hers = { speed = group.speed, pursue_ticks = group.pursue_ticks, nearest = { distance = gap } }
+    if not flight_way.escapes(m.e, hers) then
+      return false
+    end
+  end
+  return true
+end
+
 -- Whether the order's members within reach of the fight, as they stand now, outlast `group` while
--- their guns kill it (nest_safety.group_damage against their HP above the reserve: every unit in touch).
+-- their guns kill it (nest_safety.group_damage against their HP above the reserve): every unit in touch,
+-- but the units on the nest's ground (nest_gather.on_its_ground), its guns alone fight them, by the share
+-- the order's judge took -- it was measured over whole fights, their run at her in it. Those are weighed
+-- against the health left, not that above the reserve (as combat_engage_rule.survives does), once one
+-- of them cannot escape: a flight only adds their bites; the reserve was the bar for going there, and ends
+-- the fight (expects).
 local function withstood(order, group)
   local members, rate = armed(order, group), 0
   for _, m in ipairs(members) do
     rate = rate + m.nums.rate
   end
   local seconds = rate > 0 and group.rounds / rate or math.huge
-  return safety.group_damage(group, seconds) < safety.above_reserve(members, true)
+  local near = near_of(order, #group.units, nil, order.evo)
+  local at_nest = not order.backline and gathering.on_its_ground(order, group)
+    and units_judge.in_parts(order.parts, near)
+  local damage = safety.group_damage(group, seconds, at_nest, worm_fire(order))
+  if not at_nest or all_escape(members, group) then
+    return damage < safety.above_reserve(members, true)
+  end
+  for _, m in ipairs(members) do
+    if damage >= m.e.health then
+      return false
+    end
+  end
+  return #members > 0
 end
 
 -- The most units the order reckoned with: a camp's, else the reckoning made at the order and
@@ -188,7 +273,7 @@ local function judged_anew(order, seen, names)
     return "unarmed: no member of the order"
   end
   local evo = game.forces.enemy.get_evolution_factor(game.surfaces[order.si])
-  local near = { live = seen, booked = 0, names = names }
+  local near = near_of(order, seen, names, evo)
   if not order.backline then
     return guns_anew(order, group, evo, near)
   end
@@ -304,6 +389,16 @@ function M.unroused(cid, e, group)
   local lure = order ~= nil
     and (order.phase ~= "fight" or (M.luring(cid) and place.at_backline(order, e) and unseen(e, group)))
   return lure and M.expected(cid, group) and fight.at_home(order, e, group)
+end
+
+function M.fights_nest(cid)
+  local order = order_of(cid)
+  return order ~= nil and order.phase == "fight" and not order.camp
+end
+
+function M.at_nest(cid, e, group)
+  local order = order_of(cid)
+  return M.fights_nest(cid) and fight.stage(order) ~= "units" and fight.at_home(order, e, group)
 end
 
 function M.backed(cid)

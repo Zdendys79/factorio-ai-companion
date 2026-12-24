@@ -9,6 +9,8 @@
 -- What:
 -- - stand_off(order, e, nums): the tiles off its worm her technique's step stands at at least
 --   (a circling move carries its own circle's: move.off);
+-- - leave(order, cid, e, target): her steps out of the reach of `target` when it is a worm, off the order's
+--   other worms where she can, until she may mill where she waits without entering it again; else nil;
 -- - move(order, cid, e, target, nums): her move against the worm `target` ({entity, distance}),
 --   nil when `target` is no worm, false and why when the order cannot go on -- a worm with no
 --   technique too (a worm is never a gun fight standing in its range);
@@ -19,11 +21,12 @@
 --   worm (combat_dodge.orbit: turned 45 degrees to the other side at every look, off acid and off
 --   the other worms' reach, back the other way at the arc's end -- no step at all: out of the
 --   worm's reach), shooting it all the while; every member at the same worm;
---   grenades -- out of the worm's keep-off she heals to HEAL_SHARE first; then in, to the
+--   grenades -- out of the worm's keep-off she heals to HEAL_SHARE first; then in, her goal the
 --   grenade's range less her walk's arrival, never nearer than its blast's radius plus that
---   arrival, throws one (the capsule's own use from her inventory, LuaItemStack.use_capsule: a
---   throw counts only when a grenade left her or the use made something) and goes out of its
---   reach at once; a member with none left keeps out, the order ends when no member holds one;
+--   arrival; from anywhere in the grenade's range she throws one (the capsule's own use from her
+--   inventory, LuaItemStack.use_capsule: a throw counts only when a grenade left her or the use made
+--   something) and goes out of its reach at once; a member with none left keeps out, the order ends
+--   when no member holds one;
 -- - order.worm_state[cid] = {out, ready, misses}; order.acts counts each throw (a step of the
 --   order's progress: commands/clear_progress.lua).
 local u = require("commands.init")
@@ -126,7 +129,7 @@ local function grenade_move(order, cid, e, worm, distance)
     return out_of(cid, e, worm) or { stand = true }
   end
   local stand = grenade.range - u.ARRIVE
-  if distance > stand then
+  if distance > grenade.range then
     return go(cid, e, worm, u.toward(worm.position, e.position, stand))
   end
   if distance < grenade.radius + u.ARRIVE or game.tick < (st.ready or 0) then
@@ -148,6 +151,20 @@ local function other_worms(order, worm)
     end
   end
   return others
+end
+
+function M.leave(order, cid, e, target)
+  local clear = target.type == "turret"
+    and threat.structure_reach(target.name, e) + u.ARRIVE + threat.look_run(e)
+  if not clear or u.distance(e.position, target.position) > clear then
+    return nil
+  end
+  local goal = u.toward(target.position, e.position, clear + u.ARRIVE)
+  local others = other_worms(order, target)
+  local move = dodge.circle(cid, e, goal, function(q)
+    return arcs.clear(e, q, others)
+  end)
+  return move.step and move or dodge.circle(cid, e, goal)
 end
 
 -- Her step along her arc round `worm` (nest_worm_arc): round it on the circle `stand` off it, her

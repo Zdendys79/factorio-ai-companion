@@ -77,8 +77,9 @@
 --                                       she walks to lure the nest's units to its backline
 --                                       (nest_clear.luring), or -- her errand not yet begun too --
 --                                       before the fight, or in the lure at her backline's home,
---                                       the nest's own units at home (nest_clear.unroused, as large)
---   skipped(cid, rec) / fought_worm(cid, rec) -- the clearing's structures her look skips / the
+--                                       the nest's own units at home (nest_clear.unroused, as large);
+--                                       in its fight past those at home beyond her gun's range (`can`)
+--   skipped(cid, rec) / fought_worm(cid, rec, e) -- the clearing's structures her look skips / the
 --                       worm whose spit is her technique's fire
 --   mill_here(cid, e) -- her step milling where she stands (a fixed centre: storage.mill_at)
 --   safe_orbit(cid, e, centre, radius, skip) -- her step round `centre` at `radius` off every seen
@@ -418,7 +419,19 @@ function M.left_alone(cid, rec, e, group, nums, look_ticks)
   return not threat.sighted(group) or (not fighting and course.left(cid, group.units))
 end
 
+-- Whether the units of her order's nest, which she kills, stay at home beyond her gun's range: closing in
+-- on them past a worm is refused, circling them kills none -- the attack on the structures goes on and
+-- brings them, or her, in range.
+local function out_of_gun(cid, e, group, nums, can)
+  local nearest = group.nearest
+  return can and nums ~= nil and nearest ~= nil and nearest.distance > nums.range
+    and nest_clear.at_nest(cid, e, group)
+end
+
 function M.walks_on(cid, e, rec, group, nums, can, look_ticks)
+  if out_of_gun(cid, e, group, nums, can) then
+    return true
+  end
   local walking = rec ~= nil and rec.state == "clear"
     and (can or (nest_clear.luring(cid) and nest_clear.expected(cid, group)))
   if not (walking or (nums and nest_clear.unroused(cid, e, group))) then
@@ -489,9 +502,14 @@ function M.skipped(cid, rec)
 end
 
 -- The worm whose spit on her is her technique's own fire (nest_clear.fought_worm): only the target
--- of her technique's step, never a neighbour (its spit sends her out: combat_worm_hit).
-function M.fought_worm(cid, rec)
-  return nest_clear.fought_worm(cid, rec ~= nil and rec.state == "clear")
+-- of her technique's step, never a neighbour (its spit sends her out: combat_worm_hit) -- also while
+-- she steps in a fight with the nest's units: a flight off it would end the whole group's attack.
+function M.fought_worm(cid, rec, e)
+  local state = rec and rec.state
+  if state ~= "clear" and state ~= "engage" then
+    return nil
+  end
+  return nest_clear.fought_worm(cid, e, state == "engage")
 end
 
 -- Her step milling round `centre` within u.ARRIVE of it: where she stays, she keeps moving (P28).

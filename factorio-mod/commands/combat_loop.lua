@@ -372,9 +372,7 @@ local function take_up(cid, e, group, kit, nums, seconds, why)
   engage(cid, e, group, nums, seconds, why)
 end
 
--- Her clearing's walk goes on (its lure's too: a fight starts only in her reach): her walk follows
--- the order's move, the lure's stand moving with its unit -- a heal or a fight of her own at the
--- backline gives way to it.
+-- Her clearing goes on: she follows the order's move; a heal or a fight of her own gives way to it.
 local function clearing_on(cid, e, rec, nums)
   if rec and rec.state ~= "defend" and rec.state ~= "clear" then -- (errand.run's own states)
     leave(cid, e, "the clearing goes on")
@@ -475,11 +473,13 @@ quiet = function(cid, c, e, rec, nums, group, step_aside)
   return moved
 end
 
--- No unit in her read: in any state a threat the read does not hold
--- (commands/combat_unseen.lua: a structure her way enters, a hit -- then her trail back) is fled;
--- (a worm never engaged: it does not move, so the loop has nothing to kite and her gun does not
--- outreach it: worms are nest_clear.lua's techniques); else quiet.
+-- No unit in her read: her clearing's fight goes on (combat_errand.goes_on), else a threat the read does
+-- not hold (combat_unseen.lua: a structure her way enters, a hit -- then her trail back) is fled in any
+-- state (a worm is never engaged: nest_clear.lua's techniques); else quiet.
 local function no_units(cid, c, e, rec, nums, group, hit, found)
+  if not hit and errand.goes_on(cid, rec) then
+    return clearing_on(cid, e, rec, nums)
+  end
   local hidden = unseen.threat(cid, e, rule.skipped(cid, rec), hit, found) -- (every state: a step)
   if hidden then
     flee(cid, e, hidden, hidden.why, hidden.why == "hit" and 1 or nil)
@@ -529,7 +529,7 @@ local function look(cid, c)
   local way = stranded.way_point(cid)
   if way then
     worm_hit.take(cid) -- (her least exposed way home crosses a worm's range on purpose: walked on)
-  elseif worm_hit.answer(cid, e, rec, rule.fought_worm(cid, rec), flee) then
+  elseif worm_hit.answer(cid, e, rec, rule.fought_worm(cid, rec, e), flee) then
     return -- (a worm's spit on her: out of its range by the shortest way, whatever she did)
   end
   local stood, hers, from, out = still.check(cid, e, rec, wide.units, way)

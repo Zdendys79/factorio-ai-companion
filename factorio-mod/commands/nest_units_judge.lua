@@ -15,16 +15,28 @@
 -- - swarm_damage(dps, seconds, count): the damage `count` units dealing `dps` together do while
 --   they are killed one by one over `seconds` (each lives until its turn: dps x seconds x
 --   (count + 1) / (2 count));
--- - group_damage(group, seconds): the damage a read group (combat_threat.read) does in a fight of
---   `seconds`: its units as a swarm, its worms the whole fight (no round of it is counted for them);
+-- - group_damage(group, seconds, at_nest, worm_fire): the damage a read group (combat_threat.read) does in a
+--   fight of `seconds`: its units as a swarm, its worms the whole fight (no round of it is counted for them);
+--   `at_nest`: as in pack_on_group; `worm_fire`(worm of it): the damage a second it really does, else whole;
+-- - pack_on_group(group, name, count, beside, at_nest): the damage `count` units of kind `name` do to the
+--   group -- all at once, in touch from the first second (kiting outruns no biter: they are faster) --
+--   while its guns (and the turrets `beside` it, sharing the swarm) kill them one by one, and the
+--   seconds one of them takes; or nil and why none is killed; `at_nest`: the units rest at their nest and
+--   the guns alone fight them -- they do the share of it measured there (AT_NEST);
+-- - in_parts(parts, near): whether the units the fight meets come so: a nest's own (`near.nest`: of an order
+--   whose spawners may have fallen since) with no camp's among them, no more than were measured
+--   (AT_NEST_MOST), at a nest whose units won no fight (`near.whole`: nest_strength.won);
 -- - spare_health(e, health): one body's HP above RESERVE_SHARE of its max health -- of `health`,
 --   its health now by default; below 0 under the reserve;
 -- - above_reserve(group, health): the weakest member's HP above RESERVE_SHARE -- of her max
 --   health, or (`health`) of her health now (the units may all go for one member);
+-- - kinds_of(parts, evo, near): the names of the unit kinds the fight meets: those the spawners of `parts`
+--   spawn at `evo` and those seen near (`near.names`);
 -- - counted(list): how many of each kind the units `list` are (name -> count);
+-- - at_strength(count, strength): `count` units that proved so strong (nest_strength), as units;
 -- - fought(parts, near): the units the fight meets -- the spawners' defenders (what they keep and
 --   send again) or the units seen there (`near`: nest_crowd.near), whichever is more, and the booked
---   camps near;
+--   camps near -- at the strength they proved (`near.strength`; nil: as reckoned);
 -- - defenders_why(group, parts, evo, beside, near): why every unit the fight meets (fought) at
 --   once -- each kind its spawners spawn or seen near it -- takes the group below its reserve (of
 --   her max health; `near.now`: of her health now -- a fight met at once, no heal before it) or
@@ -50,6 +62,13 @@ local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 
 local M = {}
+
+-- The share of the pack's reckoned damage the units of a nest really do, over a whole fight there, to a
+-- group whose guns alone fight them: they come in parts, those shot or passed, never all at once. By kind,
+-- measured in the combat arena (factorio-ai docs/combat.md 5: the worst-hit member at most 0.15 of it)
+-- with up to AT_NEST_MOST units; a kind or a number not measured there counts whole.
+M.AT_NEST = { ["small-biter"] = 0.2 }
+local AT_NEST_MOST = 42
 
 -- The weight of a spawn point list at evolution `evo` (linear between points, the end ones held).
 local function weight_at(points, evo)
@@ -125,12 +144,23 @@ function M.swarm_damage(dps, seconds, count)
   return count > 0 and dps * seconds * (count + 1) / (2 * count) or 0
 end
 
-function M.group_damage(group, seconds)
-  local worms = 0
+-- The damage a second of `group` its units of a measured kind do not do at their nest (AT_NEST).
+local function held_back(group)
+  local dps = 0
+  for _, unit in ipairs(group.units) do
+    dps = dps + (unit.row.dps or 0) * (1 - (M.AT_NEST[unit.entity.name] or 1))
+  end
+  return dps
+end
+
+function M.group_damage(group, seconds, at_nest, worm_fire)
+  local worms, fire = 0, 0
   for _, one in ipairs(group.worms or {}) do
     worms = worms + (one.row.dps or 0)
+    fire = fire + (worm_fire and worm_fire(one) or one.row.dps or 0)
   end
-  return M.swarm_damage((group.dps or 0) - worms, seconds, #group.units) + worms * seconds
+  local pack = (group.dps or 0) - worms - (at_nest and held_back(group) or 0)
+  return M.swarm_damage(pack, seconds, #group.units) + fire * seconds
 end
 
 function M.spare_health(e, health)
@@ -254,22 +284,27 @@ function M.turrets_alone(turret, crowd, most)
   return enough
 end
 
--- Why `count` defenders of kind `name` -- all at once, in touch from the first second (kiting
--- outruns no biter: they run faster than her) -- take the group below its reserve while its guns
--- (and the turrets `beside` it, sharing the swarm) kill them one by one, or nil, the fight's
--- seconds against them and the damage each turret beside it takes; `now`: the reserve from her
--- health now (above_reserve).
-local function kind_too_strong(group, name, count, beside, now)
+function M.pack_on_group(group, name, count, beside, at_nest)
   local seconds, why = M.seconds_to_kill(group, name, nil, beside)
   if not seconds then
-    return why
+    return nil, why
   end
   local dps = 0
   for _, m in ipairs(group) do
     dps = math.max(dps, (m.nums.by_name[name] or {}).dps or 0)
   end
-  local share = beside and 1 / (1 + beside.count) or 1
-  local damage = M.swarm_damage(dps * count, seconds * count, count) * share
+  local share = beside and 1 / (1 + beside.count) or at_nest and M.AT_NEST[name] or 1
+  return M.swarm_damage(dps * count, seconds * count, count) * share, seconds
+end
+
+-- Why `count` defenders of kind `name` (pack_on_group) take the group below its reserve, or nil, the
+-- seconds one of them takes to be killed and the damage each turret beside it takes; `now`: the reserve
+-- from her health now (above_reserve); `at_nest`: they rest at their nest (pack_on_group).
+local function kind_too_strong(group, name, count, beside, now, at_nest)
+  local damage, seconds = M.pack_on_group(group, name, count, beside, at_nest)
+  if not damage then
+    return seconds -- (why nothing there kills it)
+  end
   local hp = M.above_reserve(group, now)
   if damage >= hp then
     local text = "gun: %d %s kill the group first (%.0f damage in %.1f s, %.0f HP above the reserve)"
@@ -284,7 +319,7 @@ end
 
 -- The kinds the fight meets: each kind the nest's spawners spawn at `evo` and each kind of the
 -- units seen near it (`near.names`), once each.
-local function kinds_of(parts, evo, near)
+function M.kinds_of(parts, evo, near)
   local out, seen = {}, {}
   local function add(name)
     if not seen[name] then
@@ -302,15 +337,29 @@ local function kinds_of(parts, evo, near)
   return out
 end
 
+function M.at_strength(count, strength)
+  return math.ceil(count * strength - 1e-9)
+end
+
 function M.fought(parts, near)
   local live = near and near.live or 0
-  return math.max(M.defenders(parts), live) + (near and near.booked or 0)
+  local count = math.max(M.defenders(parts), live) + (near and near.booked or 0)
+  return M.at_strength(count, near and near.strength or 1)
+end
+
+function M.in_parts(parts, near)
+  if near and (near.whole or (near.booked or 0) > 0) then
+    return false
+  end
+  local count = M.defenders(parts)
+  return (near and near.nest or count > 0) and math.max(count, near and near.live or 0) <= AT_NEST_MOST
 end
 
 function M.defenders_why(group, parts, evo, beside, near)
   local count, longest, on_each = M.fought(parts, near), 0, 0
-  for _, name in ipairs(kinds_of(parts, evo, near)) do
-    local why, seconds, damage = kind_too_strong(group, name, count, beside, near and near.now)
+  local at_nest = M.in_parts(parts, near)
+  for _, name in ipairs(M.kinds_of(parts, evo, near)) do
+    local why, seconds, damage = kind_too_strong(group, name, count, beside, near and near.now, at_nest)
     if why then
       return why
     end

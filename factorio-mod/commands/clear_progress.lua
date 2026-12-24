@@ -19,24 +19,22 @@
 --   judge's seconds) from now, the step under way counted; order.left, order.killed and order.done
 --   set to the look's;
 -- - rests(order, heals): the time a member of it heals (`heals`) is no time of the fight, whose attack waits
---   for her: the order's deadline and its fight's start move on by it (away bounds it: nothing falls then);
+--   for her: the order's deadline moves on by it (away bounds it: nothing falls then);
 -- - away(order, members): one member at a time is enough for the base's upkeep and research --
 --   an order holding every companion (`members`: its bodies) past one no-progress window
 --   (nest_gather.BUSY_BOUND_TICKS) from its start (order.started) holds them: a [HOLD FAULT] once
 --   (order.told; Python books the order itself as a hold, so no row of the watch); a window of
 --   it in which nothing fell -- no structure, no unit (on_died), no act of its technique -- ends
---   the order as a stalemate (its why returned, "stalemate: ...": booked for the next judge,
---   nest_safety.note_stalemate, which asks for more rounds, other arms or research) -- a camp's,
---   or one whose fight had not begun, books nothing: its plain why, a cause with nothing to
---   remedy (the controller sets the target aside); never the same order again (B2: only real
+--   the order as a lost fight (its why returned, headed as nest_strength.note books it: "stalemate:
+--   ..."; one whose fight had not begun teaches nothing: its plain why, a cause with nothing to
+--   remedy, and the controller sets the target aside); never the same order again (B2: only real
 --   progress keeps a hold);
 -- - too_strong(order, cid, why): the lure asks each member to flee the nest's units to the backline
 --   (nest_fight), and the units that follow her fall to its turrets: every member fled them as
 --   "outnumbered" and `cid` does so again with nothing fallen since -- they do not follow, and the
---   group alone does not win them: the order's end, without waiting for its deadline (booked as a
---   stalemate where `away` books one, as one no more rounds win: refused until the arms, their
---   research or the technique change); its why ("stalemate: too strong: ..."; the plain words with
---   nothing booked), or nil (order.flights: {fallen, by});
+--   group alone does not win them: the order's end, without waiting for its deadline, a lost fight as
+--   `away`'s; its why ("stalemate: too strong: ..."), or nil (order.flights: {fallen, by});
+-- - fallen(order): what fell for it so far: structures, its technique's acts, units its members killed;
 -- - on_died(ev): a unit the players' force killed near a member of an open order counted
 --   (order.unit_kills; events.lua's died hooks);
 -- - base_hit(order): an attack on the base proper (a building of ours that is no turret, wall,
@@ -53,7 +51,7 @@ local bounded_hold = require("commands.bounded_hold")
 local attack_book = require("commands.attack_book")
 local arms_ready = require("commands.arms_ready")
 local numbers = require("commands.combat_numbers")
-local safety = require("commands.nest_safety")
+local strength = require("commands.nest_strength")
 
 local M = {}
 
@@ -95,14 +93,12 @@ end
 
 function M.rests(order, heals)
   if heals and order.rested then
-    local passed = game.tick - order.rested
-    order.deadline, order.fought = order.deadline + passed, order.fought + passed
+    order.deadline = order.deadline + game.tick - order.rested
   end
   order.rested = heals and game.tick or nil
 end
 
--- What fell for `order` so far: its structures, its technique's acts, the units its members killed.
-local function fallen(order)
+function M.fallen(order)
   return (order.done or 0) + (order.unit_kills or 0)
 end
 
@@ -120,16 +116,12 @@ function M.away(order, members)
   end
   local text =
     string.format("every companion (%d) away on the order at (%.0f,%.0f)", #members, order.x, order.y)
-  if fallen(order) <= mark.fallen then
-    -- (a fight booked for its next judge is a stalemate; a camp's, or one not begun, books
-    -- nothing to change: an end with nothing to remedy -- set aside, never the same order again)
-    local booked = safety.note_stalemate(order, order.left)
-    local head = booked and "stalemate: " or ""
-    return string.format("%s%s for %d ticks and nothing fell meanwhile", head, text, held)
+  if M.fallen(order) <= mark.fallen then
+    return string.format("%s%s for %d ticks and nothing fell meanwhile", strength.note(order), text, held)
   end
   bounded_hold.fault_once(order, "clearing", text, game.tick - order.started, gathering.BUSY_BOUND_TICKS,
     "the base's research and upkeep held")
-  order.away_mark = { tick = game.tick, fallen = fallen(order) }
+  order.away_mark = { tick = game.tick, fallen = M.fallen(order) }
   return nil
 end
 
@@ -137,7 +129,7 @@ function M.too_strong(order, cid, why)
   if order.phase ~= "fight" or why ~= M.OUTNUMBERED then
     return nil
   end
-  local fell, flights = fallen(order), order.flights
+  local fell, flights = M.fallen(order), order.flights
   if not flights or flights.fallen ~= fell then
     flights = { fallen = fell, by = {} }
     order.flights = flights
@@ -152,9 +144,8 @@ function M.too_strong(order, cid, why)
   if not again then
     return nil
   end
-  local head = safety.note_stalemate(order, order.left, true) and "stalemate: " or "" -- (as M.away's)
   return string.format("%stoo strong: every companion fled the units at (%.0f,%.0f) outnumbered, "
-    .. "#%d again with nothing fallen since", head, order.x, order.y, cid)
+    .. "#%d again with nothing fallen since", strength.note(order), order.x, order.y, cid)
 end
 
 -- Whether point `p` lies within her watch of a member of `order`.

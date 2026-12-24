@@ -33,6 +33,8 @@
 -- part_at(si, p)               -> the seen structure within NEST_GAP of p nearest to it, or nil: whether the
 --                                nest there still stands
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
+-- to_clear(target)             -> whether a clearing's target is still booked: a nest by any of its
+--                                structures ({units = {[unit] = true}}), a camp by its id ({camp = id})
 -- closest(si, p)               -> the booked structure of surface si nearest to p, however far, or nil
 -- extent(parts)                -> the box {x1, y1, x2, y2} of a nest's structure records (at least
 --                                one), its middle -- the nest's centre in a clearing -- and half its
@@ -330,6 +332,18 @@ end
 function M.members(si, p)
   local first = M.part_at(si, p)
   return first and gather(si, first, {}) or nil
+end
+
+function M.to_clear(target)
+  if target.camp then
+    return roam_book.camp_of(target.camp) ~= nil
+  end
+  for unit in pairs(target.units) do
+    if (storage.nest_units or {})[unit] then
+      return true
+    end
+  end
+  return false
 end
 
 function M.closest(si, p)

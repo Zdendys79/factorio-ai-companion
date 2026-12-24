@@ -14,7 +14,9 @@
 --     for it ran out, or the step may not wait; `room`: she had no room to take it
 --   {kind = "collision", item, place, body} the entity `item` does not fit at `place`; `body`: HERS or
 --     OTHERS when a character's body alone stands there, nil for the ground's own fault
--- and `need`: what a member lacks for the fight a clearing's judge refused, beside that refusal's words
+--   {kind = "carried_off", place}           she reached `place` and was moved out of its reach each time
+-- and `need`: what a member lacks for the fight a clearing's judge refused (`more`: the further needs of
+-- the same fight, of every member and item: also), beside that refusal's words
 -- in /fac_clear's reply and beside those of an order's end in its status (its reader:
 -- src/rl/clear_refusal.py)
 local M = {}
@@ -65,8 +67,27 @@ function M.need(kind, member, item, count, holds)
   return { kind = kind, member = member, item = item, count = count, holds = holds }
 end
 
+-- `need` with `other`, a further need of the same fight, and those beside it (either may be nil).
+function M.also(need, other)
+  if not (need and other) then
+    return need or other
+  end
+  need.more = need.more or {}
+  need.more[#need.more + 1] = other
+  for _, further in ipairs(other.more or {}) do
+    need.more[#need.more + 1] = further
+  end
+  other.more = nil
+  return need
+end
+
 function M.collision(item, place, body)
   return { kind = "collision", item = item, place = spot(place), body = body }
+end
+
+-- She came within reach of `place` and did not stay there: no fault of the place.
+function M.carried_off(place)
+  return { kind = "carried_off", place = spot(place) }
 end
 
 -- Whether fights or a danger held the step that ended by `cause` (nil: none known).

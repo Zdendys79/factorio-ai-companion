@@ -5,6 +5,7 @@ local requests = require("commands.controller_requests")
 local books = require("commands.companion_books")
 local R = require("commands.reservations")
 local walks = require("commands.walk")
+local ArmsKept = require("commands.arms_kept")
 
 commands.add_command("fac_companion_list", nil, function(_cmd)
   u.safe_command(function()
@@ -409,12 +410,14 @@ commands.add_command("fac_companion_inventory", nil, function(cmd)
       return a.count > b.count
     end)
     -- empty_stacks: the room she has left (`used` counts the kinds of items, not the stacks).
+    -- worn: what her gun, ammo and armour slots hold ({[item] = count}), in no other count.
     -- crafting_queue_size: her own hand-craft queue's length, which only the mod can tell (a
     -- console command does not reach the mod's `storage`).
     u.json_response({
       id = id,
       items = items,
       slots = #inv,
+      worn = ArmsKept.worn(c.entity),
       used = #items,
       empty_stacks = inv.count_empty_stacks(),
       crafting_queue_size = c.entity.crafting_queue_size,

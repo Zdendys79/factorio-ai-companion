@@ -1,10 +1,9 @@
 -- Where she may stop (Zdendys: "when Nyara steps onto a belt, it carries her away from the
 -- spot"; "add functions to the mod that stop Nyara from stopping on a belt, or on rails"):
 -- never on what conveys a character (a belt, an underground belt's entry or exit, a splitter, a
--- loader), nor on a rail or the track of a train stop or signal (a train would hit her), nor on the
--- rail corridor round the build bound once rails stand there (factorio-ai P30). The one rule of every
--- stop: a walk's goal, its arrival, a step's or a build's spot, her stand while she works.
--- The entity types are the game's own (data/base and data/space-age prototypes, 2.1.27).
+-- loader: on their whole tiles), nor on a rail or the track of a train stop or signal (a train would hit
+-- her), nor on the rail corridor round the build bound once rails stand there (factorio-ai P30). The one
+-- rule of every stop: a walk's goal, its arrival, a step's or a build's spot, her stand while she works.
 -- What:
 --   why_not(surface, p), may_stop(entity) -- whether she may stop at a point, where she stands
 --   stands_free(surface, p, ignore)       -- ... and her body fits there: ground to stand on for work
@@ -26,7 +25,7 @@ local hand_mining = require("commands.hand_mining")
 
 local M = {}
 
--- the entity types that carry a character standing on them
+-- the entity types that carry a character standing on them (the game's own prototypes)
 M.CONVEYING = {
   "transport-belt",
   "underground-belt",
@@ -36,8 +35,7 @@ M.CONVEYING = {
   "loader",
   "loader-1x1",
 }
--- the rail entity types: a train runs over their tiles (the elevated ones and their supports
--- and ramps included -- she never stands under or on a train's way)
+-- the rail entity types, the elevated ones too: a train runs over their tiles
 M.RAILS = {
   "straight-rail",
   "curved-rail-a",
@@ -55,16 +53,16 @@ M.RAILS = {
   "rail-chain-signal",
   "train-stop",
 }
-local NO_STOP = {}
+local NO_STOP, CONVEYS = {}, {}
 for _, list in ipairs({ M.CONVEYING, M.RAILS }) do
   for _, kind in ipairs(list) do
     NO_STOP[#NO_STOP + 1] = kind
+    CONVEYS[kind] = list == M.CONVEYING
   end
 end
 M.NO_STOP = NO_STOP
--- how far round a spot a free one is looked for first (tiles); a search that finds none widens
--- step by step (doubled) up to SEARCH_CAP -- wide enough to cross the rail corridor round the
--- bound (16 tiles: build_area.BOUND..RING) from anywhere on it
+-- how far round a spot a free one is looked for first (tiles), and at most (free_widening): far enough
+-- to cross the rail corridor round the bound (16 tiles: build_area.BOUND..RING) from anywhere on it
 M.SEARCH_RADIUS = 6
 M.SEARCH_CAP = 24
 -- her stand is checked this often (ticks)
@@ -77,6 +75,8 @@ M.HOLD_TRIES = 3
 local STEP_OFF = { base = M.HOLD_TICKS, doublings = M.HOLD_TRIES - 1, tries = M.HOLD_TRIES }
 -- the gather's own reach of its ore tile (queues_core.MINE_ADJACENT_RANGE)
 local GATHER_REACH = 2
+-- what a belt's collision box leaves free of its tile on each side (0.1, and the game's rounding)
+local BELT_RIM = 0.11
 -- her own collision box's half side: a goal it fits at is left where it is
 local HER_HALF = 0.2
 -- how near a route ends to a tile she walks onto (the pathfinder's own default, over half a tile's
@@ -89,23 +89,25 @@ local function in_corridor(p)
   return m >= build_area.BOUND and m <= build_area.RING
 end
 
--- Whether `p` lies within the collision box of `e` turned by its direction (a curved or
--- diagonal rail's box along its track, never the axis-aligned box round it that covers free
--- tiles beside it).
+-- Whether `p` lies within the collision box of `e` turned by its direction (a curved or diagonal
+-- rail's box along its track, not the axis-aligned box round it); of what conveys within its whole tiles.
 local function covers(e, p)
   local box = e.prototype.collision_box
+  local rim = CONVEYS[e.type] and BELT_RIM or 0
   local turn = -(e.direction or 0) / 16 * 2 * math.pi
   local dx, dy = p.x - e.position.x, p.y - e.position.y
   local x = dx * math.cos(turn) - dy * math.sin(turn)
   local y = dx * math.sin(turn) + dy * math.cos(turn)
-  return x >= box.left_top.x and x <= box.right_bottom.x and y >= box.left_top.y and y <= box.right_bottom.y
+  return x >= box.left_top.x - rim and x <= box.right_bottom.x + rim
+    and y >= box.left_top.y - rim and y <= box.right_bottom.y + rim
 end
 
 -- Why she may not stop at `p` on `surface` (a text naming what stands there), or nil: an
--- entity of NO_STOP whose turned collision box holds the point (a belt carries her while she
--- stands on it). Any one found blocks the spot -- which one only names it (no pick among them).
+-- entity of NO_STOP that covers it (a search by the point alone misses a belt at its tile's rim).
+-- Any one found blocks the spot -- which one only names it.
 function M.why_not(surface, p)
-  for _, found in ipairs(surface.find_entities_filtered({ position = p, type = NO_STOP })) do
+  local body = { { p.x - HER_HALF, p.y - HER_HALF }, { p.x + HER_HALF, p.y + HER_HALF } }
+  for _, found in ipairs(surface.find_entities_filtered({ area = body, type = NO_STOP })) do
     if covers(found, p) then
       return string.format("a %s at (%.1f,%.1f)", found.name, found.position.x, found.position.y)
     end

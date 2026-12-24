@@ -313,7 +313,8 @@ end
 -- "makes": [item, ...] names what the build makes and "restarts": [item, ...] what of it nobody makes
 -- now, "later": {item: count} the parts of the build that follows it (keep_claims); an optional
 -- "resumes": task_id the
--- try it resumes, ended whatever its end -- cancelled, failed (task_resumes.keep); an optional
+-- try it resumes, ended whatever its end -- cancelled, failed (task_resumes: only what is missing of
+-- the plan is gathered and built); an optional
 -- "since": tick the build it goes on with ages from (given_tick_of).
 -- json_step_list is a JSON array of step objects, e.g.
 --   [{"type":"set_position","x":10.5,"y":20.5},
@@ -355,6 +356,8 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     if not steps then
       return
     end
+    local whole
+    steps, whole = task_resumes.missing(steps, raw, c)
     if args[1] == team.WORD then
       -- the helper by where the task works (the same area -> the same helper: they must not
       -- get in each other's way); the anchor kept on the task for the next pick
@@ -377,7 +380,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     local result = task_pool.submit_task(id, steps, kind, build_p, claim)
     keep_name_anchor(result, name, anchor)
     keep_claims(result, raw)
-    task_resumes.keep(result, raw)
+    task_resumes.keep(result, raw, whole)
     if args[1] == team.WORD then
       keep_team_task(result, not primary and not raw.stock_owners, surface)
     end

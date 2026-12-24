@@ -8,7 +8,11 @@
 -- booked (hand_crafts: her count, the research triggers) once her queue holds none of its recipe
 -- any more, for what was made of it. A run past its deadline is told as over (a craft whose result
 -- finds no room stands still) and stays recorded until it leaves her queue.
---   run = {recipe, target (crafts), crafted (made so far), deadline (tick), force}
+-- A gun, ammo or armour the engine put into a free slot of hers as it was crafted is hers to give, wield or
+-- load like any other: it is moved to her main inventory as its run is booked (arms_kept.to_hand).
+--   run = {recipe, target (crafts), crafted (made so far), deadline (tick), force, worn (what of the
+--   recipe's item her slots held as the run began)}
+local ArmsKept = require("commands.arms_kept")
 local HandCrafts = require("commands.hand_crafts")
 local core = require("commands.queues_core")
 
@@ -38,6 +42,16 @@ local function see(c, run)
   run.force = c.entity.force
 end
 
+-- What the `made` crafts of `run` put into her slots moved to her main inventory (the recipe of a gun, an
+-- ammo or an armour is named as its item).
+local function to_hand(cid, run, made)
+  local c = run.worn and core.valid_companion(cid)
+  local worn = c and ArmsKept.in_slots(c.entity, run.recipe) - run.worn or 0
+  if worn > 0 then
+    ArmsKept.to_hand(c.entity, run.recipe, math.min(worn, made))
+  end
+end
+
 -- What was made of `run` as last seen, booked once: the run goes on with the rest.
 local function book(cid, run)
   local made = run.crafted
@@ -46,6 +60,7 @@ local function book(cid, run)
   end
   HandCrafts.fire_triggers(run.force, run.recipe, made)
   HandCrafts.note(cid, run.recipe, made)
+  to_hand(cid, run, made)
   run.target, run.crafted = run.target - made, 0
 end
 
@@ -89,7 +104,7 @@ function M.start_craft(cid, recipe, count)
   end
 
   local runs = storage.craft_queues[cid] or {}
-  local run = runs[recipe] or { recipe = recipe, target = 0 }
+  local run = runs[recipe] or { recipe = recipe, target = 0, worn = ArmsKept.in_slots(c.entity, recipe) }
   see(c, run)
   book(cid, run) -- (what an earlier run of the recipe made; its rest is this run's too)
   local crafts = math.min(count, c.entity.get_craftable_count(recipe))

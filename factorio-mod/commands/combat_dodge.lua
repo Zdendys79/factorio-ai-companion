@@ -87,10 +87,10 @@ function M.circle(cid, e, goal, safe)
     local q = { x = p.x + vx * ahead, y = p.y + vy * ahead } -- (where her step really takes her)
     first = first or q
     if not acid_near(e.surface, q) and (not safe or safe(q)) then
-      return { step = u.get_direction(p, q) }
+      return { step = u.get_direction(p, q, 0) } -- (slowed, a look's run is less than the walk's dead zone)
     end
   end
-  return { step = not safe and u.get_direction(p, first) or nil }
+  return { step = not safe and u.get_direction(p, first, 0) or nil }
 end
 
 function M.reverse(cid)
@@ -116,7 +116,7 @@ function M.arc(cid, e, centre, radius)
   if acid_near(e.surface, goal) then
     return M.circle(cid, e, goal)
   end
-  return { step = u.get_direction(e.position, goal) }
+  return { step = u.get_direction(e.position, goal, 0) }
 end
 
 function M.round_refuge(cid, e, place)

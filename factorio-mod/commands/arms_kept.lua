@@ -1,4 +1,4 @@
--- Her own arms, read only: which arms she keeps and what of an item she may give away (factorio-ai
+-- Her own arms: which arms she keeps and what of an item she may give away (factorio-ai
 -- docs/combat.md 3.7).
 --
 -- Why: P28 -- her own arms are above every build: her gun turret with its load and her gun's
@@ -24,8 +24,14 @@
 -- armed(c): she keeps her arms by the book (not on a peaceful surface, the force researched by
 --   labs: storage.arms_keep.researched);
 -- in_slots(e, item): what her body `e` has of `item` in its gun, ammo and armour slots;
+-- worn(e): all those slots hold ({[item] = count});
 -- carried(e, item): what it carries of `item` in all: its main inventory and those slots;
 -- carries(e, item): whether it carries any;
+-- for_step(c, item, step): what of `item` a step or its need counts as hers: her main inventory's, for an
+--   arms step (`step.arms`: her keep's top-up, a clearing's kit) also what she wears, wields and has loaded;
+-- to_hand(e, item, most): at most `most` of the guns, ammo or armour `item` moved out of its slots into its
+--   main inventory (what she crafts of them the engine puts into a free slot, where no step finds it: her
+--   gun and armour are chosen from there by combat_arms.arm, a turret is loaded from there);
 -- first_load(c, item): what of `item` goes before the base's first turret group -- her gun's magazines
 --   (gun_keep), nothing of the gear: the one owner of that order;
 -- rest_had(e): what of the rest of her keep body `e` has while the base has no whole turret group on
@@ -39,15 +45,25 @@
 --   prototype's automated_ammo_count);
 -- gear_at(c, item, level): the keep (`keep`, else 1) of a gear item at an arms level of 1 or more
 --   once its recipe is unlocked and no better one is carried, else 0 (arms_keep.gear: the level read afresh);
--- kept(c, item): what of her main inventory's `item` is her own arms -- the gear's keep at the
---   book's level and her magazines' (her gun's and her turret's load) less what her gun, ammo and
---   armour slots hold of it;
+-- note_had(c, item, count), had(c): the gun turrets in her hand for a clearing (storage.arms_keep.had):
+--   noted as its judge counts them (arms_keep.note_asks) and as a kit of them is made, never raised by
+--   what else she gathers -- a base group's step gets its own beside them; those she set down for a fight
+--   are hers again as she takes them back (clearing_turrets), whatever ended it;
+-- kept(c, item, steps): what of her main inventory's `item` is her own arms -- the gear's keep at the
+--   book's level, of the gun turret also those she has for a nest or camp still to be cleared (note_had,
+--   arms_asks.most; P28: no base group's while that clearing waits for the rest of its kit), and her
+--   magazines' (her gun's and her turret's load) less what her gun, ammo and armour slots hold of it;
+--   `steps`: to the step list that asks -- one that sets the base's turrets up gets those of a clearing too
+--   while an attack hits its surface (P28: the base's defence first; the next refusal asks them again);
 -- givable(c, item, free, steps): what of `free` (her count less other tasks' reservations) she may
 --   give to a step: all but kept(c, item); an arms step list (`steps` with an ensure_item marked
 --   `arms` and no insert: her keep's top-up, a clearing's kit -- a turret's fill gives the magazines
 --   away) may take them all.
 
 local BackOff = require("commands.back_off")
+local Asks = require("commands.arms_asks")
+local attack_hot = require("commands.attack_hot")
+local clearing_turrets = require("commands.clearing_turrets")
 
 local M = {}
 
@@ -70,6 +86,9 @@ M.ORDER = {
   ["light-armor"] = 5,
   [M.TURRET] = 6,
 }
+
+-- her body's slots beside its main inventory
+local SLOTS = { "character_guns", "character_ammo", "character_armor" }
 
 local GEAR = { [M.TURRET] = { item = M.TURRET } }
 for _, upgrade in ipairs(M.UPGRADES) do
@@ -116,11 +135,22 @@ local function count_in(e, item, kinds)
 end
 
 function M.in_slots(e, item)
-  return count_in(e, item, {
-    defines.inventory.character_guns,
-    defines.inventory.character_ammo,
-    defines.inventory.character_armor,
-  })
+  local kinds = {}
+  for i, kind in ipairs(SLOTS) do
+    kinds[i] = defines.inventory[kind]
+  end
+  return count_in(e, item, kinds)
+end
+
+function M.worn(e)
+  local worn = {}
+  for _, kind in ipairs(SLOTS) do
+    local inv = e.get_inventory(defines.inventory[kind])
+    for _, stack in pairs(inv and inv.get_contents() or {}) do
+      worn[stack.name] = (worn[stack.name] or 0) + stack.count
+    end
+  end
+  return worn
 end
 
 function M.carried(e, item)
@@ -129,6 +159,24 @@ end
 
 function M.carries(e, item)
   return M.carried(e, item) > 0
+end
+
+function M.for_step(c, item, step)
+  local worn = step.arms and M.in_slots(c.entity, item) or 0
+  return c.entity.get_main_inventory().get_item_count(item) + worn
+end
+
+function M.to_hand(e, item, most)
+  local main = e.get_main_inventory()
+  for _, kind in ipairs(SLOTS) do
+    local inv = e.get_inventory(defines.inventory[kind])
+    local count = inv and math.min(most, inv.get_item_count(item)) or 0
+    local moved = count > 0 and main.insert({ name = item, count = count }) or 0
+    if moved > 0 then
+      inv.remove({ name = item, count = moved })
+      most = most - moved
+    end
+  end
 end
 
 function M.gun_keep(c, full)
@@ -191,10 +239,44 @@ local function in_main(c, item, keep)
   return math.max(0, keep - M.in_slots(c.entity, item))
 end
 
-function M.kept(c, item)
+-- How many gun turrets companion `c` set down for a fight and has not taken back yet.
+local function set_down(c)
+  local count = 0
+  for _, cid in pairs(clearing_turrets.units()) do
+    count = count + ((storage.companions or {})[cid] == c and 1 or 0)
+  end
+  return count
+end
+
+function M.note_had(c, item, count)
+  local book = storage.arms_keep
+  if item ~= M.TURRET or not book then
+    return
+  end
+  book.had = book.had or {}
+  book.had[c.entity.unit_number] = count + set_down(c)
+end
+
+function M.had(c)
+  local had = (storage.arms_keep or {}).had
+  local all = had and had[c.entity.unit_number] or 0
+  return all > 0 and math.max(0, all - set_down(c)) or 0
+end
+
+-- The gun turrets she has for a target to be cleared: what she had of them (had), at most what one asks;
+-- none against `steps` that defend the attacked base (kept).
+local function for_clearing(c, steps)
+  if M.sets_turret(steps) and attack_hot.hot(c.entity.surface.index) then
+    return 0
+  end
+  return math.min(M.had(c), Asks.most(c.entity.unit_number, M.TURRET))
+end
+
+function M.kept(c, item, steps)
   local keep
   if GEAR[item] then
     keep = M.gear_at(c, item, M.armed(c) and 1 or 0)
+    keep = item == M.TURRET and math.max(keep, for_clearing(c, steps)) or keep
   elseif item == M.AMMO then
     keep = M.gun_keep(c, M.MAGAZINE_KEEP) + M.turret_load(c)
   else
@@ -224,7 +306,7 @@ function M.givable(c, item, free, steps)
   if had and had[item] and M.sets_turret(steps) then
     return math.max(0, free - in_main(c, item, M.first_load(c, item) + had[item]))
   end
-  return math.max(0, free - M.kept(c, item))
+  return math.max(0, free - M.kept(c, item, steps))
 end
 
 return M

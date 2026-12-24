@@ -17,8 +17,9 @@
 --   home;
 --   with no structure standing she picks up her turrets (nest_backline_place.pickup), else stands;
 --   below the reserve (or what leaving the standing worms' reach costs her) she flees;
---   healed first out of the target's reach (HEAL_SHARE, at the home; not healed within
---   combat_threat.heal_ticks, the order ends: the units keep her from healing);
+--   healed first out of the target's reach, or in a worm's when a fight broke her steps off (HEAL_SHARE,
+--   at the home; not healed within combat_threat.heal_ticks, the order ends: the units keep her from
+--   healing); a rest -- a heal, a wait for a member -- is taken off the worms' reach (off_worms);
 --   "units": the lure -- healed first wherever she stands; her walk to her
 --   gun's range of the live unit nearest the backline, on its line towards the backline's home
 --   and off every standing worm's keep-off; her combat loop then shoots and flees to the
@@ -31,8 +32,8 @@
 --   "worms" and "spawners": the target is the one nearest the backline's home (the gather point
 --   with none) -- a worm circled: the next of the plan's kill order, the outermost first --, every
 --   member at the same one; a worm by its technique (commands/nest_worm_fight
---   .lua: circling or grenades), false and why when it has none; a spawner from her stand at her
---   gun's range less her walk's arrival;
+--   .lua: circling or grenades), false and why when it has none; a spawner from wherever her gun
+--   reaches it, her walk's goal its range less her walk's arrival;
 --   a camp's order: camp_move;
 -- - units_of(order): the live units in the nest's area that stand in sight (seen_map.seen_units);
 --   left(order): its structures standing;
@@ -40,6 +41,7 @@
 --   spawner's keep-off of the order for her body `e` (combat_threat.structure_reach: its call for
 --   help, its units' gathering radius plus sight) -- a camp order's: within the camp's radius of
 --   its centre -- the nest's (the camp's) own units, not roused by her;
+-- - spawner_units(order): its spawners by unit number ({[unit] = true});
 -- - target(order, e): the stage's shared target ({entity, distance} from her), or nil.
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
@@ -48,6 +50,7 @@ local roam_book = require("commands.roam_book")
 local roam_members = require("commands.roam_members")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
+local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local worm_fight = require("commands.nest_worm_fight")
 local place = require("commands.nest_backline_place")
@@ -111,6 +114,14 @@ end
 function M.left(order)
   local worms, spawners = standing(order, home_of(order))
   return #worms + #spawners
+end
+
+function M.spawner_units(order)
+  local units = {}
+  for _, rec in ipairs(order.parts) do
+    units[rec.unit] = rec.type ~= "turret" or nil
+  end
+  return units
 end
 
 function M.stage(order)
@@ -292,49 +303,73 @@ local function camp_move(order, cid, e)
   return u.distance(e.position, centre) <= u.ARRIVE and { stand = true } or { walk = centre }
 end
 
--- Whether her worm technique keeps her on the move (its spit then the technique's own, the fire
--- its judge counted): this look's move a step, and her body moved at least half a look's run since
--- the last look's step (a step that leaves her standing -- blocked, or in place -- is no move).
-local function moved(e, was, move)
-  if move.step == nil then
-    return false
+-- Her technique's step `move` round the worm `target` booked, `off` tiles off it (`was`: the last one, her
+-- place read at this look: nest_clear_reads.fought_worm, whether the worm's spit is the technique's own):
+-- `line` a move that keeps one direction, a walk, or none; `moving` the last look that found her moved.
+local function book_step(order, cid, e, target, off, was, move)
+  local q, line = target.entity.position, (move.walk or move.stand) ~= nil
+  local read = was and was.tick == game.tick
+  local moving = read and was.moving or nil
+  if not (read or line) then
+    moving = game.tick
   end
-  return not (was and was.at) or u.distance(was.at, e.position) >= threat.look_run(e) / 2
+  order.technique_step[cid] = { unit = target.entity.unit_number, x = q.x, y = q.y, off = off, line = line,
+    at = { x = e.position.x, y = e.position.y }, tick = game.tick, booked = game.tick, moving = moving }
 end
 
--- Her move at a structure (a spawner, or a worm by its technique): false and why when the order
--- cannot go on.
-local function at_structure(order, cid, e, target, nums)
+-- Her move at a structure (a spawner, or a worm by its technique; `was`: her last look's step round it):
+-- false and why when the order cannot go on.
+local function at_structure(order, cid, e, target, nums, was)
   local move, why = worm_fight.move(order, cid, e, target, nums)
   if move == false then
     return move, why
   elseif move ~= nil then
-    local q = target.entity.position
-    local off = move.off or worm_fight.stand_off(order, e, nums)
-    local was, at = order.technique_step[cid], { x = e.position.x, y = e.position.y }
-    order.technique_step[cid] = { unit = target.entity.unit_number, x = q.x, y = q.y, off = off,
-      at = at, moving = moved(e, was, move) and game.tick or nil }
+    book_step(order, cid, e, target, move.off or worm_fight.stand_off(order, e, nums), was, move)
     return move, why
   end
-  local range = nums.range - u.ARRIVE
-  if target.distance <= range then
+  if target.distance <= nums.range then
     return { target = target.entity }
   end
-  return { walk = u.toward(target.entity.position, e.position, range) }
+  -- (her walk may end anywhere within its arrival of its goal: within her gun's range all the same)
+  return { walk = u.toward(target.entity.position, e.position, nums.range - u.ARRIVE) }
+end
+
+-- Whether she heals before her next step at the target: out of its reach, or in a worm's when a fight with
+-- units broke her technique's steps off (`was`: her last one), until she is out of it.
+local function heals_now(order, cid, e, target, was)
+  if target.distance > threat.structure_reach(target.entity.name, e) then
+    return true
+  end
+  local broken = heals_first(order, cid) or not (was and game.tick - (was.booked or 0) <= threat.LOOK_TICKS)
+  return target.entity.type == "turret" and broken
+end
+
+-- Her rest `move` off the worms' reach: out of the attacked one's by her steps; a walk that enters one's
+-- keep-off is not begun, she waits where she is. Either would be a danger fled, the end of the whole
+-- group's attack.
+local function off_worms(order, cid, e, target, move, was)
+  local out = worm_fight.leave(order, cid, e, target.entity)
+  if out then
+    book_step(order, cid, e, target, target.distance, was, out)
+    return out
+  end
+  local crossed = move.walk
+    and flight_way.nest_on_leg(e, e.position, move.walk, M.spawner_units(order), true)
+  return crossed and { stand = true } or move
 end
 
 -- Her move while the attack on `target` rests: healed first (heal_first) -- in the lure (`units`) wherever
--- she stands, else out of the target's reach --, then held for another member; or nil (false and why:
--- the order cannot go on).
-local function rests(order, cid, e, units, target)
+-- she stands, else when heals_now --, then held for another member, in either off the worms' reach
+-- (`was`: her last look's step); or nil (false and why: the order cannot go on).
+local function rests(order, cid, e, units, target, was)
   local move, why
-  if units or target.distance > threat.structure_reach(target.entity.name, e) then
+  if units or heals_now(order, cid, e, target, was) then
     move, why = heal_first(order, cid, e)
   end
   if move == nil and M.held(order, cid, e) then
-    return go_home(order, e)
+    move = go_home(order, e)
   end
-  return move, why
+  return move and off_worms(order, cid, e, target, move, was) or move, why
 end
 
 function M.move(order, cid, e, nums)
@@ -342,13 +377,14 @@ function M.move(order, cid, e, nums)
     return M.held(order, cid, e) and go_home(order, e) or camp_move(order, cid, e)
   end
   order.technique_step = order.technique_step or {}
+  local was = order.technique_step[cid]
   order.technique_step[cid] = nil
   local target = M.target(order, e)
   if not target then
     return place.pickup(order, cid, e) or { stand = true } -- (every structure killed)
   end
   local units = M.stage(order) == "units"
-  local move, why = rests(order, cid, e, units, target)
+  local move, why = rests(order, cid, e, units, target, was)
   if move ~= nil then
     return move, why
   end
@@ -366,7 +402,7 @@ function M.move(order, cid, e, nums)
       return move
     end
   end
-  return at_structure(order, cid, e, target, nums)
+  return at_structure(order, cid, e, target, nums, was)
 end
 
 return M

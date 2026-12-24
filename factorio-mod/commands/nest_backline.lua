@@ -13,13 +13,15 @@
 --   for the backline's home behind (x,y)"); home_at(e, centre, middle, sound): that point -- behind
 --   `middle` (M.home, then farther back and to either side along the arc by a spot's gap), her
 --   body placeable there (no water, cliff or building) and `sound(point)` true -- or nil;
--- - judge(group, parts, evo, gather, area): the backline the group places, or nil, why not and what a
---   member lacks for it (step_cause.need: every "needs N" below has that record beside it); nil, nil
+-- - judge(group, parts, evo, gather, near): the backline the group places, or nil, why not, what
+--   the members lack for it -- turrets and repair packs at once (step_cause.need, also: every "needs N"
+--   below has its record there) -- and the backline it lacks them for, its spots shared out evenly (their
+--   magazines are asked with them: nest_safety); nil, nil
 --   when the nest needs none (no spawner) or the group can have none (the gun turret neither
 --   researched nor held: the guns alone are judged then, nest_safety). The turrets' count: the
 --   fewest, at least MIN_TURRETS, with which every unit the fight meets -- the nest's defenders or
---   the units seen in `area` (nest_gather.nest_area), whichever more, and the camps booked there
---   (nest_crowd.near) -- all at once
+--   the units seen near it, whichever more, and the camps booked there (`near`: nest_crowd.near, at the
+--   strength they proved: nest_units_judge.fought) -- all at once
 --   neither take the group below its reserve nor destroy a turret while the turrets and the guns
 --   kill them (nest_units_judge.defenders_why), none: "gun: ..." the last count's cause; a home farther
 --   from the lure's stand than a defender lets her run (its pursuit, or -- faster than her -- the
@@ -41,20 +43,21 @@
 --   places carried on to the next order: "place: the backline's arc searched to radius R, C off
 --   the nest (N places this order; carried on)"; each
 --   spot given to the member who places it, by what she holds (cid order); short of turrets:
---   "turret: #cid needs N gun turrets, holds H" -- each member's share, noted for her
---   (arms_keep.for_items) -- and the magazines are her ammo (nest_safety's ammo rule counts them);
+--   "turret: #cid needs N gun turrets, holds H" -- each member's share, short of it or not, what the fight
+--   asks of her (arms_asks.want) -- and the magazines are her ammo (nest_safety's ammo rule counts them);
 --   with the repair packs usable (nest_backline_repair: the recipe unlocked or one held), the packs
 --   the kept turrets' missing health and the damage the judge counts on each turret take; short:
---   "repair: #cid needs N repair packs, holds H" (each member's share, noted for her);
+--   "repair: #cid needs N repair packs, holds H" (each member's share, asked the same way);
 --   {spots = {{x, y, placer}}, each, ammo, count, home, centre, radius, kept, moving, packs,
 --   sight (the defenders' vision: nest_backline_place.set_hold)};
+-- - sized(group, parts, evo, turret, near): the fewest gun turrets `turret` that win, or nil and why none do;
 -- - usable(group): whether the group may have gun turrets (the recipe unlocked, or one held);
 -- - free_turrets(m): the gun turrets member `m` ({cid, e}) holds that no task of hers reserved (a
 --   defence group's: free_stock.of_step) -- the one count of the turrets she may set down
 --   at a nest or a camp: the backline and its forward turrets, a camp's kit and her stand;
 -- - camp_kit(group, count, holds): why a member lacks her even share of the `count` gun turrets a camp's
 --   fight takes (nest_safety.judge_camp; `holds(m)`: those she has for her stand, camp_stand.holds)
---   ("turret: #cid needs N gun turrets, holds H", noted for her), or nil;
+--   ("turret: #cid needs N gun turrets, holds H"), or nil, each member's share asked of her (arms_asks);
 -- - the turrets an earlier order left standing at the nest: nest_backline_adopt (kept, moving);
 -- - resite(group, parts, evo, gather, backline, placed): the backline moved whole before any
 --   turret stands, by the judge's own tests (site) for its whole count -- the turrets the order
@@ -69,10 +72,9 @@ local seen_map = require("commands.seen_map")
 local tools = require("commands.combat_tools")
 local spots = require("commands.nest_turret_spots")
 local units = require("commands.nest_units_judge")
-local crowds = require("commands.nest_crowd")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
-local ArmsKeep = require("commands.arms_keep")
+local Asks = require("commands.arms_asks")
 local Free = require("commands.free_stock")
 local adopting = require("commands.nest_backline_adopt")
 local repair = require("commands.nest_backline_repair")
@@ -113,7 +115,7 @@ end
 -- The fewest turrets (at least MIN_TURRETS) that win the fight of every unit it meets beside the
 -- group (`near`: nest_crowd.near), the rounds they fire and the damage each takes; or nil and
 -- the last count's cause.
-local function sized(group, parts, evo, turret, near)
+function M.sized(group, parts, evo, turret, near)
   local beside = { turret = turret, on_turret = units.on_turret(turret) }
   local last
   for count = M.MIN_TURRETS, M.MIN_TURRETS + units.fought(parts, near) do
@@ -345,23 +347,21 @@ function M.home_at(e, centre, middle, sound)
 end
 
 -- Why the group lacks `count` of the backline's `item` (`has(m)`: what member `m` has of it;
--- each member's share, noted as what she needs: arms_keep; `lacking`: the refusal's kind and words)
--- and its record (step_cause.need), or nil.
+-- `lacking`: the refusal's kind and words) and the records of all who do (step_cause.need, also), or nil;
+-- what the fight takes of each, short of it or not, is asked of her (arms_asks.want).
 local function short(group, item, count, has, lacking)
-  local total = 0
-  for _, m in ipairs(group) do
-    total = total + has(m)
-  end
-  if total >= count then
-    return nil
+  local total, held = 0, {}
+  for i, m in ipairs(group) do
+    held[i] = has(m)
+    total = total + held[i]
   end
   local share, why, need = math.ceil(count / #group), nil, nil
-  for _, m in ipairs(group) do
-    local have = has(m)
-    if have < share then
-      ArmsKeep.for_items(m.c, { [item] = share })
+  for i, m in ipairs(group) do
+    local have = held[i]
+    Asks.want(m, item, total < count and share or math.min(have, count), have)
+    if total < count and have < share then
       why = why or string.format(lacking.text, m.cid, share, have)
-      need = need or step_cause.need(lacking.kind, m.cid, item, share, have)
+      need = step_cause.also(need, step_cause.need(lacking.kind, m.cid, item, share, have))
     end
   end
   return why, need
@@ -498,7 +498,14 @@ function M.resite(group, parts, evo, gather, backline, placed)
   return true
 end
 
-function M.judge(group, parts, evo, gather, area)
+-- The spots `at` of a backline short of turrets shared out evenly.
+local function share_out(group, at)
+  for i, spot in ipairs(at) do
+    spot.placer = group[(i - 1) % #group + 1].cid
+  end
+end
+
+function M.judge(group, parts, evo, gather, near)
   local spawners = units.defenders(parts) > 0
   if not (spawners and M.usable(group)) then
     return nil, nil
@@ -508,8 +515,7 @@ function M.judge(group, parts, evo, gather, area)
   if not turret then
     return nil, "turret: no gun turret fires " .. ammo
   end
-  local near = crowds.near(e.surface, area)
-  local count, rounds, on_each = sized(group, parts, evo, turret, near)
+  local count, rounds, on_each = M.sized(group, parts, evo, turret, near)
   if not count then
     return nil, rounds .. tools.lifts(e.force, ammo) -- (the refusal names what lifts it, B1)
   end
@@ -524,17 +530,16 @@ function M.judge(group, parts, evo, gather, area)
   end
   local why, need = give_spots(group, at, moving, {})
   if why then
-    return nil, why, need
+    share_out(group, at)
   end
-  plan.packs = packs_for(group, plan, on_each, kept_turrets)
+  plan.packs, plan.spots = packs_for(group, plan, on_each, kept_turrets), at
   local function packs_has(m)
     return tools.held(m.e, repair.PACK)
   end
-  why, need = short(group, repair.PACK, plan.packs, packs_has, PACKS)
-  if why then
-    return nil, why, need
+  local no_packs, packs = short(group, repair.PACK, plan.packs, packs_has, PACKS)
+  if why or no_packs then
+    return nil, why or no_packs, step_cause.also(need, packs), plan
   end
-  plan.spots = at
   adopting.mark(plan, kept, moving)
   return plan
 end

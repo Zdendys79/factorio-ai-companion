@@ -1,4 +1,46 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.366
+  Changes:
+    - A better gun a companion made or carries in another gun slot is wielded at once, and a new gun or armour put on is logged;
+      before, a submachine gun made by hand stayed in her second slot while she fought with the pistol.
+    - Magazines, guns and armour a companion crafts come to her inventory, not into her slots, and what she wears, wields and
+      has loaded counts as made: she no longer crafts a hundred magazines for ten, nor a second armour.
+    - A shortage of plates for her own arms is asked again after a minute, never after a doubled wait, and is no fault.
+    - The arms an attack takes of each companion stay hers while its nest or camp stands, whether the others have theirs or not and
+      also after an attack that failed, the gun turrets she took back from it among them: none is set down for the base or put
+      away. Once the nest or the camp is gone, or no item wins it any more, they are free again.
+    - An attack refused for want of arms tells the whole need at once: /fac_clear's need holds the further ones of every
+      companion and item (more), the magazines of the turrets still to be made among them.
+    - An attack that was lost makes the enemies of its nest or camp count as stronger, by as much as they proved: the next one
+      takes more gun turrets and rounds, a nest grown smaller takes fewer, and better arms win again by themselves. After a loss
+      with twice the turrets it should have taken, the nest is judged at its plain strength again.
+    - An attack ended because a companion ran out of rounds asks for more of them, at most twice the reckoned ones; the rounds
+      asked count what a spawner heals while it is shot. An attack given up before a shot was fired changes nothing.
+    - A flight from a nest counts as a lost attack also when units fell in it, for the nest breeds them again; what small
+      biters proved is no longer reckoned once the nest sends other kinds.
+    - While the base is attacked its turret groups may take the gun turrets a companion keeps for a nest; turrets are kept no
+      more for a nest where none finds a place, nor for one whose arms nobody makes (/fac_arms_release [camp] <x> <y>).
+    - /fac_companion_inventory tells what her gun, ammo and armour slots hold (worn).
+    - At a nest a companion shoots a spawner, and throws at a worm, from wherever her gun or the grenade reaches it: her walk
+      could end up to two tiles short of the spot she had to stand at, and she stood there until the attack's time was over.
+    - A nest's attack goes on after a companion shot a unit of it within a worm's reach: she was sent off the worm, unhurt, and
+      that ended the attack of all.
+    - The spit of the worm a companion fights no longer ends the attack of all while she moves, also when she shoots a unit of
+      the nest meanwhile; a companion who heals or waits for the other one leaves the worm's reach by turns, the attack goes on.
+    - At a nest with a worm the companions no longer circle its resting units just out of their guns' range until the attack's
+      time is over: the attack on the worm goes on.
+    - The companions attack a nest of small biters their guns can take: its resting units come in parts and do a small share
+      of the damage of a pack, as measured in many played fights; until now they were reckoned all at once, by the order and again in its fight.
+    - A companion slowed by acid or by her own shots goes on dodging: some of her turns were no step at all, and she stood.
+    - A companion stops on no part of a belt's tile: at its rim the belt carried her out of the reach of the piece she was
+      building, and the build failed.
+    - A build that goes on after an earlier try gathers and builds only what of it does not stand yet; before, every part was
+      gathered again.
+    - A build whose companion was moved out of its reach each time tells so in its status' cause (carried_off).
+    - What the companions' judges reckon of a fight with the units in sight at a place (damage, seconds, rounds, verdict) can be
+      read before it: remote interface fac_fights, reckon; what the judge of an order for a nest reckoned (units, turrets,
+      damage, seconds, rounds), once it is answered: nest; the open order's phase: phase. They change nothing.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.365
   Changes:
     - /fac_item_places names every place worth a walk for an item, no more only the twelve nearest and the fullest, and

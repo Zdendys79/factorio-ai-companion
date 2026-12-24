@@ -291,6 +291,14 @@ function M.run(cid, c, e, rec, nums, loop)
   return true
 end
 
+-- Whether her clearing goes on at once after a fight of hers (`rec`, her loop's record) none of whose
+-- units is left: in its nest's fight, also in the reach of a worm her technique had led her into: her next
+-- step there -- on with it, or out to heal -- is the order's (nest_fight), off it by a flight she would end
+-- the whole group's attack.
+function M.goes_on(cid, rec)
+  return rec ~= nil and rec.state == "engage" and nest_clear.fights_nest(cid)
+end
+
 -- Whether she walks on by `group`, one she kills, on her errand of the defence -- under way, whatever
 -- its goal, or to any goal past a group left alone (combat_engage_rule.left_alone): on that way a
 -- fight starts only in her reach (begun from farther she would only circle it), or once she is at her

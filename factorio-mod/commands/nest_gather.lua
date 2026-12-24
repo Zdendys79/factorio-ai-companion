@@ -60,15 +60,15 @@
 --                                        fills a lab": her lab fill her active step, within its
 --                                        walk's bound -- a clearing never holds the base's
 --                                        research), or nil: it waits
+--   parts_of(e, members)               -- the structures a fight with the nest `members` meets
 --   nest_area(parts, x, y)             -- the nest's own units' area: its farthest structure plus
 --                                        her watch ({x, y, radius}): the one area the order's
 --                                        judge, its limit and its fight count its units in
 --   busy(group, target)                -- unsafe bounded: "busy" for BUSY_BOUND_TICKS, past it
 --                                        "unsafe: ..." with a [HOLD FAULT] line once
+--   on_its_ground(order, group)        -- whether `group` stands in the very danger of the order's target
 --   its_units(order, group)            -- whether `group` (a flight's threat) is units met within her
 --                                        watch of the order's nest's or camp's danger: its own
---   fight_now(order)                   -- the order's gather over: its fight starts, its deadline
---                                        the fight's span
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
@@ -283,6 +283,14 @@ function M.ways(group, base, gather, walk)
     end
   end
   return ways, cannot, #whys > 0 and table.concat(whys, M.ALSO) or nil
+end
+
+-- The structures a fight of hers `e` with the nest `members` meets: one of another nest whose reach covers
+-- this one's fight is fought and judged too.
+function M.parts_of(e, members)
+  return nest_book.fight_parts(e.surface.index, members, function(rec)
+    return threat.structure_reach(rec.name, e)
+  end, threat.widest_reach(e))
 end
 
 -- The nest at (x, y) as the area its own units keep to: round its farthest structure of `parts`,
@@ -542,20 +550,28 @@ function M.move(cid, e, order)
   return { walk = goal }
 end
 
-function M.its_units(order, group)
+-- Whether the centre of `group` lies in the danger of the order's nest or camp, or within `margin` of it.
+local function near_target(order, group, margin)
   if not (group and group.units and #group.units > 0 and group.x) then
     return false
   end
-  local reach = order.camp and order.camp.radius or 0
-  for _, rec in ipairs(order.parts) do
-    reach = math.max(reach, numbers.danger(rec.name))
+  if order.camp and u.distance(group, order) <= order.camp.radius + margin then
+    return true
   end
-  return u.distance(group, order) <= reach + threat.WATCH
+  for _, rec in ipairs(order.parts) do
+    if u.distance(group, rec) <= numbers.danger(rec.name) + margin then
+      return true
+    end
+  end
+  return false
 end
 
+function M.its_units(order, group)
+  return near_target(order, group, threat.WATCH)
+end
 
-function M.fight_now(order)
-  order.phase, order.deadline, order.fought = "fight", game.tick + order.span, game.tick
+function M.on_its_ground(order, group)
+  return near_target(order, group, 0)
 end
 
 return M

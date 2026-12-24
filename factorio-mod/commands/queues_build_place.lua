@@ -30,7 +30,8 @@ local function drifted_off(cid, c, q, reach)
     walks.stop(cid)
     spots.fail(
       q,
-      "cannot stay within reach of the build target (" .. q.position.x .. "," .. q.position.y .. ")"
+      "cannot stay within reach of the build target (" .. q.position.x .. "," .. q.position.y .. ")",
+      step_cause.carried_off(q.position)
     )
     return true
   end

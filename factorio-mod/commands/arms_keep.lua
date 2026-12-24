@@ -17,7 +17,7 @@
 --   within its keep-off of);
 -- - while the base's first turret group is built (first_group.goes_first) her gun's keep alone;
 -- - while a nest clearing waits for her ammo (commands/nest_clear.lua: its rounds x its margin),
---   at least that (storage.arms_keep.clear) -- once she is armed, met a threat (latched per
+--   at least that (arms_asks) -- once she is armed, met a threat (latched per
 --   body: storage.arms_keep.met, by her character's unit number) or the base was attacked (the
 --   attack book);
 -- known(c, full): the same from the book alone, changing nothing (a threat in sight now aside);
@@ -32,12 +32,12 @@
 --   the group's;
 -- AMMO, MAGAZINE_KEEP, PISTOL_KEEP, TURRET, UPGRADES, carries, is_gear: arms_kept's (her own arms
 --   read only, and kept/givable: what she may give away);
--- for_clearing(c, magazines): the magazines a refused nest needs her to carry (nil: no clearing asks
---   any more); for_items(c, items): its items ({[item] = count}: grenades, the backline's turrets and
---   repair packs; nil: none any more). Nothing is gathered for them here: the clearing's kit gets
---   them through the build queue (factorio-ai clearing_kit.py). Of each two counts are kept: the
---   fewest any refused nest asks, the production plan's demand (known, item), and the most
---   (storage.arms_keep.most), what she does not put away: a kit is sized to one of those nests;
+-- note_asks(target, group): what the judged fight of `target` asks of its `group` booked (arms_asks.note),
+--   and the gun turrets each member has for it (arms_kept.note_had). Nothing is gathered for them here:
+--   the clearing's kit gets them through the build queue (factorio-ai clearing_kit.py). Of each two
+--   counts are read: the fewest any target asks, the production plan's demand (known, item), and the
+--   most, what she does not put away: a kit is sized to one of those targets. A target gone from its
+--   book (nest_book.to_clear) asks no more, seen as her keep is read (magazines);
 -- item(c, item): the fewest of `item` (0: none, and none before a clearing may ask);
 -- asked(c, item): the most of `item`, magazines too (0 as item) -- read by her put-aways
 --   (commands/upkeep_surplus.lua).
@@ -45,6 +45,7 @@
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local Kept = require("commands.arms_kept")
+local Asks = require("commands.arms_asks")
 local FirstGroup = require("commands.first_group")
 
 local M = {}
@@ -101,19 +102,10 @@ local function askable(c)
   return armed(c) or (book and book.met and book.met[c.entity.unit_number]) or base_attacked()
 end
 
--- The fewest magazines a refused nest asks her to carry, read only (askable).
-local function clearing_ask(c)
-  local book = storage.arms_keep
-  if not askable(c) then
-    return 0
-  end
-  return book and book.clear and book.clear[c.entity.unit_number] or 0
-end
-
 -- Her keep as the book holds it, read only (`full`: the carry table's keep): the planned stock of
 -- the base's magazines (commands/upkeep_turret.lua kept_magazines).
 function M.known(c, full)
-  return math.max(gun_keep(c, full) + turret_load(c), clearing_ask(c))
+  return math.max(gun_keep(c, full) + turret_load(c), M.item(c, M.AMMO))
 end
 
 function M.asked_beyond(c, full)
@@ -123,8 +115,7 @@ end
 -- The book, made on first use.
 local function book_of()
   local book = storage.arms_keep or { met = {}, researched = false }
-  book.met, book.clear, book.items = book.met or {}, book.clear or {}, book.items or {}
-  book.rest, book.most = book.rest or {}, book.most or {}
+  book.met, book.rest = book.met or {}, book.rest or {}
   storage.arms_keep = book
   return book
 end
@@ -163,6 +154,9 @@ end
 function M.magazines(c, full)
   arms_level(c, full)
   read_rest(c)
+  Asks.keep(nest_book.to_clear)
+  -- (those of a clearing's set down or lost since are hers no more)
+  Kept.note_had(c, M.TURRET, math.min(Kept.had(c), Kept.carried(c.entity, M.TURRET)))
   local load = turret_load(c)
   if load > 0 and FirstGroup.goes_first(c.entity) then
     load = 0
@@ -176,61 +170,23 @@ function M.gear(c, item)
   return count > 0 and FirstGroup.goes_first(c.entity) and 0 or count
 end
 
--- The `count` of `item` a refused nest asks of her body `id` noted when it is the most yet.
-local function note_most(book, id, item, count)
-  local most = book.most[id] or {}
-  most[item] = math.max(count, most[item] or 0)
-  book.most[id] = most
-end
-
--- What was asked of her body `id` forgotten: her magazines (`ammo`), or every other item.
-local function forget_most(book, id, ammo)
-  for item in pairs(book.most[id] or {}) do
-    if (item == M.AMMO) == ammo then
-      book.most[id][item] = nil
+function M.note_asks(target, group)
+  book_of()
+  Asks.note(target, group)
+  for _, m in ipairs(group) do
+    local turrets = (m.asks or {})[M.TURRET]
+    if turrets then
+      Kept.note_had(m.c, M.TURRET, turrets.have)
     end
   end
 end
 
-function M.for_clearing(c, magazines)
-  local book, id = book_of(), c.entity.unit_number
-  if not magazines then
-    book.clear[id] = nil
-    forget_most(book, id, true)
-    return
-  end
-  book.clear[id] = math.min(magazines, book.clear[id] or magazines)
-  note_most(book, id, M.AMMO, magazines)
-end
-
-function M.for_items(c, items)
-  local book, id = book_of(), c.entity.unit_number
-  if not items then
-    book.items[id] = nil
-    forget_most(book, id, false)
-    return
-  end
-  local kept = book.items[id] or {}
-  for item, count in pairs(items) do
-    kept[item] = math.min(count, kept[item] or count)
-    note_most(book, id, item, count)
-  end
-  book.items[id] = kept
-end
-
 function M.asked(c, item)
-  local most = (storage.arms_keep or {}).most
-  local count = most and (most[c.entity.unit_number] or {})[item]
-  return count and askable(c) and count or 0
+  return askable(c) and Asks.most(c.entity.unit_number, item) or 0
 end
 
 function M.item(c, item)
-  if not askable(c) then
-    return 0
-  end
-  local book = storage.arms_keep
-  local kept = book and book.items and book.items[c.entity.unit_number]
-  return kept and kept[item] or 0
+  return askable(c) and Asks.fewest(c.entity.unit_number, item) or 0
 end
 
 return M

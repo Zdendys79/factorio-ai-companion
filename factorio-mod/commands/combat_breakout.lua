@@ -126,7 +126,7 @@ function M.move(cid, e, rec, flight, group)
     return danger_at(e, q, worms) <= out.danger
   end
   -- (no turned step passes: the side's own, never none: she does not stand inside the ring)
-  rec.step = dodge.circle(cid, e, out, safe).step or u.get_direction(p, out)
+  rec.step = dodge.circle(cid, e, out, safe).step or u.get_direction(p, out, 0)
   if not flight.breaking then -- (one line a break-out, not one a look)
     combat_log.change(cid, e, "break-out", combat_log.about(group), string.format("%d units hold her", #ring))
   end

@@ -17,8 +17,8 @@
 --   of magazines (P28: she sets it down and fights beside it) -- arms_keep.gear); what a nest
 --   clearing asks her to carry beyond it is no top-up of hers: the clearing's kit gets it through the
 --   build queue (factorio-ai clearing_kit.py), her put-aways leave it with her (arms_keep.asked);
---   what she carries of an item counts her gun, ammo and armour slots too (arms_kept.carried), a
---   top-up fills her main inventory to the keep less them;
+--   what she carries of an item counts her gun, ammo and armour slots too (arms_kept.carried), her
+--   arms' step as well (arms_kept.for_step);
 -- - ARMS: the keeps that are needs, not stock -- her ammo: its top-up is an ensure_item step
 --   without `stock` (crafted from any plates she holds or fetches, its ingredients gathered as
 --   any need's) at ARMS_PRIORITY, above every build, so she is armed before her next errand --
@@ -26,7 +26,8 @@
 --   hold her builds; it fails at once, held off and logged);
 --   it is asked whenever its recipe is unlocked and all it takes is at hand (arms_at_hand.missing),
 --   magazines else for as many as can be had now (arms_at_hand.some): a shortage is no failure and
---   holds nothing off -- told ([WHY], what is missing), reported to the controller, booked for her
+--   holds nothing off (one the step met holds it off the shortest wait, never a doubled one) -- told
+--   ([WHY], what is missing), reported to the controller, booked for her
 --   errands (arms_ready.waits; her gun's magazines anew at every scan) and looked at again at the next
 --   scan, so she has her arms as soon as their plates are there; of two arms equally short the one first
 --   in arms_kept.ORDER;
@@ -156,12 +157,13 @@ end
 -- `why`; the FAULT_AFTER-th failure since one succeeded, however far apart they came, is a fault: logged
 -- as one with its reason and reported to the controller as a shortage (supply_stores.report:
 -- /fac_upkeep's shortages -- its production is wanted, P25), told again only once a top-up of it
--- succeeded in between.
-local function hold_off(s, cid, c, item, why, cause)
+-- succeeded in between. `short`: her arms' plates went to another between the look and the step -- no
+-- failure of hers: it counts for no fault.
+local function hold_off(s, cid, c, item, why, cause, short)
   local ticks = Part.hold_off(Part.per(s.backoff, cid), item, cause, c.entity)
   local failures = Part.per(s.failures, cid)
-  failures[item] = (failures[item] or 0) + 1
-  if failures[item] == FAULT_AFTER then
+  failures[item] = (failures[item] or 0) + (short and 0 or 1)
+  if not short and failures[item] == FAULT_AFTER then
     Supply.report(cid, item, M.keep_of(c, item), false)
     log(
       string.format(
@@ -192,10 +194,11 @@ local function prune(s, cid, c)
   local open = Part.ended(s.tasks, cid, function(t)
     if item and t.status == "failed" then
       local off = Part.per(s.backoff, cid)
-      if off[item] and off[item].rest and not target.rest then
+      local short = M.ARMS[item] and t.cause and t.cause.kind == "short" and not t.cause.room
+      if short or (off[item] and off[item].rest and not target.rest) then
         off[item] = nil
       end
-      hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", t.cause)
+      hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", t.cause, short)
       off[item].rest = target.rest
     elseif item and t.status == "done" then
       Part.per(s.backoff, cid)[item], Part.per(s.failures, cid)[item] = nil, nil
@@ -405,19 +408,18 @@ local function most_wanted(s, cid, c, arms_only, log_once)
   return nil
 end
 
--- One top-up task of the want `w` submitted (module header): her main inventory filled to its
--- keep less her arms, at ARMS_PRIORITY when urgent (REST_PRIORITY: the rest of it before the first
+-- One top-up task of the want `w` submitted (module header): what she carries filled to its keep, at
+-- ARMS_PRIORITY when urgent (REST_PRIORITY: the rest of it before the first
 -- turret group), else at PRIORITY (`only_carried`: from what she carries alone); a refused submit
 -- logged.
-local function submit(s, cid, c, w, only_carried)
+local function submit(s, cid, w, only_carried)
   local arms = M.ARMS[w.item] == true
-  local count = w.keep - ArmsKept.in_slots(c.entity, w.item)
   local rank = w.rest and M.REST_PRIORITY or w.urgent and M.ARMS_PRIORITY or M.PRIORITY
   local r = ledger.submit_task(cid, {
     {
       type = "ensure_item",
       item = w.item,
-      count = count,
+      count = w.keep,
       stock = not arms or nil,
       arms = arms or nil,
       -- (her own keep of ammo alone, bounded by it: crafted though its plates' production starves,
@@ -467,7 +469,7 @@ function M.scan(cid, c, acting, log_once, arms_only)
   -- (a build ready, or her upkeep keeps only her arms: only her urgent arms are asked)
   local w = most_wanted(s, cid, c, arms_only, log_once)
   if w then
-    submit(s, cid, c, w, from_carried(c, arms_only))
+    submit(s, cid, w, from_carried(c, arms_only))
   end
 end
 

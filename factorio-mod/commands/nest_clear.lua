@@ -16,9 +16,10 @@
 --   the spawners, all at the same one. Each phase has a deadline; a member's flight is a pause where a
 --   backline or the others hold the order, else it ends it;
 -- - how an order ends: "done" (every structure killed, or the camp gone; each picks up her turrets first), or
---   why not: "not gathered (...)", "the backline not placed (...)", "roused: ...", "backline lost",
---   "units: ..." (more than it reckoned with), "stalemate" (the fight booked for the next judge), "way: ...",
---   a member gone, her flight's cause; the turrets left are booked (commands/nest_turret_left.lua);
+--   why not: "not gathered (...)", "the backline not placed (...)", "roused: ...", "units: ..." (more than
+--   it reckoned with), "way: ...", her flight's cause -- or, a lost fight, "stalemate: ..." with its cause
+--   (past its deadline, the backline lost, a member gone: nest_strength.note books what it teaches, as after
+--   a flight with nothing killed); the turrets left are booked (commands/nest_turret_left.lua);
 -- - step(cid, c, nums): her next move ({walk}, {stand}, {target}, {flee}), nil with no order; on
 --   the walk to the gather point a route into a seen structure's keep-off is walked round, with no way
 --   round it ends the order ("way: ...": nest_gather.move; that way is asked before the next one);
@@ -40,10 +41,11 @@
 --   camp's order (false: she has none): she takes them back before she goes on (nest_fight);
 -- - an order ended unfinished but by the controller's stop recalls every member (home_recall);
 -- - storage.nest_clear[cid] = the group's order {x, y, units, members, phase, gather, turn, left, done,
---   acts, span, deadline, killed, technique, backline, placed, reckoned} (one table, every member's key);
+--   acts, span, deadline, killed, technique, backline, placed, near, reckoned, lesson} (one table,
+--   every member's key);
 --   storage.nest_cleared = {outcome = done|interrupted, why, need (step_cause.need), x, y, tick, killed}.
 --
--- /fac_clear <x> <y> | stop | status -> {ok, why} | {stopped} | {order, last}
+-- /fac_clear [camp] <x> <y> | stop | status -> {ok, why} | {stopped} | {order, last}
 local u = require("commands.init")
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
@@ -63,12 +65,14 @@ local arrival = require("commands.nest_arrival")
 local units_judge = require("commands.nest_units_judge")
 local crowds = require("commands.nest_crowd")
 local recall = require("commands.home_recall")
+local strengths = require("commands.nest_strength")
 local walks = require("commands.walk")
 
 local M = {}
 
 -- (the loop's reads of the open order: commands/nest_clear_reads.lua)
 M.fighting, M.unroused, M.backed, M.luring = reads.fighting, reads.unroused, reads.backed, reads.luring
+M.at_nest, M.fights_nest = reads.at_nest, reads.fights_nest
 M.lined, M.fought_worm, M.camp_members = reads.lined, reads.fought_worm, reads.camp_members
 M.round, M.expects, M.expected = reads.round, reads.expects, reads.expected
 
@@ -77,7 +81,7 @@ local function orders()
   return storage.nest_clear
 end
 
--- The group's order ended (nest_cleared's `outcome`, `why`, `need`) for every member, their keeps dropped.
+-- The group's order ended (nest_cleared's `outcome`, `why`, `need`) for every member.
 local function finish(order, outcome, why, need)
   storage.nest_cleared = { outcome = outcome, why = why, need = need, x = order.x, y = order.y,
     tick = game.tick, killed = order.killed or 0 }
@@ -94,8 +98,6 @@ local function finish(order, outcome, why, need)
     end
     local c = storage.companions and storage.companions[cid]
     if c and c.entity and c.entity.valid then
-      ArmsKeep.for_clearing(c, nil)
-      ArmsKeep.for_items(c, nil)
       combat_log.change(cid, c.entity, "clear-" .. outcome, about, why)
     end
   end
@@ -119,10 +121,7 @@ function M.plan(x, y)
   if not members then
     return nil, "no nest"
   end
-  -- (a structure of another nest whose reach covers this one's fight is fought and judged too)
-  local parts = nest_book.fight_parts(surface.index, members, function(rec)
-    return threat.structure_reach(rec.name, first.e)
-  end, threat.widest_reach(first.e))
+  local parts = gathering.parts_of(first.e, members)
   local base = first.e.force.get_spawn_position(surface)
   local plan = { group = group, surface = surface, si = surface.index, members = members, parts = parts }
   plan.x, plan.y, plan.base = x, y, base
@@ -139,9 +138,9 @@ local function run_of(m, points)
   return walks.way_length(m.e.position, points or {}) / threat.run_speed(m.e)
 end
 
--- The order `order` given to every member of `group` (their clearing keeps dropped) with their
--- ways (`ways`: cid -> waypoints, nest_gather.ways), its fight's span from `seconds` and its
--- gather deadline from the farthest member's run along her way; true.
+-- The order `order` given to every member of `group` with their ways (`ways`: cid -> waypoints,
+-- nest_gather.ways), its fight's span from `seconds` and its gather deadline from the farthest member's run
+-- along her way; true. (What its fight takes of them stays theirs till the target is gone: arms_asks.)
 local function start(order, group, seconds, about, ways)
   local run = 0
   order.ways = {}
@@ -149,14 +148,21 @@ local function start(order, group, seconds, about, ways)
     order.members[m.cid] = true
     order.ways[m.cid] = ways[m.cid]
     orders()[m.cid] = order
-    ArmsKeep.for_clearing(m.c, nil)
-    ArmsKeep.for_items(m.c, nil)
     run = math.max(run, run_of(m, ways[m.cid]))
     combat_log.change(m.cid, m.e, "clear", about, "ordered")
   end
   order.span = math.ceil(threat.ENGAGE_SLACK * seconds * 60)
   order.started, order.deadline = game.tick, game.tick + math.ceil(threat.WALK_SLACK * run)
   return true
+end
+
+-- The unit numbers of the structures `parts`, as a set.
+local function units_of(parts)
+  local units = {}
+  for _, rec in ipairs(parts) do
+    units[rec.unit] = true
+  end
+  return units
 end
 
 function M.order(x, y)
@@ -175,22 +181,26 @@ function M.order(x, y)
     plan.way_why, function(group)
       return safety.judge(group, parts, evo, gather, area)
     end)
+  ArmsKeep.note_asks({ units = units_of(plan.members) }, plan.group)
   if not party then
     return nil, approach.refused(plan, seconds), technique -- (its third value: what a member lacks)
   end
-  local order = { x = x, y = y, units = {}, members = {}, phase = "gather", gather = gather, left = #parts }
+  local order = { x = x, y = y, units = units_of(parts), members = {}, phase = "gather", gather = gather,
+    left = #parts }
   order.technique, order.si, order.parts, order.base = technique, plan.si, parts, plan.base
   order.backline, order.turn = backline, plan.turn
   local barred = approach.onward(order, party.group)
   if barred then
     return nil, barred
   end
-  order.arms = safety.arms_of(party.group, technique, backline) -- (what a stalemate was fought with)
-  for _, rec in ipairs(parts) do
-    order.units[rec.unit] = true
-  end
   -- (made now, held to the order's end)
-  order.reckoned = units_judge.fought(parts, crowds.near(plan.surface, area))
+  local near = crowds.near(plan.surface, area)
+  near.whole = strengths.won(evo, plan.surface, area)
+  order.near, order.reckoned = near, units_judge.fought(parts, near)
+  order.in_parts = units_judge.in_parts(parts, near)
+  order.evo = evo
+  order.lesson = strengths.lesson(order, party.group, evo, near, backline and backline.count or 0)
+  order.dry = safety.dry(party.group, parts, evo, backline)
   order.placed = turrets_left.adopt(order.units) -- (an earlier order's turrets on this nest)
   place.adopted(order)
   local about = string.format("nest=(%.0f,%.0f) parts=%d", x, y, #parts)
@@ -217,7 +227,7 @@ function M.goes_for(surface, rec)
   elseif in_nest(surface, camp) then
     return false
   end
-  local why = safety.judge_camp(safety.members(), camp.names)
+  local why = safety.judge_camp(safety.members(), strengths.names(camp, camp.names))
   return why == nil or why:sub(1, 5) == "busy:"
 end
 
@@ -252,13 +262,17 @@ function M.order_camp(x, y)
     return nil, barred
   end
   local names, count = roam_book.met_on(surface.index, order.gather, camp) -- (what her look will count)
+  local proved = strengths.names(order.camp, names)
+  -- (`need`: what a member lacks, or the plan of the fight they win)
   local coming, seconds, need = gathering.party(group, way.ways, way.cannot, way.why, function(members)
-    return safety.judge_camp(members, names)
+    return safety.judge_camp(members, proved)
   end)
+  ArmsKeep.note_asks({ camp = order.camp.id }, group)
   if not coming then
     return nil, seconds, need
   end
   order.camp.units = count
+  order.lesson = strengths.lesson(order, group, 0, { live = count, booked = 0, names = names }, need.turrets)
   local about = string.format("camp=(%.0f,%.0f) units=%d", camp.x, camp.y, count)
   roam_book.fight(surface.index, order.camp, true)
   -- (its fight begins with her walk from the gather point to its centre: nest_fight camp_move)
@@ -328,7 +342,7 @@ local function gather_back(order, cid, c, why, group)
   if not point and order.camp and not reads.together(order, group) then
     return combat_log.change(cid, c.entity, "clear", "camp gather", why .. ": the others are not here yet")
   elseif not point and order.camp then -- (a camp at the base: its units came, the fight judged starts)
-    gathering.fight_now(order)
+    strengths.begin(order)
     return combat_log.change(cid, c.entity, "clear", "camp fight", why .. ": no point farther back")
   elseif not point then
     return M.interrupt(cid, c, why .. "; no gather point farther back")
@@ -341,6 +355,15 @@ local function join_camp(order, group)
   if order and order.camp and group and group.units then
     roam_book.joined(order.camp.id, group)
   end
+end
+
+-- A flight off `order`'s `own` units that ends it with nothing gained is a fight lost: the head of its reason
+-- when nothing is left to try -- else it is a flight, whose remedy is her healing. (A camp's killed units are
+-- a gain; a nest's come again: its fallen structures and its technique's acts alone are one.)
+local function lost_to(order, own)
+  local gained = order and (order.camp and clear_progress.fallen(order) or order.done or 0)
+  local head = own and gained == 0 and strengths.note(order)
+  return head == strengths.SPENT_HEAD and head or ""
 end
 
 function M.fled(cid, c, why, group)
@@ -359,6 +382,7 @@ function M.fled(cid, c, why, group)
   if woke or not (own and order.phase == "gather") then
     if not woke then
       woke, need = reads.flight_why(cid, why, group, own)
+      woke = lost_to(order, own) .. woke
     end
     M.interrupt(cid, c, woke, need)
     return
@@ -403,7 +427,7 @@ local function backline_settled(order, members)
   end
   local late, unready = game.tick > order.deadline, place.unready(order)
   if not unready and (late or not repair.pending(order)) then
-    gathering.fight_now(order)
+    strengths.begin(order)
   elseif late and unready then
     finish(order, "interrupted", unready)
     return nil
@@ -415,7 +439,7 @@ end
 -- planned, else the fight. The members, or nil once ended.
 local function gather_over(order, members)
   if not order.backline then
-    gathering.fight_now(order)
+    strengths.begin(order)
     return members
   end
   order.phase, order.deadline = "backline", place.deadline(order, members[1])
@@ -426,6 +450,7 @@ end
 -- or a stalemate ends it; else the members.
 local function fought(order, members)
   local left, killed
+  strengths.look(order)
   clear_progress.rests(order, fight.heals(order))
   if order.camp and roam_book.cleared(game.surfaces[order.si], order.camp) then
     finish(order, "done", "the camp is gone")
@@ -441,7 +466,8 @@ local function fought(order, members)
     return nil
   end
   if order.backline and fight.stage(order) == "units" and not place.armed(order) then
-    finish(order, "interrupted", "backline lost") -- (no armed turret while units live: no refuge)
+    -- (no armed turret while units live: no refuge)
+    finish(order, "interrupted", strengths.note(order) .. "backline lost")
     return nil
   end
   local over, need = reads.overrun(order)
@@ -451,8 +477,7 @@ local function fought(order, members)
   end
   clear_progress.renewed(order, left, killed)
   if game.tick > order.deadline then
-    safety.note_stalemate(order, left) -- (the next judge counts the fight it measured)
-    finish(order, "interrupted", "stalemate")
+    finish(order, "interrupted", strengths.note(order) .. "its fight ran past its deadline")
     return nil
   end
   return members
@@ -463,7 +488,7 @@ end
 local function settle(order)
   local members = bodies(order)
   if not members then
-    finish(order, "interrupted", "a member is gone")
+    finish(order, "interrupted", strengths.note(order) .. "a member is gone")
     return nil
   end
   local called = clear_progress.base_hit(order) or clear_progress.away(order, members)
@@ -504,7 +529,7 @@ function M.step(cid, c, nums)
     return nil
   end
   if not nums then
-    finish(order, "interrupted", "unarmed: #" .. cid)
+    finish(order, "interrupted", strengths.note(order, true) .. "unarmed: #" .. cid)
     return nil
   end
   if order.phase == "gather" then

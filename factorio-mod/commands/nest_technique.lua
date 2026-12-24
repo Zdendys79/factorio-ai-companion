@@ -6,7 +6,8 @@
 --
 -- Why: a worm outranges her gun, so a gun fight standing in its range is refused; a technique turns
 -- that refusal into a fight on the move or its needs (grenades), which the clearing's kit then gets.
--- What: judge(group, parts, live_hp, worm_why) -> technique, or nil and why:
+-- What: judge(group, parts, live_hp, worm_why, strength) -> technique, or nil and why (`strength`: what its
+-- worms proved in a lost fight, nest_strength.of_worms: the gun's seconds and the grenades times that):
 -- - circling first (it needs nothing but her rounds): per worm the seconds the group's guns take
 --   to kill it (nest_units_judge.seconds_to_kill, every member at the same worm) and her walk in
 --   from its keep-off to her stand (her gun's range less her walk's arrival) and out; the worms
@@ -26,13 +27,14 @@
 --   noted for each short member (arms_keep.for_items);
 -- - neither: "worm: <worm_why>; no technique covers it (<causes>)" (the controller wishes the
 --   grenade's research, then her armour and rounds);
--- - the technique: {kind = "circle" | "grenade", worms = {{unit, count}}, grenades, acts (its
+-- - the technique: {kind = "circle" | "grenade", worms = {{unit, count, fire, near}} (circling: the damage
+--   a second it does to the member it hits most, no nearer than `near` tiles), grenades, acts (its
 --   throws; circling has none), seconds (the clearing's bound counts them)}.
 local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
-local ArmsKeep = require("commands.arms_keep")
+local Asks = require("commands.arms_asks")
 local dodge = require("commands.combat_dodge")
 local units = require("commands.nest_units_judge")
 local arcs = require("commands.nest_worm_arc")
@@ -128,7 +130,7 @@ local function circle_fire(m, worm, off)
 end
 
 -- The circling technique's plan (module header), or nil and the cause it covers the worms not.
-local function circle_plan(group, parts, live_hp)
+local function circle_plan(group, parts, live_hp, strength)
   local order, refused = arc_order(group, parts)
   if not order then
     return nil, refused
@@ -139,26 +141,28 @@ local function circle_plan(group, parts, live_hp)
     if not kill then
       return nil, "circle: " .. why
     end
-    local worst = 0
+    local worst, hits, near = 0, 0, math.huge
     for _, m in ipairs(group) do
       local off = m.nums.range - u.ARRIVE
       local exposed = kill + walk_seconds({ m }, threat.structure_reach(worm.name, m.e) - off)
-      local damage = circle_fire(m, worm, off) * exposed
+      local fire = circle_fire(m, worm, off)
+      local damage = fire * exposed
       if damage >= m.e.max_health * (1 - threat.RESERVE_SHARE) then
         local text = "circle: circling %s takes #%d below the reserve (%.0f damage in %.1f s) (armour)"
         return nil, string.format(text, worm.name, m.cid, damage, exposed)
       end
-      worst = math.max(worst, damage)
+      worst, hits = math.max(worst, damage), math.max(hits, fire)
+      near = math.min(near, off - threat.look_run(m.e))
     end
-    plan[#plan + 1] = { unit = worm.unit }
-    seconds = seconds + kill + heal_seconds(group, worst)
+    plan[#plan + 1] = { unit = worm.unit, fire = hits, near = near }
+    seconds = seconds + kill * strength + heal_seconds(group, worst)
   end
   return { kind = "circle", worms = plan, acts = 0, seconds = seconds }
 end
 
 -- The grenades each worm takes, or nil and why when a grenade hurts it not or a throw is not
 -- survived.
-local function grenade_plan(group, parts, live_hp, grenade)
+local function grenade_plan(group, parts, live_hp, grenade, strength)
   local plan, total, seconds = {}, 0, 0
   local stand = grenade.range - u.ARRIVE
   for _, worm in ipairs(parts) do
@@ -171,7 +175,7 @@ local function grenade_plan(group, parts, live_hp, grenade)
       if not survives(group, parts, worm, stand, exposed) then
         return nil, "grenade: a throw at " .. worm.name .. " takes a member below the reserve (armour)"
       end
-      local count = math.ceil(live_hp(worm) / hit - 1e-9)
+      local count = math.ceil(live_hp(worm) * strength / hit - 1e-9)
       plan[#plan + 1] = { unit = worm.unit, count = count }
       total = total + count
       seconds = seconds + count * act_seconds(group, parts, worm, stand, exposed)
@@ -181,16 +185,16 @@ local function grenade_plan(group, parts, live_hp, grenade)
 end
 
 -- Why a member lacks her share of the grenades (every member throws: each holds her share, noted as
--- what she needs: arms_keep) and its record (step_cause.need), or nil.
+-- what the fight asks of her: arms_asks) and the records of all who do (step_cause.need, also), or nil.
 local function grenades_short(group, plan)
   local share = math.ceil(plan.grenades / #group)
   local why, need
   for _, m in ipairs(group) do
     local have = tools.held(m.e, tools.GRENADE)
+    Asks.want(m, tools.GRENADE, share, have)
     if have < share then
-      ArmsKeep.for_items(m.c, { [tools.GRENADE] = share })
       why = why or string.format("grenade: #%d needs %d grenades, holds %d", m.cid, share, have)
-      need = need or step_cause.need("grenade", m.cid, tools.GRENADE, share, have)
+      need = step_cause.also(need, step_cause.need("grenade", m.cid, tools.GRENADE, share, have))
     end
   end
   return why, need
@@ -199,12 +203,12 @@ end
 -- The grenade technique's plan, ready (its grenades held) or nil and why; nil and nil when no
 -- grenade is usable; the third value the cause it covers the worms not, the fourth what a member
 -- lacks for it (step_cause.need).
-local function grenade_technique(group, parts, live_hp)
+local function grenade_technique(group, parts, live_hp, strength)
   local grenade = tools.usable(group, tools.GRENADE) and tools.grenade(group[1].e.force)
   if not grenade then
     return nil, nil
   end
-  local plan, cause = grenade_plan(group, parts, live_hp, grenade)
+  local plan, cause = grenade_plan(group, parts, live_hp, grenade, strength)
   if not plan then
     return nil, nil, cause
   end
@@ -212,13 +216,13 @@ local function grenade_technique(group, parts, live_hp)
   return not why and plan or nil, why, nil, need
 end
 
-function M.judge(group, parts, live_hp, worm_why)
-  local plan, circle_cause = circle_plan(group, parts, live_hp)
+function M.judge(group, parts, live_hp, worm_why, strength)
+  local plan, circle_cause = circle_plan(group, parts, live_hp, strength)
   if plan then
     return plan
   end
   local why, grenade_cause, need
-  plan, why, grenade_cause, need = grenade_technique(group, parts, live_hp)
+  plan, why, grenade_cause, need = grenade_technique(group, parts, live_hp, strength)
   if plan or why then
     return plan, why, need
   end
