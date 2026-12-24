@@ -7,7 +7,13 @@
 --   (none: one inside the nest, one to be moved, one left where it stands, one gone);
 -- - left(order, each): member -> the magazines she still loads until every backline turret of hers holds
 --   `each`: those not placed yet, and what the placed ones lack.
+-- - held(e, ammo): the magazines `ammo` a member's body `e` holds: her main inventory and her ammo slots.
 local M = {}
+
+function M.held(e, ammo)
+  local slots = e.get_inventory(defines.inventory.character_ammo)
+  return e.get_main_inventory().get_item_count(ammo) + (slots and slots.get_item_count(ammo) or 0)
+end
 
 function M.lacks(order, rec, each)
   local spot = rec.spot and order.backline.spots[rec.spot]

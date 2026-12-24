@@ -1,4 +1,29 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.367
+  Changes:
+    - An attack on a nest with gun turrets: the turrets are set out of the sight of the nest's resting units too, which lie
+      up to six tiles before their spawners, and the companions' walks to them keep as far off; before, the nest came
+      at them before a turret stood.
+    - The companion who draws a nest's units to the turrets goes on until her gun reaches one, and walks round a worm of the
+      nest that stands in her way; before, she turned back out of range, or fled from the worm, and nothing followed her.
+    - The turrets of an attack are reckoned for one unit more of each spawner, bred while the companions walk there.
+    - Turrets that fired in an attack are filled again once one is down to half its magazines, in equal parts of those the
+      companion carries, one part kept for her own gun; before, the attack was given up as soon as all were empty.
+    - Every round of an attack with turrets is begun by all its companions together from behind the turrets; before, each went
+      out alone in turn from wherever her last flight had ended.
+    - A companion who fled to her armed turrets goes on at once when she is unhurt, without ten seconds of waiting, and does not
+      turn from them into the open when faster units overtake her on the way.
+    - A companion on her way back to the turrets walks round the worms of the nest and off other nests; before, she could walk to and
+      fro at the edge of a worm's reach while the other one waited for her.
+    - In an attack with turrets a flight broken off for a moment no longer counts as a second defeat, which ended the attack.
+    - Units that come once every turret of an attack stands loaded no longer end it as woken too early: the fight begins there.
+    - A companion setting the turrets of an attack sets the nearest first, and one who only steps to and fro on her way goes the
+      other way round; before, she could stand at the turret line until the attack ran out of time.
+    - A companion setting the turrets of an attack does not shoot at resting units in her gun's range; before, her own shots woke the
+      nest before the turrets stood.
+    - A companion slowed by her shots or by acid counts as moving when she moves: a worm's spit in a fight with the nest's
+      units ended the attack of all.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.366
   Changes:
     - A better gun a companion made or carries in another gun slot is wielded at once, and a new gun or armour put on is logged;

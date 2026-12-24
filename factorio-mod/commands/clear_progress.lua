@@ -31,9 +31,11 @@
 --   progress keeps a hold);
 -- - too_strong(order, cid, why): the lure asks each member to flee the nest's units to the backline
 --   (nest_fight), and the units that follow her fall to its turrets: every member fled them as
---   "outnumbered" and `cid` does so again with nothing fallen since -- they do not follow, and the
---   group alone does not win them: the order's end, without waiting for its deadline, a lost fight as
---   `away`'s; its why ("stalemate: too strong: ..."), or nil (order.flights: {fallen, by});
+--   "outnumbered" and `cid`, at the order's work again since (works), does so once more with nothing
+--   fallen -- they do not follow, and the group alone does not win them: the order's end, without waiting
+--   for its deadline, a lost fight as `away`'s; its why ("stalemate: too strong: ..."), or nil
+--   (order.flights: {fallen, by = {[cid] = tick}});
+-- - works(order, cid): her move in the order's fight, this look (order.worked[cid]);
 -- - fallen(order): what fell for it so far: structures, its technique's acts, units its members killed;
 -- - on_died(ev): a unit the players' force killed near a member of an open order counted
 --   (order.unit_kills; events.lua's died hooks);
@@ -125,6 +127,11 @@ function M.away(order, members)
   return nil
 end
 
+function M.works(order, cid)
+  order.worked = order.worked or {}
+  order.worked[cid] = game.tick
+end
+
 function M.too_strong(order, cid, why)
   if order.phase ~= "fight" or why ~= M.OUTNUMBERED then
     return nil
@@ -134,8 +141,9 @@ function M.too_strong(order, cid, why)
     flights = { fallen = fell, by = {} }
     order.flights = flights
   end
-  local again = flights.by[cid]
-  flights.by[cid] = true
+  local before, worked = flights.by[cid], (order.worked or {})[cid]
+  local again = before and worked and worked > (tonumber(before) or 0) -- (an older order's: true)
+  flights.by[cid] = game.tick
   for member in pairs(order.members) do
     if not flights.by[member] then
       return nil

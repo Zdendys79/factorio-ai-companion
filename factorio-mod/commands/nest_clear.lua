@@ -53,6 +53,7 @@ local safety = require("commands.nest_safety")
 local ArmsKeep = require("commands.arms_keep")
 local combat_log = require("commands.combat_log")
 local turrets_left = require("commands.nest_turret_left")
+local rearm = require("commands.nest_backline_rearm")
 local repair = require("commands.nest_backline_repair")
 local gathering = require("commands.nest_gather")
 local approach = require("commands.nest_approach")
@@ -70,8 +71,8 @@ local walks = require("commands.walk")
 
 local M = {}
 
--- (the loop's reads of the open order: commands/nest_clear_reads.lua)
 M.fighting, M.unroused, M.backed, M.luring = reads.fighting, reads.unroused, reads.backed, reads.luring
+M.to_rouse, M.lets_rest = reads.to_rouse, reads.lets_rest
 M.at_nest, M.fights_nest = reads.at_nest, reads.fights_nest
 M.lined, M.fought_worm, M.camp_members = reads.lined, reads.fought_worm, reads.camp_members
 M.round, M.expects, M.expected = reads.round, reads.expects, reads.expected
@@ -302,6 +303,9 @@ local function roused(order, cid, c, why, group)
   local units, p = group and group.units and #group.units or 0, c.entity.position
   if not (order and order.phase == "backline" and units > 0) then
     return nil
+  elseif not place.unready(order) then -- (all her turrets stand armed: the fight has begun)
+    strengths.begin(order)
+    return nil
   end
   local over, need = reads.overrun(order)
   return over or string.format("roused: %s -- %d unit(s) came at #%d at (%.0f,%.0f) before the backline "
@@ -357,9 +361,8 @@ local function join_camp(order, group)
   end
 end
 
--- A flight off `order`'s `own` units that ends it with nothing gained is a fight lost: the head of its reason
--- when nothing is left to try -- else it is a flight, whose remedy is her healing. (A camp's killed units are
--- a gain; a nest's come again: its fallen structures and its technique's acts alone are one.)
+-- A flight off `order`'s `own` units that ends it with nothing gained is a fight lost: its reason's head
+-- when nothing is left to try, else a flight. (Gains: a camp's killed units; a nest's structures, acts.)
 local function lost_to(order, own)
   local gained = order and (order.camp and clear_progress.fallen(order) or order.done or 0)
   local head = own and gained == 0 and strengths.note(order)
@@ -415,10 +418,8 @@ local function bodies(order)
   return out
 end
 
--- The backline phase settled (module header): more units than it reckoned end it (overrun);
--- its turrets placed, armed and repaired, the fight begins (past its deadline with a repair
--- left: the fight too, between its rounds); past its deadline with a turret not placed or not
--- armed the order ends. The members, or nil once ended.
+-- The backline phase settled (module header): more units than reckoned end it (overrun); its turrets placed,
+-- armed and repaired, or past its deadline, the fight begins; late with one not so: its end (nil).
 local function backline_settled(order, members)
   local over, need = reads.overrun(order) -- (won with more magazines: its turrets take them, and the time)
   if over then
@@ -465,8 +466,8 @@ local function fought(order, members)
     finish(order, "done", "every structure killed")
     return nil
   end
-  if order.backline and fight.stage(order) == "units" and not place.armed(order) then
-    -- (no armed turret while units live: no refuge)
+  local lured = order.backline and fight.stage(order) == "units"
+  if lured and not (place.armed(order) or rearm.can_refill(order)) then -- (no refuge)
     finish(order, "interrupted", strengths.note(order) .. "backline lost")
     return nil
   end
@@ -541,6 +542,7 @@ function M.step(cid, c, nums)
     move = move == nil and repair.move(order, cid, c.entity, repair.damaged(order, c.entity)) or move
     move = move == nil and { walk = order.backline.home } or move
   else
+    clear_progress.works(order, cid)
     move, why = fight.move(order, cid, c.entity, nums)
   end
   if move == false then

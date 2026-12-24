@@ -51,6 +51,8 @@
 --   {spots = {{x, y, placer}}, each, ammo, count, home, centre, radius, kept, moving, packs,
 --   sight (the defenders' vision: nest_backline_place.set_hold)};
 -- - sized(group, parts, evo, turret, near): the fewest gun turrets `turret` that win, or nil and why none do;
+-- - grown(parts, near): what it is sized for: the units of `near` and one more of each spawner of `parts` --
+--   they breed on while the group walks there, and one unit past the reckoned ended the order;
 -- - usable(group): whether the group may have gun turrets (the recipe unlocked, or one held);
 -- - free_turrets(m): the gun turrets member `m` ({cid, e}) holds that no task of hers reserved (a
 --   defence group's: free_stock.of_step) -- the one count of the turrets she may set down
@@ -85,6 +87,10 @@ local step_cause = require("commands.step_cause")
 local TURRETS = { kind = "turret", text = "turret: #%d needs %d gun turrets, holds %d" }
 local PACKS = { kind = "repair", text = "repair: #%d needs %d repair packs, holds %d" }
 
+-- How far from its spawner a unit of a nest rests (tiles; factorio-ai docs/combat.md 3.5: read in five games,
+-- 2998 of 3012 units within it; the prototype's spawning_radius, 2, is less).
+local RESTS = 6
+
 local M = {}
 
 M.MIN_TURRETS = 3 -- his word: at least three gun turrets in the backline
@@ -112,11 +118,25 @@ function M.usable(group)
   return tools.usable(group, tools.TURRET)
 end
 
+function M.grown(parts, near)
+  local spawners = 0
+  for _, rec in ipairs(parts) do
+    spawners = spawners + (rec.type == "unit-spawner" and 1 or 0)
+  end
+  local out = {}
+  for key, value in pairs(near or {}) do
+    out[key] = value
+  end
+  out.live = math.max(units.defenders(parts), out.live or 0) + spawners
+  return out
+end
+
 -- The fewest turrets (at least MIN_TURRETS) that win the fight of every unit it meets beside the
--- group (`near`: nest_crowd.near), the rounds they fire and the damage each takes; or nil and
+-- group (`near`: nest_crowd.near, `grown`), the rounds they fire and the damage each takes; or nil and
 -- the last count's cause.
 function M.sized(group, parts, evo, turret, near)
   local beside = { turret = turret, on_turret = units.on_turret(turret) }
+  near = M.grown(parts, near)
   local last
   for count = M.MIN_TURRETS, M.MIN_TURRETS + units.fought(parts, near) do
     beside.count = count
@@ -181,12 +201,12 @@ local function shortest_run(group, parts, evo)
   return shortest, who, why
 end
 
--- Why the lure's run -- from her stand, her gun's range less her arrival off a unit at the part
--- nearest the home (nest_fight's lure: the unit nearest the home), back to the home -- is one a
+-- Why the lure's run -- from her stand, her gun's range less her arrival off a unit resting before the part
+-- nearest the home (nest_fight's lure: the unit nearest the home; RESTS), back to the home -- is one a
 -- defender wins (run_limit: it catches her before the turrets or gives up the chase; P28: the
 -- lured units follow to the turrets and reach them behind her), or nil.
 local function lost_run(group, parts, evo, home)
-  local run = nearest(parts, home) - (group[1].nums.range - u.ARRIVE)
+  local run = nearest(parts, home) - RESTS - (group[1].nums.range - u.ARRIVE)
   local limit, name, why = shortest_run(group, parts, evo)
   if run <= limit then
     return nil
@@ -204,7 +224,8 @@ local function catch_radius(group, parts, evo, centre)
   if shortest == math.huge then
     return 0
   end
-  return group[1].nums.range - u.ARRIVE + shortest - M.HOME_BACK + nest_book.spread(parts, centre)
+  local lured = group[1].nums.range - u.ARRIVE + RESTS
+  return lured + shortest - M.HOME_BACK + nest_book.spread(parts, centre)
 end
 
 -- The farthest a defender of the nest sees (its prototype's vision_distance): what stands nearer
@@ -219,10 +240,10 @@ local function sight(parts, evo)
   return most
 end
 
--- The arc's clearance off every part: no unit at a part sees a spot (its sight), none there is in
--- a turret's range (+ ARRIVE: her placing).
+-- The arc's clearance off every part: no unit resting round a part (RESTS) sees a spot (its sight), none
+-- there is in a turret's range (+ ARRIVE: her placing).
 local function clearance(parts, evo, turret)
-  return math.max(sight(parts, evo), turret.range + u.ARRIVE)
+  return RESTS + math.max(sight(parts, evo), turret.range + u.ARRIVE)
 end
 
 -- Why a place of the backline (a turret's spot, a standing turret adopted, its home) is not

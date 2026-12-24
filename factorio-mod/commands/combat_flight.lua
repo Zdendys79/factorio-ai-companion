@@ -7,8 +7,7 @@
 -- -- none: away only; turned off every seen nest's reach (P28: the nest book and the structures in
 -- her sight now -- never the unseen map), never farther than the flight's reach; a goal within any
 -- such structure's keep-off (combat_threat.structure_reach) is never picked, not even as the least
--- threatened. The ground reads (in_danger to way_enters below) live in combat_flight_ground.lua,
--- re-exported here.
+-- threatened. The ground reads (in_danger to way_enters): combat_flight_ground.lua, re-exported.
 --   in_danger(e, p, wave_extra, skip) -- the nearest seen nest structure (but those `skip`
 --                               holds by unit: a clearing's) whose keep-off for her body `e`
 --                               (combat_threat.structure_reach) point `p` lies within, else a
@@ -48,13 +47,12 @@
 --                               (off_units); none for a flight off a place (a nest's reach, acid:
 --                               its goal is off it). Kept while she is on her way to it, chosen
 --                               anew at it (STAND): never a goal she stands on
---   refuge_lost(e, flight, group, backed, stand_tiles) -- whether her flight's armed refuge
+--   refuge_lost(e, rec, group, backed, stand_tiles) -- whether her flight's armed refuge
 --                               (flight.armed_refuge) is one no more: no armed turret of hers
 --                               holds it (her backline no longer armed, `backed`; its turret
 --                               emptied or destroyed), more came than she survives there, at it
---                               too, or -- she not yet at it -- it lies toward the units; or its
---                               guard (flight.guard) went away from it and her
---                               (combat_loop: a flight away instead, never on into them)
+--                               too, or -- she not yet at it -- it lies toward the units (home:
+--                               combat_chasers.home); or its guard went away (loop: flight away)
 --   at_refuge(cid, e, home, stand, may_arm, group) -- the place of the refuge she stands within
 --                               `stand` tiles of -- her backline's home (`home`), a gun turret
 --                               (against `group` only one where she survives it) or an armed guard
@@ -125,14 +123,15 @@ local wave_way = require("commands.combat_wave_way")
 local ground = require("commands.combat_flight_ground")
 local tools = require("commands.combat_tools")
 local trail = require("commands.combat_trail")
+local chasers = require("commands.combat_chasers")
 
+local toward_units = chasers.toward
 local M = {}
 
 -- the turns (degrees) off her straight flight tried in order when its way crosses a seen nest
 M.TURNS = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 }
 M.STAND = 8 -- tiles from a refuge within which she stands and fights
 M.LEG_MIN = 2 -- tiles: a flight leg shorter than this is not walked (she is at its bound)
-M.SIDE_EPSILON = 1e-6 -- the cosine a way at right angles to the group's side counts as (no float noise)
 M.SPOT_PRECISION = 0.5 -- tiles: the step of the search for a free goal (a character's body: 0.4)
 -- (the ground reads: commands/combat_flight_ground.lua)
 M.nest_danger, M.keep_off, M.in_danger = ground.nest_danger, ground.keep_off, ground.in_danger
@@ -175,16 +174,6 @@ function M.wave_safe(e, q, from)
   end
   local inside = from and attack_book.wave_at(e.surface.index, from, threat.WATCH)
   return inside ~= nil and inside.wave == wave.wave and u.distance(q, wave) > u.distance(from, wave)
-end
-
--- Whether `q` lies on the side of her (at `p`) the group's units are on: its way toward their
--- centre (a group with no units has no side).
-local function toward_units(p, q, group)
-  if not (group.units and #group.units > 0 and group.x) then
-    return false
-  end
-  local dot = (q.x - p.x) * (group.x - p.x) + (q.y - p.y) * (group.y - p.y)
-  return dot > M.SIDE_EPSILON * u.distance(p, q) * u.distance(p, group)
 end
 
 -- `q` when it is a flight's goal away from the units of `group` (toward_units), else nil: every
@@ -515,7 +504,7 @@ end
 -- whether it comes before a guard: her backline's home (in its nest's danger by design), or a
 -- turret her way to is safe.
 local function armed_refuge(e, rec, flight, group, backed)
-  local refuge, first = off_units(e, backed, group), true
+  local refuge, first = chasers.home(e, rec, group, backed), true
   if not refuge and (rec.renewals or M.faster(e, group)) then
     refuge, first = M.turret_refuge(e, flight.limit, group)
   end
@@ -551,7 +540,8 @@ local function guard_left(e, flight)
     and u.distance(at, e.position) > u.distance(flight.refuge, e.position))
 end
 
-function M.refuge_lost(e, flight, group, backed, stand_tiles)
+function M.refuge_lost(e, rec, group, backed, stand_tiles)
+  local flight = rec.flight
   if guard_left(e, flight) then
     return true
   end
@@ -565,7 +555,10 @@ function M.refuge_lost(e, flight, group, backed, stand_tiles)
     return true
   end
   local on_way = u.distance(e.position, refuge) > stand_tiles
-  return on_way and toward_units(e.position, refuge, group) or not (home or saved_at(e, refuge, group))
+  if home then
+    return on_way and not chasers.home(e, rec, group, backed)
+  end
+  return on_way and toward_units(e.position, refuge, group) or not saved_at(e, refuge, group)
 end
 
 function M.at_refuge(cid, e, home, stand, may_arm, group)

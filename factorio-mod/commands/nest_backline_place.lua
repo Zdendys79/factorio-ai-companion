@@ -38,6 +38,7 @@
 --   place_move, once her spots stand) -- or nil (P28: the lure never starts before the backline is armed);
 -- - armed(order): whether a turret of the backline (no forward one) stands holding ammo -- her
 --   refuge (P28); none placed, or none armed, is no refuge;
+-- - armed_one(order, rec): ... whether its turret `rec` of order.placed is such a one;
 -- - at_backline(order, e): whether she stands at the backline's home (within HOME_BACK: behind
 --   its arc) with an armed turret of it standing: only there is a fight hers to take, in their
 --   range she is not yet (P28: the run back to them is a flight, never an engagement);
@@ -71,8 +72,10 @@ local dodge = require("commands.combat_dodge")
 local fell = require("commands.nest_backline_fell")
 local felling = require("commands.felling")
 local load = require("commands.nest_backline_load")
+local rearm = require("commands.nest_backline_rearm")
 local repair = require("commands.nest_backline_repair")
 local seen_map = require("commands.seen_map")
+local still_line = require("commands.combat_still_line")
 local backline_of = require("commands.nest_backline")
 local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
@@ -218,8 +221,8 @@ local function at_spot(order, cid, e, i)
   if obstacle then
     return clear_spot(order, cid, e, i, obstacle)
   end
-  if u.distance(e.position, spot) < spots.SPOT_GAP then
-    return { walk = backline.home } -- (she stands on it: the gather point lies on the arc)
+  if u.distance(e.position, spot) < spots.SPOT_GAP then -- (she stands on it: gathered on the arc)
+    return { walk = way.stand(backline, e, spot, command_args.reach(e) - 0.5) }
   end
   local ready = spots.state(e.surface, e.force, spot)
   if ready == "fell" then
@@ -252,27 +255,6 @@ local function at_spot(order, cid, e, i)
   return nil
 end
 
--- Her move filling a backline turret of hers short of its magazines from her main inventory and
--- her ammo slots; nil when none is short or she holds none.
-local function arm(order, cid, e)
-  local sources = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
-  local ammo = order.backline.ammo
-  if sources[1].get_item_count(ammo) + (sources[2] and sources[2].get_item_count(ammo) or 0) < 1 then
-    return nil
-  end
-  local reach = command_args.reach(e) - 0.5
-  for _, rec in ipairs(order.placed or {}) do
-    local short = rec.placer == cid and load.lacks(order, rec, order.backline.each) or 0
-    if short > 0 and u.distance(e.position, rec.turret.position) > reach then
-      return way.go(order, cid, e, way.place_stand(order.backline, e, rec.turret.position))
-    elseif short > 0 then
-      turret_place.fill(sources, rec.turret, ammo, short)
-      return { stand = true }
-    end
-  end
-  return nil
-end
-
 function M.deadline(order, e)
   local run, from, look = 0, order.gather, threat.LOOK_TICKS
   for i, spot in ipairs(order.backline.spots) do
@@ -292,9 +274,22 @@ function M.deadline(order, e)
   return game.tick + math.ceil(threat.WALK_SLACK * run)
 end
 
+-- The backline spots no turret was set at, each with its placer and her last step for it (order.steps).
+local function open_spots(order)
+  local out = {}
+  for i, spot in ipairs(order.backline.spots) do
+    if not spot.forward and not done_at(order, i) then
+      local step = (order.steps or {})[spot.placer] or "no step"
+      out[#out + 1] = string.format("(%.0f,%.0f) of #%s: %s", spot.x, spot.y, tostring(spot.placer), step)
+    end
+  end
+  return table.concat(out, ", ")
+end
+
 function M.unready(order)
   if not M.placed(order, false) then
-    return "the backline not placed (" .. arrival.each(order, way.held(order)) .. ")"
+    local at = arrival.each(order, way.held(order))
+    return string.format("the backline not placed (%s; open spots %s)", at, open_spots(order))
   end
   for _, rec in ipairs(order.placed or {}) do
     local each = order.backline.each
@@ -319,19 +314,40 @@ function M.adopted(order)
 end
 
 -- Her spots of that kind not yet placed, by index: those still holding trees or rocks first (all
--- felled before any is set: set_hold), then the rest in order.
+-- felled before any is set: set_hold), then the rest; of each the one she went to before, then the nearest
+-- to her first -- in the judge's order she crossed the whole arc, its set turrets in her way, for each.
 local function due_spots(order, cid, e, forward)
   local uncleared, rest = {}, {}
+  local going = (order.going or {})[cid]
+  local function sooner(a, b)
+    if a == going or b == going then
+      return a == going and b ~= going
+    end
+    local all, at = order.backline.spots, e.position
+    local da, db = u.distance(at, all[a]), u.distance(at, all[b])
+    return da < db or da == db and a < b
+  end
   for i, spot in ipairs(order.backline and order.backline.spots or {}) do
     if spot.placer == cid and (spot.forward or false) == forward and not done_at(order, i) then
       local list = #spots.blockers(e.surface, spot) > 0 and uncleared or rest
       list[#list + 1] = i
     end
   end
+  table.sort(uncleared, sooner)
+  table.sort(rest, sooner)
   for _, i in ipairs(rest) do
     uncleared[#uncleared + 1] = i
   end
   return uncleared
+end
+
+-- Her step `move` at spot `i`: the spot she goes on with (due_spots), told at the order's end (open_spots).
+local function note_step(order, cid, i, move)
+  local goal, kind = move and move.walk, move and next(move) or "refused"
+  order.steps, order.going = order.steps or {}, order.going or {}
+  order.going[cid] = i
+  order.steps[cid] = string.format("spot %d, %s%s", i, kind,
+    goal and string.format(" to (%.1f,%.1f), %s", goal.x, goal.y, still_line.walk_of(cid)) or "")
 end
 
 -- Her move at the next spot of hers of that kind not yet placed (place_move), nil with none.
@@ -342,13 +358,16 @@ local function spot_move(order, cid, e, forward)
     if u.distance(e.position, spot) > reach and forward then
       return { walk = u.toward(spot, e.position, reach - u.ARRIVE) } -- (inside the nest: the fight's)
     elseif u.distance(e.position, spot) > reach then
-      return way.go(order, cid, e, way.place_stand(order.backline, e, spot))
+      local move, why = way.go(order, cid, e, way.place_stand(order.backline, e, spot))
+      note_step(order, cid, i, move)
+      return move, why
     end
     local move, why = at_spot(order, cid, e, i)
     if move == false and forward then
       spot.dropped = true -- (a turret inside the nest is optional: never the order's end)
       log(string.format("[ai-companion] backline: #%d's spot inside the nest dropped: %s", cid, why))
     elseif move ~= nil then
+      note_step(order, cid, i, move)
       return move, why
     end
   end
@@ -367,7 +386,7 @@ function M.place_move(order, cid, e, forward)
   if forward then
     return nil
   end
-  return arm(order, cid, e)
+  return rearm.fill(order, cid, e)
 end
 
 function M.placed(order, forward)
@@ -379,10 +398,10 @@ function M.placed(order, forward)
   return true
 end
 
--- Whether a backline turret `rec` of `backline` stands armed (combat_tools.armed): no forward or
+-- Whether a backline turret `rec` of the order stands armed (combat_tools.armed): no forward or
 -- moving one, nor one she leaves behind.
-local function armed_one(backline, rec)
-  local spot = rec.spot and backline.spots[rec.spot] -- (none: one adopted from an earlier order)
+function M.armed_one(order, rec)
+  local spot = rec.spot and order.backline.spots[rec.spot] -- (none: one adopted from an earlier order)
   return not ((spot and spot.forward) or rec.move or rec.left) and tools.armed(rec.turret)
 end
 
@@ -404,7 +423,7 @@ function M.armed(order)
     return false
   end
   for _, rec in ipairs(order.placed or {}) do
-    if armed_one(backline, rec) then
+    if M.armed_one(order, rec) then
       order.was_armed = true
       return true
     end
@@ -430,10 +449,7 @@ end
 -- What she holds of the turret and its ammo (her main inventory and her ammo slots: a picked-up
 -- magazine may go to either).
 local function counts(e, ammo)
-  local main = e.get_main_inventory()
-  local slots = e.get_inventory(defines.inventory.character_ammo)
-  local held = ammo and main.get_item_count(ammo) + (slots and slots.get_item_count(ammo) or 0) or 0
-  return main.get_item_count(tools.TURRET), held
+  return e.get_main_inventory().get_item_count(tools.TURRET), ammo and load.held(e, ammo) or 0
 end
 
 -- The ammo a placed turret holds: the backline's, else (one adopted by an order with no backline)

@@ -153,9 +153,12 @@ local function other_worms(order, worm)
   return others
 end
 
+function M.clear_of(e, worm)
+  return threat.structure_reach(worm.name, e) + u.ARRIVE + threat.look_run(e)
+end
+
 function M.leave(order, cid, e, target)
-  local clear = target.type == "turret"
-    and threat.structure_reach(target.name, e) + u.ARRIVE + threat.look_run(e)
+  local clear = target.type == "turret" and M.clear_of(e, target)
   if not clear or u.distance(e.position, target.position) > clear then
     return nil
   end

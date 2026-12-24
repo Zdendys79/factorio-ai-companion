@@ -13,7 +13,7 @@
 -- - place_stand(backline, e, spot): ... where she places or fills a turret from, in her reach of it even
 --   where her walk ends its arrival short of a stand moved as far;
 -- - toward(backline, from, target): her next waypoint from `from` to `target`: `target` when the
---   straight leg keeps off the arc's inside -- its radius less ARRIVE, `target`'s own distance where it
+--   straight leg keeps off the arc's inside -- its radius, `target`'s own distance where it
 --   lies nearer --, else a point ARRIVE outside the arc, as far round toward `target` as a leg that
 --   comes no nearer than that, or than where she stands inside it, leads: always farther from her than
 --   her walk's arrival, so no waypoint is reached before it is walked to; then the sense it leads round
@@ -23,13 +23,14 @@
 -- - enters(e, route, skip): the first seen structure whose keep-off a leg of `route` enters for her body
 --   `e`, those of `skip` (unit -> true) aside, or nil; own_spawners(order): the order's own spawners as
 --   such a `skip` -- its backline stands inside their danger by design;
+-- - under_way(backline, leg, e, stand): whether her leg to leg.point, on her way to `stand`, goes on;
 -- - walk_to(order, cid, e, stand): her walk to `stand` by those waypoints, each kept until her walk to
 --   it ended or the leg to it would take her inside the arc (order.walking[cid]: one asked anew at every
 --   look drops its route each time). A waypoint or stand her walk to gave up, or ended short of, sends
 --   her the other way round, and no such waypoint is walked to again in the order; false and the walks'
 --   own ends once both ways failed; third, as she turns, {points, lost}: the other way and the ticks the
---   failed walk took. A walk that has not moved her for STALL_TICKS is told once as her hold, with the
---   walk's own state;
+--   failed walk took. A walk that has brought her no nearer along her way for STALL_TICKS of looks at it
+--   without a break has failed too, told with its own state: to and fro at one place is no way;
 -- - go(order, cid, e, stand): walk_to as the order's: the other way round refused where it enters a
 --   danger, else the order's deadline moved on by it (it was reckoned by the shorter way);
 -- - waits(order, cid, e, why): her stand while she waits for `why` (B1: every hold of the placing
@@ -44,9 +45,10 @@ local still_line = require("commands.combat_still_line")
 local threat = require("commands.combat_threat")
 local walks = require("commands.walk")
 
-local MOVED = 0.5 -- tiles: a smaller change of her place while she walks is no move
-local STALL_TICKS = 600 -- ticks: a walk that has not moved her this long holds her (told)
+local NEARER = 0.5 -- tiles: her way left grown shorter by less is no progress
+local STALL_TICKS = 600 -- ticks: a walk that has brought her no nearer this long has failed
 local SWERVE = 1 -- tiles: her walk's own steps aside bring a kept leg no nearer the nest than this
+local ROUNDING = 0.01 -- tiles: a leg that ends at the distance kept comes no nearer than it
 local ROUTE_LEGS = 16 -- the most legs of a walk round an arc (a whole circle takes fewer)
 
 local M = {}
@@ -68,7 +70,7 @@ end
 
 -- How far off the arc's centre a walk to `target` keeps.
 local function keep_of(backline, target)
-  return math.min(backline.radius, u.distance(backline.centre, target)) - u.ARRIVE
+  return math.min(backline.radius, u.distance(backline.centre, target))
 end
 
 -- How near the leg `from` -> `to` comes to `centre`.
@@ -87,7 +89,7 @@ function M.toward(backline, from, target, side)
   local long = side ~= nil and side ~= sense
   if long then
     turn, sense = turn + side * 2 * math.pi, side
-  elseif nearest(centre, from, target) >= keep then
+  elseif nearest(centre, from, target) >= keep - ROUNDING then
     return target, sense, false
   end
   local most = tangent(keep, u.distance(centre, from)) + tangent(keep, out)
@@ -161,7 +163,7 @@ end
 
 -- Whether her leg goes on as it was set: she is not there yet, and from where she stands now it still
 -- keeps off the arc's inside (from inside it: comes no nearer the nest than she is).
-local function under_way(backline, leg, e, stand)
+function M.under_way(backline, leg, e, stand)
   local centre, from = backline.centre, e.position
   local keep = math.min(keep_of(backline, stand), u.distance(centre, from)) - SWERVE
   return u.distance(from, leg.point) > u.ARRIVE and nearest(centre, from, leg.point) >= keep
@@ -169,11 +171,29 @@ end
 
 -- Her walk to `stand` begun: the shorter way first, no way failed yet; the one under way goes on.
 local function begin(walking, cid, e, stand)
-  if not (walking.stand and u.distance(walking.stand, stand) < u.ARRIVE) then
+  local same = walking.stand and u.distance(walking.stand, stand) < u.ARRIVE
+  if not same or walking.refused and u.distance(walking.refused, e.position) > u.ARRIVE then
     bury(walking, in_vain(walking.leg, cid, e, stand))
-    walking.leg, walking.side, walking.failed = nil, nil, nil
+    walking.leg, walking.side, walking.failed, walking.refused, walking.left = nil, nil, nil, nil, nil
   end
   walking.stand = stand
+end
+
+-- Why the walk under way leads nowhere, or nil: at every look since walking.since no shorter way was left to
+-- its stand than walking.left. A look missed (she fought, fled or waited) starts the time anew.
+local function stalled(backline, walking, cid, e)
+  local left = walks.way_length(e.position, M.route(backline, e.position, walking.stand, walking.side))
+  local broken = not walking.look or game.tick - walking.look >= 2 * threat.LOOK_TICKS
+  walking.look = game.tick
+  if broken or not walking.left or left < walking.left - NEARER then
+    walking.left, walking.since = left, game.tick
+    return nil
+  elseif game.tick - walking.since < STALL_TICKS then
+    return nil
+  end
+  local stand = walking.stand
+  local text = "her walk to (%.1f,%.1f) has brought her no nearer than %.0f tiles since tick %d: %s"
+  return string.format(text, stand.x, stand.y, walking.left, walking.since, still_line.walk_of(cid))
 end
 
 -- Her next point on the way to walking.stand (module header: walk_to), kept as walking.leg = {point,
@@ -183,19 +203,29 @@ local function leg_to(backline, walking, cid, e)
   local point, sense, long = M.toward(backline, e.position, stand, walking.side)
   walking.side = long and walking.side or nil
   local why, failed_sense = barred(walking, cid, e, point, sense)
+  if not why then
+    why, failed_sense = stalled(backline, walking, cid, e), sense
+  end
   if why and walking.failed then
+    walking.refused = { x = e.position.x, y = e.position.y }
     return nil, walking.failed .. "; the other way round: " .. why
   elseif why then
-    walking.failed, walking.side, walking.leg = why, -failed_sense, nil
+    walking.failed, walking.side, walking.leg, walking.left = why, -failed_sense, nil, nil
     return leg_to(backline, walking, cid, e)
   end
   local last = point == stand
-  if not last and leg and not leg.last and under_way(backline, leg, e, stand) then
+  if not last and leg and not leg.last and M.under_way(backline, leg, e, stand) then
     return leg.point
   end
   local goes_on = leg and u.distance(leg.point, point) < u.ARRIVE
   walking.leg = { point = point, sense = sense, last = last, since = goes_on and leg.since or game.tick }
   return point
+end
+
+-- The walk refused for a danger on its other way: asked for again that danger is looked at again (the
+-- waypoints no walk leads to stay known; a walk both ways of which failed stays refused where she stands).
+local function forget(walking)
+  walking.stand, walking.leg, walking.side, walking.failed, walking.left = nil, nil, nil, nil, nil
 end
 
 function M.waits(order, cid, e, why)
@@ -212,15 +242,8 @@ function M.walk_to(order, cid, e, stand)
   order.walking = order.walking or {}
   order.walking[cid] = order.walking[cid] or {}
   local last = order.walking[cid]
-  if walks.moved_since(last, e.position, MOVED) then
-    last.told = nil
-    if order.waits then
-      order.waits[cid] = nil
-    end
-  elseif game.tick - last.since >= STALL_TICKS and not last.told then
-    last.told = true
-    M.waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her since tick %d: %s",
-      stand.x, stand.y, last.since, still_line.walk_of(cid)))
+  if order.waits then
+    order.waits[cid] = nil -- (she walks on)
   end
   begin(last, cid, e, { x = stand.x, y = stand.y })
   local tried, leg = last.failed, last.leg
@@ -242,11 +265,18 @@ function M.go(order, cid, e, stand)
   local failed = order.walking[cid].failed
   local rec = M.enters(e, turned.points, M.own_spawners(order))
   if rec then
+    forget(order.walking[cid])
     local text = "%s; the other way round enters the reach of %s at (%.0f,%.0f)"
     return false, string.format(text, failed, rec.name, rec.x, rec.y)
   end
-  local run = walks.way_length(e.position, turned.points) / threat.run_speed(e)
-  order.deadline = order.deadline + turned.lost + math.ceil(threat.WALK_SLACK * run)
+  local walking = order.walking[cid]
+  walking.longer = walking.longer or {}
+  local key = string.format("%.0f,%.0f", stand.x, stand.y)
+  if not walking.longer[key] then -- (once for a stand: a bound renewed at each try would be none)
+    walking.longer[key] = true
+    local run = walks.way_length(e.position, turned.points) / threat.run_speed(e)
+    order.deadline = order.deadline + turned.lost + math.ceil(threat.WALK_SLACK * run)
+  end
   log(string.format("[ai-companion] backline: #%d goes the other way round: %s", cid, failed))
   return move
 end

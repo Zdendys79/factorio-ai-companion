@@ -19,7 +19,7 @@
 --   wait    -- at a refuge, a unit of a group she cannot kill sees her: she circles the refuge till one is
 --              in her reach (engage), none sees her (heal) or none came in their pursuit time (idle)
 --   heal    -- read as out of a fight: until health >= HEAL_SHARE (after a flight from a group she
---              could not kill, also QUIET_TICKS with none in that read)
+--              could not kill also QUIET_TICKS with none in that read; at an armed backline while they come)
 --   storage.combat_loop[cid] = {state, since, deadline, why, target, step, flight, renewals, ...}
 --   storage.combat_counts[cid] = {engage, flee, heal, late, hold}: the fights' tally the tests read
 local u = require("commands.init")
@@ -33,6 +33,7 @@ local errand = require("commands.combat_errand")
 local stranded = require("commands.combat_stranded")
 local recall = require("commands.home_recall")
 local dodge = require("commands.combat_dodge")
+local chasers = require("commands.combat_chasers")
 local rule = require("commands.combat_engage_rule")
 local allies = require("commands.combat_allies")
 local check = require("commands.combat_flight_check")
@@ -98,7 +99,7 @@ end
 -- she could not kill and fled; the bounds' starts and her disengage (B2: the total counts); low -- her
 -- lowest health (a heal's end tells "healed" only after a wound); came -- a unit saw her (no calm resume)
 local CARRIED = { "seen", "fled", "renewals", "held", "failed", "arcs_since", "disengaged", "refuge_since",
-  "low", "came" }
+  "low", "came", "behind" }
 
 -- Her fight in `state` (counted and logged when it changes; `about` and `why` for the log).
 local function enter(cid, e, state, deadline, about, why)
@@ -248,7 +249,7 @@ end
 -- goes on at once, what she watches no reason again until nearer (threat_course.passed).
 local function heal(cid, e, group)
   local rec = records()[cid]
-  local quiet_until = rec and rec.fled and (rec.seen or 0) + M.QUIET_TICKS or 0
+  local quiet_until = chasers.waits(e, rec, nest_clear.backed(cid)) and (rec.seen or 0) + M.QUIET_TICKS or 0
   local calm_now = rest.calm(rec, e, group)
   if calm_now then
     course.passed(cid, e)
@@ -310,7 +311,7 @@ local function flee_on(cid, e, rec, group, nums, kit)
   local flight = rec.flight
   check.route_told(cid, e, rec)
   rule.shoot(cid, e, rec, group, nums)
-  if flight_way.refuge_lost(e, flight, group, nest_clear.backed(cid), M.STAND)
+  if flight_way.refuge_lost(e, rec, group, nest_clear.backed(cid), M.STAND)
     or check.route_bends(e, flight, group) then
     flight.refuge, flight.goal = nil, nil -- (nothing holds it, or the way there leads to the units: away)
     return flee(cid, e, group, flight.why)
@@ -570,7 +571,6 @@ function M.tick()
   end
   for cid, c in pairs(storage.companions) do
     local e = c.entity
-    -- (a peaceful map: no unit attacks unprovoked, and her shots would provoke it)
     if M.role(c) and e and e.valid and not e.surface.peaceful_mode then
       if looks then
         look(cid, c)
@@ -580,13 +580,13 @@ function M.tick()
       recall.clear(cid, "guard")
       stranded.clear(cid)
       if M.busy(cid) or nest_clear.owns(cid) then
-        M.stop(cid, e) -- (dead, a role that does not fight, or the map turned peaceful)
+        M.stop(cid, e) -- (dead, no fighting role, or a peaceful map)
       end
     end
   end
 end
 
--- The loop stopped for `cid` (her stop command, or no fight possible any more).
+-- The loop stopped for `cid` (stop command, or no fight possible).
 function M.stop(cid, e)
   stand.release(cid)
   nest_clear.interrupt(cid, storage.companions and storage.companions[cid], "stopped")

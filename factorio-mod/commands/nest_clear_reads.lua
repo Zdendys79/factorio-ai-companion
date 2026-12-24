@@ -9,10 +9,12 @@
 -- of it: half a look's run in one of the last two looks (asked at every look, her place read there alone)
 -- ({[unit] = true}; standing, blocked, walking straight, or a neighbour's spit on her, is a threat:
 -- combat_worm_hit),
+-- lets_rest(cid, e, group) (while her order's backline is set: units of the nest at home, none in its own
+-- reach of a member or of a turret set -- her shot at them wakes the nest),
 -- fights_nest(cid) (whether her order is in its nest's fight, no camp's),
 -- unroused(cid, e, group) (also in the lure at the backline's home: units that stayed home),
--- at_nest(cid, e, group) (whether her order attacks the nest's structures -- not the lure, whose units come
--- to the turrets -- and `group` is the nest's own at home),
+-- at_nest(cid, e, group) (whether her order attacks the nest's structures and `group` is the nest's own at
+-- home; not in the lure: she fights those she kills where they rest, fewer rounds and fewer bred meanwhile),
 -- backed(cid)
 -- (her order's backline's home once it stands armed: her flights' refuge), lined(cid) (whether her order
 -- has a backline at all: its turrets are kept for it, no stand of her own), luring(cid),
@@ -55,6 +57,7 @@ local backline_load = require("commands.nest_backline_load")
 local forward_rule = require("commands.nest_backline_forward")
 local place = require("commands.nest_backline_place")
 local fight = require("commands.nest_fight")
+local lures = require("commands.nest_lure")
 local flight_way = require("commands.combat_flight")
 local roam_members = require("commands.roam_members")
 local units_judge = require("commands.nest_units_judge")
@@ -62,6 +65,10 @@ local crowds = require("commands.nest_crowd")
 local gathering = require("commands.nest_gather")
 local tools = require("commands.combat_tools")
 local backline_rule = require("commands.nest_backline")
+
+-- The tiles between two looks from which she moved: half a look's run at her slowest (0.4: her shots and a
+-- worm's acid slow her together to 0.18 of her speed) -- her speed at the look itself may be back to full.
+local STEPPED = 0.2
 
 local M = {}
 
@@ -93,7 +100,7 @@ function M.fought_worm(cid, e, engaged)
   end
   if step.tick ~= game.tick then
     local at = { x = e.position.x, y = e.position.y }
-    local moved = step.at ~= nil and u.distance(step.at, at) >= threat.look_run(e) / 2
+    local moved = step.at ~= nil and u.distance(step.at, at) >= STEPPED
     if moved and is_fresh(step.tick) and (engaged or not step.line) then
       step.moving = game.tick
     end
@@ -391,14 +398,38 @@ function M.unroused(cid, e, group)
   return lure and M.expected(cid, group) and fight.at_home(order, e, group)
 end
 
+local function placing(cid)
+  local order = order_of(cid)
+  return order ~= nil and order.phase == "backline"
+end
+
+-- Whether a unit of `group` is within its own reach of a member's body or of a turret set for the order.
+local function strikes(order, group)
+  local at = {}
+  for member in pairs(order.members) do
+    local c = storage.companions and storage.companions[member]
+    at[#at + 1] = c and c.entity and c.entity.valid and c.entity.position or nil
+  end
+  for _, rec in ipairs(order.placed or {}) do
+    at[#at + 1] = rec.turret.valid and rec.turret.position or nil
+  end
+  for _, one in ipairs(group.units) do
+    for _, body in ipairs(at) do
+      if u.distance(one.entity.position, body) <= (one.row.range or 0) + u.ARRIVE then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+function M.lets_rest(cid, e, group)
+  return placing(cid) and M.unroused(cid, e, group) and not strikes(order_of(cid), group)
+end
+
 function M.fights_nest(cid)
   local order = order_of(cid)
   return order ~= nil and order.phase == "fight" and not order.camp
-end
-
-function M.at_nest(cid, e, group)
-  local order = order_of(cid)
-  return M.fights_nest(cid) and fight.stage(order) ~= "units" and fight.at_home(order, e, group)
 end
 
 function M.backed(cid)
@@ -415,6 +446,30 @@ end
 function M.luring(cid)
   local order = order_of(cid)
   return order ~= nil and order.phase == "fight" and fight.stage(order) == "units"
+end
+
+-- Whether a unit of `group` stands in the fire of an armed turret of the backline: it came there.
+local function at_turrets(order, e, group)
+  local range = tools.turret(e.force, order.backline.ammo).range
+  for _, rec in ipairs(order.placed or {}) do
+    for _, one in ipairs(place.armed_one(order, rec) and group.units or {}) do
+      if u.distance(one.entity.position, rec.turret.position) <= range then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Whether she is out to lure the nest's units and `group` has not left its home: she has to shoot first.
+function M.to_rouse(cid, e, group)
+  local order = order_of(cid)
+  return M.luring(cid) and not lures.has_shot(order, cid) and fight.at_home(order, e, group)
+    and not at_turrets(order, e, group)
+end
+
+function M.at_nest(cid, e, group)
+  return M.fights_nest(cid) and not M.luring(cid) and fight.at_home(order_of(cid), e, group)
 end
 
 function M.round(cid, e, reach)

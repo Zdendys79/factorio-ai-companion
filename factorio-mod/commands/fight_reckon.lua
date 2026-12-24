@@ -152,6 +152,7 @@ function M.nest(x, y)
     return { why = group[1] and "no nest" or "no companion" }
   end
   local parts, evo, near, beside = read.parts, read.evo, read.near, read.beside
+  near = beside and backline_rule.grown(parts, near) or near -- (as its judge sized the backline)
   local count = units.fought(parts, near)
   local pack = pack_on(group, parts, evo, near, count, beside)
   local seconds, unwon = safety.fight_seconds(group, parts, evo, near.strength)
