@@ -9,7 +9,7 @@
 --     chunks within GENERATE_RADIUS round her are generated (as round a player) so she can walk on;
 --   * a working radar sees its 7x7 chunks (max_distance_of_nearby_sector_revealed 3) and scans one
 --     further chunk out to 14 (max_distance_of_sector_revealed) every SECTOR_TICKS (10 MJ a sector
---     at 300 kW), nearest first.
+--     at 300 kW), nearest first; at low power at half that rate.
 -- The map is shared (Zdendys: what Nyara, Serine and the radars have found is shown to every
 -- player, and what a player has found counts as seen for them): a chunk newly seen by a
 -- companion or a radar is also charted for the force "player" (a player's map shows it) -- the
@@ -174,20 +174,39 @@ local function see_round_player(pl)
   end
 end
 
+-- whether the chunk (cx, cy) holds ground of `surface` (a map may have an edge: its width and height)
+local function on_map(surface, cx, cy)
+  local size = surface.map_gen_settings
+  local function inside(c, extent)
+    return extent == 0 or c * 32 < extent / 2 and (c + 1) * 32 > -extent / 2
+  end
+  return inside(cx, size.width or 0) and inside(cy, size.height or 0)
+end
+
+-- whether radar `r` scans now: its near chunks are in sight then
+local function scans(r)
+  return r.status == defines.entity_status.working or r.status == defines.entity_status.low_power
+end
+
+-- the ticks radar `r` takes for one sector now
+local function sector_ticks(r)
+  return M.SECTOR_TICKS * (r.status == defines.entity_status.low_power and 2 or 1)
+end
+
 -- a radar's sector scan: the next far chunk not yet seen (a sector already seen costs no scan;
 -- the next one is generated first, then booked: the scan moves on when it is)
 local function scan_sector(r, seen, cx, cy, st)
   local offs = offsets()
-  st.next = game.tick + M.SECTOR_TICKS -- (every sector seen: looked at again then)
+  st.next = game.tick + sector_ticks(r) -- (every sector seen too: looked at again then)
   for _ = 1, #offs do
     local o = offs[(st.i % #offs) + 1]
     local k = (cx + o[1]) .. "," .. (cy + o[2])
-    if not seen[k] then
+    if not seen[k] and on_map(r.surface, cx + o[1], cy + o[2]) then
       if mark(r.surface, seen, cx + o[1], cy + o[2], 0) then
         st.i = (st.i % #offs) + 1
-        st.next = game.tick + M.SECTOR_TICKS
       else
         r.surface.request_to_generate_chunks({ (cx + o[1]) * 32 + 16, (cy + o[2]) * 32 + 16 }, 0)
+        st.next = game.tick -- (booked once it is generated: the same sector, no second scan)
       end
       return
     end
@@ -195,7 +214,7 @@ local function scan_sector(r, seen, cx, cy, st)
   end
 end
 
--- a working radar sees its near chunks and, every SECTOR_TICKS, one far sector
+-- a scanning radar sees its near chunks and, every SECTOR_TICKS, one far sector
 local function see_by_radar(r)
   local seen = book(r.surface.index)
   local cx, cy = math.floor(r.position.x / 32), math.floor(r.position.y / 32)
@@ -226,7 +245,7 @@ function M.tick()
   end
   storage.radar_scan = storage.radar_scan or {}
   for _, r in pairs(radars()) do
-    if r.valid and r.status == defines.entity_status.working then
+    if r.valid and scans(r) then
       see_by_radar(r)
     end
   end
@@ -247,7 +266,7 @@ function M.sights()
     end
   end
   for _, r in pairs(radars()) do
-    if r.valid and r.status == defines.entity_status.working then
+    if r.valid and scans(r) then
       add(r, M.RADAR_NEAR_R, true)
     end
   end
@@ -348,7 +367,32 @@ function M.seen_goal(si, from, goal)
   return far and cut or nil
 end
 
+-- What the radar at (x, y) on surface `si` has left to find: "status,sectors in its range never seen",
+-- or "gone" when none stands there. A sector counts until it is seen, generated or not: what was never
+-- shown may hold what it is run for (none off the map: on_map).
+function M.radar_left(si, x, y)
+  local r = game.surfaces[si].find_entity("radar", { x, y })
+  if not r then
+    return "gone"
+  end
+  local seen, left = book(si), 0
+  local cx, cy = math.floor(r.position.x / 32), math.floor(r.position.y / 32)
+  for i = cx - M.RADAR_FAR_R, cx + M.RADAR_FAR_R do
+    for j = cy - M.RADAR_FAR_R, cy + M.RADAR_FAR_R do
+      left = left + ((seen[i .. "," .. j] or not on_map(r.surface, i, j)) and 0 or 1)
+    end
+  end
+  local names = {}
+  for name, id in pairs(defines.entity_status) do
+    names[id] = name
+  end
+  return (names[r.status] or "?") .. "," .. left
+end
+
 remote.add_interface("fac_seen", {
+  radar_left = function(si, x, y)
+    return M.radar_left(si, x, y)
+  end,
   is_seen = function(si, x, y)
     return M.is_seen(si, x, y)
   end,

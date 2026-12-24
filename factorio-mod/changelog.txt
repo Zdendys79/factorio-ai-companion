@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.369
+  Changes:
+    - A radar shows the companions a new sector every 33 seconds, as in the game; before, each sector took it twice as long. At
+      low power it goes on at half that rate; before, it showed nothing.
+    - What a radar has left to find is counted from what was seen, not from what the game has generated.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.368
   Changes:
     - A gun turret a player loaded with uranium rounds counts as loaded and keeps them.
