@@ -16,12 +16,12 @@
 --   whose sight she stands, too -- by the points nest_gather.detours tries; combat_flight.exposure
 --   summed over the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks) --
 --   from an outlying building of the base too (home is the one home test, combat_defend.at_home);
---   a waypoint counts as reached at the spot the walker moved it to (nest_gather.reached); a walk
+--   a waypoint counts as reached at the spot the walker moved it to (nest_arrival.reached); a walk
 --   given up drops its way (its waypoint, its last one too, kept as a place, below: the next least
 --   exposed way, or none); the way walked to its end ends the stranding -- her call only the home
 --   test ends (combat_defend.at_home);
 --   A way met by units she flees from is no way on: at the flight (fled) the units' place is kept
---   (their centre, their spread plus their sight: roam_book.names_of) and her way dropped,
+--   (their centre, their spread plus their sight: roam_members.names_of) and her way dropped,
 --   planned again from where she stands once the flight is over (their place booked meanwhile,
 --   roam_book: its exposure counted) -- never a way whose leg enters a kept place; units fled
 --   from again within a kept place are told once as a [HOLD FAULT] (the same units again:
@@ -52,8 +52,9 @@
 local u = require("commands.init")
 local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
+local arrival = require("commands.nest_arrival")
 local ground = require("commands.combat_flight_ground")
-local roam_book = require("commands.roam_book")
+local roam_members = require("commands.roam_members")
 local recall = require("commands.home_recall")
 local walks = require("commands.walk")
 
@@ -140,13 +141,13 @@ end
 -- Her next waypoint on the way `rec.ways` (module header: reached, given up, walked to its end).
 local function follow(cid, e, rec)
   local function reached(point)
-    return gathering.reached(cid, e, point)
+    return arrival.reached(cid, e, point)
   end
   local at = walks.next_point(rec.ways, reached)
   if reached(at) then
     M.clear(cid) -- (walked to its end: the home test ends her call)
     return nil
-  elseif gathering.ended_at(cid, at) then -- (given up: a kept place, the next way at her next look)
+  elseif arrival.ended_at(cid, at) then -- (given up: a kept place, the next way at her next look)
     keep(rec, at, u.ARRIVE)
     return nil
   end
@@ -246,7 +247,7 @@ function M.fled(cid, e, group)
       fault(rec, e, "again", "fled again from the same units on her way home: another way taken")
     end
   end
-  local _, sight = roam_book.names_of(group)
+  local _, sight = roam_members.names_of(group)
   keep(rec, group, (group.spread or 0) + sight)
 end
 

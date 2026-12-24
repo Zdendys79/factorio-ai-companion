@@ -17,7 +17,8 @@
 --
 -- /fac_threats [since_tick [id,id... [x,y]]] -> {base = {x, y}, attacks = {{id, surface, x, y,
 --                               hx, hy, sx, sy, wave, began, first, last, over, damage, kinds,
---                               lost, ruins, turrets}}, gone, guards}:
+--                               raided (raided), by_camps ({[camp id] = the last tick its units
+--                               struck}), lost, ruins, turrets}}, gone, guards}:
 --                               each attack whose last hit came after since_tick (at most
 --                               REPLY_MAX, the newest) and every attack asked by id (the ones the
 --                               controller holds open: always answered; gone: those asked the
@@ -41,6 +42,11 @@
 -- wave_on_way(si, a, b, margin) -> the same for any point of the straight way from a to b
 -- hot(si, keep)                 -> the attack record hitting surface si now, the newest (of those
 --                                  keep(rec) takes, when given), or nil
+-- raided(rec)                   -> the last tick a unit of no camp (roam_book.camp_with, asked now: one that
+--                                  joined a camp since is the camp's) struck in the attack `rec` -- a real
+--                                  wave, no camp's own attack --, or nil: the one answer to whose
+--                                  attack it is. A camp's order goes on and is given while only camps
+--                                  strike (clear_progress.base_hit; Python: defence_wave)
 -- wave_of(id)                   -> the wave attack `id` belongs to: the id of its first attack
 local u = require("commands.init")
 local geometry = require("commands.geometry")
@@ -52,6 +58,7 @@ local combat_threat = require("commands.combat_threat")
 local command_args = require("commands.command_args")
 local guard_need = require("commands.guard_need")
 local nest_waves = require("commands.nest_waves")
+local roam_book = require("commands.roam_book")
 local kinds = require("commands.entity_kinds")
 local Fit = require("commands.recipe_fit")
 
@@ -154,6 +161,7 @@ local function attack_on(e)
     kinds = {},
     lost = {},
     ruins = {},
+    by_camps = {},
   }
   geometry.widen(rec, e.position.x, e.position.y)
   b.attacks[rec.id] = rec
@@ -265,12 +273,37 @@ local function note_source(rec, ev)
   end
 end
 
+-- Whose unit struck last noted in the attack `rec`: a camp's that books it (`by_camps`), else its own
+-- (`raider`) -- a worm is neither.
+local function note_striker(rec, unit)
+  if unit.type ~= "unit" then
+    return
+  end
+  local camp = roam_book.camp_with(unit)
+  if not camp then
+    rec.raider = { unit = unit, tick = game.tick }
+    return
+  end
+  rec.by_camps = rec.by_camps or {}
+  rec.by_camps[tostring(camp)] = game.tick
+end
+
+function M.raided(rec)
+  local raider = rec.raider
+  if not raider then
+    return nil
+  end
+  local booked = raider.unit.valid and roam_book.camp_with(raider.unit)
+  return not booked and raider.tick or nil
+end
+
 -- on_entity_damaged (filtered by DAMAGE_FILTERS).
 function M.on_damaged(ev)
   local rec = (ev.final_damage_amount or 0) > 0 and enemy_hit(ev) or nil
   if rec then
     local kind = attacker(ev)
     note_source(rec, ev)
+    note_striker(rec, ev.cause)
     rec.kinds[kind] = (rec.kinds[kind] or 0) + 1
     rec.damage = rec.damage + ev.final_damage_amount
     rec.last = game.tick
@@ -419,6 +452,8 @@ local function reply_of(rec)
     began = rec.began,
     first = rec.first,
     last = rec.last,
+    raided = M.raided(rec),
+    by_camps = rec.by_camps,
     over = over,
     damage = math.floor(rec.damage + 0.5),
     kinds = rec.kinds,

@@ -11,6 +11,9 @@
 -- - known_margin(e), known(e, q): known ground;
 -- - samples(from, to): the points of a straight way after its start, SAMPLE_STEP apart at most;
 -- - threat_to(e, q, units, waves, from): the threat on her straight way to `q` (way_threat);
+-- - bends(e, route, q, units): whether the route `route` ({x, y}...) found to `q` leads nearer to one of
+--   `units` than the straight way it was chosen by, past ROUTE_GRID: a way round a lake or a building
+--   may lead across the front of what she flees from;
 -- - way_clear(e, q, from), exposure(e, q, from): a way's safety;
 -- - way_enters(e, points, walk): the seen structure or booked group a way enters -- the one exact
 --   test every planner of a way asks, leg by leg: nest_on_leg, then group_on_leg;
@@ -53,6 +56,7 @@ local seen_map = require("commands.seen_map")
 
 local M = {}
 
+M.ROUTE_GRID = 2 -- tiles a route found strays off its line by the path grid alone
 M.SAMPLE_STEP = 16 -- tiles between two points of a way looked at for its threat (under the
 -- smallest reach of a structure: a small worm's 25 + 2)
 
@@ -198,6 +202,23 @@ end
 function M.threat_to(e, q, units, waves, from)
   local p = from or e.position
   return u.distance(p, q) > 0 and way_threat(e, p, q, units, waves) or 0
+end
+
+-- How near any of `points` comes to one of `units`.
+local function nearest_on(points, units)
+  local nearest = math.huge
+  for _, q in ipairs(points) do
+    for _, one in ipairs(units) do
+      nearest = math.min(nearest, one.entity.valid and u.distance(one.entity.position, q) or math.huge)
+    end
+  end
+  return nearest
+end
+
+function M.bends(e, route, q, units)
+  local straight = M.samples(e.position, q)
+  straight[#straight + 1] = e.position
+  return nearest_on(route, units) < nearest_on(straight, units) - M.ROUTE_GRID
 end
 
 -- Whether the straight way from where she stands -- or `from` -- to `q` is safe ground off every

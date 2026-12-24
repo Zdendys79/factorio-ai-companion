@@ -6,12 +6,15 @@
 -- her arms (upkeep.set_arms_only) while she charts. When every companion with upkeep on was away
 -- or fighting -- a nest clearing far out -- nobody fuelled a burner or emptied a full furnace, and
 -- the base's plates stopped while the scout, free, served nothing. While a plate or the coal has no
--- maker, its restart takes the builder's time from the hand upkeep, and charting gains nothing.
+-- maker, its restart takes the builder's time from the hand upkeep, and charting gains nothing. And
+-- while she builds for the base, to the end of her last task, she is a helper as any other: its upkeep,
+-- and the put-away of what her builds leave with her, are hers too.
 -- What:
 -- - due(cid): whether the arms-only companion `cid` does the whole upkeep now -- she is in no fight
 --   herself and every companion with upkeep on is unable (in a fight, away from the base:
 --   arms_ready.at_base -- a clearing's backline is no base --, or dead), or the restart of an item
---   nobody makes is open (dead_restart.items); once begun it lasts KEEP_TICKS past the last scan that
+--   nobody makes is open (dead_restart.items), or she builds or finishes a build
+--   (scout_builds.works); once begun it lasts KEEP_TICKS past the last scan that
 --   found it due (no switching at each short fight); logged when it begins.
 -- - ended(cid): whether her stand-in ended at this scan (logged): her upkeep's tasks are then
 --   stopped as an arms-only companion's (upkeep.lua).
@@ -21,6 +24,7 @@
 local combat_loop = require("commands.combat_loop")
 local arms_ready = require("commands.arms_ready")
 local dead_restart = require("commands.dead_restart")
+local scout_builds = require("commands.scout_builds")
 local u = require("commands.init")
 
 local M = {}
@@ -61,6 +65,9 @@ local function why_due(cid)
   end
   if nobody_serves() then
     return "every companion with upkeep on is away or fighting"
+  end
+  if scout_builds.works(cid) then
+    return "she builds for the base"
   end
   local dead = dead_restart.items()
   return #dead > 0 and "nobody makes " .. table.concat(dead, ", ") .. ", its restart is open" or nil

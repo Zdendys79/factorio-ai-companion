@@ -9,11 +9,17 @@
 -- What:
 -- - stage(order): "units" while a live unit stands in the nest's area (nest_gather.nest_area) and
 --   the order has a backline; else "worms" while a worm stands, else "spawners"; nil once none;
--- - move(order, cid, e, nums): her next move in the fight phase of nest_clear's step --
+-- - heals(order): whether a member of the order rests from its fight now -- in her loop's heal, or healing
+--   first at its home (heal_first) --; held(order, cid, e): whether another member does, flees or waits
+--   at a refuge, or stands apart from her body `e` (apart): the attack is the group's, never one's
+--   alone, one's flight or heal holds it for all (P28);
+-- - move(order, cid, e, nums): her next move in the fight phase of nest_clear's step -- held: at the
+--   home;
 --   with no structure standing she picks up her turrets (nest_backline_place.pickup), else stands;
 --   below the reserve (or what leaving the standing worms' reach costs her) she flees;
---   "units": the lure -- healed first (HEAL_SHARE, at the backline's home; not healed within
---   combat_threat.heal_ticks, the order ends: the units keep her from healing); her walk to her
+--   healed first out of the target's reach (HEAL_SHARE, at the home; not healed within
+--   combat_threat.heal_ticks, the order ends: the units keep her from healing);
+--   "units": the lure -- healed first wherever she stands; her walk to her
 --   gun's range of the live unit nearest the backline, on its line towards the backline's home
 --   and off every standing worm's keep-off; her combat loop then shoots and flees to the
 --   backline's turrets (combat_loop decide: `luring`); a unit she cannot reach so is passed, none
@@ -26,8 +32,8 @@
 --   with none) -- a worm circled: the next of the plan's kill order, the outermost first --, every
 --   member at the same one; a worm by its technique (commands/nest_worm_fight
 --   .lua: circling or grenades), false and why when it has none; a spawner from her stand at her
---   gun's range less her walk's arrival, healed before she walks into its reach;
---   a camp's order: to its centre, fled from below the reserve;
+--   gun's range less her walk's arrival;
+--   a camp's order: camp_move;
 -- - units_of(order): the live units in the nest's area that stand in sight (seen_map.seen_units);
 --   left(order): its structures standing;
 -- - at_home(order, e, group): whether every unit of `group` (combat_threat.read) stands within a
@@ -38,6 +44,8 @@
 local u = require("commands.init")
 local seen_map = require("commands.seen_map")
 local nest_book = require("commands.nest_book")
+local roam_book = require("commands.roam_book")
+local roam_members = require("commands.roam_members")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local gathering = require("commands.nest_gather")
@@ -169,21 +177,30 @@ local function lure(order, e, nums)
   return nil
 end
 
--- Her move while the lure waits for her heal (module header): not healed (HEAL_SHARE, as before she
--- walks into a structure's reach), back at the backline's home to heal there; healed, nil (and her
--- heal's start forgotten). Not healed within her heal's time (combat_threat.heal_ticks: the units
--- keep her from it) over an unbroken run of her looks -- a look passed without this move (a flight,
--- another stage) starts it afresh --, false and why: the order cannot go on.
-local function lure_heal(order, cid, e)
+-- Her move to the home of `order`: stood at once there.
+local function go_home(order, e)
+  local home = home_of(order)
+  return u.distance(e.position, home) <= u.ARRIVE and { stand = true } or { walk = home }
+end
+
+-- Whether member `cid`'s heal at the home (heal_first) still runs: marked at her last look.
+local function heals_first(order, cid)
+  local mark = order.unhealed and order.unhealed[cid]
+  return mark ~= nil and game.tick - mark.last <= threat.LOOK_TICKS
+end
+
+-- Her move while the attack waits for her heal (module header): not healed (HEAL_SHARE), back at the
+-- order's home to heal there; healed, nil (and her heal's start forgotten). Not healed within her heal's
+-- time (combat_threat.heal_ticks: the units keep her from it) over an unbroken run of her looks -- a
+-- look passed without this move (a flight, another stage) starts it afresh --, false and why: the
+-- order cannot go on.
+local function heal_first(order, cid, e)
   order.unhealed = order.unhealed or {}
   if e.health >= threat.HEAL_SHARE * e.max_health then
     order.unhealed[cid] = nil
     return nil
   end
-  local mark = order.unhealed[cid]
-  if not (mark and game.tick - mark.last <= threat.LOOK_TICKS) then
-    mark = { since = game.tick }
-  end
+  local mark = heals_first(order, cid) and order.unhealed[cid] or { since = game.tick }
   mark.last = game.tick
   order.unhealed[cid] = mark
   local since = mark.since
@@ -191,8 +208,42 @@ local function lure_heal(order, cid, e)
     return false, string.format("the units keep #%d from healing (%d %% of her health after %d ticks)",
       cid, math.floor(100 * e.health / e.max_health), game.tick - since)
   end
-  local home = order.backline.home
-  return u.distance(e.position, home) <= u.ARRIVE and { stand = true } or { walk = home }
+  return go_home(order, e)
+end
+
+-- the states of her combat loop in which a member is out of the group's attack
+local OUT = { flee = true, wait = true, heal = true }
+
+local function state_of(cid)
+  local rec = storage.combat_loop and storage.combat_loop[cid]
+  return rec and rec.state
+end
+
+function M.heals(order)
+  for cid in pairs(order.members) do
+    if state_of(cid) == "heal" or heals_first(order, cid) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether member `other` is out of the reach of a fight at her body `e` (her watch): in a camp's fight
+-- wherever it stands so -- both come back to the gather point --, in a nest's while it fights there.
+local function apart(order, other, e)
+  local c = storage.companions and storage.companions[other]
+  local body = c and c.entity
+  local counts = order.camp ~= nil or state_of(other) == "engage"
+  return counts and body and body.valid and u.distance(body.position, e.position) > threat.WATCH
+end
+
+function M.held(order, cid, e)
+  for other in pairs(order.members) do
+    if other ~= cid and (OUT[state_of(other)] or heals_first(order, other) or apart(order, other, e)) then
+      return true
+    end
+  end
+  return false
 end
 
 -- The health she spends leaving the reach of the order's standing worms that hold her: their
@@ -212,12 +263,31 @@ local function exit_damage(order, e, nums)
   return fire * way / (threat.run_speed(e) * 60)
 end
 
--- Her move in a camp's fight: to its centre (the loop engages its units as the order's expected
--- fight), fled from below the reserve.
-local function camp_move(order, e)
+-- Her move back to a turret her stands in this camp's fight left behind, or nil: none, or one that does not
+-- come down (told by its pick-up; after the order it is her pick-up task's).
+local function take_back(order, cid, e)
+  local stuck = order.waits and order.waits[cid]
+  return not stuck and place.pickup(order, cid, e) or nil
+end
+
+-- Her move in a camp's fight: fled from below the reserve; her turrets of its last fight taken back first,
+-- for the next one may need them; then to its centre (the loop engages its units as the order's expected
+-- fight), or -- none left there -- to where her watch holds the last place of a unit the camp still books
+-- (roam_book.last_place): seen gone from there too, it is the camp's no more.
+local function camp_move(order, cid, e)
   local centre = { x = order.camp.x, y = order.camp.y }
   if e.health < threat.RESERVE_SHARE * e.max_health then
     return { flee = centre }
+  end
+  local back = take_back(order, cid, e)
+  if back then
+    return back
+  end
+  local last = roam_book.last_place(game.surfaces[order.si], order.camp)
+  if last then
+    local off = threat.WATCH - roam_members.MILLS
+    return u.distance(e.position, last) <= off and { stand = true }
+      or { walk = u.toward(last, e.position, off - u.ARRIVE) }
   end
   return u.distance(e.position, centre) <= u.ARRIVE and { stand = true } or { walk = centre }
 end
@@ -246,10 +316,6 @@ local function at_structure(order, cid, e, target, nums)
       at = at, moving = moved(e, was, move) and game.tick or nil }
     return move, why
   end
-  local reach = threat.structure_reach(target.entity.name, e)
-  if target.distance > reach and e.health < threat.HEAL_SHARE * e.max_health then
-    return { stand = true } -- (healed before she goes in)
-  end
   local range = nums.range - u.ARRIVE
   if target.distance <= range then
     return { target = target.entity }
@@ -257,9 +323,23 @@ local function at_structure(order, cid, e, target, nums)
   return { walk = u.toward(target.entity.position, e.position, range) }
 end
 
+-- Her move while the attack on `target` rests: healed first (heal_first) -- in the lure (`units`) wherever
+-- she stands, else out of the target's reach --, then held for another member; or nil (false and why:
+-- the order cannot go on).
+local function rests(order, cid, e, units, target)
+  local move, why
+  if units or target.distance > threat.structure_reach(target.entity.name, e) then
+    move, why = heal_first(order, cid, e)
+  end
+  if move == nil and M.held(order, cid, e) then
+    return go_home(order, e)
+  end
+  return move, why
+end
+
 function M.move(order, cid, e, nums)
   if order.camp then
-    return camp_move(order, e)
+    return M.held(order, cid, e) and go_home(order, e) or camp_move(order, cid, e)
   end
   order.technique_step = order.technique_step or {}
   order.technique_step[cid] = nil
@@ -268,10 +348,7 @@ function M.move(order, cid, e, nums)
     return place.pickup(order, cid, e) or { stand = true } -- (every structure killed)
   end
   local units = M.stage(order) == "units"
-  local move, why
-  if units then
-    move, why = lure_heal(order, cid, e) -- (her heal first: the lure's own flight ends at home)
-  end
+  local move, why = rests(order, cid, e, units, target)
   if move ~= nil then
     return move, why
   end

@@ -272,14 +272,19 @@ local function keep_claims(result, raw)
   end
 end
 
--- A team task no body is named for (no primary, no stock of one helper's) is kept so: an idle
--- helper on its `surface` may take it while it has not started (team.hand_over).
--- @param result table the submit_task reply
+-- A task of the team's is marked so (scout_builds.works); one no body is named for (no primary, no stock
+-- of one helper's) is shared too: an idle helper on its `surface` may take it while it has not started
+-- (team.hand_over).
+-- @param result table the submit_task reply (of a task the team's pick placed)
 -- @param shared boolean whether any helper may run it
 -- @param surface string|nil the planet it is for
 local function keep_team_task(result, shared, surface)
   local t = result.task_id and storage.tasks[result.task_id]
-  if t and shared then
+  if not t then
+    return
+  end
+  t.team = true
+  if shared then
     t.shared, t.surface = true, surface
   end
 end
@@ -354,7 +359,7 @@ commands.add_command("fac_task_submit", nil, function(cmd)
       -- the helper by where the task works (the same area -> the same helper: they must not
       -- get in each other's way); the anchor kept on the task for the next pick
       anchor = team.anchor_of(steps)
-      id = team.find(args[1], anchor, surface, primary)
+      id = team.find(args[1], steps, surface, primary)
       if not id then
         u.error_response("no helper" .. (surface and (" on " .. surface) or ""), "task_submit")
         return
@@ -373,7 +378,9 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     keep_name_anchor(result, name, anchor)
     keep_claims(result, raw)
     task_resumes.keep(result, raw)
-    keep_team_task(result, args[1] == team.WORD and not primary and not raw.stock_owners, surface)
+    if args[1] == team.WORD then
+      keep_team_task(result, not primary and not raw.stock_owners, surface)
+    end
     result.id = id
     u.json_response(result)
   end)

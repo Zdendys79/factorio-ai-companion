@@ -17,9 +17,9 @@
 --   (after the first she walks on: another place may take it);
 -- - neither possible: logged and tried again by the back-off of her upkeep's parts (upkeep_part.RULE),
 --   her spiral on meanwhile.
--- Only a companion her upkeep keeps the arms of alone is served here (upkeep.lua scan_kept): a rover
--- and a scout standing in for the base's upkeep have the base's put-away, and what stood open here is
--- dropped (stop_others).
+-- Only a companion her upkeep keeps the arms of alone is served here (upkeep.lua scan_kept): a scout
+-- standing in for the base's upkeep, or building for it, has the base's put-away, and what stood open
+-- here is dropped (stop_others).
 -- - scan(cid, c, log_once): one look at her;
 -- - holds(cid): whether her spiral stands for her chest being made (scout_spiral.lua): a bounded hold
 --   "surplus:<cid>" (bounded_hold.lua);

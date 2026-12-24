@@ -372,7 +372,7 @@ local function stop_part(name, part)
 end
 
 -- Whether `cid` is a scout her upkeep keeps only the arms of: her yield is put away by
--- scout_surplus.lua; a rover's and a stand-in's by the surplus part.
+-- scout_surplus.lua; a stand-in's by the surplus part.
 local function scouts(cid)
   local c = storage.upkeep.arms_only[cid] and not StandIn.on(cid) and u.get_companion(cid)
   return c and c.role == "scout" or false

@@ -11,8 +11,9 @@
 -- - place_move(order, cid, e, forward): member `cid`'s next move placing her spots of the backline
 --   (`forward` false) or inside the nest (true): her walk to her reach of the spot -- a backline
 --   spot's from behind it, round the arc, never across its inside (nest_backline_way; a walk that
---   does not move her told) -- (off it to the backline's home when she stands on it), what stands
---   on it cleared (P7: nest_backline_fell; what does not come away gives the spot up) -- every backline
+--   does not move her told, false and why once neither way round leads there) -- (off it to the
+--   backline's home when she stands on it), what stands on it cleared
+--   (P7: nest_backline_fell; what does not come away gives the spot up) -- every backline
 --   spot's of every member before any turret is set, and none set while a seen unit is within a
 --   unit's sight of a spot -- the whole backline moved, spots and home, by the judge's own tests
 --   with the units seen then (set_hold, nest_backline.resite; the order breaks off only when no
@@ -32,9 +33,9 @@
 --   set when the backline phase begins (nest_clear) and again, never earlier, when the backline is moved
 --   or its turrets are to hold more (nest_clear_reads);
 -- - placed(order, forward): whether every spot of that kind had its turret placed; unready(order):
---   why the backline cannot take the lure yet -- a spot not placed, or a standing backline turret
---   short of its magazines (each member fills her own from what she carries: place_move, once her
---   spots stand) -- or nil (P28: the lure never starts before the backline is armed);
+--   why the backline cannot take the lure yet -- a spot not placed (what holds each member), or a
+--   standing backline turret short of its magazines (each member fills her own from what she carries:
+--   place_move, once her spots stand) -- or nil (P28: the lure never starts before the backline is armed);
 -- - armed(order): whether a turret of the backline (no forward one) stands holding ammo -- her
 --   refuge (P28); none placed, or none armed, is no refuge;
 -- - at_backline(order, e): whether she stands at the backline's home (within HOME_BACK: behind
@@ -76,12 +77,11 @@ local backline_of = require("commands.nest_backline")
 local safety = require("commands.nest_safety")
 local threat = require("commands.combat_threat")
 local way = require("commands.nest_backline_way")
-local still_line = require("commands.combat_still_line")
+local waits = way.waits
 local walks = require("commands.walk")
+local arrival = require("commands.nest_arrival")
 local closest_in = require("commands.nearest").closest_in
 local HOME_BACK = backline_of.HOME_BACK
-local MOVED = 0.5 -- tiles: a smaller change of her place while she walks is no move
-local STALL_TICKS = 600 -- ticks: a walk that has not moved her this long holds her (told)
 
 local M = {}
 
@@ -183,35 +183,6 @@ local function set_hold(order, e)
   return nil
 end
 
--- Her stand at the backline while she waits for `why` (B1: every hold of the placing named),
--- told once a cause (order.waits[cid]).
-local function waits(order, cid, e, why)
-  order.waits = order.waits or {}
-  if order.waits[cid] ~= why then
-    order.waits[cid] = why
-    local p = e.position
-    log(string.format("[ai-companion] backline: #%d at (%.1f,%.1f) waits: %s", cid, p.x, p.y, why))
-  end
-  return { stand = true }
-end
-
--- Her walk to `stand` round the arc (nest_backline_way.toward: never across its inside); a walk
--- that has not moved her for STALL_TICKS is told once as her hold (waits), with the walk's own
--- state (combat_still_line.walk_of: its path, waypoint and stuck counts name what holds it).
-local function walk_to(order, cid, e, stand)
-  order.walking = order.walking or {}
-  order.walking[cid] = order.walking[cid] or {}
-  local last, p = order.walking[cid], e.position
-  if walks.moved_since(last, p, MOVED) then
-    last.told = nil
-  elseif game.tick - last.since >= STALL_TICKS and not last.told then
-    last.told = true
-    waits(order, cid, e, string.format("her walk to (%.1f,%.1f) has not moved her since tick %d: %s",
-      stand.x, stand.y, last.since, still_line.walk_of(cid)))
-  end
-  return { walk = way.toward(order.backline, p, stand) }
-end
-
 -- Spot `i` cannot take her turret for the cause `why`: the next one on its arc is hers and she looks
 -- on, or false and the cause that ends her placing.
 local function give_up(order, e, i, why)
@@ -225,7 +196,10 @@ local function clear_spot(order, cid, e, i, obstacle)
   local spot = order.backline.spots[i]
   local stand = fell.stand(order.backline, e, spot, obstacle)
   if stand then
-    return spot.forward and { walk = stand } or walk_to(order, cid, e, stand)
+    if spot.forward then
+      return { walk = stand }
+    end
+    return way.go(order, cid, e, stand)
   end
   local move, why = fell.move(order, cid, e, obstacle)
   if move then
@@ -290,7 +264,7 @@ local function arm(order, cid, e)
   for _, rec in ipairs(order.placed or {}) do
     local short = rec.placer == cid and load.lacks(order, rec, order.backline.each) or 0
     if short > 0 and u.distance(e.position, rec.turret.position) > reach then
-      return walk_to(order, cid, e, way.stand(order.backline, e, rec.turret.position, reach))
+      return way.go(order, cid, e, way.place_stand(order.backline, e, rec.turret.position))
     elseif short > 0 then
       turret_place.fill(sources, rec.turret, ammo, short)
       return { stand = true }
@@ -320,7 +294,7 @@ end
 
 function M.unready(order)
   if not M.placed(order, false) then
-    return "the backline not placed"
+    return "the backline not placed (" .. arrival.each(order, way.held(order)) .. ")"
   end
   for _, rec in ipairs(order.placed or {}) do
     local each = order.backline.each
@@ -368,7 +342,7 @@ local function spot_move(order, cid, e, forward)
     if u.distance(e.position, spot) > reach and forward then
       return { walk = u.toward(spot, e.position, reach - u.ARRIVE) } -- (inside the nest: the fight's)
     elseif u.distance(e.position, spot) > reach then
-      return walk_to(order, cid, e, way.stand(order.backline, e, spot, reach))
+      return way.go(order, cid, e, way.place_stand(order.backline, e, spot))
     end
     local move, why = at_spot(order, cid, e, i)
     if move == false and forward then
@@ -390,7 +364,10 @@ function M.place_move(order, cid, e, forward)
   if move ~= nil then
     return move, why
   end
-  return not forward and arm(order, cid, e) or nil
+  if forward then
+    return nil
+  end
+  return arm(order, cid, e)
 end
 
 function M.placed(order, forward)

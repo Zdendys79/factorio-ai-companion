@@ -19,7 +19,7 @@
 --   researched nor held: the guns alone are judged then, nest_safety). The turrets' count: the
 --   fewest, at least MIN_TURRETS, with which every unit the fight meets -- the nest's defenders or
 --   the units seen in `area` (nest_gather.nest_area), whichever more, and the camps booked there
---   (nest_units_judge.near) -- all at once
+--   (nest_crowd.near) -- all at once
 --   neither take the group below its reserve nor destroy a turret while the turrets and the guns
 --   kill them (nest_units_judge.defenders_why), none: "gun: ..." the last count's cause; a home farther
 --   from the lure's stand than a defender lets her run (its pursuit, or -- faster than her -- the
@@ -47,15 +47,14 @@
 --   the kept turrets' missing health and the damage the judge counts on each turret take; short:
 --   "repair: #cid needs N repair packs, holds H" (each member's share, noted for her);
 --   {spots = {{x, y, placer}}, each, ammo, count, home, centre, radius, kept, moving, packs,
---   sight (the defenders' vision: nest_backline_place.set_hold), beyond (the units it was sized
---   for past the spawners' defenders: nest_clear_reads.expected)};
+--   sight (the defenders' vision: nest_backline_place.set_hold)};
 -- - usable(group): whether the group may have gun turrets (the recipe unlocked, or one held);
 -- - free_turrets(m): the gun turrets member `m` ({cid, e}) holds that no task of hers reserved (a
 --   defence group's: free_stock.of_step) -- the one count of the turrets she may set down
 --   at a nest or a camp: the backline and its forward turrets, a camp's kit and her stand;
--- - camp_kit(group, count): why the group lacks the `count` gun turrets a camp's fight takes
---   (nest_safety.judge_camp), shared out over its members' stands -- at most STAND_TURRETS a
---   member ("turret: #cid needs N gun turrets, holds H", noted for her) --, or nil;
+-- - camp_kit(group, count, holds): why a member lacks her even share of the `count` gun turrets a camp's
+--   fight takes (nest_safety.judge_camp; `holds(m)`: those she has for her stand, camp_stand.holds)
+--   ("turret: #cid needs N gun turrets, holds H", noted for her), or nil;
 -- - the turrets an earlier order left standing at the nest: nest_backline_adopt (kept, moving);
 -- - resite(group, parts, evo, gather, backline, placed): the backline moved whole before any
 --   turret stands, by the judge's own tests (site) for its whole count -- the turrets the order
@@ -70,6 +69,7 @@ local seen_map = require("commands.seen_map")
 local tools = require("commands.combat_tools")
 local spots = require("commands.nest_turret_spots")
 local units = require("commands.nest_units_judge")
+local crowds = require("commands.nest_crowd")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local ArmsKeep = require("commands.arms_keep")
@@ -111,7 +111,7 @@ function M.usable(group)
 end
 
 -- The fewest turrets (at least MIN_TURRETS) that win the fight of every unit it meets beside the
--- group (`near`: nest_units_judge.near), the rounds they fire and the damage each takes; or nil and
+-- group (`near`: nest_crowd.near), the rounds they fire and the damage each takes; or nil and
 -- the last count's cause.
 local function sized(group, parts, evo, turret, near)
   local beside = { turret = turret, on_turret = units.on_turret(turret) }
@@ -367,10 +367,7 @@ local function short(group, item, count, has, lacking)
   return why, need
 end
 
-function M.camp_kit(group, count)
-  local function holds(m) -- (her stand sets down at most STAND_TURRETS: camp_stand.shares)
-    return math.min(M.free_turrets(m), M.STAND_TURRETS)
-  end
+function M.camp_kit(group, count, holds)
   return short(group, tools.TURRET, count, holds, TURRETS)
 end
 
@@ -511,15 +508,14 @@ function M.judge(group, parts, evo, gather, area)
   if not turret then
     return nil, "turret: no gun turret fires " .. ammo
   end
-  local near = units.near(e.surface, area)
+  local near = crowds.near(e.surface, area)
   local count, rounds, on_each = sized(group, parts, evo, turret, near)
   if not count then
     return nil, rounds .. tools.lifts(e.force, ammo) -- (the refusal names what lifts it, B1)
   end
   local each = math.max(1, math.ceil(rounds / count / turret.magazine - 1e-9))
   local _, centre = nest_book.extent(parts) -- (the arc's centre)
-  local plan = { each = each, ammo = ammo, count = count, centre = centre, sight = sight(parts, evo),
-    beyond = units.fought(parts, near) - units.defenders(parts) }
+  local plan = { each = each, ammo = ammo, count = count, centre = centre, sight = sight(parts, evo) }
   local own = owned(parts)
   local at, kept, moving, _, kept_turrets =
     site(group, own, parts, evo, plan, gather, turret, adopting.left_at(own))

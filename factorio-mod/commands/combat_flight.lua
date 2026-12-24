@@ -23,9 +23,6 @@
 --                               saved_at): its straight way on known ground off every seen nest,
 --                               bringing her nearer to no unit of it, off the fight's `failed`
 --                               places; or nil
---   note_trail(cid, e)       -- her trail out of a fight and on a clearing's walk (TRAIL_POINTS
---                               points TRAIL_GAP apart): an unarmed, homeward or stuck (turned)
---                               flight's ways back along her way in come first
 --   turret_refuge(e, reach, group) -- the armed gun turret of hers within `reach` off every seen
 --                               nest's danger -- with `group`, a flight's from it: that lies away
 --                               from its units (off_units) and where she survives them (saved_at):
@@ -44,8 +41,10 @@
 --                               than her (faster: however far off they first see her, they follow
 --                               her past any goal but one that kills them), or once the fight's
 --                               flight was renewed --, else, from units faster than her and no
---                               stuck flight, the nearest armed guard (`may_arm`) -- he before a
---                               turret her way to is not safe --, each only away from the units
+--                               stuck flight, the nearest armed guard (`may_arm`) with whom she
+--                               kills them (fought_beside), her straight way nearer to none of them,
+--                               booked as flight.guard -- before a turret her way to is not safe --,
+--                               each only away from the units
 --                               (off_units); none for a flight off a place (a nest's reach, acid:
 --                               its goal is off it). Kept while she is on her way to it, chosen
 --                               anew at it (STAND): never a goal she stands on
@@ -53,7 +52,8 @@
 --                               (flight.armed_refuge) is one no more: no armed turret of hers
 --                               holds it (her backline no longer armed, `backed`; its turret
 --                               emptied or destroyed), more came than she survives there, at it
---                               too, or -- she not yet at it -- it lies toward the units
+--                               too, or -- she not yet at it -- it lies toward the units; or its
+--                               guard (flight.guard) went away from it and her
 --                               (combat_loop: a flight away instead, never on into them)
 --   at_refuge(cid, e, home, stand, may_arm, group) -- the place of the refuge she stands within
 --                               `stand` tiles of -- her backline's home (`home`), a gun turret
@@ -124,6 +124,7 @@ local way_walk = require("commands.combat_way_walk")
 local wave_way = require("commands.combat_wave_way")
 local ground = require("commands.combat_flight_ground")
 local tools = require("commands.combat_tools")
+local trail = require("commands.combat_trail")
 
 local M = {}
 
@@ -131,14 +132,13 @@ local M = {}
 M.TURNS = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 }
 M.STAND = 8 -- tiles from a refuge within which she stands and fights
 M.LEG_MIN = 2 -- tiles: a flight leg shorter than this is not walked (she is at its bound)
-M.TRAIL_GAP = threat.SIGHT -- tiles between two points of her trail (each within her sight of the last)
-M.TRAIL_POINTS = 4 -- points of her trail kept: her last 128 tiles (TRAIL_GAP x 4)
 M.SIDE_EPSILON = 1e-6 -- the cosine a way at right angles to the group's side counts as (no float noise)
 M.SPOT_PRECISION = 0.5 -- tiles: the step of the search for a free goal (a character's body: 0.4)
 -- (the ground reads: commands/combat_flight_ground.lua)
 M.nest_danger, M.keep_off, M.in_danger = ground.nest_danger, ground.keep_off, ground.in_danger
 M.known_margin, M.known, M.way_clear = ground.known_margin, ground.known, ground.way_clear
 M.exposure, M.way_enters, M.nest_on_leg = ground.exposure, ground.way_enters, ground.nest_on_leg
+M.bends = ground.bends
 local nest_at, threat_to = ground.nest_at, ground.threat_to
 
 function M.escapes(e, group)
@@ -244,12 +244,20 @@ local function turret_places(e, centre, radius)
   return out
 end
 
--- The places of the guards other than `cid` that `may_join` allows.
-local function guards_of(cid, may_join)
+-- Whether the companion `other` is no danger to lead the units of `group` to: the two kill it there -- the
+-- look's judge (`group.beside`: combat_allies.beside); a group read elsewhere has none.
+local function fought_beside(other, group)
+  return not (group and group.beside) or group.beside(other)
+end
+
+-- The places of the guards other than `cid` that `may_join` allows, to fight `group` beside
+-- (fought_beside), each with its companion's id.
+local function guards_of(cid, may_join, group)
   local out = {}
   for other, c in pairs(storage.companions or {}) do
-    if other ~= cid and c.entity and c.entity.valid and may_join(other, c) then
-      out[#out + 1] = c.entity.position
+    local there = other ~= cid and c.entity and c.entity.valid and may_join(other, c)
+    if there and fought_beside(other, group) then
+      out[#out + 1] = { x = c.entity.position.x, y = c.entity.position.y, guard = other }
     end
   end
   return out
@@ -274,37 +282,8 @@ function M.haven(cid, e, reach, may_join, group, failed)
   end
   -- (the way to a turret may cross a wave: a wave is fought there; the turret stands in none)
   return nearest_safe(e, turrets, false, units, failed)
-    or nearest_safe(e, guards_of(cid, may_join), true, units, failed)
+    or nearest_safe(e, guards_of(cid, may_join, group), true, units, failed)
     or nearest_safe(e, { home_of(cid, e) }, true, units, failed)
-end
-
--- Her trail (note_trail) as ways from `p`, the oldest point first (her way in), each at most
--- `reach` long; none within ARRIVE.
-local function trail_ways(cid, p, reach)
-  local out = {}
-  for _, q in ipairs(storage.combat_trail and storage.combat_trail[cid] or {}) do
-    local dx, dy, length = geometry.heading(p, q)
-    if length > u.ARRIVE then
-      out[#out + 1] = { dx, dy, math.min(reach, length) }
-    end
-  end
-  return out
-end
-
--- Her trail noted (out of a fight: ground she walked unthreatened): her place once she is TRAIL_GAP
--- from its newest point, its newest TRAIL_POINTS kept.
-function M.note_trail(cid, e)
-  storage.combat_trail = storage.combat_trail or {}
-  local trail = storage.combat_trail[cid] or {}
-  storage.combat_trail[cid] = trail
-  local last = trail[#trail]
-  if last and u.distance(last, e.position) < M.TRAIL_GAP then
-    return
-  end
-  trail[#trail + 1] = { x = e.position.x, y = e.position.y }
-  if #trail > M.TRAIL_POINTS then
-    table.remove(trail, 1)
-  end
 end
 
 -- The flight's direction from where she stands (module header): away from the group's centre
@@ -325,11 +304,11 @@ local function heading(p, group, turn, haven_q)
   return dx, dy
 end
 
--- The ways a flight may take (module header): unarmed, homeward or stuck, her trail back first; away
--- from the group's centre blended towards her haven -- with none safe, away only (unarmed or
--- homeward: her base) --
--- turned by each of TURNS, then straight to her base (unless she stands there), each {dx, dy,
--- length}. A base a wave is at is no haven and no way: never into the attack.
+-- The ways a flight may take (module header): unarmed, homeward or stuck, her trail back first
+-- (commands/combat_trail.lua); away from the group's centre blended towards her haven -- with none safe,
+-- away only (unarmed or homeward: her base) -- turned by each of TURNS, then straight to her base
+-- (unless she stands there), each {dx, dy, length}. A base a wave is at is no haven and no way: never
+-- into the attack.
 local function candidates(cid, e, group, may_join, reach, flight)
   local p = e.position
   local turn = flight.turn
@@ -341,7 +320,7 @@ local function candidates(cid, e, group, may_join, reach, flight)
     haven_q = haven_q or home
   end
   local dx, dy = heading(p, group, turn, haven_q)
-  local out = (home_first or turn) and trail_ways(cid, p, reach) or {}
+  local out = (home_first or turn) and trail.ways(cid, p, reach) or {}
   for _, way in ipairs(wave_way.side_ways(e, group)) do -- (out of a wave's path: a class first)
     out[#out + 1] = { way[1], way[2], reach, side = true }
   end
@@ -525,9 +504,9 @@ function M.turret_near(e, group)
   return (turret_here(e, M.STAND, group) or M.turret_refuge(e, M.reach(e, group), group)) ~= nil
 end
 
--- The nearest safe armed guard within `reach` she may fight beside (`may_arm`), or nil.
-local function guard_refuge(cid, e, reach, may_arm)
-  local q = nearest_safe(e, guards_of(cid, may_arm), true)
+-- The nearest safe armed guard within `reach` she may fight `group` beside (`may_arm`), or nil.
+local function guard_refuge(cid, e, reach, may_arm, group)
+  local q = nearest_safe(e, guards_of(cid, may_arm, group), true, group and group.units)
   return q and u.distance(q, e.position) <= reach and q or nil
 end
 
@@ -548,6 +527,7 @@ function M.refuge_of(cid, e, rec, flight, group, backed, may_arm)
   if flight.refuge and u.distance(e.position, flight.refuge) > M.STAND then
     return flight.refuge -- (on her way to it: refuge_lost's to drop)
   end
+  flight.guard = nil
   if not (group.units and #group.units > 0) then
     return nil
   end
@@ -555,10 +535,26 @@ function M.refuge_of(cid, e, rec, flight, group, backed, may_arm)
   if first or flight.turn or not M.faster(e, group) then
     return refuge
   end
-  return off_units(e, guard_refuge(cid, e, flight.limit, may_arm), group) or refuge
+  local beside = off_units(e, guard_refuge(cid, e, flight.limit, may_arm, group), group)
+  flight.guard = beside and beside.guard
+  return beside or refuge
+end
+
+-- Whether the guard whose place is the flight's refuge went away from it, not to meet her.
+local function guard_left(e, flight)
+  local c = flight.guard and storage.companions[flight.guard]
+  if not (flight.guard and flight.refuge) then
+    return false
+  end
+  local at = c and c.entity and c.entity.valid and c.entity.position
+  return not at or (u.distance(at, flight.refuge) > M.STAND
+    and u.distance(at, e.position) > u.distance(flight.refuge, e.position))
 end
 
 function M.refuge_lost(e, flight, group, backed, stand_tiles)
+  if guard_left(e, flight) then
+    return true
+  end
   local refuge, armed = flight.refuge, flight.armed_refuge
   local at_armed = refuge and armed and u.distance(refuge, armed) < 0.01
   if not (at_armed and group.units and #group.units > 0) then
@@ -576,7 +572,7 @@ function M.at_refuge(cid, e, home, stand, may_arm, group)
   if home and u.distance(e.position, home) <= stand then
     return home
   end
-  return turret_here(e, stand, group) or guard_refuge(cid, e, stand, may_arm)
+  return turret_here(e, stand, group) or guard_refuge(cid, e, stand, may_arm, group)
 end
 
 -- Where a held flight goes (combat_flight_renew's hold): its armed refuge (armed_refuge; P28:
@@ -586,6 +582,7 @@ end
 -- away from the units.
 function M.hold_goal(cid, e, rec, group, may_join, backed)
   local flight = rec.flight
+  flight.guard = nil
   local outrun = not (flight.unarmed or rec.disengaged) and M.faster(e, group)
   local refuge = armed_refuge(e, rec, flight, group, backed)
   if not (refuge or outrun) then

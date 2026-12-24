@@ -40,8 +40,6 @@ M.BOOKS = {
   "active_step",
   "activity",
   "build_queues",
-  "combat_camp_off",
-  "combat_camp_try",
   "combat_counts",
   "combat_defend_answer",
   "combat_defend_way",

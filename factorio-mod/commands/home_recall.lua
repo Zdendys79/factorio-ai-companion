@@ -3,15 +3,16 @@
 --
 -- Why: a member called home -- by the mod's own recall (a step refused with no way round a seen
 -- nest's keep-off, a clearing ended unfinished out there), by her guard's duty (a camp or a wave
--- at the base, her charting bound home) or by the controller -- walks home the same way
+-- at the base, her charting bound home), by her held charting (scout_spiral.lua: home she builds;
+-- ended with no safe way left) or by the controller -- walks home the same way
 -- (commands/combat_defend.lua's home goal; with no safe way, the bounded stranding of
 -- commands/combat_stranded.lua), her flights lead towards home (commands/combat_flight.lua's
 -- homeward flight), and every such call has one bound: kept in separate records, each caller's
 -- call began anew with every new text, a guard's and the controller's had none.
 -- What:
--- - book(cid, why, kind, at): caller `kind` ("recall" -- the default --, "guard" or "controller")
---   calls `cid` home (`why` its cause; `at` where she stood, or nil): the one record made at the
---   first call ({why, kind, x, y, since} of that call), each caller noted in it once;
+-- - book(cid, why, kind, at): caller `kind` ("recall" -- the default --, "guard", "charting" or
+--   "controller") calls `cid` home (`why` its cause; `at` where she stood, or nil): the one record
+--   made at the first call ({why, kind, x, y, since} of that call), each caller noted in it once;
 -- - stands(cid), kind(cid), why(cid), called_by(cid, kind): whether a call stands, the first
 --   caller's kind and cause, whether `kind` calls her;
 -- - since(cid): its first tick -- its one bound counts from it (combat_stranded.overdue), the time a
@@ -22,9 +23,10 @@
 --   record): a step refused for its way is then passed over and kept, not failed, and she takes no
 --   partner's task (task_pool_dispatch, team);
 -- - clear(cid, kind): caller `kind` ends its own call (the controller's off, the guard's danger
---   gone, the mod's on a map with no fight) -- the record ends with its last caller; `kind` nil:
---   she is home -- every call ends but the controller's, kept until he ends it, answered (home:
---   she is not away; a new caller's call makes her away again) and its trip begun anew (since now).
+--   gone, her charting free again, the mod's on a map with no fight) -- the record ends with its last
+--   caller; `kind` nil: she is home -- every call ends but the controller's, kept until he ends it,
+--   answered (home: she is not away; a new caller's call makes her away again) and its trip begun anew
+--   (since now).
 -- Her walk home holds her pool steps as any walk does; while she has no walk (a stranding's hold)
 -- steps with a clear way go on. A helper called home gets a new team task only with no other
 -- helper standing, and an idle partner takes her tasks not started (commands/team.lua).

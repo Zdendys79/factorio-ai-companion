@@ -45,6 +45,7 @@ local u = require("commands.init")
 local base_map = require("commands.base_map")
 local geometry = require("commands.geometry")
 local seen_map = require("commands.seen_map")
+local cleared_tally = require("commands.cleared_tally")
 local numbers = require("commands.combat_numbers")
 local roam_book = require("commands.roam_book")
 local chunk_key = require("commands.map_keys").chunk_key
@@ -167,7 +168,8 @@ function M.on_base_built(ev)
   end
 end
 
--- on_object_destroyed (control.lua dispatches): a booked structure gone, however, leaves the book.
+-- on_object_destroyed (control.lua dispatches): a booked structure gone, however, leaves the book, told to
+-- the tally of what is gone: the last one of its nest (none booked within NEST_GAP of it) ends that nest.
 function M.on_destroyed(ev)
   local where = ev.useful_id and storage.nest_units and storage.nest_units[ev.useful_id]
   if not where then
@@ -176,12 +178,15 @@ function M.on_destroyed(ev)
   storage.nest_units[ev.useful_id] = nil
   local book = M.book(where[1])
   local chunk = book[where[2]]
-  if chunk then
-    chunk[ev.useful_id] = nil
-    if next(chunk) == nil then
-      book[where[2]] = nil
-    end
+  local rec = chunk and chunk[ev.useful_id]
+  if not rec then
+    return
   end
+  chunk[ev.useful_id] = nil
+  if next(chunk) == nil then
+    book[where[2]] = nil
+  end
+  cleared_tally.structure_destroyed(where[1], rec, M.part_at(where[1], rec) == nil)
 end
 
 function M.entity_of(unit)

@@ -14,7 +14,7 @@
 --   t.fight_holds[cursor]) -- named by the danger those places lay in, judged on the way she
 --   really walked: a seen nest's, a camp's or a group's she fled from (the point test of
 --   site_danger). One fight of the base's defence (a wave, over how many chunks ever:
---   attack_book.wave_of; a camp in the base: errand_fight) counts once, however often she sets
+--   attack_book.wave_of: errand_fight) counts once, however often she sets
 --   out for it anew. A hold by the group's clearing order (`ordered`: commands/nest_clear.lua) is
 --   not counted: the order holds every step she has, none of them met a danger on its way.
 --   why(e, t, place, ordered, cause, source, cleared) -- the cause in words and as its record
@@ -173,16 +173,13 @@ function M.site_danger(si, p, margin)
   return M.site_dangers(si, { p }, margin)[1]
 end
 
--- The fight of the base's defence companion `cid` walks to (her loop's errand: an attack's wave, a
--- camp's whatever its place now -- combat_defend.goal), as a key, or nil: a walk home, a
--- companion's call (one id for each of its caller's fights), a flight or an engagement.
+-- The fight of the base's defence companion `cid` walks to (her loop's errand: an attack's wave --
+-- combat_defend.goal), as a key, or nil: a walk home, a companion's call (one id for each of its
+-- caller's fights), a flight or an engagement.
 local function errand_fight(cid)
   local rec = cid and storage.combat_loop and storage.combat_loop[cid]
   local goal = rec and rec.state == "defend" and rec.wave
-  if type(goal) == "number" then
-    return "attack:" .. attack_book.wave_of(goal)
-  end
-  return type(goal) == "string" and goal:match("^camp%-fight:%d+") or nil
+  return type(goal) == "number" and "attack:" .. attack_book.wave_of(goal) or nil
 end
 
 -- The camp `camp` (nil: none) that task `t`'s step at `place` is refused for marked (module header).

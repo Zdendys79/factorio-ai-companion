@@ -13,7 +13,7 @@
 -- has no work area and no walk: nothing holds it, a wave neither. A walk from within a group's
 -- sight is held for that group unless it leads her out of it. A group's hold is
 -- camp_hold's (its own bound, the registry, its clearing, a way round; past it with no way round
--- the step is refused, unless a companion who beats that camp goes for it (combat_defend.goes_for):
+-- the step is refused, unless the group clears that camp or would win it now (nest_clear.goes_for):
 -- {refused = why, cause = its record: step_cause.lua}). The waves' hold is bounded
 -- (B2: the defence comes first): waves that do not rest end only when the defence and the repairs
 -- stand, so once the base has had no rest for BOUND_TICKS her watch is no longer kept off it -- a
@@ -49,7 +49,7 @@ local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
 local camp_hold = require("commands.camp_hold")
 local bounded_hold = require("commands.bounded_hold")
-local defend = require("commands.combat_defend")
+local nest_clear = require("commands.nest_clear")
 local task_book = require("commands.task_book")
 local ground = require("commands.combat_flight_ground")
 local step_cause = require("commands.step_cause")
@@ -237,7 +237,7 @@ function M.blocks(cid, e, pos, reach, walk, task_id)
   end
   local group = seen_on_way(e, pos, reach, walk)
   local verdict = group and camp_hold.held(cid, e, pos, reach, group, task_id, function(camp)
-    return defend.goes_for(e.surface, camp)
+    return nest_clear.goes_for(e.surface, camp)
   end)
   if not group then
     camp_hold.free(cid, task_id)

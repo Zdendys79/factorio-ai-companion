@@ -21,9 +21,9 @@
 --   small biter runs 0.2 tiles a tick to her 0.15, once they see her no flight wins; the refused step's
 --   mark on the camp (base work, no end: its clearing first, whatever becomes of her) lasts until a way
 --   round is found for that very step; but while the camp is being cleared
---   (`goes`(group): combat_defend.goes_for) the step waits for that fight instead of being refused,
---   one more such bound (awaits_fight): the camp she can beat is cleared, not avoided; both waits are one
---   hold of hers, so the refusal after them tells one fault, with the whole time;
+--   (`goes`(group): nest_clear.goes_for) the step waits for that fight instead of being refused,
+--   one more such bound (awaits_fight): the camp the group can beat is cleared, not avoided; both waits
+--   are one hold of hers, so the refusal after them tells one fault, with the whole time;
 -- - free(cid, task_id): no group holds the step of task `task_id` now: her hold freed when it was
 --   that step's or no step's (another held step keeps it -- the pool goes on with her next task
 --   meanwhile: wave_guard.hold_task), its start kept for a re-booking;

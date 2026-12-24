@@ -61,7 +61,7 @@ M.ENGAGE_SLACK = 3 -- a fight may last this many times its time to kill ...
 M.WALK_SLACK = 3 -- ... plus this many times her straight run
 -- what each companion role does in a fight (commands/combat_loop.lua); a companion of no role is
 -- a builder, a role not in it is no companion's
-M.ROLES = { scout = { guard = true }, rover = { guard = true }, builder = { guard = false } }
+M.ROLES = { scout = { guard = true }, builder = { guard = false } }
 local THREAT_TYPES = { "unit", "turret", "unit-spawner" }
 local STRUCTURE_TYPES = { "turret", "unit-spawner" }
 

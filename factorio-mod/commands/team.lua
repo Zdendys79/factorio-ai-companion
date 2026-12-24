@@ -9,11 +9,13 @@
 --      reserved tiles in one spot are what makes them pluck at each other;
 --   2. else the helper with the fewest open tasks (an active step counts), the nearest to the
 --      anchor on a tie, the lowest id after that.
--- A recalled helper (commands/home_recall.lua: out of the base, on her way home) is picked last,
--- only with no other helper standing, and an idle partner takes her tasks not started whatever
--- her load (hand_over) -- her work does not wait for her walk home. Home with the call standing, she is
--- so for a task whose place is no home of hers only (combat_defend.may_work_at), and passes such a one of
--- hers on (task_book.passed_over).
+-- A recalled helper (commands/home_recall.lua: out of the base, on her way home) is picked after every
+-- helper who can begin now, a scout for a task with a place out of the base after her too (put_off): the
+-- call of the one ends, the holds of the other's charting come back. An idle partner takes a recalled
+-- helper's tasks not started whatever her load (hand_over) -- her work does not wait for her walk home.
+-- Home with the call standing, she is put off only for a task with a place that is no home of hers
+-- (combat_defend.may_work_at, asked of every part it works at: begun, it would stay hers and wait there
+-- for the call's end), and passes such a one of hers on (task_book.passed_over).
 -- The helpers are INTERCHANGEABLE (Zdendys): any of them can do any task, so nothing is bound to
 -- a named one -- a helper that is gone (dead, unavailable) is simply not picked, a task of it
 -- that failed is submitted again and lands on another. Only two things tie a task to a helper:
@@ -25,11 +27,13 @@ local u = require("commands.init")
 local defend = require("commands.combat_defend")
 local recall = require("commands.home_recall")
 local task_book = require("commands.task_book")
+local scout_builds = require("commands.scout_builds")
 
 local M = {}
 
 M.WORD = "team"
 M.AREA_R = 14 -- tiles: the same area (their reach, a build's footprint and routes)
+M.PART = 32 -- tiles: a chunk, one place of a task's places
 M.HAND_OVER_EVERY = 60 -- ticks between two looks of an idle helper at the others' tasks
 
 -- The first place a step list works at ({x, y}), or nil: the first step with a position, the
@@ -52,6 +56,28 @@ function M.anchor_of(steps)
     end
   end
   return nil
+end
+
+-- The places a step list works at, one a chunk (PART), each the first of it met: [{x, y}].
+function M.places_of(steps)
+  local places, met = {}, {}
+  local function add(at)
+    if type(at) ~= "table" or type(at.x) ~= "number" or type(at.y) ~= "number" then
+      return
+    end
+    local part = math.floor(at.x / M.PART) .. "," .. math.floor(at.y / M.PART)
+    if not met[part] then
+      met[part] = true
+      places[#places + 1] = { x = at.x, y = at.y }
+    end
+  end
+  for _, step in ipairs(steps) do
+    add(step)
+    for _, piece in ipairs(type(step) == "table" and type(step.pieces) == "table" and step.pieces or {}) do
+      add(piece)
+    end
+  end
+  return places
 end
 
 -- Open (active) tasks of each companion: {[cid] = n}, and the anchors of those tasks.
@@ -82,13 +108,13 @@ local function works_near(cid, c, anchor, anchors)
   return false
 end
 
--- Whether companion `c` may take a team task on `surface` (nil = any): her body stands there
--- and she is no scout (a scout takes no team task: commands/scout.lua; a rover does).
-local function eligible(c, surface)
+-- Whether companion `cid` (record `c`) may take a team task on `surface` (nil = any): her body stands
+-- there and she builds (a scout only while her spiral is held: scout_builds.takes).
+local function eligible(cid, c, surface)
   return c.entity
     and c.entity.valid
     and (not surface or c.entity.surface.name == surface)
-    and c.role ~= "scout"
+    and scout_builds.takes(cid, c)
 end
 
 -- The open tasks of companion `cid` (`open`: open_tasks()), her active step counted.
@@ -96,30 +122,49 @@ local function load_of(cid, open)
   return (open[cid] or 0) + ((storage.active_step and storage.active_step[cid]) and 1 or 0)
 end
 
--- Whether a task at `anchor` finds another helper than `cid` first: she is called home, and not there yet
--- or its place no home of hers.
-local function stays_off(cid, c, anchor)
-  return recall.away(cid) or not defend.may_work_at(cid, c.entity, anchor)
+-- Whether every one of `places` may be worked at by companion `cid` (record `c`) now -- by a scout only
+-- at home, no call standing too: her charting's bound calls her home at any time (scout_spiral.lua), and
+-- a build begun farther out would send her to and fro with each change of it.
+local function may_work_at_all(cid, c, places)
+  local fits = c.role == "scout" and defend.is_home or defend.may_work_at
+  for _, place in ipairs(places) do
+    if not fits(cid, c.entity, place) then
+      return false
+    end
+  end
+  return true
+end
+
+-- How far behind the other helpers `cid` is for a task at `places`: 0 -- she can begin it now; 1 -- once
+-- her call home ends (she is not there yet, or one of them is no home of hers); 2 -- a scout, one of them out
+-- of the base: she would leave it half done at each hold of her charting.
+local function put_off(cid, c, places)
+  local fits = may_work_at_all(cid, c, places)
+  if c.role == "scout" and not fits then
+    return 2
+  end
+  return (recall.away(cid) or not fits) and 1 or 0
 end
 
 -- Scan the helpers for a task anchored at `anchor`: the nearest one already working in that
--- area, and the one with the fewest open tasks (then the nearest, then the lowest id).
+-- area, and the one with the fewest open tasks (then the nearest, then the lowest id); `places`:
+-- all it works at.
 -- @return number|nil, table|nil, number|nil, table|nil near_id, near_c, best_id, best
-local function scan(anchor, surface)
+local function scan(anchor, surface, places)
   local open, anchors = open_tasks()
   local best, best_id, best_key = nil, nil, nil
   local near_id, near_c, near_d = nil, nil, math.huge
   for cid, c in pairs(storage.companions or {}) do
-    if eligible(c, surface) then
+    if eligible(cid, c, surface) then
       local n = load_of(cid, open)
       local d = anchor and u.distance(c.entity.position, anchor) or 0
       -- 1. already working in that area (with something open): it keeps the area
-      local off = stays_off(cid, c, anchor)
-      if not off and anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
+      local off = put_off(cid, c, places)
+      if off == 0 and anchor and n > 0 and works_near(cid, c, anchor, anchors) and d < near_d then
         near_id, near_c, near_d = cid, c, d
       end
-      -- 2. the fewest open tasks, then the nearest, then the lowest id (one who stays off last)
-      local key = (off and 1e15 or 0) + n * 1e9 + d * 1e3 + cid
+      -- 2. the fewest open tasks, then the nearest, then the lowest id, each rank of put_off apart
+      local key = off * 1e15 + n * 1e9 + d * 1e3 + cid
       if best_key == nil or key < best_key then
         best, best_id, best_key = c, cid, key
       end
@@ -128,22 +173,22 @@ local function scan(anchor, surface)
   return near_id, near_c, best_id, best
 end
 
--- The primary body: the lowest id that stands on `surface` (nil = any), no scout.
+-- The primary body: the lowest id that stands on `surface` (nil = any) and builds.
 -- @return number|nil, table|nil its id and record
 local function primary_body(surface)
   local low, low_c = nil, nil
   for cid, c in pairs(storage.companions or {}) do
-    if eligible(c, surface) and (low == nil or cid < low) then
+    if eligible(cid, c, surface) and (low == nil or cid < low) then
       low, low_c = cid, c
     end
   end
   return low, low_c
 end
 
--- The helper for a new task anchored at `anchor` (or nil): its id and record, or nil when no
--- companion stands.
-function M.pick(anchor, surface, primary)
-  local near_id, near_c, best_id, best = scan(anchor, surface)
+-- The helper for a new task anchored at `anchor` (or nil) that works at `places` (nil: there alone): its
+-- id and record, or nil when no companion stands.
+function M.pick(anchor, surface, primary, places)
+  local near_id, near_c, best_id, best = scan(anchor, surface, places or { anchor })
   if primary then
     -- a task whose result the controller uses with its own direct commands (items fetched or
     -- crafted for it): it stays with the PRIMARY body -- the lowest id that stands on the
@@ -190,10 +235,10 @@ end
 -- `cid` (record `c`, no ready task of her own) takes the nearest task not started of another
 -- helper who has more to do (her load at least 2) or is recalled -- a team task on her surface with
 -- nothing of it in that helper's hands (ledger.movable), however far; among equally near ones the
--- highest priority, then the oldest. A scout, or a helper recalled or stranded out there
+-- highest priority, then the oldest. A scout who charts, or a helper recalled or stranded out there
 -- (home_recall.away), takes none. Returns the task id moved, or nil.
 function M.hand_over(cid, c, ledger)
-  if game.tick % M.HAND_OVER_EVERY ~= 0 or not eligible(c) or recall.away(cid) then
+  if game.tick % M.HAND_OVER_EVERY ~= 0 or not eligible(cid, c) or recall.away(cid) then
     return nil
   end
   local open = open_tasks()
@@ -201,7 +246,7 @@ function M.hand_over(cid, c, ledger)
   local best_id, best, best_d = nil, nil, nil
   for task_id, t in task_book.open_of() do
     local anchor = t.anchor or M.anchor_of(t.steps)
-    if may_take(cid, surface, task_id, t, open, ledger) and defend.may_work_at(cid, c.entity, anchor) then
+    if may_take(cid, surface, task_id, t, open, ledger) and may_work_at_all(cid, c, M.places_of(t.steps)) then
       local d = task_distance(c, anchor)
       if better(task_id, d, t, best_id, best_d, best) then
         best_id, best, best_d = task_id, t, d
@@ -215,11 +260,11 @@ function M.hand_over(cid, c, ledger)
   return nil
 end
 
--- u.find_companion that also understands "team" (anchor: where the task works first, or nil;
--- surface: the planet's name the task is for, or nil = any; primary: stay with the primary body).
-function M.find(identifier, anchor, surface, primary)
+-- u.find_companion that also understands "team" (steps: the task's, or nil; surface: the planet's
+-- name the task is for, or nil = any; primary: stay with the primary body).
+function M.find(identifier, steps, surface, primary)
   if identifier == M.WORD then
-    return M.pick(anchor, surface, primary)
+    return M.pick(M.anchor_of(steps), surface, primary, steps and M.places_of(steps))
   end
   return u.find_companion(identifier)
 end

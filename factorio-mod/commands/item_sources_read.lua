@@ -7,17 +7,15 @@
 -- (supply_stores.belt_ends), is not listed: only the few items on the tiles in her reach are had there
 -- at once, too little to plan a build by.
 -- What:
---   /fac_item_places <id> <item> [<item> ...]
---     -> {items = {[item] = [[x, y, share, name, alone], ...]}}:
---   for the companion <id> the open places worth a walk for each item (giving Sources.MIN_TAKE),
---   nearest first, PLACES_MAX at most, and the one giving the most when it is none of these (the only
---   one when all give less: a small want is met whole there).
---   alone: whether her fetch goes straight to it for all it gives (item_sources.pick) -- false for a
---   line's furnace behind a nearer store: that store is emptied first, then the furnace.
+--   /fac_item_places <id> <item> [<item> ...] -> {items = {[item] = [[x, y, share, name], ...]}}:
+--   for the companion <id> every open place worth a walk for each item (giving Sources.MIN_TAKE),
+--   nearest first -- whether the material exists is no matter of how many places hold it: her fetch
+--   goes on from one to the next (task_pool_fetch.held_in_places counts them all too) --, or only the
+--   place giving the most when none is worth one (a small want is met whole there). A line's furnace
+--   behind a nearer store is one of them: that store is emptied first, then the furnace
+--   (item_sources.pick).
 local u = require("commands.init")
 local Sources = require("commands.item_sources")
-
-local PLACES_MAX = 12 -- places listed for an item, nearest first
 
 -- Every machine and chest that may hold a material, nearest to her first.
 local function places_by_distance(c)
@@ -31,52 +29,27 @@ local function places_by_distance(c)
   return found
 end
 
--- What the place `e` gives of `item` (nothing when it is closed to her), and whether it gives it as
--- a line's furnace.
+-- How many of `item` she may take from the place `e`: nothing while it is closed to her.
 local function open_share(e, item)
-  if not Sources.open_place(e) then
-    return 0, false
-  end
-  local share = Sources.share_of(e, item)
-  if share > 0 or e.type ~= "furnace" then
-    return share, false
-  end
-  share = Sources.share_there(e, item)
-  return share, share > 0
-end
-
--- The place `e` judged into the listing `found` of `item` ({rows; fullest: the row of the most given,
--- nil when it is one of the rows, and `most` itself; store_before: whether a place no line's furnace
--- worth a walk came before}).
-local function judge(found, e, item)
-  local share, of_line = open_share(e, item)
-  local alone = not (of_line and found.store_before)
-  local worth_walk = share >= Sources.MIN_TAKE
-  local listed = worth_walk and #found.rows < PLACES_MAX
-  local row = { e.position.x, e.position.y, share, e.name, alone }
-  if listed then
-    found.rows[#found.rows + 1] = row
-  end
-  if alone and share > found.most then
-    found.most, found.fullest = share, not listed and row or nil
-  end
-  found.store_before = found.store_before or (worth_walk and not of_line)
+  return Sources.open_place(e) and Sources.share_there(e, item) or 0
 end
 
 -- The rows of `item` (module header) among `places` (places_by_distance).
 local function rows_of(places, item)
-  local found = { rows = {}, most = 0, fullest = nil, store_before = false }
+  local rows, most, fullest = {}, 0, nil
   for _, place in ipairs(places) do
-    local inv = Sources.source_inv(place.entity)
-    local held = inv and inv.get_item_count(item) or 0
-    local undecided = #found.rows < PLACES_MAX or not found.store_before
+    local e = place.entity
+    local held = Sources.held(e, item)
     -- (what she may take of it: area searches, so read only for a place that can change the answer)
-    if held > found.most or (undecided and held >= Sources.MIN_TAKE) then
-      judge(found, place.entity, item)
+    local share = (held >= Sources.MIN_TAKE or held > most) and open_share(e, item) or 0
+    local row = { e.position.x, e.position.y, share, e.name }
+    if share >= Sources.MIN_TAKE then
+      rows[#rows + 1] = row
+    elseif share > most then
+      most, fullest = share, row
     end
   end
-  found.rows[#found.rows + 1] = found.fullest
-  return found.rows
+  return #rows > 0 and rows or { fullest }
 end
 
 local USAGE = "usage: /fac_item_places <id> <item> [<item> ...]"

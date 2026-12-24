@@ -183,7 +183,6 @@ local walk_guard = require("commands.task_pool_walk_guard")
 local targeting = require("commands.task_pool_targeting")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local camp_hold = require("commands.camp_hold")
-local defend = require("commands.combat_defend")
 local marks = require("commands.roam_marks")
 local nest_clear = require("commands.nest_clear")
 local gathered = require("commands.task_pool_ensure_gathered")
@@ -260,9 +259,9 @@ function M.fail_orphans()
 end
 
 -- Whether companion `cid`'s step at `place`, in the danger of the camp `camp`, waits for the fight with it
--- (combat_defend.goes_for): the camp marked as holding it then, so that its fight is due.
+-- (nest_clear.goes_for): the camp marked as holding it then, so that its fight is due.
 local function waits_for_fight(cid, e, camp, place)
-  if not defend.goes_for(e.surface, camp) then
+  if not nest_clear.goes_for(e.surface, camp) then
     return false
   end
   marks.hold_work(camp, cid, marks.step_words(cid, place), game.tick + camp_hold.BOUND_TICKS)

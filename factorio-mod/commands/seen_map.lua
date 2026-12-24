@@ -285,6 +285,44 @@ function M.is_seen(si, x, y)
   return s ~= nil and s[chunk_key(x, y)] ~= nil
 end
 
+-- The chunks of surface `si` seen but not looked into yet (storage.seen_new: whether a nest stands there
+-- is not known), {["cx,cy"] = true}.
+local function unread(si)
+  local out = {}
+  for _, item in ipairs(storage.seen_new or {}) do
+    if item[1] == si then
+      out[item[2]] = true
+    end
+  end
+  return out
+end
+
+-- How far round the point `p` surface `si` is wholly seen: the distance of the nearest chunk never seen
+-- (or not looked into yet), at most `most` tiles (nil: no bound). The chunks are asked ring by ring from
+-- p's own outwards, none past the nearest unseen one.
+function M.seen_radius(si, p, most)
+  local seen, waiting = (storage.seen_chunks or {})[si] or {}, unread(si)
+  local px, py, nearest = math.floor(p.x / 32), math.floor(p.y / 32), most or math.huge
+  local function ask(cx, cy)
+    local k = cx .. "," .. cy
+    if not seen[k] or waiting[k] then
+      local box = { x1 = cx * 32, y1 = cy * 32, x2 = cx * 32 + 32, y2 = cy * 32 + 32 }
+      nearest = math.min(nearest, geometry.box_gap(box, p))
+    end
+  end
+  local ring = 0
+  while (ring - 1) * 32 < nearest do -- (no chunk of a ring lies nearer than that)
+    for i = -ring, ring do
+      ask(px + i, py - ring)
+      ask(px + i, py + ring)
+      ask(px - ring, py + i)
+      ask(px + ring, py + i)
+    end
+    ring = ring + 1
+  end
+  return nearest
+end
+
 -- The end of the straight way from `from` to `to` on surface `si` cut at the edge of the seen map:
 -- `to` when every chunk on it was seen, else the last point before the first chunk never seen
 -- (points one tile apart; `from` itself when the first of them was never seen). A flight's walk

@@ -14,7 +14,7 @@
 -- her walk's arrival (u.ARRIVE: a nearer move ends the walk at the same place) from the goal it
 -- was asked for -- never for its target moved onto walkable ground (walk_tick.lua): set
 -- again, a walk drops its path and she stands while the next one is found; once it ended, its
--- caller goes on from the spot reached or drops a way given up (nest_gather.ended_at).
+-- caller goes on from the spot reached or drops a way given up (nest_arrival.ended_at).
 -- storage.combat_defend_way[cid] = {id, to, post, order | refused, route, walk, from}: her way to the
 -- defence's goal (way_to) -- a walk home's planned anew once its place moved from `to` because another
 -- turret (`post`) faces the danger, or once she reached `to`: a point off the danger moves with every hit
@@ -25,8 +25,7 @@
 -- and give her back to it look by look.
 -- An attack is judged before the walk to it (hopeless): one whose units she does not outlive,
 -- alone or with the companions who reach it in time, is refused where she stands, as her flight
--- from it would refuse it (combat_defend.refuse) -- never walked into only to flee. A camp's fight
--- was judged where it was taken (combat_defend's camp goal).
+-- from it would refuse it (combat_defend.refuse) -- never walked into only to flee.
 --   walks_by(cid, c, e, rec, group, nums, loop) -- whether she walks on by `group`, one she kills,
 --                                      on the defence's errand (function)
 local u = require("commands.init")
@@ -35,6 +34,7 @@ local nest_clear = require("commands.nest_clear")
 local defend = require("commands.combat_defend")
 local answer = require("commands.combat_answer")
 local gathering = require("commands.nest_gather")
+local arrival = require("commands.nest_arrival")
 local stranded = require("commands.combat_stranded")
 local recall = require("commands.home_recall")
 local rule = require("commands.combat_engage_rule")
@@ -66,7 +66,7 @@ end
 local function answers(cid, e, held, goal)
   local moved = goal.home
     and u.distance(held.to, goal) >= u.ARRIVE
-    and (held.post ~= goal.post or gathering.reached(cid, e, held.to))
+    and (held.post ~= goal.post or arrival.reached(cid, e, held.to))
   if moved or held.id ~= goal.id or (held.route and not flight_way.way_enters(e, held.route, held.walk)) then
     return false
   end
@@ -119,7 +119,7 @@ end
 -- (no way now: asked again at the next look; its route: held while it enters a keep-off) or its
 -- walk given up (kept while she is stranded), or her recall past its one bound
 -- (stranded.overdue), the bounded stranding's (commands/combat_stranded.lua); an attack answered
--- keeps her stranding and its bound, not its way (stranded.off_way). Second, for a fight: why none.
+-- keeps her stranding and its bound, not its way (stranded.off_way).
 local function way_move(cid, e, wave)
   local order, refused = way_to(cid, e, wave)
   local move, rests
@@ -140,7 +140,7 @@ local function way_move(cid, e, wave)
   end
   if not wave.home then
     stranded.off_way(cid)
-    return move, refused
+    return move
   elseif move and not stranded.overdue(cid) then
     stranded.clear(cid)
     return move
@@ -151,11 +151,11 @@ end
 -- Whether the attack `wave` she has not set out to yet is a fight she would only flee from (module
 -- header): its units seen at the base now, round its centre within its spread and her watch --
 -- not one she carries free gun turrets to: her stand beside them is judged there (combat_stand),
--- and no camp's, home's or companion's call, each judged where it was taken.
+-- and no home's or companion's call, each judged where it was taken.
 local function hopeless(cid, e, wave, nums)
   local going = storage.combat_loop and storage.combat_loop[cid]
   local set_out = going and going.state == "defend" and going.wave == wave.id
-  if wave.home or wave.help or wave.camp or set_out then
+  if wave.home or wave.help or set_out then
     return false
   end
   if backline.free_turrets({ cid = cid, e = e }) > 0 then
@@ -176,17 +176,9 @@ local function goal_of(cid, e, nums, guard)
   return wave
 end
 
--- The camp's fight `wave` given up with `why` (none: no way to it): the camp's own wait bounds her
--- next try, which looks for its way anew.
-local function give_up_camp(cid, wave, why)
-  defend.refuse(cid, wave.id, tostring(why or "no way to it"))
-  storage.combat_defend_way[cid] = nil
-end
-
 -- The base's defence: she walks to the attack hitting it (combat_defend.goal) -- or home while a
 -- camp sits in the base or her charting is bound home, free for her tasks once there
--- (combat_defend.at_home) and on a walk of theirs that ends there (heads_home), or to the camp in the
--- base that is hers to kill, given up at once with no way to it (the next nearest goes) -- by a way a
+-- (combat_defend.at_home) and on a walk of theirs that ends there (heads_home) -- by a way a
 -- flight may take (way_to: known ground off every seen nest and camp, round one danger or by the base;
 -- with none home, a bounded hold and then the least exposed way: commands/combat_stranded.lua); its
 -- units in her sight are the engage rule's. Whether she has one.
@@ -206,15 +198,12 @@ local function defend_errand(cid, e, nums, loop, guard)
     defend.answered(cid, wave) -- (at its area with no unit in sight: nothing left to answer)
     return false
   end
-  local move, refused = way_move(cid, e, wave)
+  local move = way_move(cid, e, wave)
   if not move then
-    if wave.camp then
-      give_up_camp(cid, wave, refused)
-    end
     return false -- (no safe way from here: looked at again as she moves)
   end
   local about = wave.home and wave.id or string.format("attack=%s", tostring(wave.id))
-  local why = wave.home and wave.why or (wave.camp and "a camp in the base's way" or "the base attacked")
+  local why = wave.home and wave.why or "the base attacked"
   local rec = loop.enter(cid, e, "defend", wave.deadline, about, why)
   rec.wave, rec.target, rec.step, rec.deadline = wave.id, nil, nil, wave.deadline
   defend_walk(cid, e, rec, loop, move.walk)
@@ -283,7 +272,7 @@ function M.run(cid, c, e, rec, nums, loop)
     return false
   end
   -- (the defence is a guard's own; the controller's home call, a recall, a companion's call to her
-  -- fight, an attack she beats beside her carried turrets and a camp in the base any member's; a
+  -- fight and an attack she beats beside her carried turrets any member's; a
   -- clearing is every member's -- the group's trip first)
   local guard = loop.guards(c)
   local owned = nest_clear.owns(cid)
@@ -303,19 +292,16 @@ function M.run(cid, c, e, rec, nums, loop)
 end
 
 -- Whether she walks on by `group`, one she kills, on her errand of the defence -- under way, whatever
--- its goal, or about to start to the camp in the base that is hers to kill, or to any goal past a
--- group left alone (combat_engage_rule.left_alone): on that way a fight starts only in her reach
--- (begun from farther she would only circle it, and the few units left of a wave would keep the
--- base's ground shut), or once she is at her goal's place with a unit of it in her SIGHT; a group
--- beyond that never ends the errand, which would only begin again at her next look.
+-- its goal, or to any goal past a group left alone (combat_engage_rule.left_alone): on that way a
+-- fight starts only in her reach (begun from farther she would only circle it), or once she is at her
+-- goal's place with a unit of it in her SIGHT; a group beyond that never ends the errand, which would
+-- only begin again at her next look.
 function M.walks_by(cid, c, e, rec, group, nums, loop)
   if rule.in_reach(e, group, nums, threat.LOOK_TICKS) then
     return false
   end
   local on = rule.left_alone(cid, rec, e, group, nums, threat.LOOK_TICKS)
-  if rec == nil then
-    on = on or defend.nears_camp(cid, e, nums, loop.guards(c))
-  else
+  if rec ~= nil then
     on = rec.state == "defend"
       and (on or not threat.sighted(group) or defend.nears(cid, e, nums, loop.guards(c)))
   end

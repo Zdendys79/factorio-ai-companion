@@ -3,13 +3,12 @@
 -- about 2000 tiles and on while she has no other work, so the deposits, wells, water and cliffs
 -- are known before they are needed).
 --
--- A companion with the role "scout" takes no team task (team.pick skips her); the mod walks her
--- along the spiral (commands/scout_spiral.lua). Once her spiral has covered its due radius Python
--- makes her a "rover" (P2: she builds): she takes team tasks like any helper and walks her spiral
--- on only while she has none (scout_spiral.lua). What she sees is booked as for every companion
+-- A companion with the role "scout" is walked along the spiral by the mod (commands/scout_spiral.lua)
+-- and takes no team task while she charts; while her spiral is held, and past its due radius, she
+-- takes them like any helper (P2; commands/scout_builds.lua). What she sees is booked as for every companion
 -- (commands/seen_map.lua).
 --
--- /fac_companion_role <cid> <scout|rover|none> -> {id, role}
+-- /fac_companion_role <cid> <scout|none> -> {id, role}
 local u = require("commands.init")
 local command_args = require("commands.command_args")
 local threat = require("commands.combat_threat")
@@ -22,7 +21,7 @@ commands.add_command("fac_companion_role", nil, function(cmd)
     end
     local role = args[2] ~= "none" and args[2] or nil
     if role and (role == "builder" or not threat.ROLES[role]) then
-      u.json_response({ error = "usage: /fac_companion_role <cid> <scout|rover|none>" })
+      u.json_response({ error = "usage: /fac_companion_role <cid> <scout|none>" })
       return
     end
     c.role = role

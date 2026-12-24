@@ -1,4 +1,56 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.365
+  Changes:
+    - /fac_item_places names every place worth a walk for an item, no more only the twelve nearest and the fullest, and
+      its rows no longer tell whether a fetch goes straight there (alone).
+    - A camp is counted by its units themselves: a look that sees only a part of them, or one seen alone, no longer
+      makes it smaller, and units that mill about in it or are on their way beside it count in the judgement of the
+      fight. A camp none of whose units is left ends, whether they died or walked away.
+    - Every attack, on a nest or on a camp, in the base or far from it, is gone to by all living companions as one
+      group; no companion goes to a camp alone any more. While one of them flees, waits or heals the others hold, and the
+      time of that is added to the order's, within a bound.
+    - A camp's fight begins only with every companion near it, and one far off is not counted in it: until the others come
+      she runs from units that come at her at the gather point, and the order goes on. Drawn apart in the fight they gather again.
+    - A companion on the far side of a camp to be cleared walks round it instead of being refused; where she cannot, the
+      refusal names the camp.
+    - A camp is cleared once its units are dead or gone, not once they left its ground; units that ran off alive are no
+      camp destroyed (/fac_cleared_radius).
+    - In a camp's fight that moves on a companion sets down no more turrets than her share, those left behind counted.
+    - A camp's order and its fight count the same gun turrets: those beside a companion or in her hands. Those she left
+      behind win no fight elsewhere; she takes them back before the group goes on.
+    - More units than an order for a nest reckoned stay known until their ground is seen without them: the next order is
+      judged against them and names the gun turrets and rounds they take, instead of being given and ended again.
+    - A clearing is judged for the whole group first: a companion's way there is named only when the group wins with her.
+    - The attack book marks whose units struck, a camp's or a wave's (/fac_threats: by_camps, raided). Only a real wave ends
+      the clearing of a camp, wherever it strikes; the camp's own attack never does.
+    - A camp counts as destroyed when more of its units died than live on elsewhere, and a last unit nobody sees is looked
+      for at the place it was seen last instead of waited for.
+    - Gun turrets gained after a fight without them that ended in a stalemate count as a change: the nest is tried again.
+    - No attack waits for gun turrets or their research where the guns of the group win without them; where they lose,
+      the refusal tells it (gun: ...). The turrets the companions hold are set down at a camp too when the guns would do.
+    - A step held by a camp waits for a clearing order at it or for the group that would win there now.
+    - Two companions side by side fight a crowd they beat together instead of both fleeing from it.
+    - A fleeing companion runs to another one only where the two together kill what follows her, and calls her to that
+      fight; when the other goes away, or the route found leads along the enemies, she takes another way.
+    - In a fight she shoots one enemy until it is dead or out of range instead of the nearest one at each moment, and
+      runs from biters at her full speed; the changes of side are kept for spitters and worms.
+    - The log's lines of a fight, a flight and a death tell the companion's gun, rounds and armour.
+    - /fac_cleared_radius tells how far round the map's centre the ground is seen and free of enemies known, how near the
+      nearest enemy structure ever seen stood, and how many nests and camps were seen and destroyed.
+    - A scout whose spiral is held -- a nest or a camp near the base, the restart of a dead plate -- goes home and builds
+      like any helper, finishes what she took and charts on once nothing holds her; /fac_scout_spiral status tells it
+      (builds). With no safe way home she waits where she is. The role "rover" is gone: past radius 2000 she builds the
+      same way, her spiral on between her tasks.
+    - A build with a part out of the base goes to another helper first while a companion is called home, and always
+      when she is the scout.
+    - The companions are gathered for an attack once each one's walk to the gather point is over, beside another's body or
+      where the point had to be moved to free ground too; before, an attack ended with both standing side by side there.
+    - On her way round a nest to her turrets' places a companion no longer stops for good just inside their arc, and keeps
+      to her way instead of asking for a new one at every look; an attack ended for turrets not placed tells what held her.
+    - Where a lake or a cliff bars her way round a nest she takes the other way round, in a time of its own; with both barred
+      the attack ends at once and tells where each walk ended. Moved off her way she no longer cuts across the nest's side.
+    - Where a companion's walk to the gather point ends far off it, both gather where she stands before the attack goes on.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.364
   Changes:
     - A flight goes to turrets of ours only where she lives through what follows her there, a lone turret in a wave's way

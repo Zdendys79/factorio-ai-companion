@@ -12,7 +12,8 @@
 -- - stood(cid, part): whether every unit of the knot `part` has kept its place for its pursuit time
 --   (its prototype's min_pursue_time): a wave that pauses has not;
 -- - heading(cid, part): the mean run per tick {x, y} of a knot on its way -- most of its units ran
---   more than MOVED the way the knot ran: a single runner is not the group --, else nil.
+--   more than MOVED the way the knot ran, and what they ran adds up (ALONG): a single runner is not the
+--   group, and a crowd that mills about its place goes nowhere --, else nil.
 -- storage.threat_near[cid] = {tick, ticks (since the look before), at = {[unit_number] = {x, y,
 --   since, run}}}
 local u = require("commands.init")
@@ -21,6 +22,7 @@ local threat = require("commands.combat_threat")
 local M = {}
 
 M.MOVED = 0.5 -- tiles: a smaller change of a place is standing
+M.ALONG = math.cos(math.rad(45)) -- the share of its units' runs a knot on its way makes good
 
 -- A unit's place now, at `p`, and its run since her last look noted it as `old` (nil: not then).
 local function place_of(p, old)
@@ -75,14 +77,16 @@ function M.stood(cid, part)
   return #part > 0
 end
 
--- How many of the runs `runs` ({x, y} each) exceed MOVED the way of their sum (dx, dy).
-local function runners(runs, dx, dy)
-  local along = 0
+-- Whether the runs `runs` ({x, y} each) of a knot of `count` units, their sum (dx, dy), are one way
+-- (module header: heading).
+local function one_way(runs, dx, dy, count)
+  local along, total, still = 0, 0, { x = 0, y = 0 }
   for _, run in ipairs(runs) do
-    local ran = u.distance(run, { x = 0, y = 0 }) > M.MOVED and run.x * dx + run.y * dy > 0
-    along = along + (ran and 1 or 0)
+    local length = u.distance(run, still)
+    total = total + length
+    along = along + (length > M.MOVED and run.x * dx + run.y * dy > 0 and 1 or 0)
   end
-  return along
+  return along * 2 > count and u.distance({ x = dx, y = dy }, still) >= M.ALONG * total
 end
 
 function M.heading(cid, part)
@@ -96,7 +100,7 @@ function M.heading(cid, part)
       dx, dy = dx + run.x, dy + run.y
     end
   end
-  if ticks <= 0 or runners(runs, dx, dy) * 2 <= #part then
+  if ticks <= 0 or not one_way(runs, dx, dy, #part) then
     return nil
   end
   return { x = dx / #runs / ticks, y = dy / #runs / ticks }

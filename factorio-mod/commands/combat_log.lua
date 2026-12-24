@@ -2,7 +2,8 @@
 -- companion's fight -- engage, kite, flee, heal, resume -- and her death booked with its cause.
 -- Read by Python through remote.call("fac_companions", "watch") (commands/companion_remote.lua):
 -- the fights for the hold registry (B2), the deaths to end the run with their cause.
---   change(cid, e, state, about, why) -- "[combat] #cid STATE tick=T at (x,y) ABOUT why=WHY"
+--   change(cid, e, state, about, why) -- "[combat] #cid STATE tick=T at (x,y) ABOUT why=WHY"; where a
+--                                        fight begins or ends (ARMED), ABOUT tells her arms too
 --   about(group)                      -- the target, or the count of the threats
 --   progress(cid, e, word, detail, moved, group) -- a fight's progress line (module body)
 --   on_died(ev)                       -- on_entity_died (events.lua): a companion's death booked;
@@ -25,7 +26,21 @@ local worm_hit = require("commands.combat_worm_hit")
 local bounded_hold = require("commands.bounded_hold")
 local camp_hold = require("commands.camp_hold")
 
+local arms = require("commands.combat_arms")
+
 local M = {}
+
+-- the states whose line tells what she fights with: a fight is judged by it, and it is gone with her body
+local ARMED = { engage = true, flee = true, death = true }
+
+-- Her gun, its rounds and her armour, of her body `e`.
+local function arms_of(e)
+  local kit = arms.loadout(e)
+  if not kit then
+    return " gun=none"
+  end
+  return string.format(" gun=%s rounds=%d armour=%s", kit.gun, kit.rounds, kit.armor or "none")
+end
 
 -- One line of a change of companion `cid`'s fight (never per tick: the loop calls it on a change).
 function M.change(cid, e, state, about, why)
@@ -38,7 +53,7 @@ function M.change(cid, e, state, about, why)
       game.tick,
       p.x,
       p.y,
-      about or "",
+      (about or "") .. (ARMED[state] and arms_of(e) or ""),
       why or ""
     )
   )

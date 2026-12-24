@@ -7,6 +7,7 @@
 --   list of threat entries;
 -- - absorb(rec, old): the record `old` joined into `rec` (below).
 local u = require("commands.init")
+local roam_members = require("commands.roam_members")
 
 local M = {}
 
@@ -43,18 +44,19 @@ function M.knots(group)
 end
 
 -- The camp record `old` dropped into `rec` (the same units, seen again as one knot): the older id
--- kept -- but a fought camp keeps its own, its order's --, the companions' marks and past holds and
--- the refused steps carried over (rec's own first).
+-- kept -- but a fought camp keeps its own, its order's --, its units and past ones, the companions' marks and
+-- past holds and the refused steps carried over (rec's own first).
 function M.absorb(rec, old)
   if old.id and not rec.fought and (not rec.id or old.id < rec.id) then
     rec.id = old.id
   end
-  for _, field in ipairs({ "holds", "past_holds", "refused" }) do
+  for _, field in ipairs({ "holds", "past_holds", "refused", "members", "past" }) do
     for key, value in pairs(old[field] or {}) do
       rec[field] = rec[field] or {}
       rec[field][key] = rec[field][key] or value
     end
   end
+  roam_members.tally(rec)
 end
 
 return M

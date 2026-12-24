@@ -40,7 +40,6 @@ local u = require("commands.init")
 local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local backline_way = require("commands.nest_backline_way")
-local command_args = require("commands.command_args")
 local nest_book = require("commands.nest_book")
 
 local M = {}
@@ -51,7 +50,6 @@ M.TURNS = { 0, 30, -30, 60, -60 }
 local CARRIED = "gather: another point is judged at the next order: "
 -- the judge's refusals of the backline's place (commands/nest_backline.lua)
 local RESTS_ON_POINT = { "^home: ", "^lure: ", "^place: none " }
-local ARC_LEGS = 16 -- the most legs of a walk round a backline's arc (half a circle takes fewer)
 
 -- The structure or group the way through `route` enters for her body `e` (the exact leg test of her
 -- walks: combat_flight), the structures `skip` holds aside, or nil.
@@ -59,13 +57,7 @@ local function entered(e, route, walk, skip)
   if not skip then
     return flight_way.way_enters(e, route, walk)
   end
-  for i = 2, #route do
-    local rec = flight_way.nest_on_leg(e, route[i - 1], route[i], skip)
-    if rec then
-      return rec
-    end
-  end
-  return nil
+  return backline_way.enters(e, route, skip)
 end
 
 -- Whether the kept bar `bar` still stands for her body `e`: the test that failed fails again.
@@ -224,35 +216,15 @@ function M.refused(plan, why)
   return why:find("^place: ") and why or CARRIED .. why
 end
 
--- The walk of a member from the gather point of `order` to `target` as she goes there: round the
--- backline's arc, never across it.
-local function arc_route(order, target)
-  local route = { order.gather }
-  repeat
-    route[#route + 1] = backline_way.toward(order.backline, route[#route], target)
-  until route[#route] == target or #route > ARC_LEGS
-  return route
-end
-
 -- Where member `m` goes from the gather point of `order` while its backline is placed: the places she
 -- sets its turrets from, and its home. A turret inside the nest (nest_backline_forward) is set in the
 -- fight, from the nest's own ground: no part of this way.
 local function stands_of(order, m)
-  local reach = command_args.reach(m.e) - 0.5
   local out = { order.backline.home }
   for _, spot in ipairs(order.backline.spots) do
     if spot.placer == m.cid and not spot.forward then
-      out[#out + 1] = backline_way.stand(order.backline, m.e, spot, reach)
+      out[#out + 1] = backline_way.place_stand(order.backline, m.e, spot)
     end
-  end
-  return out
-end
-
--- The spawners of `order` by unit: no danger to her while its backline is placed.
-local function own_spawners(order)
-  local out = {}
-  for _, rec in ipairs(order.parts) do
-    out[rec.unit] = rec.type ~= "turret" or nil
   end
   return out
 end
@@ -261,10 +233,10 @@ function M.onward(order, group)
   if not order.backline then
     return nil
   end
-  local skip = own_spawners(order)
+  local skip = backline_way.own_spawners(order)
   for _, m in ipairs(group) do
     for _, target in ipairs(stands_of(order, m)) do
-      local route = arc_route(order, target)
+      local route = backline_way.route(order.backline, order.gather, target)
       local rec = entered(m.e, route, nil, skip)
       if rec then
         local why = string.format("#%d at (%.0f,%.0f): her way to the backline enters the reach of %s at "

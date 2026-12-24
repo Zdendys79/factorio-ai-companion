@@ -16,6 +16,8 @@
 --   orbit(cid, e, centre, radius, safe) -- her step round `centre` at `radius` (the arcs and circles of
 --                            every movement in an attack, P28): towards the point one look's run
 --                            ahead on that circle, in her own sense of turning, by circle's turns
+--   arc(cid, e, centre, radius) -- that step without circle's turns, at her full speed: the side changes
+--                            make a spit miss and cost her half her run, which a biter gains on her
 --   round_refuge(cid, e, place) -- her step round a refuge (a turret, a guard, her backline's home)
 --                            at a turret spot's gap: the one circle she keeps to at any refuge
 --   orbit_goal(cid, e, centre, radius) -- that point one look's run ahead on the circle
@@ -107,6 +109,14 @@ end
 
 function M.orbit(cid, e, centre, radius, safe)
   return M.circle(cid, e, M.orbit_goal(cid, e, centre, radius), safe)
+end
+
+function M.arc(cid, e, centre, radius)
+  local goal = M.orbit_goal(cid, e, centre, radius)
+  if acid_near(e.surface, goal) then
+    return M.circle(cid, e, goal)
+  end
+  return { step = u.get_direction(e.position, goal) }
 end
 
 function M.round_refuge(cid, e, place)

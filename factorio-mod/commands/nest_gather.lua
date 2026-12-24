@@ -45,13 +45,12 @@
 --                                        its way is on it; a route the
 --                                        pathfinder gives into a danger walked round; a waypoint
 --                                        reached at the spot the walker moved it to), or nil, why
---                                        (a walk to it given up: ended_at -- the walker's verdict
---                                        on the ground) and what the refusal rests on: `true`, no
+--                                        (a walk to it given up: nest_arrival.ended_at -- the
+--                                        walker's verdict on the ground) and
+--                                        what the refusal rests on: `true`, no
 --                                        way left now (asked again at the next look), or the
 --                                        pathfinder's route refused ({x, y} points from where she
 --                                        stood: refused while it enters a keep-off)
---   ended_at(cid, point), reached(cid, e, point) -- how her walk to `point` ended; whether she
---                                        reached it (below)
 --   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
 --                                        #cid flees" -- units or a wave, not a structure
 --                                        (combat_threat.FLIGHT_FROM) nor the target's own
@@ -79,6 +78,7 @@ local bounded_hold = require("commands.bounded_hold")
 local geometry = require("commands.geometry")
 local ground = require("commands.combat_flight_ground")
 local walks = require("commands.walk")
+local arrival = require("commands.nest_arrival")
 
 local M = {}
 
@@ -162,12 +162,18 @@ end
 -- Why the straight leg `a` -> `b` of member `m` is refused, or nil: it comes nearer to a seen
 -- structure or a booked group that bars her walk (m.walk: combat_flight.bars) within its keep-off
 -- (the one it enters is the second answer); or, from a member farther from the base than her
--- watch beyond the gather point (`far`), it crosses a seen nest's danger or unseen ground.
+-- watch beyond the gather point (`far`), it crosses unseen ground, or any booked group's sight: the
+-- order's own camp too, which only a walk from the base has behind its gather point.
 local function leg_why(m, a, b, far)
   local rec = flight_way.way_enters(m.e, { a, b }, m.walk)
   if rec then
     local text = "way: #%d at (%.0f,%.0f): her way enters the reach of %s at (%.0f,%.0f)"
     return string.format(text, m.cid, a.x, a.y, rec.name, rec.x, rec.y), rec
+  end
+  local group = far and flight_way.way_enters(m.e, { a, b })
+  if group then
+    local text = "far: #%d at (%.0f,%.0f): her way enters the reach of %s at (%.0f,%.0f)"
+    return string.format(text, m.cid, a.x, a.y, group.name, group.x, group.y), group
   end
   if far and not flight_way.way_clear(m.e, b, a) then
     local text = "far: #%d at (%.0f,%.0f): her way crosses a seen nest's danger or unseen ground"
@@ -398,29 +404,22 @@ function M.busy(group, target)
   return string.format("unsafe: %s past its bound (%d ticks)", why, held)
 end
 
--- Who goes on a clearing: the whole `group`, when every member has a way (`ways`, `cannot`,
--- `why`: M.ways') and `judge(members)` -- nil, or why not, then its answers -- finds it winning.
--- {group, ways} and the judge's answers, or nil, why not and what a member lacks for it (the judge's
--- step_cause.need) -- with members who cannot come, what
--- the others lack without them named too: its kit is made while they are called home.
+-- Who goes on a clearing: the whole `group`, when `judge(group)` -- nil, or why not, then its answers --
+-- finds it winning and every member has a way (`ways`, `cannot`, `why`: M.ways'). {group, ways} and the
+-- judge's answers, or nil, why not and what a member lacks for it (the judge's step_cause.need): a fight the
+-- whole group loses is that reason alone, for nobody's way home would send the order out.
 function M.party(group, ways, cannot, why, judge)
-  local coming = {}
-  for _, m in ipairs(group) do
-    if ways[m.cid] then
-      coming[#coming + 1] = m
-    end
-  end
-  if #coming == 0 then
+  if #cannot == #group then
     return nil, why
   end
-  local refused, first, second, third = judge(coming)
+  local refused, first, second, third = judge(group)
   if refused then
-    return nil, #cannot > 0 and string.format("%s; without them: %s", why, refused) or refused, first
+    return nil, refused, first
   end
   if #cannot > 0 then
     return nil, why
   end
-  return { group = coming, ways = ways }, first, second, third
+  return { group = group, ways = ways }, first, second, third
 end
 
 -- The order's ways renewed to its gather point (moved back) for its members `group`: nil, or why
@@ -484,28 +483,6 @@ local function rerouted(cid, e, order, points, goal, rec)
   return true
 end
 
--- How the walk her combat loop set last (storage.combat_loop[cid].walk) ended, when it led to
--- `point` (q.ended: "arrived" at the spot the walker moved its target to, or a give-up's result);
--- nil while it goes on or led elsewhere -- so a waypoint on water is reached, and a walk given
--- up is not set again (commands/combat_errand.lua, combat_stranded.lua; q.ended: commands/walk_end.lua).
-function M.ended_at(cid, point)
-  local going = storage.combat_loop and storage.combat_loop[cid]
-  local q = going and going.walk
-  if not (q and q.ended and point) then
-    return nil
-  end
-  return u.distance(q.asked or q.target, point) < u.ARRIVE and q.ended or nil
-end
-
--- Whether she reached `point`: within ARRIVE, or her walk to it arrived (ended_at).
-function M.reached(cid, e, point)
-  if u.distance(e.position, point) <= u.ARRIVE then
-    return true
-  end
-  local ended = M.ended_at(cid, point)
-  return ended == "arrived" or ended == "approx_arrived"
-end
-
 -- Member `cid`'s way (order.ways, its waypoints reached dropped) from where she stands, planned
 -- anew (member_way) once it enters a keep-off that bars her walk (walk_of: combat_flight.bars) --
 -- a group booked on it meanwhile, or one on its way that came onto it: the one place every walk
@@ -516,7 +493,7 @@ local function way_now(cid, e, order)
   order.ways[cid] = order.ways[cid] or { order.gather }
   local points = order.ways[cid]
   walks.next_point(points, function(point)
-    return M.reached(cid, e, point)
+    return arrival.reached(cid, e, point)
   end)
   local ahead = { e.position }
   for _, p in ipairs(points) do
@@ -549,10 +526,10 @@ function M.move(cid, e, order)
   end
   local points = planned
   local goal = #points > 1 and points[1] or order.gather
-  if goal == order.gather and M.reached(cid, e, goal) then
+  if goal == order.gather and (arrival.there(order, e) or arrival.reached(cid, e, goal)) then
     return { stand = true }
   end
-  local ended = M.ended_at(cid, goal)
+  local ended = arrival.ended_at(cid, goal)
   if ended then
     return nil, string.format("her walk to (%.0f,%.0f) %s", goal.x, goal.y, ended)
   end

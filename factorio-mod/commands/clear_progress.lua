@@ -18,6 +18,8 @@
 --   then at least each step left's share of the order's span (order.span: ENGAGE_SLACK x the
 --   judge's seconds) from now, the step under way counted; order.left, order.killed and order.done
 --   set to the look's;
+-- - rests(order, heals): the time a member of it heals (`heals`) is no time of the fight, whose attack waits
+--   for her: the order's deadline and its fight's start move on by it (away bounds it: nothing falls then);
 -- - away(order, members): one member at a time is enough for the base's upkeep and research --
 --   an order holding every companion (`members`: its bodies) past one no-progress window
 --   (nest_gather.BUSY_BOUND_TICKS) from its start (order.started) holds them: a [HOLD FAULT] once
@@ -40,9 +42,9 @@
 -- - base_hit(order): an attack on the base proper (a building of ours that is no turret, wall,
 --   gate or chest within her watch of its first hit: arms_ready.at_base -- her backline's turrets are no
 --   base) hit after the order began: the order ends at once, its members called home (P28: the
---   defence of the base first, always); its why, or nil -- but a hit in the danger of the order's
---   own target (a camp's fight area: its danger and her watch; a nest structure's danger,
---   combat_numbers.danger) is no reason: that fight is the defence.
+--   defence of the base first, always); its why, or nil -- but the order's own fight is the defence: for
+--   a camp's order only the hits of a real wave count (attack_book.raided), for a nest's none whose attack
+--   began in the danger of one of its structures (combat_numbers.danger).
 local u = require("commands.init")
 local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
@@ -89,6 +91,14 @@ function M.renewed(order, left, killed)
     order.deadline = math.max(order.deadline, game.tick + share)
   end
   return moved
+end
+
+function M.rests(order, heals)
+  if heals and order.rested then
+    local passed = game.tick - order.rested
+    order.deadline, order.fought = order.deadline + passed, order.fought + passed
+  end
+  order.rested = heals and game.tick or nil
 end
 
 -- What fell for `order` so far: its structures, its technique's acts, the units its members killed.
@@ -172,24 +182,27 @@ function M.on_died(ev)
   end
 end
 
--- Whether the place `p` lies in the danger of the order's own target (base_hit).
-local function own_target(order, p)
+-- The last tick the attack `rec`, begun at the place `first`, was no part of the order's own fight
+-- (base_hit), or nil.
+local function foreign_hit(order, rec, first)
   if order.camp then
-    return u.distance(p, order.camp) <= order.camp.radius + threat.WATCH
+    return attack_book.raided(rec)
   end
-  for _, rec in ipairs(order.parts or {}) do
-    if u.distance(p, rec) <= numbers.danger(rec.name) then
-      return true
+  for _, part in ipairs(order.parts or {}) do
+    if u.distance(first, part) <= numbers.danger(part.name) then
+      return nil
     end
   end
-  return false
+  return rec.last
 end
 
 function M.base_hit(order)
   local surface = game.surfaces[order.si]
   local hit = surface and attack_book.hot(order.si, function(rec)
     local first = { surface = surface, position = { x = rec.hx, y = rec.hy } }
-    return rec.last > order.started and arms_ready.at_base(first) and not own_target(order, first.position)
+    local tick = foreign_hit(order, rec, first.position)
+    return tick ~= nil and tick > order.started and game.tick - tick <= attack_book.HOT_TICKS
+      and arms_ready.at_base(first)
   end)
   local text = "the base is attacked at (%.0f,%.0f): its defence first (P28)"
   return hit and string.format(text, hit.hx, hit.hy) or nil

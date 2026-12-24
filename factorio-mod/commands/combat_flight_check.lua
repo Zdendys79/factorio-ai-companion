@@ -10,6 +10,11 @@
 --   route_told(cid, e, rec)  -- the ticks its first answered walk waited for its route and whether the
 --                               answer was one, one line a flight: how long she runs before she
 --                               knows her way
+--   route_bends(e, flight, group) -- once its walk has a route: whether that route brings her
+--                               nearer to units the straight way to its goal keeps off
+--                               (combat_flight_ground.bends): that goal is given up, a `failed` place of
+--                               the flight -- once a flight (another goal's route may bend too, and with
+--                               none left she would stand), and never one at our turrets, where she lives
 --   turn_told(cid, e, flight, group, moved, could) -- one line of a flight turned for the little way it
 --                               made
 --   stalled(cid, e, flight) -- a walk that left her in place STALL_TICKS: a fault (on a route the
@@ -48,7 +53,7 @@
 --   renewal(rec, flight, group, moved) -- why the flight is renewed, and a stuck one's turn
 --   hold_bound(cid, e, rec, bound) -- a fault logged once when the fight's hold passed `bound`
 --   books(cid, e, rec, bound)  -- a look's books: hold_bound; out of a fight (no `rec`) or on a
---                               clearing's walk, her trail (combat_flight.note_trail) off every
+--                               clearing's walk, her trail (combat_trail.note) off every
 --                               seen danger
 --   remember_failed(rec, about, flight, kept) -- a renewal's failed goal booked in the fight's
 --                               `failed` list (its newest `kept`): the flight's goal or haven --
@@ -64,6 +69,7 @@ local breakout = require("commands.combat_breakout")
 local still = require("commands.combat_still")
 local still_line = require("commands.combat_still_line")
 local seen_map = require("commands.seen_map")
+local trail = require("commands.combat_trail")
 local walks = require("commands.walk")
 
 local M = {}
@@ -114,6 +120,24 @@ function M.route_told(cid, e, rec)
   local answer = ANSWERS[walk.route_answer]
   local why = string.format("its route request %s after %d ticks", answer, walk.route_wait)
   combat_log.change(cid, e, "flee-route", goal, why)
+end
+
+function M.route_bends(e, flight, group)
+  local walk, haven = flight.queue, flight.refuge ~= nil and flight.guard == nil
+  if #group.units == 0 or haven or flight.bent or not (walk and walk.path) then
+    return false
+  end
+  local points = {}
+  for i = walk.path_idx or 1, #walk.path do
+    points[#points + 1] = walk.path[i].position
+  end
+  if not flight_way.bends(e, points, walk.target, group.units) then
+    return false
+  end
+  flight.bent = true
+  flight.failed = flight.failed or {}
+  table.insert(flight.failed, { x = walk.target.x, y = walk.target.y })
+  return true
 end
 
 function M.turn_told(cid, e, flight, group, moved, could)
@@ -312,7 +336,7 @@ end
 function M.books(cid, e, rec, bound)
   M.hold_bound(cid, e, rec, bound)
   if (not rec or rec.state == "clear") and not flight_way.in_danger(e, e.position) then
-    flight_way.note_trail(cid, e)
+    trail.note(cid, e)
   end
 end
 

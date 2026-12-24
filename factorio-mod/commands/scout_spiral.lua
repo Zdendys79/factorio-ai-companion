@@ -5,10 +5,9 @@
 -- zakladny).").
 --
 -- Why: a waypoint given by the controller came only at a look of its cycle, so the scout stood
--- at every reached waypoint. What: a companion with the role "scout" or "rover" with no task of
--- the pool open (commands/scout.lua: a scout's are only those named to her -- a need of her own
--- carry) and her spiral on gets her
--- next waypoint from this tick the moment her walk ends -- an Archimedean spiral round the centre
+-- at every reached waypoint. What: a companion with the role "scout", her spiral on and no task of the
+-- pool open (commands/scout_builds.lua: which are hers), gets her next waypoint from this tick the
+-- moment her walk ends -- an Archimedean spiral round the centre
 -- (r = START + GAP * turns, a waypoint every STEP tiles of arc, never more than MAX_LEAD tiles
 -- ahead of her). A waypoint on seen water, a seen cliff's tile, within a seen enemy structure's
 -- keep-off (the nest book, commands/nest_book.lua; combat_flight.in_danger: the one keep-off of
@@ -35,7 +34,12 @@
 -- While she stands in for the base's hand upkeep (commands/upkeep_stand_in.lua) and the restart of a
 -- dead plate is open (commands/dead_restart.lua) she charts nothing: the base's work is hers meanwhile.
 -- (Standing in for helpers away or fighting she charts between the chores.)
--- It is held the same while the chest for what she gathered is made (commands/scout_surplus.lua).
+-- While it is held she builds for the base (P2; judge_part): called home first (home_recall's call
+-- "charting", made with a way home off every danger, ended with none left: cut off she waits there) she
+-- takes the team's tasks at home (team.lua) from her arrival until the hold ends, whichever it is, and
+-- charts on once those she took are done; no new one while a clearing owns her. Past the due radius
+-- (DUE_RADIUS) she builds from wherever she can walk home from, and charts between her tasks.
+-- She stands while the chest for what she gathered is made (commands/scout_surplus.lua).
 -- Held with nothing to do she waits under the base's turrets that face the threat (combat_defend.post;
 -- P28), by a way clear of every danger and with a way home from there: a task or a fight ends that walk,
 -- one given up is set again only once she was called away or another place is hers.
@@ -46,7 +50,8 @@
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
 --                                         late, water, nest, no_way_home, fled, out, target, bound,
 --                                         camp_since: a base camp holds it since that tick,
---                                         asked at this read, her spiral on or off}
+--                                         asked at this read, her spiral on or off,
+--                                         builds: she takes the team's tasks, or has one to finish}
 local u = require("commands.init")
 local command_args = require("commands.command_args")
 local seen_map = require("commands.seen_map")
@@ -61,6 +66,12 @@ local task_book = require("commands.task_book")
 local StandIn = require("commands.upkeep_stand_in")
 local dead_restart = require("commands.dead_restart")
 local ScoutSurplus = require("commands.scout_surplus")
+local scout_builds = require("commands.scout_builds")
+local nest_clear = require("commands.nest_clear")
+local recall = require("commands.home_recall")
+local stranded = require("commands.combat_stranded")
+
+local CHARTING = "charting" -- the kind of her call home while her spiral is held (home_recall)
 
 local M = {}
 M.START = 48 -- tiles from the centre of the first turn
@@ -77,6 +88,7 @@ M.OUT_TRIES = 6 -- such steps for one waypoint
 M.OUT_MAX = 96 -- the lasting outward push after walks given up
 M.ARRIVED = 6 -- tiles from a waypoint that count as there
 M.EVERY = 15 -- ticks between two looks
+M.DUE_RADIUS = 2000 -- the radius charted before she builds with her spiral free (P28: "out to about 2000")
 M.WAIT_LOOKS = 40 -- looks a waypoint waits for its ground to be generated, then it is skipped
 
 local function state(cid)
@@ -84,13 +96,18 @@ local function state(cid)
   return storage.scout_spiral[cid]
 end
 
+-- The spiral's radius at the angle `theta`.
+local function radius_at(theta)
+  return M.START + M.GAP * theta / (2 * math.pi)
+end
+
 local function next_theta(theta)
-  local r = M.START + M.GAP * theta / (2 * math.pi)
+  local r = radius_at(theta)
   return theta + M.STEP / math.max(r, M.START)
 end
 
 local function spiral_point(s, theta, out)
-  local r = M.START + M.GAP * theta / (2 * math.pi) + (out or 0)
+  local r = radius_at(theta) + (out or 0)
   return { x = s.cx + r * math.cos(theta), y = s.cy + r * math.sin(theta) }
 end
 
@@ -281,6 +298,7 @@ local function wait_at_post(cid, e, s)
   s.queue = walks.set(cid, { target = { x = post.x, y = post.y }, giveup_enabled = true }, "guard post")
 end
 
+-- Her spiral free: her walk judged, else the next waypoint once her magazines are full.
 local function step(cid, c, s)
   local e = c.entity
   if storage.active_step and storage.active_step[cid] then
@@ -294,9 +312,6 @@ local function step(cid, c, s)
   walk_ended(e, s)
   if s.fled_here then
     past_flight(cid, s)
-  end
-  if s.bound == "hold" or s.bound == "home" then
-    return wait_at_post(cid, e, s) -- (the ring holds: no new waypoint until the bound lifts)
   end
   if arms_ready.waits(cid, c, "charting") then
     return wait_at_post(cid, e, s) -- (her magazines topped up at the base first: arms_ready)
@@ -329,10 +344,90 @@ local function restart_hold(cid)
   return StandIn.on(cid) and #dead_restart.items() > 0
 end
 
--- Whether her spiral stands though she has no task: a camp in the base, a dead plate's restart, or
--- her own chest being made (module header).
-local function is_held(cid, c, s)
-  return camp_hold(c, s) or restart_hold(cid) or ScoutSurplus.holds(cid)
+-- What holds her spiral (module header), or nil: a camp in the base (asked at every look: camp_since),
+-- the charting's bound, a dead plate's restart.
+local function held_by(cid, c, s)
+  if camp_hold(c, s) then
+    return "a camp in the base"
+  elseif s.bound == "hold" or s.bound == "home" then
+    return "the charting's bound " .. s.bound
+  end
+  return restart_hold(cid) and "a dead plate's restart" or nil
+end
+
+-- Her part as a builder ended (`s.builds`: scout_builds.takes), and the call home for it.
+local function end_part(cid, s)
+  recall.clear(cid, CHARTING)
+  if s.builds then
+    s.builds = nil
+    local left = scout_builds.works(cid) and "those she took are finished first" or "none of hers is open"
+    log(string.format("[ai-companion] scout: #%d takes no more builds, %s", cid, left))
+  end
+end
+
+-- Whether companion `cid` may begin to build where her body `e` stands: with her spiral held
+-- (`held`) at home, with it free anywhere she can walk home from. (A peaceful map has no danger
+-- between her and home, and answers no call.)
+local function may_begin(cid, e, held)
+  if e.surface.peaceful_mode then
+    return true
+  elseif held then
+    return defend.is_home(cid, e)
+  end
+  return home_from(cid, e, e.position)
+end
+
+-- Her body `e` called home to build there, with a safe way home. One lost on the walk (she is stranded: the
+-- way she set out on is hers till then) ends the call: its bound would walk her through the danger
+-- (combat_stranded), which no build is worth.
+local function call_to_build(cid, e)
+  if home_from(cid, e, e.position) then
+    if not recall.stands(cid) then
+      recall.book(cid, "her charting held, she builds", CHARTING, e.position)
+    end
+  elseif stranded.stands(cid) then
+    recall.clear(cid, CHARTING)
+  end
+end
+
+-- Her part at this look, `held` by what (held_by) or nil: a builder or not (module header). One part
+-- lasts as long as the holds do, one after the other, so no change between them turns her round.
+local function judge_part(cid, c, s, held)
+  local covered = radius_at(s.theta) >= M.DUE_RADIUS
+  if nest_clear.owns(cid) or not (held or covered) then
+    return end_part(cid, s)
+  elseif s.builds then
+    return
+  elseif may_begin(cid, c.entity, held) then
+    s.builds = true
+    recall.clear(cid, CHARTING)
+    log(string.format("[ai-companion] scout: #%d builds now -- %s", cid, held or "her due radius is charted"))
+  elseif held then
+    call_to_build(cid, c.entity)
+  end
+end
+
+-- One look at the spiral `s` of the scout `cid` (module header).
+local function look(cid, c, s)
+  local held = held_by(cid, c, s)
+  judge_part(cid, c, s, held)
+  if combat_loop.busy(cid) then
+    -- (a fight: the spiral held, its waypoint kept for when she is idle again)
+    yield_walk(cid, c, s)
+    s.hold = true
+    s.fled_here = s.fled_here or combat_loop.state(cid) == "flee"
+  elseif has_task(cid) then
+    yield_walk(cid, c, s)
+  elseif held then
+    if s.target then
+      yield_walk(cid, c, s)
+    end
+    wait_at_post(cid, c.entity, s)
+  elseif ScoutSurplus.holds(cid) then
+    yield_walk(cid, c, s) -- (she stands where her chest is made)
+  else
+    step(cid, c, s)
+  end
 end
 
 function M.tick()
@@ -342,21 +437,7 @@ function M.tick()
   for cid, s in pairs(storage.scout_spiral) do
     local c = storage.companions and storage.companions[cid]
     if s.on and c and combat_loop.guards(c) and c.entity and c.entity.valid then
-      if combat_loop.busy(cid) then
-        -- (a fight: the spiral held, its waypoint kept for when she is idle again)
-        yield_walk(cid, c, s)
-        s.hold = true
-        s.fled_here = s.fled_here or combat_loop.state(cid) == "flee"
-      elseif has_task(cid) then
-        yield_walk(cid, c, s)
-      elseif is_held(cid, c, s) then
-        if s.target then
-          yield_walk(cid, c, s) -- (held as by the bound "home": module header)
-        end
-        wait_at_post(cid, c.entity, s)
-      else
-        step(cid, c, s)
-      end
+      look(cid, c, s)
     end
   end
 end
@@ -366,7 +447,7 @@ local function status(cid, s)
     id = cid,
     on = s.on,
     theta = s.theta,
-    radius = M.START + M.GAP * s.theta / (2 * math.pi),
+    radius = radius_at(s.theta),
     waypoints = s.waypoints,
     skipped = s.skipped,
     no_path = s.no_path or 0,
@@ -381,6 +462,7 @@ local function status(cid, s)
     target = s.target,
     bound = s.bound or "none",
     camp_since = s.camp_since,
+    builds = scout_builds.works(cid),
   }
 end
 
@@ -428,6 +510,7 @@ end
 -- /fac_scout_spiral <cid> off: her spiral off, its own walk stopped.
 local function spiral_off(id, c, s)
   s.on = false
+  end_part(id, s) -- (no new task: those she has are finished before her errand)
   -- (her spiral's own walk stopped; any other owner's walk is not hers to stop)
   yield_walk(id, c, s)
   u.json_response(status(id, s))

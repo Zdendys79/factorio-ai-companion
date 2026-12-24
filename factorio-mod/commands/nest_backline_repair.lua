@@ -32,6 +32,7 @@ local nearest = require("commands.nearest")
 local tools = require("commands.combat_tools")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
+local backline_way = require("commands.nest_backline_way")
 
 local M = {}
 
@@ -73,17 +74,8 @@ local function needs_repair(order, rec)
   return not rec.move and not (spot and spot.forward) and worn(order, rec.turret)
 end
 
--- The order's own spawners (unit -> true): its backline stands inside their danger by design.
-local function own_spawners(order)
-  local out = {}
-  for _, rec in ipairs(order.parts or {}) do
-    out[rec.unit] = rec.type ~= "turret" or nil
-  end
-  return out
-end
-
 function M.damaged(order, e)
-  local own = own_spawners(order)
+  local own = backline_way.own_spawners(order)
   if flight_way.in_danger(e, e.position, nil, own) then
     return nil
   end

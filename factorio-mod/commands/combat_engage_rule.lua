@@ -1,8 +1,11 @@
 -- The engage rule's arithmetic (factorio-ai docs/combat.md 3.4; commands/combat_loop.lua): whether
 -- she kills a group, how long an engagement may last, where she aims and steps.
---   aim(rec, group, gun_range)       -- rec.target: the nearest unit within her gun's range, or nil
+--   aim(rec, group, gun_range)       -- rec.target: the unit she shoots while it lives in her gun's
+--                                       range -- a round at each of a crowd in turn kills none --, else
+--                                       the nearest there, or nil
 --   shoot(cid, e, rec, group, nums)  -- her shot in a flight (none once disengaged), ammo made
---   killable(e, group, kit, nums)    -- whether she kills `group` before it takes her below
+--   killable(e, group, kit, nums, health) -- whether she kills `group` before it takes her (`health`: her
+--                                       health then, now by default) below
 --                                       RESERVE_SHARE (nest_units_judge.group_damage: the one
 --                                       reckoning of a fight), and the seconds it takes
 --   caught(e, flight, group)         -- whether units in her watch outrun her flight (not one
@@ -56,6 +59,9 @@
 --                                       the units come): "fight" -- once one stands beside her it
 --                                       comes before any other refuge, and she fights on beside it
 --                                       (stand_holds); nil -- also unarmed
+--   sets_stand(cid, e, group, kit, nums) -- a camp's order: her share of the turrets its members hold set
+--                                       down beside her as its fight begins (combat_stand.ready), though
+--                                       the guns may win without them (P28: they make it surer)
 --   engage_ticks(e, group, nums, seconds) -- ticks an engagement may last from now
 --   in_reach(e, group, nums, look_ticks) -- whether its nearest unit is within her gun's range plus
 --                                       one look's run (on a clearing's walk a fight starts
@@ -116,8 +122,12 @@ local M = {}
 
 M.ENGAGE_MIN_TICKS = 600 -- an engagement may last at least this
 
--- The nearest unit within her gun's range she shoots, or none.
 function M.aim(rec, group, gun_range)
+  for _, one in ipairs(gun_range and rec.target and group.units or {}) do
+    if one.entity == rec.target and one.distance <= gun_range then
+      return
+    end
+  end
   local nearest = group.nearest
   rec.target = nearest and gun_range and nearest.distance <= gun_range and nearest.entity or nil
 end
@@ -130,7 +140,8 @@ function M.shoot(cid, e, rec, group, nums)
 end
 
 -- Her step on an arc round the threat she stands deepest within the keep of -- out to its keep
--- and along it (combat_dodge.orbit: circles and arcs, his base of every move in a fight) -- or nil.
+-- and along it (circles and arcs, his base of every move in a fight) -- or nil: off a unit that must touch
+-- her at her full speed (combat_dodge.arc), off one that spits, or a worm, by turns (combat_dodge.orbit).
 local function step_away(cid, e, group, gun_range, look_ticks)
   local worst, depth, keep = nil, 0, 0
   for _, list in ipairs({ group.units, group.worms }) do
@@ -144,16 +155,17 @@ local function step_away(cid, e, group, gun_range, look_ticks)
   if not worst then
     return nil
   end
-  return dodge.orbit(cid, e, worst.entity.position, keep).step
+  local bites = worst.entity.type == "unit" and (worst.row.range or 0) <= u.ARRIVE
+  local step = bites and dodge.arc or dodge.orbit
+  return step(cid, e, worst.entity.position, keep).step
 end
 
--- Whether she kills `group` with `kit` before it takes her below RESERVE.
-function M.killable(e, group, kit, nums)
+function M.killable(e, group, kit, nums, health)
   if not (kit and nums) or group.immune or group.rounds > kit.rounds then
     return false
   end
   local seconds = group.rounds / nums.rate
-  return reckoning.group_damage(group, seconds) < reckoning.spare_health(e), seconds
+  return reckoning.group_damage(group, seconds) < reckoning.spare_health(e, health), seconds
 end
 
 -- How many of the units a flight fled from (combat_threat.units_fled: `members`) are dead.
@@ -362,7 +374,7 @@ function M.stays(cid, rec, e, group, kit, nums, refuge)
     return nil
   end
   local foes = foes_of(cid, e, group)
-  local set, backed = stand.beside(cid, e, flight_way.STAND) ~= nil, nest_clear.backed(cid) ~= nil
+  local set, backed = stand.beside(cid, e) ~= nil, nest_clear.backed(cid) ~= nil
   if refuge and (backed or not set) then
     local near = backed or M.in_reach(e, group, nums, threat.LOOK_TICKS)
     local answer = refuge_wait(cid, e, group, near, function()
@@ -375,6 +387,12 @@ function M.stays(cid, rec, e, group, kit, nums, refuge)
   -- (tops up, adds one)
   local ready, refusal = stand.ready(cid, e, foes or group, kit, nums, flight_way.STAND)
   return (ready or (set and stand_holds(e, group, refusal))) and "fight" or nil
+end
+
+function M.sets_stand(cid, e, group, kit, nums)
+  if nest_clear.camp_members(cid, group) then
+    stand.ready(cid, e, group, kit, nums, flight_way.STAND)
+  end
 end
 
 -- Ticks an engagement may last from now: ENGAGE_SLACK x its time to kill plus WALK_SLACK x her
@@ -425,7 +443,7 @@ function M.round(cid, e, group, stand_tiles)
   if backline then
     return backline
   end
-  local hers = stand.beside(cid, e, stand_tiles)
+  local hers = stand.beside(cid, e)
   if hers then
     -- (off every one of them: a circle through a turret's body would stop her)
     return dodge.orbit(cid, e, hers, spots.SPOT_GAP + hers.spread).step

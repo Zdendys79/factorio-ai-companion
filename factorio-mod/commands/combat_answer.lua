@@ -17,8 +17,6 @@
 --                                nil with none. A question: nothing is booked
 --   goal(cid, e, nums, guard) -- that attack as her goal ({x, y, spread, id, deadline}), her
 --                                answer to it booked; or nil
---   too_strong(e, nums, to)   -- whether an attack beyond her gun or her rounds hits her surface now;
---                                `to`: only one within her watch of her way to that place
 --   attackers(e, place, nums) -- the units seen now at the attack's area `place` ({x, y, spread}), as
 --                                a threat read's group with her numbers
 --   refuse(cid, id)           -- attack `id` not answered again by her
@@ -27,7 +25,6 @@
 --   answered last and until when (nil: none yet), and those she refused (of the book's last RING)
 local u = require("commands.init")
 local attack_book = require("commands.attack_book")
-local geometry = require("commands.geometry")
 local safety = require("commands.nest_safety")
 local arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
@@ -69,20 +66,6 @@ local function beyond_her(rec, nums, e)
   end
   local kit = arms.loadout(e)
   return not kit or kit.rounds < rounds_for(rec, nums, e)
-end
-
--- Whether the area of the attack `rec` comes within her watch of the way from `from` to `to`.
-local function on_way(rec, from, to)
-  local area = attack_book.area(rec)
-  local _, distance2 = geometry.leg_share(area.x, area.y, from.x, from.y, to.x, to.y)
-  local reach = area.spread + threat.WATCH
-  return distance2 <= reach * reach
-end
-
-function M.too_strong(e, nums, to)
-  return attack_book.hot(e.surface.index, function(rec)
-    return beyond_her(rec, nums, e) and (not to or on_way(rec, e.position, to))
-  end) ~= nil
 end
 
 function M.walk_ticks(e, place)

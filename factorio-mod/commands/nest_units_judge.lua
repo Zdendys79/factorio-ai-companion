@@ -21,21 +21,17 @@
 --   its health now by default; below 0 under the reserve;
 -- - above_reserve(group, health): the weakest member's HP above RESERVE_SHARE -- of her max
 --   health, or (`health`) of her health now (the units may all go for one member);
--- - unseen_camps(surface, area): the booked camps in `area` whose place is out of sight now;
--- - near(surface, area): the units seen near the nest -- in `area` ({x, y, radius}:
---   nest_gather.nest_area, the area the order's own limit counts them in): those in sight now
---   (`live`, seen_map.seen_units) and the booked camps there out of sight now (`booked`:
---   unseen_camps, their units counted, unseen) -- and how many there are of each kind (`names`:
---   name -> count);
 -- - counted(list): how many of each kind the units `list` are (name -> count);
 -- - fought(parts, near): the units the fight meets -- the spawners' defenders (what they keep and
---   send again) or the units seen there now, whichever is more, and the booked camps near;
+--   send again) or the units seen there (`near`: nest_crowd.near), whichever is more, and the booked
+--   camps near;
 -- - defenders_why(group, parts, evo, beside, near): why every unit the fight meets (fought) at
 --   once -- each kind its spawners spawn or seen near it -- takes the group below its reserve (of
 --   her max health; `near.now`: of her health now -- a fight met at once, no heal before it) or
 --   destroys a turret `beside` it (the pack at the turret it reaches, less those killed on its way
 --   in from beyond the turret's range: the units' speed and attack range), or nil, the
---   rounds the turrets fire and the damage each of them takes (the backline's repair packs);
+--   rounds the turrets fire, the damage each of them takes (the backline's repair packs) and the
+--   seconds the units take to be killed;
 -- - hold_alone(turret, crowd, count): whether `count` gun turrets, with no companion beside them, lose
 --   none to the units `crowd` (name -> count) coming at once, each kind in its own number (the same
 --   pack_damage; a kind their ammo cannot hurt is held by none) --, and the rounds the fight takes: a
@@ -49,12 +45,9 @@
 -- - on_turret(turret): a unit or worm kind's damage a second to the gun turret (its resistances);
 -- - cooldown(proto, evo), owned_of(proto), defenders(parts): a spawner's spawn cooldown at `evo`,
 --   the units it keeps (owned and owned defensive), the nest's sum of them.
-local u = require("commands.init")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
-local seen_map = require("commands.seen_map")
-local roam_book = require("commands.roam_book")
 
 local M = {}
 
@@ -315,15 +308,15 @@ function M.fought(parts, near)
 end
 
 function M.defenders_why(group, parts, evo, beside, near)
-  local count, turret_seconds, on_each = M.fought(parts, near), 0, 0
+  local count, longest, on_each = M.fought(parts, near), 0, 0
   for _, name in ipairs(kinds_of(parts, evo, near)) do
     local why, seconds, damage = kind_too_strong(group, name, count, beside, near and near.now)
     if why then
       return why
     end
-    turret_seconds, on_each = math.max(turret_seconds, count * seconds), math.max(on_each, damage)
+    longest, on_each = math.max(longest, count * seconds), math.max(on_each, damage)
   end
-  return nil, beside and turret_seconds * beside.count * beside.turret.rate or 0, on_each
+  return nil, beside and longest * beside.count * beside.turret.rate or 0, on_each, longest
 end
 
 function M.counted(list)
@@ -332,29 +325,6 @@ function M.counted(list)
     names[unit.name] = (names[unit.name] or 0) + 1
   end
   return names
-end
-
-function M.unseen_camps(surface, area)
-  local camps = {}
-  for _, camp in ipairs(roam_book.camps(surface.index)) do
-    if u.distance(area, camp) <= area.radius and not seen_map.in_sight(surface, camp.x, camp.y) then
-      camps[#camps + 1] = camp
-    end
-  end
-  return camps
-end
-
-function M.near(surface, area)
-  local live = seen_map.seen_units(surface, { x = area.x, y = area.y }, area.radius)
-  local names = M.counted(live)
-  local booked = 0
-  for _, camp in ipairs(M.unseen_camps(surface, area)) do
-    booked = booked + camp.units
-    for name, count in pairs(camp.names) do
-      names[name] = (names[name] or 0) + count
-    end
-  end
-  return { live = #live, booked = booked, names = names }
 end
 
 -- A spawner's spawn cooldown (ticks) at evolution `evo`: its prototype's, linear from min at 0 to
