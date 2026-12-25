@@ -9,8 +9,9 @@
 --   the chest hers to have (item_sources.usable_place: in no danger; one no walk reached lately opens
 --   again by itself, so its drill still counts) -- read again after RECHECK_TICKS or a RECHECK_MOVE
 --   walk --, or onto a belt that refills (belt_refills);
--- - belt_ends(c, item): the ends within RADIUS of her of the belts such drills drop onto, full or
---   not: what stands there is item_sources' answer. A belt no drill of it brings anything to is none:
+-- - belt_ends(c, item): the ends within RADIUS of her of the belts such drills drop onto, or an
+--   inserter puts the product of a machine at work onto (a furnace row's plates, a line's gears), full or
+--   not: what stands there is item_sources' answer. A belt nothing brings any of it to is none:
 --   what lies on it is its consumers' last;
 -- - belt_refills(c, item): whether one of those ends, hers to have, holds enough of it for a walk
 --   (item_sources.MIN_TAKE) or did within RECHECK_TICKS: such a belt gets more than its consumers
@@ -30,6 +31,7 @@ local F = require("commands.upkeep_feeds")
 local Sources = require("commands.item_sources")
 local task_book = require("commands.task_book")
 local kinds = require("commands.entity_kinds")
+local recipe_fit = require("commands.recipe_fit")
 
 local M = {}
 
@@ -44,6 +46,13 @@ local MINING = {
   [defines.entity_status.working] = true,
   [defines.entity_status.low_power] = true,
   [defines.entity_status.waiting_for_space_in_destination] = true,
+}
+
+-- the machine statuses in which a machine makes its product (a full output is made and waits)
+local MAKING = {
+  [defines.entity_status.working] = true,
+  [defines.entity_status.low_power] = true,
+  [defines.entity_status.full_output] = true,
 }
 
 -- storage.supply_stores = {drill = {[cid] = {[item] = {tick, yes, x, y}}}, mines = (the
@@ -86,23 +95,44 @@ local function near_her(c, entity)
   return u.distance(c.entity.position, entity.position) <= M.RADIUS
 end
 
--- The ends of the belts the drills of `item` drop onto, each once.
+-- Whether the inserter `arm` puts `item` of a machine's making onto a belt.
+local function lays_product(arm, item)
+  local from, to = arm.pickup_target, arm.drop_target
+  if not (from and to and MAKING[from.status] and kinds.IS_MAKER[from.type] and kinds.IS_BELT[to.type]) then
+    return false
+  end
+  local recipe = recipe_fit.of_machine(from)
+  return recipe ~= nil and recipe_fit.makes(recipe, item)
+end
+
+-- The belts of her force on her surface that `item` comes onto from where it is made: below its drills
+-- and before the inserters that empty its machines.
+local function filled_belts(c, item)
+  local surface, force, belts = c.entity.surface, c.entity.force, {}
+  for _, d in ipairs(drills_of(c, item)) do
+    local under = { position = d.drop_position, type = kinds.BELTS, force = force }
+    for _, belt in pairs(surface.find_entities_filtered(under)) do
+      belts[#belts + 1] = belt
+    end
+  end
+  for _, arm in pairs(base_map.find { surface = surface, type = "inserter", force = force }) do
+    if arm.valid and lays_product(arm, item) then
+      belts[#belts + 1] = arm.drop_target
+    end
+  end
+  return belts
+end
+
+-- The ends of the belts `item` comes onto, each once.
 local function follow_belts(c, item)
   local ends, followed = {}, {}
-  for _, d in ipairs(drills_of(c, item)) do
-    local under = c.entity.surface.find_entities_filtered {
-      position = d.drop_position,
-      type = kinds.BELTS,
-      force = c.entity.force,
-    }
-    for _, belt in pairs(under) do
-      belt_stock.ends_below(belt, followed, ends)
-    end
+  for _, belt in ipairs(filled_belts(c, item)) do
+    belt_stock.ends_below(belt, followed, ends)
   end
   return ends
 end
 
--- The ends of the belts our drills of `item` fill on her surface, as the book `ends` keeps them for
+-- The ends of the belts `item` comes onto on her surface, as the book `ends` keeps them for
 -- ENDS_TICKS: every search for an item asks for them, and what a place holds is read apart.
 local function ends_book(c, item)
   storage.supply_stores = storage.supply_stores or {}

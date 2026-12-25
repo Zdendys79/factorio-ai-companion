@@ -49,6 +49,7 @@
 --   at_home(cid, e, goal, place) -- whether `place` (nil: where she stands) is home for the home goal
 --                         `goal` (above), read live
 --   is_home(cid, e, place) -- at_home for her home goal now (the spawn while no call stands)
+--   is_home_if_called(cid, e) -- is_home, or where a call home made now would end (a guard's post)
 --   heads_home(cid, e, goal) -- whether a walk of her work (in no fight or errand) ends at a home place
 --   may_work_at(cid, e, place) -- whether work at `place` (nil: at no place) may be hers now: no call
 --                         stands (a clearing's member answers none), or it is home
@@ -186,6 +187,12 @@ local function home(cid, e, on_guard)
   return why and home_goal(e, danger, why) or nil
 end
 
+-- Whether she guards the base, armed.
+local function guards_base(cid, e)
+  local c = storage.companions and storage.companions[cid]
+  return c ~= nil and guards.guards(c) and arms.armed(e) ~= nil
+end
+
 -- The home goal of the call that stands for her now, or nil: her combat loop's own answer (home), asked
 -- between its looks -- no call made or ended by the question. None is walked home while a clearing owns
 -- her (combat_errand.run) or the map is peaceful (combat_loop.tick).
@@ -193,11 +200,9 @@ local function called_to(cid, e)
   if nest_clear.owns(cid) or e.surface.peaceful_mode then
     return nil
   end
-  local c = storage.companions and storage.companions[cid]
-  local on_guard = c ~= nil and guards.guards(c) and arms.armed(e) ~= nil
-  local stands = recall.stands(cid)
-  local danger = (on_guard or stands) and danger_at_base(e, on_guard) or nil
-  if stands or (on_guard and guard_cause(cid, danger)) then
+  local guard, stands = guards_base(cid, e), recall.stands(cid)
+  local danger = (guard or stands) and danger_at_base(e, guard) or nil
+  if stands or (guard and guard_cause(cid, danger)) then
     return home_goal(e, danger)
   end
   return nil
@@ -264,6 +269,10 @@ end
 function M.is_home(cid, e, place)
   local base = e.force.get_spawn_position(e.surface)
   return M.at_home(cid, e, called_to(cid, e) or { home = true, x = base.x, y = base.y }, place)
+end
+
+function M.is_home_if_called(cid, e)
+  return M.is_home(cid, e) or M.at_home(cid, e, home_goal(e, danger_at_base(e, guards_base(cid, e))))
 end
 
 function M.heads_home(cid, e, goal)

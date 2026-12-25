@@ -60,7 +60,7 @@ local function joined(first, second)
 end
 
 M.SOURCE_TYPES = joined(kinds.MAKERS, kinds.CHESTS)
--- (with a belt's full end, which is a place only where a drill of ours feeds it: supply_stores.belt_ends)
+-- (with a belt's full end, a place only where a drill or a machine of ours feeds it: supply_stores.belt_ends)
 M.PLACE_TYPES = joined(M.SOURCE_TYPES, { "transport-belt" })
 
 function M.all_places(c)

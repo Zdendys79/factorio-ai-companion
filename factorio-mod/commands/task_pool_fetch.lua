@@ -7,7 +7,7 @@
 -- output, a chest -- never one an inserter picks from (it feeds a line or a machine: a
 -- fuel chest; a coal drill's output chest excepted, less its partner's keep --
 -- upkeep_feeds.store_share --, and a line's furnace nearer than any store: item_sources.pick), or a
--- full belt's end our drills of it bring it to (supply_stores.belt_ends).
+-- full belt's end our drills or machines of it bring it to (supply_stores.belt_ends).
 -- The raw materials of a build come so too (task_pool_ensure_item.lua). Within
 -- FETCH_REACH of her it is taken at once; farther she walks there (a bounded walk, planned off
 -- the seen nests: walk_nest_way -- a place no way so reaches is given up like one
@@ -51,7 +51,7 @@ M.REFILL_TICKS = 600 -- a belt's end that gave nothing: its drills fill it up ag
 M.GIVE_UP_WALKS = 3 -- walks in a row that missed (note_miss): the step has no path (no_path)
 
 -- Every place that may give `item`: the machines and chests of her force, and the ends of the belts
--- our drills of it drop onto.
+-- our drills and machines of it fill.
 local function places_of(c, item)
   local places = Sources.all_places(c)
   for _, last in ipairs(Stores.belt_ends(c, item)) do

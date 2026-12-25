@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.371
+  Changes:
+    - A companion out at a nest that is given a step at the base, with the nest between them, walks home first and does it
+      then, or an idle partner does; before, the step failed at once, and a whole science line was taken down for it twice.
+    - The companions take plates, gears and other products from the full end of the belt their machines fill, as they took ore
+      and coal there; before, they made gears by hand beside a gear line that stood still with a full belt.
+    - A task that puts a piece down first and takes more of its kind up later holds that first piece ready; before, it
+      reckoned that it needed none and never began: a unit whose chests were to be emptied into a new chest stood for good.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.370
   Changes:
     - A companion that rests during an attack on a nest walks home round the nest, not straight through its units; before, one on

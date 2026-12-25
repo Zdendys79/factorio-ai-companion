@@ -22,6 +22,16 @@ local M = {}
 
 -- ---- needs derivation + reservation ledger ----
 
+-- `n` more of `item` owed by the steps so far in `needs` (derive_needs: `now` the running balance --
+-- a negative `n` is what a step brings back --, `most` the highest it stood at, above 0).
+local function owe(needs, item, n)
+  local now = (needs.now[item] or 0) + n
+  needs.now[item] = now
+  if now > (needs.most[item] or 0) then
+    needs.most[item] = now
+  end
+end
+
 -- A lay step's part of derive_needs.
 -- (a run of belt pieces, task_pool_lay.lua: every piece, as place steps, for
 -- "places" -- task_ready compares the cumulative reservation, which a laid piece
@@ -29,8 +39,7 @@ local M = {}
 -- unused reservation, which a laid piece left; at submit none is laid yet)
 local function add_lay_needs(needs, s, mode)
   for j = (mode == "places") and 1 or ((s.laid or 0) + 1), #(s.pieces or {}) do
-    local e = s.pieces[j].entity
-    needs[e] = (needs[e] or 0) + 1
+    owe(needs, s.pieces[j].entity, 1)
   end
 end
 
@@ -65,23 +74,24 @@ end
 local function add_step_needs(needs, s, mode, taken)
   local placed, count = placed_item(s)
   if placed then
-    needs[placed] = (needs[placed] or 0) + count
+    owe(needs, placed, count)
   elseif s.type == "lay" then
     add_lay_needs(needs, s, mode)
   elseif counts_fill(s, mode) then
-    needs[s.item] = (needs[s.item] or 0) + beyond_takes(taken, s.item, s.count or 1)
+    owe(needs, s.item, beyond_takes(taken, s.item, s.count or 1))
   elseif s.type == "take_out" then
     taken[s.item] = (taken[s.item] or 0) + (s.count or 1)
   elseif s.type == "remove" then
     local item, n = rail_parts.item_of(s.entity)
-    needs[item] = (needs[item] or 0) - n
+    owe(needs, item, -n)
   end
 end
 
 -- What the steps 1..`upto` (default: all) take out of her inventory, item -> count. What the list
 -- itself brings is no need, else she would hoard for it before it runs: a "remove" step's pick-up is
--- netted off the list's places, a "take_out" off the fuel / insert steps after it (what it brought
--- is the task's from then on: step_passed).
+-- netted off the places after it, never off one before it (the most the list owes at any step: a
+-- chest put down first and two lifted later still need that first chest), a "take_out" off the fuel /
+-- insert steps after it (what it brought is the task's from then on: step_passed).
 -- mode: nil -- every step (the reservation bookkeeping: an optional fill's item is reserved for it
 -- too); "required" -- an OPTIONAL fuel / insert step (a build plan's fills) left out
 -- (required_missing: the upkeep need not hold coal back for it); "places" -- only the place / remove
@@ -89,17 +99,12 @@ end
 -- insert step is judged by its own unused reservation, as one that put in less than its count left
 -- the cumulative sums apart).
 local function derive_needs(steps, upto, mode)
-  local needs, taken = {}, {}
+  local needs, taken = { now = {}, most = {} }, {}
   -- (a cursor past the last step counts them all)
   for i = 1, math.min(upto or #steps, #steps) do
     add_step_needs(needs, steps[i], mode, taken)
   end
-  for item, count in pairs(needs) do
-    if count <= 0 then
-      needs[item] = nil
-    end
-  end
-  return needs
+  return needs.most
 end
 
 local own_unused = R.own_unused

@@ -8,9 +8,10 @@
 -- the dispatch goes on with her next task whose place and way are free, by the pool's ranks and
 -- choice; the held one is left out of the pick until its next look (every wave_guard.RECHECK
 -- ticks), a start looked at along its whole way, and taken up as soon as it is free.
--- A step refused with no way round a seen nest's keep-off fails its task (its retry lands on a
--- partner: commands/team.lua) and recalls her (commands/home_recall.lua; never on a peaceful
--- map nor while she is home, combat_defend.is_home: a partner goes): her walk home
+-- A step refused with no way round a seen nest's keep-off fails its task when she is home (or on a
+-- peaceful map): its place is walled in. Elsewhere it is she who is -- out at a nest she attacks, not
+-- the place --, so she is recalled (commands/home_recall.lua) and the step passed over and kept: she
+-- does it from home, or an idle partner takes a task not begun (commands/team.lua). Her walk home
 -- holds the pool as any walk does; while she has none (a stranding's hold, a refused way held) a
 -- step that would walk her is passed over and kept (home_recall.away; told once a step; no wave's
 -- skip: start_step) and the next is tried, so a step she does where she stands goes on -- no step
@@ -29,6 +30,7 @@ local wave_guard = require("commands.wave_guard")
 local camp_hold = require("commands.camp_hold")
 local nest_way = require("commands.walk_nest_way")
 local recall = require("commands.home_recall")
+local threat = require("commands.combat_threat")
 local walks = require("commands.walk")
 local defend = require("commands.combat_defend")
 local task_book = require("commands.task_book")
@@ -135,6 +137,13 @@ local function busy_elsewhere(cid)
   return false
 end
 
+-- Whether a way refused to companion `cid` is refused for where she stands: she is not home, and a call
+-- home stands for her (combat_loop.tick: none on a peaceful map nor for a role that does not fight).
+local function walled_in(cid, c)
+  local answers = threat.role(c) ~= nil and not c.entity.surface.peaceful_mode
+  return answers and not defend.is_home_if_called(cid, c.entity)
+end
+
 -- The step of task `task_id` started for `c`: a walk to its target first when it is out
 -- of the step's reach or she stands where she may not stop (a belt, a rail: stand_spot) -- the
 -- walk's stop within the step's reach of its target, a wire step's anywhere within her reach of
@@ -174,12 +183,13 @@ local function start_step(cid, c, task_id)
       return false, true
     end
     local ways, refused, cause = nest_way.plan(c.entity, pos, camp_hold.round(cid, task_id))
-    if not ways then
+    if not ways and walled_in(cid, c) then
+      recall.book(cid, refused, nil, c.entity.position)
+      task_book.pass_over(task_id, t)
+      return false, true
+    elseif not ways then
       log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, task_id, refused))
       ledger.step_failed(task_id, refused, game.tick, activity.walked(cid), cause)
-      if not (c.entity.surface.peaceful_mode or defend.is_home(cid, c.entity)) then
-        recall.book(cid, refused, nil, c.entity.position) -- (not home: home first; none on a peaceful map)
-      end
       return false
     end
     walks.set(cid, nest_way.routed(ways, stand_spot.walk_step(pos, step)), "pool step")
