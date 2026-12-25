@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.374
+  Changes:
+    - A gather whose own hand craft ran while she did another step is ready again the moment its last piece is made; before,
+      up to a second later. The task journal keeps the time and the way of a step's earlier stretches too.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.373
   Changes:
     - A companion no longer stands beside her own hand craft until it is made: while her crafting queue runs, she does

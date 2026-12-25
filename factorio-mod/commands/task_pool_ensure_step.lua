@@ -3,6 +3,7 @@
 -- (satisfied, a deeper need pushed, a wait, a gather, craft, fetch or chop), and the poll
 -- of that action in the "ensuring" state.
 local u = require("commands.init")
+local activity = require("commands.activity")
 local clearing = require("commands.clearing")
 local ledger = require("commands.task_pool_ledger")
 local queues = require("commands.queues")
@@ -183,6 +184,17 @@ local function on_satisfied(cid, c, active, t, step)
   -- already "acting".
 end
 
+-- Why: the task journal tells how long her work took, and a step taken up again is recorded from its last
+-- start alone. What: the stretch of `active`'s step that ends now, added to those before it
+-- (task_pool_ledger.step_record writes their first start and their sum).
+local function note_stretch(cid, active, t)
+  local before = t.earlier or { start = active.step_start_tick, ticks = 0, walked = 0 }
+  before.ticks = before.ticks + game.tick - active.step_start_tick
+  local walked = math.max(0, activity.walked(cid) - (active.step_start_walked or 0))
+  before.walked = math.floor((before.walked + walked) * 10 + 0.5) / 10
+  t.earlier = before
+end
+
 -- Why: a step waiting for something to be made -- a smelted ingredient (task_pool_ensure_item's
 -- SMELT_WAIT_TICKS), a raw one from the drills, room, the end of the crafts of others
 -- (task_pool_ensure_waits) -- does nothing until it comes, and must not hold her from work that can go
@@ -199,6 +211,7 @@ local function on_wait(cid, c, active, t)
   if not pick.wait_preempted(cid, c, active) then
     return false
   end
+  note_stretch(cid, active, t)
   storage.active_step[cid] = nil
   -- (held out of the picks: else its full priority picked it again at once and the other step never
   -- started)

@@ -5,13 +5,14 @@
 -- still the task's: unbooked it would be free stock, and the first needy task would take it.
 -- What: storage.left_crafts[task id] = {cid, item, left (crafts still queued), yield (items a craft),
 -- until_tick (the bound: a craft whose result finds no room stands still)}. sweep books what the queue
--- finished on the task (task_pool_ensure_gathered) and drops the record once none is left, the bound is
--- past, or the task ended or went to another companion; a stop of her crafts drops them
--- (queues_craft.stop_craft). While one runs, whoever would craft its item too waits (making): two crafts
--- of one item in her queue could not be told apart.
+-- finished on the task (task_pool_ensure_gathered) and drops the record once none is left -- the task is
+-- ready again at once --, the bound is past, or the task ended or went to another companion; a stop of her
+-- crafts drops them (queues_craft.stop_craft). While one runs, whoever would craft its item too waits
+-- (making): two crafts of one item in her queue could not be told apart.
 local Fit = require("commands.recipe_fit")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local queue = require("commands.crafting_queue")
+local task_book = require("commands.task_book")
 
 local M = {}
 
@@ -100,6 +101,9 @@ function M.sweep()
     local c = t and t.status == "active" and t.cid == craft.cid and body_of(craft.cid)
     if c then
       book(c, t, craft)
+    end
+    if c and craft.left == 0 then
+      task_book.unpark(t)
     end
     if not c or craft.left == 0 or game.tick >= craft.until_tick then
       storage.left_crafts[task_id] = nil

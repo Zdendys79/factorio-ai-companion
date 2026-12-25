@@ -1,8 +1,8 @@
 -- The task journal (factorio-ai docs/run_timeline.md): every task of the pool that ended
--- -- done, failed or cancelled -- with its kind, who asked (the companion), when it was
--- made and ended, why it failed, and each step's type, start and end tick, place and
--- tiles walked (task_pool_ledger.step_record). Python reads it in order once in a while
--- (/fac_task_journal <after seq>) and keeps it in a file: a run's timeline is made from it.
+-- -- done, failed or cancelled -- with its kind, who asked (the companion), when it was made and ended,
+-- why it failed, and each step's type, start and end tick, place and tiles walked, its earlier stretches
+-- apart (task_pool_ledger.step_record). Python reads it in order once in a while (/fac_task_journal <after
+-- seq>) and keeps it in a file: a run's timeline is made from it.
 --
 -- storage.task_journal = {seq = the last number given, items = {[seq] = entry}}; at most
 -- KEEP entries (the oldest dropped first).
