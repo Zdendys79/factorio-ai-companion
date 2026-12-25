@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.376
+  Changes:
+    - A companion on the run no longer shoots at what comes after her: her gun slows her while it fires, and in the same nest
+      fights those shots cost her half as much health again and cleared fewer nests.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.375
   Changes:
     - A companion on the run shoots at the units that are faster than she is and come after her; before, she ran without a shot

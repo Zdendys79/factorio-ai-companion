@@ -18,8 +18,6 @@
 -- - coming(cid, e, units, wider): the nearest of the knots of `units` that comes at her so -- within
 --   `wider` tiles more --, as a read of its own (combat_threat.group_of) with its `course` ({x, y}: its
 --   run since her last look), or nil: what she steps aside from (commands/combat_aside.lua);
--- - runners(cid, e, units): {[unit_number] = true} of the units that run at her themselves, each nearer
---   to her at both her last looks (leaving) -- whatever knot it runs in or passes;
 -- - upon(cid, e, units): `units` less every knot that stands apart, as one read
 --   (combat_threat.group_of), or nil: what a fight of hers now is fought with. A knot stands apart when
 --   none of it sees her and, watched since her last look, it neither comes at her nor is on its way
@@ -155,20 +153,6 @@ local function comers(cid, e, part, wider)
     return apart, run
   end
   return nil
-end
-
-function M.runners(cid, e, units)
-  local st, ids, names, runs = book(cid), {}, {}, {}
-  for _, one in ipairs(units) do
-    local id = one.entity.unit_number or 0
-    if st.at[id] and st.at[id].before then
-      ids[#ids + 1], names[id] = id, one.entity.name
-    end
-  end
-  for _, id in ipairs(leaving(st, ids, names, e.position)) do
-    runs[id] = true
-  end
-  return runs
 end
 
 function M.comes(cid, e, part)
