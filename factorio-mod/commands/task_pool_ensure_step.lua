@@ -12,6 +12,7 @@ local pick = require("commands.task_pool_pick")
 local common = require("commands.task_pool_tick_common")
 local nearest = require("commands.nearest")
 local Gathered = require("commands.task_pool_ensure_gathered")
+local LeftCraft = require("commands.task_pool_left_craft")
 local task_book = require("commands.task_book")
 local step_cause = require("commands.step_cause")
 local ArmsKept = require("commands.arms_kept")
@@ -189,13 +190,14 @@ end
 -- What: at the wait's first look and every PREEMPT_CHECK_TICKS it gives her away when a task may take
 -- her (task_pool_pick.wait_preempted): the task is parked (task_book.park) with its cursor, its ctx (the
 -- wait's deadline) and all it holds; no state change else -- the next tick judges the step afresh.
+-- @return boolean whether it gave her away
 local function on_wait(cid, c, active, t)
   if game.tick < (t.next_wait_look or 0) then
-    return
+    return false
   end
   t.next_wait_look = game.tick + pick.PREEMPT_CHECK_TICKS
   if not pick.wait_preempted(cid, c, active) then
-    return
+    return false
   end
   storage.active_step[cid] = nil
   -- (held out of the picks: else its full priority picked it again at once and the other step never
@@ -203,6 +205,23 @@ local function on_wait(cid, c, active, t)
   task_book.park(t, WAIT_YIELD_TICKS)
   storage.wait_yields = storage.wait_yields or {}
   storage.wait_yields[cid] = (storage.wait_yields[cid] or 0) + 1
+  return true
+end
+
+-- Why: her crafting queue runs on while she walks and places, so the step's own craft needs her no more
+-- than a furnace does. What: the step whose craft still runs gives her away like any wait (on_wait), its
+-- products booked for it as they come (task_pool_left_craft); not an arms top-up, which waits for
+-- nothing, nor for a short rest of the queue.
+local function leave_craft(cid, c, active, t)
+  local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+  if need.arms or game.tick < (t.next_wait_look or 0) then
+    return
+  end
+  if not LeftCraft.may_leave(active.task_id, c, need.item) or not on_wait(cid, c, active, t) then
+    return
+  end
+  Gathered.finish(active, t, c.entity.get_main_inventory())
+  LeftCraft.leave(active.task_id, cid, c, need.item)
 end
 
 -- Why: a gather that gave her away goes on as soon as its items can be had, and from then on waits for
@@ -322,6 +341,8 @@ function M.poll(cid, c, active, t)
     if craft_done(cid, c, active, t.ctx.ensure_stack[#t.ctx.ensure_stack].item) then
       Gathered.finish(active, t, c.entity.get_main_inventory())
       active.state = "acting"
+    else
+      leave_craft(cid, c, active, t)
     end
   elseif kind == "fetch_walk" then
     fetch.poll(c, cid, active, t)

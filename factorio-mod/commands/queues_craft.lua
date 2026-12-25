@@ -14,26 +14,16 @@
 --   recipe's item her slots held as the run began)}
 local ArmsKept = require("commands.arms_kept")
 local HandCrafts = require("commands.hand_crafts")
+local LeftCraft = require("commands.task_pool_left_craft")
+local CraftingQueue = require("commands.crafting_queue")
 local core = require("commands.queues_core")
 
-local M = {}
+local M = { queued_of = CraftingQueue.queued_of }
 
 local MIN_ACTION_TICKS = 30
 -- A run's deadline: its own crafting time, doubled for the intermediates the game queues before
 -- it, after the runs ahead of it, plus this margin.
 local DEADLINE_MARGIN_TICKS = 1200
-
--- How many of `recipe` her crafting queue still holds (the intermediates the game queued for
--- it are other recipes, prerequisites).
-function M.queued_of(c, recipe)
-  local n = 0
-  for _, item in pairs(c.entity.crafting_queue or {}) do
-    if item.recipe == recipe and not item.prerequisite then
-      n = n + item.count
-    end
-  end
-  return n
-end
 
 -- What is made of `run` read from her queue (first in, first out: what is left of the recipe is
 -- the newest, this run's). Kept on the run, so it is known when she has no body any more.
@@ -206,6 +196,7 @@ function M.stop_craft(cid)
     cancel(c, runs)
   end
   storage.craft_queues[cid] = nil
+  LeftCraft.drop(cid) -- (what was cancelled is no craft a task left to her queue)
   return { stopped = true, crafted = crafted }
 end
 

@@ -16,6 +16,7 @@ local Hold = require("commands.controller_hold")
 local task_book = require("commands.task_book")
 local recall = require("commands.home_recall")
 local Gathered = require("commands.task_pool_ensure_gathered")
+local LeftCraft = require("commands.task_pool_left_craft")
 local Free = require("commands.free_stock")
 
 local M = {}
@@ -240,8 +241,12 @@ local function reserve_needs(t, c, needs)
   return reserved, remaining
 end
 
--- Whether anything of task `t` lies in its helper's hands: reserved, got by its step, or a step run.
-local function in_hand(t)
+-- Whether anything of task `t` lies in its helper's hands: reserved, got by its step, a craft of it in her
+-- crafting queue, or a step run.
+local function in_hand(task_id, t)
+  if LeftCraft.under_way(task_id) then
+    return true
+  end
   return next(t.reserved or {}) ~= nil or next(t.step_ticks or {}) ~= nil or Gathered.holds_any(t)
 end
 
@@ -259,7 +264,7 @@ function M.movable(task_id, t)
   end
   -- (her helper called home or stranded: a step begun and held by her fight goes with the task --
   -- its needs reserved anew from the partner, M.move_task)
-  if in_hand(t) and not (recall.away(t.cid) or task_book.passed_over(t)) then
+  if in_hand(task_id, t) and not (recall.away(t.cid) or task_book.passed_over(t)) then
     return false
   end
   local active = storage.active_step and storage.active_step[t.cid]

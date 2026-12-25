@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.373
+  Changes:
+    - A companion no longer stands beside her own hand craft until it is made: while her crafting queue runs, she does
+      another step that is ready, and takes the gather up again once its pieces are there.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.372
   Changes:
     - A far step whose turn was marked due is walked to the end: nearer steps of a lower rank no longer turn her back on

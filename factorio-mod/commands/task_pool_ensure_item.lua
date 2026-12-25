@@ -15,6 +15,7 @@ local ArmsKept = require("commands.arms_kept")
 local Makers = require("commands.smelt_makers")
 local Fit = require("commands.recipe_fit")
 local Gathered = require("commands.task_pool_ensure_gathered")
+local LeftCraft = require("commands.task_pool_left_craft")
 local step_cause = require("commands.step_cause")
 
 local M = {}
@@ -458,7 +459,7 @@ local function start_crafts(c, cid, t, need, held, inv, recipe, why)
     t.ctx.ensure_stack[#t.ctx.ensure_stack + 1] = push
     return "push"
   end
-  local waits = Waits.craft_wait(c, need)
+  local waits = LeftCraft.making(cid, need.item) and "wait" or Waits.craft_wait(c, need)
   if waits then
     return waits
   end
@@ -526,7 +527,8 @@ end
 -- not assumed) -- pop it and reassess without starting anything. "fetch": a walk to
 -- a place holding the item was set up (task_pool_fetch.begin_walk);
 -- "wait": her inventory has no room for it (the room wait), a furnace may still make it (the
--- smelt wait), her crafting queue holds the crafts of others (the craft wait), or a drill of a raw
+-- smelt wait), her crafting queue holds the crafts of others (the craft wait) or
+-- makes this very item for a step that left it there (task_pool_left_craft), or a drill of a raw
 -- material may bring it (no store holds it, no hand mining: the raw wait)
 -- -- reassess next pass.
 function M.start_ensure_item_action(c, cid, t)
@@ -560,6 +562,9 @@ function M.start_ensure_item_action(c, cid, t)
   if waits or no_room then
     return waits, no_room, cause
   end
+  if LeftCraft.of_task(t, need.item) then
+    return "wait" -- (the craft this step left to her queue: its ingredients are spent already)
+  end
   if need.item == "wood" then
     return ensure_wood(c, t, need, held)
   end
@@ -580,7 +585,11 @@ function M.wait_over(c, t)
   if not need then
     return false
   end
-  return Waits.over(c, t, need, held_counter(c, c.entity.get_main_inventory(), t, need))
+  local held = held_counter(c, c.entity.get_main_inventory(), t, need)
+  if LeftCraft.making(t.cid, need.item) then
+    return held(need.item) >= need.count
+  end
+  return Waits.over(c, t, need, held)
 end
 
 return M

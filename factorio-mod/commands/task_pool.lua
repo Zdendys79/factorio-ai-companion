@@ -186,6 +186,7 @@ local camp_hold = require("commands.camp_hold")
 local marks = require("commands.roam_marks")
 local nest_clear = require("commands.nest_clear")
 local gathered = require("commands.task_pool_ensure_gathered")
+local left_craft = require("commands.task_pool_left_craft")
 
 local M = {}
 
@@ -351,6 +352,7 @@ end
 -- ---- main scheduler tick ----
 function M.tick()
   M.fail_orphans()
+  left_craft.sweep() -- (and what her crafting queue makes for a task she left meanwhile)
   gathered.sweep() -- (what a step gathers is its own before anyone reads her inventory)
   needs.refresh()
   for cid, active in pairs(storage.active_step) do
