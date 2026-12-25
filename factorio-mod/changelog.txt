@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.370
+  Changes:
+    - A companion that rests during an attack on a nest walks home round the nest, not straight through its units; before, one on
+      the nest's far side stood there until the next round, and one was lost so.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.369
   Changes:
     - A radar shows the companions a new sector every 33 seconds, as in the game; before, each sector took it twice as long. At
