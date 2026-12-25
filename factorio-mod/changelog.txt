@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.375
+  Changes:
+    - A companion on the run shoots at the units that are faster than she is and come after her; before, she ran without a shot
+      until they bit her, and one died so with 299 rounds left.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.374
   Changes:
     - A gather whose own hand craft ran while she did another step is ready again the moment its last piece is made; before,

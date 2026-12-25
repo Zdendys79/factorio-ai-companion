@@ -207,8 +207,9 @@ end
 -- Whether she disengages from the fight's units for the rest of it (rec.disengaged, logged once):
 -- she does not outlive them (outlives: read each look), or she
 -- has circled them past the arcs' bound `bound` (from her first arc, rec.arcs_since: B2, the
--- total counts; a [HOLD FAULT]) -- a flight out of their sight with no shot at them (combat_loop's
--- aim: a shot draws them on), units off their camp or nest following only to their pursuit's leash.
+-- total counts; a [HOLD FAULT]) -- a flight out of their sight, her shots only at chasers
+-- (combat_engage_rule.shoot: at others a shot draws them on), units off their camp or nest
+-- following only to their pursuit's leash.
 local function arcs_spent(cid, e, rec, group, bound)
   rec.arcs_since = rec.arcs_since or game.tick
   if rec.disengaged then

@@ -12,8 +12,8 @@
 --              they do not come (stalemate)
 --   flee    -- seen by a group she does not kill, below RESERVE or no ammo: to her haven (combat_flight)
 --              until past the units' pursuit, shooting; armed, faster units she outlives, no refuge: arcs
---              round them, at most HOLD_BOUND a fight; else disengaged, no shot. Past its deadline or
---              with no way on a new flight, a hold (never standing), or its end with no unit near
+--              round them, at most HOLD_BOUND a fight; else disengaged, shots only at chasers. Past its
+--              deadline or with no way on a new flight, a hold (never standing), or its end with no unit near
 --   aside   -- a group she cannot kill that comes at her and does not see her yet: off its course until
 --              it passes (combat_aside), then back to work at once; it follows her too long -> flee
 --   wait    -- at a refuge, a unit of a group she cannot kill sees her: she circles the refuge till one is

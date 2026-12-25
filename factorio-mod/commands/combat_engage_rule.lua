@@ -3,7 +3,7 @@
 --   aim(rec, group, gun_range)       -- rec.target: the unit she shoots while it lives in her gun's
 --                                       range -- a round at each of a crowd in turn kills none --, else
 --                                       the nearest there, or nil
---   shoot(cid, e, rec, group, nums)  -- her shot in a flight (none once disengaged), ammo made
+--   shoot(cid, e, rec, group, nums)  -- her shot in a flight (disengaged: at chasers), ammo made
 --   killable(e, group, kit, nums, health) -- whether she kills `group` before it takes her (`health`: her
 --                                       health then, now by default) below
 --                                       RESERVE_SHARE (nest_units_judge.group_damage: the one
@@ -135,10 +135,50 @@ function M.aim(rec, group, gun_range)
   rec.target = nearest and gun_range and nearest.distance <= gun_range and nearest.entity or nil
 end
 
--- Her shot in a flight (`rec`, her loop's record) at the nearest unit in her gun's range -- none
--- once disengaged (a shot draws them on) -- and her spent ammo made by hand (combat_rearm).
+-- {[unit] = true} of the `units` that have her within their attack's reach.
+local function biting(units)
+  local near = {}
+  for _, one in ipairs(units) do
+    near[one] = one.distance <= ((one.row or {}).range or 0) + u.ARRIVE or nil
+  end
+  return near
+end
+
+-- Those of `units` that `is_meant` takes, as one read, or nil for none.
+local function picked(units, is_meant)
+  local own = {}
+  for _, one in ipairs(units) do
+    own[#own + 1] = is_meant(one) and one or nil
+  end
+  return #own > 0 and threat.group_of(own, 0) or nil
+end
+
+-- The units of `group` her flight does not shake off, as one read, or nil: each runs at her itself
+-- (threat_course.runners: a camp they pass is none of them) and they reach her before their pursuit
+-- ends (combat_flight.escapes), or it has her within its attack's reach already, however slow.
+local function chasers(cid, e, group)
+  local units = group.units or {}
+  local near, runs = biting(units), course.runners(cid, e, units)
+  local after = picked(units, function(one)
+    return near[one] or runs[one.entity.unit_number or 0]
+  end)
+  if after and not flight_way.escapes(e, after) then
+    return after
+  end
+  return picked(units, function(one)
+    return near[one]
+  end)
+end
+
+-- Her shot in a flight (`rec`, her loop's record) at the nearest unit in her gun's range -- once
+-- disengaged only at her chasers: a shot draws the others on, these bite her all the same, and
+-- each one killed on the way bites no more -- and her spent ammo made by hand (combat_rearm).
 function M.shoot(cid, e, rec, group, nums)
-  M.aim(rec, group, not rec.disengaged and nums and nums.range or nil)
+  local at = group
+  if rec.disengaged then
+    at = chasers(cid, e, group)
+  end
+  M.aim(rec, at or group, at and nums and nums.range or nil)
   rearm.craft(cid, e, group.units)
 end
 
