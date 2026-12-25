@@ -80,7 +80,8 @@ local function cand_row(task_id, t, c, eff, held)
 end
 
 -- Whether task `t`'s turn is due: its submitter found it waiting for its turn past its bound
--- (/fac_task_turn, M.mark_turn_due) and its step has not started since.
+-- (/fac_task_turn, M.mark_turn_due) and she has not acted on its step since (a walk there keeps it:
+-- nearer work would turn her back at once).
 local function turn_due(t)
   return t.turn_due ~= nil and t.turn_due == t.cursor
 end
@@ -115,17 +116,17 @@ local function ground_open(t)
   return false
 end
 
--- Whether the build `t` goes after the task `due`: it ranks below it, or as high with no turn due itself
--- (of two of one rank the one that waited past its bound). Not while `due` rests after its wait gave her
--- away: it waits for its items then, and `t` may be what makes them (factorio-ai P25). Never the restart
--- of an item nobody makes (t.restarts: dead_restart), the first failing link, nor a build in the middle
--- of a take-down (ground_open).
+-- Whether the build `t` goes after the task `due`: it ranks below it, or as high with no turn due itself (of
+-- two of one rank the one that waited past its bound, never one marked early). Not while `due` rests after
+-- its wait gave her away: it waits for its items then, and `t` may be what makes them (factorio-ai P25).
+-- Never the restart of an item nobody makes (t.restarts: dead_restart), the first failing link, nor a build
+-- in the middle of a take-down (ground_open).
 local function build_below(t, due)
   if (t.kind or priority.DEFAULT_KIND) ~= priority.DEFAULT_KIND or t.restarts ~= nil then
     return false
   end
   local rank, due_rank = priority.task_rank(t), priority.task_rank(due)
-  local after = rank < due_rank or (rank == due_rank and not turn_due(t))
+  local after = rank < due_rank or (rank == due_rank and not due.turn_early and not turn_due(t))
   return after and not task_book.resting(due) and not ground_open(t)
 end
 
@@ -301,29 +302,53 @@ local function running_beside(task_id, t)
   return active.task_id, storage.tasks[active.task_id]
 end
 
--- Task `task_id`'s turn marked due (/fac_task_turn: its submitter found it waiting for its turn
--- past its bound, or a turret group in an attack at once) until its step starts or its cursor moves:
--- the chores and the builds not above it wait for it (below_due); `over_chores`: it goes over her
--- upkeep chores whatever their rank (priority.chore_below), the restart of an item nobody makes
--- (t.restarts: dead_restart) over a dry burner that does not feed it too. Never marked while a chore
--- that does not go below it holds her: a mark would renew its submitter's wait for nothing -- but
--- for one that goes first for its one trip (priority.chore_below): the mark holds every other chore,
--- the task is not stuck. Returns whether it was marked, and why the chore that holds her goes first
--- or the task has no turn.
-function M.mark_turn_due(task_id, over_chores)
+-- Why the chore that holds the helper of task `t` (id `task_id`) goes before `t` (priority.chore_below), and
+-- whether for its one trip only; nil when none does.
+local function chore_first(task_id, t)
+  local chore_id, chore = running_beside(task_id, t)
+  if not chore or chore.kind ~= priority.UPKEEP_KIND then
+    return nil
+  end
+  local below, why, one_trip = priority.chore_below(chore, t)
+  if below then
+    return nil
+  end
+  return string.format("task %d (%s) %s", chore_id, chore.kind, why), one_trip
+end
+
+-- Whether companion `cid` acts on a step of the task `task_id` now: its turn came since its submitter's
+-- last look, and a mark set then would hold her chores back while the task waits for its items.
+local function acts_now(task_id, cid)
+  local active = (storage.active_step or {})[cid]
+  return active ~= nil and active.task_id == task_id and active.state ~= "walking"
+end
+
+-- Task `task_id`'s turn marked due (/fac_task_turn: its submitter found it waiting for its turn past its
+-- bound, or a turret group in an attack at once) until she acts on its step or its cursor moves: the
+-- chores and the builds not above it wait for it (below_due); `over_chores`: it goes over her upkeep
+-- chores whatever their rank (priority.chore_below), the restart of an item nobody makes (t.restarts:
+-- dead_restart) over a dry burner that does not feed it too; `early`: marked before that bound, it goes
+-- before the builds of a lower rank alone, so two far builds of one rank never swap her, and changes
+-- nothing of a full mark that stands. Never marked while a chore that does not go below it holds her: a
+-- mark would renew its submitter's wait for nothing -- but for one that goes first for its one trip
+-- (chore_first): the mark holds every other chore, the task is not stuck. Returns whether it was marked,
+-- and why the chore that holds her goes first or the task has no turn.
+function M.mark_turn_due(task_id, over_chores, early)
   local t = storage.tasks[task_id]
   if not (t and t.status == "active" and t.cursor <= #t.steps) then
     return false, "the task is not active"
   end
-  t.turn_over_chores = over_chores or nil
-  local chore_id, chore = running_beside(task_id, t)
-  local first = nil
-  if chore and chore.kind == priority.UPKEEP_KIND then
-    local below, why, one_trip = priority.chore_below(chore, t)
-    first = not below and string.format("task %d (%s) %s", chore_id, chore.kind, why) or nil
-    if first and not one_trip then
-      return false, first
+  if (early and turn_due(t) and not t.turn_early) or acts_now(task_id, t.cid) then
+    return true
+  end
+  local was_over, was_early = t.turn_over_chores, t.turn_early
+  t.turn_over_chores, t.turn_early = over_chores or nil, early or nil -- (priority.chore_below reads them)
+  local first, one_trip = chore_first(task_id, t)
+  if first and not one_trip then
+    if early then -- (a full ask is its submitter's word of now, an early one changes nothing)
+      t.turn_over_chores, t.turn_early = was_over, was_early
     end
+    return false, first
   end
   t.turn_due = t.cursor
   return true, first

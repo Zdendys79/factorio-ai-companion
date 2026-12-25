@@ -206,6 +206,7 @@ local function start_step(cid, c, task_id)
       step_start_walked = activity.walked(cid),
     }
   else
+    t.turn_due = nil -- (its turn taken: task_pool_pick.mark_turn_due)
     storage.active_step[cid] = {
       task_id = task_id,
       state = "acting",
@@ -213,7 +214,6 @@ local function start_step(cid, c, task_id)
       step_start_walked = activity.walked(cid),
     }
   end
-  t.turn_due = nil -- (its turn taken: task_pool_pick.mark_turn_due)
   task_book.taken_up(t) -- (it looks at its wait again itself)
   return true
 end

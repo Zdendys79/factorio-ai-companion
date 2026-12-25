@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.372
+  Changes:
+    - A far step whose turn was marked due is walked to the end: nearer steps of a lower rank no longer turn her back on
+      the way. A turn may be marked early, before the builds of a lower rank alone.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.371
   Changes:
     - A companion out at a nest that is given a step at the base, with the nest between them, walks home first and does it

@@ -74,8 +74,24 @@ local function clearing_text(q, c, obstacle, inv)
   )
 end
 
+-- The turn the walk `active` was marked for ends with it (task_pool_pick.mark_turn_due): she acts on the
+-- step or it failed. Till then the mark stands: nearer work below the task would turn her back.
+local function end_turn(active)
+  local t = storage.tasks[active.task_id]
+  if t then
+    t.turn_due = nil
+  end
+end
+
+-- She acts on the step `active` she walked to.
+local function begin_acting(active)
+  active.state = "acting"
+  end_turn(active)
+end
+
 -- The step fails with `why`: her walk is over, she cannot act on it.
 local function fail(cid, c, active, why)
+  end_turn(active)
   common.release(cid, c, active) -- (the walk's obstacle mining stops with it)
   u.log_error(why, "task_pool")
   common.fail_step(cid, active, why)
@@ -145,7 +161,7 @@ end
 local function walk_over(cid, c, active, step, walk_pos)
   local no_stand = stand_spot.no_stand_of(cid)
   if not no_stand and may_act(c, step, walk_pos) then
-    active.state = "acting"
+    begin_acting(active)
     return true
   end
   local pos = c.entity.position
@@ -176,7 +192,7 @@ function M.tick(cid, c, active, t, step)
     -- reaches 10 tiles) and off every belt and rail: no need to come closer -- an enclosed
     -- burner's centre was never reached, the walk timed out 2.5 tiles from it
     common.release(cid, c, active) -- (an obstacle she was mining on the way stops too)
-    active.state = "acting"
+    begin_acting(active)
     return true
   end
   local no_route = walk_path.no_route(storage.walking_queues[cid])

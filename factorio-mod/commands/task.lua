@@ -444,10 +444,11 @@ commands.add_command("fac_task_cancel", nil, function(cmd)
   end)
 end)
 
--- Usage: /fac_task_turn <task_id> [over] -- the task waited for its turn past its submitter's
+-- Usage: /fac_task_turn <task_id> [over|early] -- the task waited for its turn past its submitter's
 -- bound, or is a turret group's in an attack: her upkeep chores below it in the one order
 -- (priority.chore_below; `over`: it goes over every chore but a burner about to go dry -- P23's power
--- and lab) and the builds of its rank or a lower one (task_pool_pick.below_due) go only when nothing else is
+-- and lab) and the builds of its rank or a lower one (`early`, before that bound: of a lower one alone;
+-- task_pool_pick.below_due) go only when nothing else is
 -- ready, until its step starts, and her running chore below it is ended -- a hand-mining one, or
 -- any with `over` (what she carries she keeps; task_pool_pick.chore_to_end; factorio-ai
 -- build_queue_cancel). {turn_due = true, ended = the ended chore's id or nil, why = why the chore
@@ -457,11 +458,11 @@ commands.add_command("fac_task_turn", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d+)%s*(%a*)$", cmd.parameter)
     local task_id = tonumber(args[1])
-    if not task_id or (args[2] ~= "" and args[2] ~= "over") then
-      u.error_response("Usage: fac_task_turn <task_id> [over]")
+    if not task_id or not ({ [""] = true, over = true, early = true })[args[2]] then
+      u.error_response("Usage: fac_task_turn <task_id> [over|early]")
       return
     end
-    local due, why = pick.mark_turn_due(task_id, args[2] == "over")
+    local due, why = pick.mark_turn_due(task_id, args[2] == "over", args[2] == "early")
     local ended = due and pick.chore_to_end(task_id) or nil
     if ended then
       task_pool.cancel_task(ended)
