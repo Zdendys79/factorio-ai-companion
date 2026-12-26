@@ -17,6 +17,7 @@ local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
 local pickup = require("commands.task_pool_remove")
 local chest_roles = require("commands.chest_roles")
+local give_back = require("commands.give_back")
 local base_map = require("commands.base_map")
 local entity_at = require("commands.entity_at")
 local piece_place = require("commands.piece_place")
@@ -30,11 +31,11 @@ local DIRS = { "north", "east", "south", "west" }
 -- how far a chest's centre may lie from the step's position to be the one meant
 local SAME_SPOT = 0.15
 
--- The chest of her force standing on `pos` -- the nearest, never the first match -- or nil (a
--- player's build is never taken: P6).
+-- The chest of her force standing on `pos` -- the nearest, never the first match -- or nil (what is
+-- kept, a player's build above all, is never taken: P6).
 local function chest_on(surf, force, pos)
   return base_map.nearest(surf, pos, SAME_SPOT, kinds.CHESTS, force, function(chest)
-    return not entity_at.player_built(chest)
+    return not entity_at.kept(chest)
   end)
 end
 
@@ -45,6 +46,26 @@ local function snapshot(chest)
     contents = chest.get_inventory(defines.inventory.chest).get_contents(),
     role = chest_roles.words_of(chest),
   }
+end
+
+-- The items `it` {name, count, quality} the chest held, from her inventory back into it; what did not go
+-- back is told: gone from her inventory meanwhile, or no room in the chest (she keeps it).
+local function refill(c, chest, it)
+  local stack = { name = it.name, count = it.count, quality = it.quality }
+  local held = c.entity.get_main_inventory().remove(stack)
+  local put = 0
+  if held > 0 then
+    stack.count = held
+    put = chest.insert(stack)
+  end
+  if put < it.count then
+    local text = "swap_belt: %d of the chest's %d %s not put back into it (she still held %d)"
+    u.log_error(string.format(text, it.count - put, it.count, it.name, held), "task_pool")
+  end
+  if put < held then
+    stack.count = held - put
+    give_back.give(c.entity, stack, chest.position, "task_pool")
+  end
 end
 
 -- The chest put back on `pos` from her inventory with its contents and role; true when it
@@ -60,19 +81,8 @@ local function put_back(c, pos, saved)
     u.log_error("swap_belt: the " .. saved.name .. " could not be put back: " .. why, "task_pool")
     return false
   end
-  local inv = c.entity.get_main_inventory()
   for _, it in pairs(saved.contents) do
-    local stack = { name = it.name, count = it.count, quality = it.quality }
-    local moved = inv.remove(stack)
-    if moved > 0 then
-      stack.count = moved
-      local put = chest.insert(stack)
-      if put < moved then
-        local left = (moved - put) .. " " .. it.name
-        u.log_error("swap_belt: " .. left .. " not put back into the chest", "task_pool")
-        inv.insert { name = it.name, count = moved - put, quality = it.quality }
-      end
-    end
+    refill(c, chest, it)
   end
   if saved.role then
     local _, err = chest_roles.apply(chest, saved.role)

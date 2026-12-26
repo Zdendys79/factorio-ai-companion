@@ -12,7 +12,9 @@
 -- storage.no_route_since[cid] = {x, y, apart}: the first place she found no route to since her last
 -- route, and whether a place apart from it had none either.
 local u = require("commands.init")
+local faults = require("commands.faults")
 local walks = require("commands.walk")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -25,6 +27,7 @@ local PATH_WIDE_RADIUS = 6
 -- ticks until another request: after the pathfinder found none; after it put the request off, which is
 -- no verdict (far under a flight's stall: every tick without a route she runs blind)
 local MISS_TICKS = 180
+local ANSWER_TICKS = 600 -- a request with no answer so long is lost (a save loaded since): asked again
 local PUT_OFF_TICKS = 15
 
 -- the pathfinder's verdicts in a row (each after the wide request) that make a place one no route
@@ -36,9 +39,23 @@ local NEW_START_TILES = 5
 -- two places farther apart than this are not one goal (each request ends within PATH_WIDE_RADIUS):
 -- no route to either blames where she stands
 local APART_TILES = 2 * PATH_WIDE_RADIUS
--- the start of a cause that is no fault of the place she was sent to (Python reads it:
--- build_blame.STUCK_ON_WAY)
+-- the start of a reason that is no fault of the place she was sent to
 local STUCK_ON_WAY = "stuck on the way: "
+
+-- Whether a route of the walk `q` led her back already from where she stands now (`p`), to a free tile
+-- `free` farther from its goal than she is, and she came here again: no way on leads from there. The
+-- pathfinder then judges the spot itself, and its verdict counts (no_route). q.back_from: the spot of a
+-- request with such a start; q.led_back: that of the last one a route was found for (take_route).
+local function led_back(q, p, free)
+  if u.distance(free, q.target) <= u.distance(p, q.target) then
+    return false
+  end
+  if q.led_back and u.distance(q.led_back, p) <= u.ARRIVE then
+    return true
+  end
+  q.back_from = { x = p.x, y = p.y }
+  return false
+end
 
 -- The path's START: her own position, unless her collision box overlaps a tile that
 -- blocks characters (the "player" collision layer: water, out-of-map, ...). Live
@@ -55,8 +72,10 @@ local STUCK_ON_WAY = "stuck on the way: "
 -- The same when the centre of her tile is taken by an entity (u.own_tile_taken): squeezed
 -- into a gap between two entities her box fits, yet the pathfinder answered NO PATH from
 -- there for every walk.
+-- Not so a second time from the same spot when that free tile lies farther from the goal
+-- (led_back): led back to it and out again to where she stood, she would go to and fro for ever.
 -- Returns: the start position, and why it was shifted ("wet" / "taken"), or nil.
-local function walk_start(e)
+local function walk_start(q, e)
   local p = e.position
   -- her own box exactly (half 0.2): a margin would shift starts that are merely near water
   local reason = u.char_spot_blocked(e.surface, p, 0.2) and "wet" or (u.own_tile_taken(e) and "taken")
@@ -80,6 +99,9 @@ local function walk_start(e)
     end
     return p, nil
   end
+  if led_back(q, p, free) then
+    return p, nil
+  end
   u.log_error(
     string.format(
       "walk start (%.2f,%.2f) %s -- path from the free tile centre (%.1f,%.1f)",
@@ -97,11 +119,14 @@ end
 -- Ask the game pathfinder for a route to q.target that goes AROUND large obstacles
 -- (water, cliffs) -- the straight-line + perpendicular bypass only clears small
 -- stuff (trees/rocks) and cannot navigate around a lake. Result arrives async via
--- on_script_path_request_finished and is stored as q.path (list of waypoints).
+-- on_script_path_request_finished and is stored as q.path (list of waypoints). A request the engine
+-- refuses is told: a broken argument would turn pathfinding off everywhere.
 local function request_walk_path(cid, q, e)
   local proto = prototypes.entity["character"]
-  local ok, id = pcall(function()
-    local start, shifted = walk_start(e)
+  local what = "walk path request for companion " .. cid
+  local ok, id = faults.try("walk_path_request", what, function()
+    q.back_from = nil
+    local start, shifted = walk_start(q, e)
     q.start_shifted = shifted or nil
     q.start_prev_dist = nil
     return e.surface.request_path {
@@ -125,13 +150,9 @@ local function request_walk_path(cid, q, e)
     q.path_req_tick = game.tick
     q.route_asked = q.route_asked or game.tick
   else
-    -- API/call failed -> fall back to straight-line; retry later. Logged: a broken
-    -- argument would otherwise silently turn pathfinding off everywhere (review)
-    if not ok then
-      u.log_error(
-        "walk path request for companion " .. cid .. " raised: " .. tostring(id),
-        "walk_path_request_error"
-      )
+    -- (straight on meanwhile, asked again after its pause)
+    if ok then
+      u.log_error(what .. ": the pathfinder took none", "walk_path_request")
     end
     q.path_failed_tick = game.tick
   end
@@ -160,20 +181,13 @@ local function note_route_ticks(q, path)
   M.lengthen(q, length - u.distance(path[1].position, q.target))
 end
 
--- DIAGNOSTIC (task #49, 2026-07-09): needs_destroy_to_reach is stored above but was
--- NEVER consulted anywhere by the walker -- if the pathfinder's route
--- requires destroying something (a rock too big for the generic radius=2/4
--- tree/rock scan, or a cliff, which needs explosives rather than mining_state) at a
--- waypoint, the mod would just aim at that waypoint's position forever with no code
--- path to act on it. Logging (not yet fixing) to confirm/refute this live before
--- writing a fix, per this project's own mandatory live-verify-before-fixing rule.
+-- How often a route leads through something to be mined first, counted: walk_clearing.lua mines it.
 local function log_needs_destroy(cid, path)
   for _, wp in ipairs(path) do
     if wp.needs_destroy_to_reach then
       u.log_error(
         string.format(
-          "walking path for companion %d needs_destroy_to_reach near (%.1f,%.1f) -- "
-            .. "NOT currently acted on, character will likely get stuck here",
+          "the route of companion %d leads through something to mine near (%.1f,%.1f)",
           cid,
           wp.position.x,
           wp.position.y
@@ -212,6 +226,7 @@ local function take_route(cid, q, path)
   q.path = path -- array of {position=, needs_destroy_to_reach=}
   q.path_idx = first_waypoint(cid, q, path)
   q.last_path_idx, q.waypoint_gap, q.fresh_route = nil, nil, nil
+  q.led_back = q.back_from or q.led_back
   if q.moves_at_once then
     q.stuck_ticks, q.bypass_ticks = 0, 0
   end
@@ -261,8 +276,8 @@ end
 
 -- Why her walk `q` leads nowhere, or nil: the pathfinder found no route to its target, with the
 -- wide goal tolerance too, `verdicts` times in a row (default NO_ROUTE_VERDICTS) and none since.
--- @return string|nil why, string|nil what is at fault: "place" ("no route: ..."), or -- the place
---   itself never judged, STUCK_ON_WAY -- "waypoint" (one of her way round to it) or "start" (shut_in)
+-- @return string|nil why, string|nil what is at fault (step_cause.lua): PLACE ("no route: ..."), or -- the
+--   place itself never judged, STUCK_ON_WAY -- WAYPOINT (one of her way round to it) or START (shut_in)
 function M.no_route(q, verdicts)
   if not q or (q.no_path_run or 0) < (verdicts or NO_ROUTE_VERDICTS) then
     return nil
@@ -276,11 +291,11 @@ function M.no_route(q, verdicts)
   if q.then_walk then
     local goal = walks.last(q).target
     local text = "%s%s -- a waypoint of her way round to (%.1f,%.1f)"
-    return string.format(text, STUCK_ON_WAY, none, goal.x, goal.y), "waypoint"
+    return string.format(text, STUCK_ON_WAY, none, goal.x, goal.y), step_cause.WAYPOINT
   elseif q.shut_in then
-    return STUCK_ON_WAY .. none .. ", nor to a place apart from it since her last route", "start"
+    return STUCK_ON_WAY .. none .. ", nor to a place apart from it since her last route", step_cause.START
   end
-  return none, "place"
+  return none, step_cause.PLACE
 end
 
 -- One line of a request that brought no route: `why`, and what is asked next.
@@ -384,7 +399,9 @@ function M.waits_for_route(cid, q, e)
   -- final goal. Falls back to straight-line below while no route is available.
   -- timeout a stuck pending request: if the finished-event never arrives (e.g. the
   -- request id was lost across save/load), reset so pathfinding isn't disabled forever.
-  if q.path_pending and q.path_req_tick and (game.tick - q.path_req_tick) > 600 then
+  if q.path_pending and q.path_req_tick and (game.tick - q.path_req_tick) > ANSWER_TICKS then
+    local text = "walk path request for companion %d unanswered for %d ticks, asked again"
+    u.log_error(string.format(text, cid, ANSWER_TICKS), "walk_path_request")
     q.path_pending = false
     q.path_failed_tick = game.tick
   end

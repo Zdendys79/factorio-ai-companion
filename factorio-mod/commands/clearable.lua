@@ -12,10 +12,11 @@
 --   nearest(surface, from, area, skip, leave_items) -- the obstacle of `area` nearest to `from`
 --                                               that `skip` (by key) does not hold, nil with none;
 --                                               `leave_items`: no loose item
---   in_way(surface, name, position, direction) -- the obstacles a building `name` there collides
+--   in_way(surface, name, position, direction, filled) -- the obstacles a building `name` there collides
 --                                               with ({} when none) and whether a character stands
 --                                               there; nil when it collides with something else
---                                               too: a machine, a unit, water, a cliff
+--                                               too: a machine, a unit, a cliff, water (but
+--                                               where it is `filled` first)
 --   placeable(surface, name, position, direction, force) -- "free" (the building stands there now),
 --                                               "fell" (once what she can clear is gone -- a
 --                                               character there walks on by herself) or nil
@@ -61,7 +62,7 @@ function M.nearest(surface, from, area, skip, leave_items)
   return felled
 end
 
-function M.in_way(surface, name, position, direction)
+function M.in_way(surface, name, position, direction, filled)
   local proto = prototypes.entity[name]
   local x1, y1, x2, y2 = body_collision.box_at(proto, position, direction)
   local area = { { x1, y1 }, { x2, y2 } }
@@ -75,7 +76,7 @@ function M.in_way(surface, name, position, direction)
       return nil
     end
   end
-  if surface.count_tiles_filtered { area = area, collision_mask = "water_tile" } > 0 then
+  if not filled and surface.count_tiles_filtered { area = area, collision_mask = "water_tile" } > 0 then
     return nil
   end
   return found, passed

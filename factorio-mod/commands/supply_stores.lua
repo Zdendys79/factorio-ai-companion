@@ -13,8 +13,8 @@
 --   inserter puts the product of a machine at work onto (a furnace row's plates, a line's gears), full or
 --   not: what stands there is item_sources' answer. A belt nothing brings any of it to is none:
 --   what lies on it is its consumers' last;
--- - belt_refills(c, item): whether one of those ends, hers to have, holds enough of it for a walk
---   (item_sources.MIN_TAKE) or did within RECHECK_TICKS: such a belt gets more than its consumers
+-- - belt_refills(c, item): whether one of those ends, hers to have, gives enough of it for a walk
+--   (item_sources.share_of, MIN_TAKE) or did within RECHECK_TICKS: such a belt gets more than its consumers
 --   take, so an end she has just emptied fills up again and nobody mines beside it meanwhile;
 -- - drill_mines(cid, c, item): the same for a drill dropping anywhere (a furnace, a belt), itself
 --   hers to have;
@@ -59,7 +59,7 @@ local MAKING = {
 --   same, any drill),
 --   short = {[cid] = {[item] = {short, tick, mining}}},
 --   ends = {["surface|force|item"] = {tick, list = {{last = the belt's last tile, full_tick = when it
---   last held MIN_TAKE, or nil}}}}}
+--   last gave MIN_TAKE, or nil}}}}}
 local function book(name, cid)
   storage.supply_stores = storage.supply_stores or {}
   storage.supply_stores[name] = storage.supply_stores[name] or {}
@@ -157,9 +157,9 @@ local function ends_book(c, item)
   return list
 end
 
--- Whether the end `entry` of the book holds enough of `item` for a walk now, noted there.
+-- Whether the end `entry` of the book gives enough of `item` for a walk now, noted there.
 local function stands_full(entry, item)
-  if Sources.held(entry.last, item) < Sources.MIN_TAKE then
+  if Sources.share_of(entry.last, item) < Sources.MIN_TAKE then
     return false
   end
   entry.full_tick = game.tick

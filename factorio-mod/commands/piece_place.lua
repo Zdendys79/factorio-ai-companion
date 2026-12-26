@@ -11,13 +11,14 @@
 -- - put_back(char, spec, item, count): the same for a building of hers taken off that spot this very
 --   tick: the ground is not asked, because what refuses its successor there would refuse it too, and
 --   the plant would lose what it had;
--- - take(char, item, count), hand_back(char, item, count): the two halves of that promise, for the
---   one placement the engine does in its own way (task_pool_replace.lua: a fast replace);
+-- - take(char, item, count), create(char, args), hand_back(char, item, count): the parts of that promise,
+--   for the one placement the engine does in its own way (task_pool_replace.lua: a fast replace);
 -- - refused_spot(char, name, position, direction): what stands where a piece is refused, in words and
 --   as the refusal's cause (step_cause.lua).
 -- The build area's bound (build_area.lua) is not asked here: the scout's chest, the rails and a
 -- fight's turrets may stand outside it, so the callers it holds for ask it.
 local u = require("commands.init")
+local faults = require("commands.faults")
 local base_map = require("commands.base_map")
 local give_back = require("commands.give_back")
 local body_collision = require("commands.body_collision")
@@ -48,6 +49,24 @@ local function footprint_area(name, position)
   return { { position.x - half, position.y - half }, { position.x + half, position.y + half } }
 end
 
+-- Whether of all that stands in `area` her body alone can bar a `name`: ore, a corpse or a fire there never
+-- does. Why: a spot the game refuses with nothing else in its way is refused for her, even where her box as
+-- this mod reads it (body_collision.lua) ends just off the footprint.
+local function only_she(char, name, area)
+  if not body_collision.blocks_characters(char, name) then
+    return false
+  end
+  local mask, she = prototypes.entity[name].collision_mask, false
+  for _, one in ipairs(char.surface.find_entities_filtered({ area = area })) do
+    if one.unit_number == char.unit_number then
+      she = true
+    elseif body_collision.share_layer(mask, one.prototype.collision_mask) then
+      return false
+    end
+  end
+  return she
+end
+
 -- Whose body alone keeps a piece off land (step_cause.HERS when `hers`: her own lies on its footprint;
 -- OTHERS: another character stands there), or nil: the ground's own fault, or no land.
 local function body_on(around, hers)
@@ -70,11 +89,9 @@ end
 -- The refused spot in words -- the piece, its place, the tile, whether her body lies on it and what
 -- stands there (a tile alone may refuse it: water, the map's edge) -- and its cause.
 function M.refused_spot(char, name, position, direction)
-  local hers = body_collision.blocks(char, name, position, direction)
-  local around = u.dump_context(char.surface, position, {
-    area = footprint_area(name, position),
-    companion = char,
-  })
+  local area = footprint_area(name, position)
+  local around = u.dump_context(char.surface, position, { area = area, companion = char })
+  local hers = body_collision.blocks(char, name, position, direction) or only_she(char, name, area)
   local text = string.format(
     "%s at (%.1f,%.1f) tile=%s body=%s nearby: %s",
     name,
@@ -106,10 +123,25 @@ function M.take(char, item, count)
     step_cause.short(item, count - got)
 end
 
--- The entity of `spec` created, or nil and why (a logged error of the engine; an underground belt
--- that stood as the other end of its pair is no belt of the plan: it goes).
+-- The entity the engine makes of `args` (create_entity's), or nil, why -- its own error, else what stands
+-- at the place -- and the cause in fields (nil: none known).
+function M.create(char, args)
+  local ok, piece = faults.try("piece_place", "create_entity " .. args.name, char.surface.create_entity, args)
+  if ok and piece and piece.valid then
+    return piece, nil, nil
+  end
+  local failed = "the " .. args.name .. " was not built: "
+  if not ok then
+    return nil, failed .. piece, nil
+  end
+  local spot, cause = M.refused_spot(char, args.name, args.position, args.direction)
+  return nil, failed .. "the game made none of it, " .. spot, cause
+end
+
+-- The entity of `spec` created, or nil, why and its cause (an underground belt that stood as the other
+-- end of its pair is no belt of the plan: it goes).
 local function create(char, spec)
-  local ok, piece = pcall(char.surface.create_entity, {
+  local piece, why, cause = M.create(char, {
     name = spec.name,
     position = spec.position,
     direction = spec.direction,
@@ -117,9 +149,8 @@ local function create(char, spec)
     type = spec.type,
     force = char.force,
   })
-  if not (ok and piece and piece.valid) then
-    u.log_error("create_entity " .. spec.name .. " failed: " .. tostring(piece), "piece_place")
-    return nil, "the " .. spec.name .. " was not built"
+  if not piece then
+    return nil, why, cause
   end
   local stood_as = spec.type and piece.belt_to_ground_type
   if stood_as ~= spec.type then
@@ -136,10 +167,10 @@ local function set_down(char, spec, item, count)
   if not taken then
     return nil, missing, cause
   end
-  local piece, why = create(char, spec)
+  local piece, why, refused = create(char, spec)
   if not piece then
     M.hand_back(char, item, count)
-    return nil, why
+    return nil, why, refused
   end
   base_map.add(piece)
   return piece, nil

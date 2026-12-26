@@ -11,13 +11,15 @@
 -- - barred: the step is dropped, its task alone waiting (wave_guard.hold_task) with what it did kept,
 --   and the pool goes on with her next; no fight held it, so none is counted: the hold's bound is
 --   the camp's (camp_hold) or the waves' (wave_guard);
--- - refused past that bound: the step fails with that cause;
+-- - refused past that bound: the step fails with that cause; a fetch's walk is one store's, so that store is
+--   given up and the step goes on without it (task_pool_fetch.refuse);
 -- - out of the base while she is called home (combat_defend.may_work_at): the step dropped and passed
 --   over as the dispatch passes one over whose place is known (task_book.pass_over);
 -- - past it with a way round: a walk just set is led by it, one she is on starts afresh from here.
 local camp_hold = require("commands.camp_hold")
 local common = require("commands.task_pool_tick_common")
 local defend = require("commands.combat_defend")
+local fetch = require("commands.task_pool_fetch")
 local ground = require("commands.combat_flight_ground")
 local nest_way = require("commands.walk_nest_way")
 local recall = require("commands.home_recall")
@@ -48,11 +50,17 @@ local function drop(cid, c, active, t, q)
   walks.drop(cid, q, c.entity)
 end
 
--- The step refused with `why` and its `cause` (step_cause.lua), its walk `q` dropped.
+-- The step refused with `why` and its `cause` (step_cause.lua), its walk `q` dropped; of a fetch the store
+-- alone (module header).
 local function refuse(cid, c, active, t, q, why, cause)
+  local fetching = active.state == "ensuring" and active.ensuring_kind == "fetch_walk"
   drop(cid, c, active, t, q)
   log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, active.task_id, why))
-  common.fail_step(cid, active, why, cause)
+  if fetching then
+    fetch.refuse(t, why, cause)
+  else
+    common.fail_step(cid, active, why, cause)
+  end
 end
 
 -- Whether the straight legs of the walk `q` to `pos` enter a group's sight (a way round planned by them

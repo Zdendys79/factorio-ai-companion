@@ -1,217 +1,94 @@
 -- A clearing order's fight, a member's move in it (factorio-ai docs/combat.md 3.5; P28, his words:
--- every unit is killed first, then the worms, then the spawners one by one, every companion
--- shooting at the same one; the companions shoot the units from a safe distance, trigger them in
--- the nest and come back to the backline, whose turrets kill them) -- for commands/nest_clear.lua.
+-- the companions shoot the units from a safe distance, trigger them in the nest and come back to the
+-- backline, whose turrets kill them; a spawner left alone goes on making units; every companion shoots
+-- at the same structure) -- for commands/nest_clear.lua.
 --
--- Why: the units are the backline's targets and the fixed structures the companions'; one shared
--- target at a time kills each structure soonest, and a worm or spawner shot while units live
--- brings them onto a member away from the turrets.
+-- Why: one shared target at a time kills each structure soonest. From the armed backline the companions go at
+-- the structures at once and fight the units where they meet them, for a nest breeds while its units are
+-- lured (docs/combat.md 7). Only grenades thrown at a worm from the edge of its range, each with a way out
+-- and a heal after it, take longer than a crowd at her heels leaves her: there the units are lured to the
+-- turrets first.
 -- What:
--- - stage(order): "units" while a live unit stands in the nest's area (nest_gather.nest_area) and
---   the order has a backline; else "worms" while a worm stands, else "spawners"; nil once none;
--- - heals(order): whether a member of the order rests from its fight now -- in her loop's heal, or healing
---   first at its home (heal_first) --; held(order, cid, e): whether another member does, flees or waits
---   at a refuge, or stands apart from her body `e` (apart): the attack is the group's, never one's
---   alone, one's flight or heal holds it for all (P28);
--- - move(order, cid, e, nums): her next move in the fight phase of nest_clear's step -- held: at the
---   home;
+-- - pauses(order): whether a member of the order heals now, in her loop or first at its home (heal_first);
+--   supplied(order, cid): whether member `cid`, out of rounds, gets those another one holds (nest_supply);
+-- - move(order, cid, e, nums): her next move in the fight phase of nest_clear's step -- beside the others at
+--   the point commands/nest_together.lua meets at, while one of them is busy with work of her own (WORK) or
+--   they are parted -- but at the side of one who flees with no round left (to_unarmed); with no round left
+--   herself (`nums` nil) while a structure stands she takes a loaded turret of hers inside the nest back,
+--   else at the home the magazines another member holds, else any loaded turret placed for the order, round
+--   the nest where the straight way to it leads into a worm's reach (rearmed): the attack ends for want of
+--   rounds only when the group has none (P28);
 --   with no structure standing she picks up her turrets (nest_backline_place.pickup), else stands;
---   below the reserve (or what leaving the standing worms' reach costs her) she flees;
---   healed first out of the target's reach, or in a worm's when a fight broke her steps off (HEAL_SHARE,
---   at the home; not healed within combat_threat.heal_ticks, the order ends: the units keep her from
---   healing); a rest -- a heal, a wait for a member -- is taken off the worms' reach, home round
---   the nest (rest_way);
---   "units": the lure -- healed first wherever she stands, begun by every member together from the backline's
---   home (muster); her walk to her
---   gun's range of the live unit nearest the backline, on its line towards the backline's home
---   and off every standing worm's keep-off, her way there too; her combat loop then shoots and flees to the
---   backline's turrets (combat_loop decide: `luring`); a unit she cannot reach so is passed, none
---   reachable: the worms' stage meanwhile;
---   between the rounds -- no unit live -- her turrets inside the nest placed first
---   (nest_backline_place, forward: a spot that fails is dropped, never the order's end), then a
---   damaged backline turret off every danger repaired by a member holding a pack
---   (commands/nest_backline_repair.lua);
---   "worms" and "spawners": the target is the one nearest the backline's home (the gather point
---   with none) -- a worm circled: the next of the plan's kill order, the outermost first --, every
---   member at the same one; a worm by its technique (commands/nest_worm_fight
---   .lua: circling or grenades), false and why when it has none; a spawner from wherever her gun
---   reaches it, her walk's goal its range less her walk's arrival;
---   a camp's order: camp_move;
--- - units_of(order): the live units in the nest's area that stand in sight (seen_map.seen_units);
---   left(order): its structures standing;
--- - at_home(order, e, group): whether every unit of `group` (combat_threat.read) stands within a
---   spawner's keep-off of the order for her body `e` (combat_threat.structure_reach: its call for
---   help, its units' gathering radius plus sight) -- a camp order's: within the camp's radius of
---   its centre -- the nest's (the camp's) own units, not roused by her;
--- - target(order, e): the stage's shared target ({entity, distance} from her), or nil.
+--   below the reserve (or what leaving the worms' ranges may cost: worm_toll) she flees: in a worm's range
+--   before any rest or fetch, out of every range from the attack alone (her heal at the home is no danger);
+--   healed first out of the target's reach, or in a worm's when a fight broke her steps off, once her health
+--   does not cover her next go at it (nest_worm_fight.goes_from), then to HEAL_SHARE (at the home; not
+--   healed within combat_threat.heal_ticks, the order ends: the units keep her from healing);
+--   a rest -- a heal, a wait for a member, a walk to the others -- is taken off the worms' reach, one at the
+--   home round the nest, or on the spot where no way out of their reach is free (rest_way);
+--   "units": the lure (nest_lure) -- healed first wherever she stands, begun by every member together from
+--   the backline's home (muster); her walk to the group's shortest gun's range of the live unit nearest the
+--   backline, on its line towards the backline's home and off every standing worm's keep-off, her way there
+--   too; her combat loop then shoots and flees to the backline's turrets (combat_loop decide: `luring`);
+--   round after round while each leaves fewer units, then over for good: those that stay are fought where
+--   they meet her;
+--   off the lure -- between its rounds, and where there is none -- her turrets inside the nest placed first
+--   (nest_backline_place, forward: a spot that fails is dropped, never the order's end), then a damaged
+--   backline turret off every danger repaired by a member holding a pack (nest_backline_repair), and with the
+--   whole line empty and no member's magazines for it a loaded turret inside the nest taken back;
+--   "worms" and "spawners": the target is the one nearest the backline's home (the gather point with none),
+--   every member at the same one; a worm by its technique (nest_worm_fight), false and why when it has none;
+--   a spawner from wherever her gun reaches it, her walk's goal its range less her walk's arrival;
+--   a camp's order: commands/nest_camp_fight.lua;
+-- - meets(order, worms): `worms` (records) joined the nest in the fight: one whose reach a member stands in
+--   is her fight from then on -- her loop would flee it look by look before her technique's first step;
+--   Each move names its `kind` (lure, muster, way home, heal, held for #N ...): what her loop tells of it;
+-- - stage, rushes, lured, units_of, left, at_home, target: what of the nest stands (commands/nest_stage.lua).
 local u = require("commands.init")
-local seen_map = require("commands.seen_map")
+local camp_fight = require("commands.nest_camp_fight")
 local nest_book = require("commands.nest_book")
-local roam_book = require("commands.roam_book")
-local roam_members = require("commands.roam_members")
-local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
-local flight_way = require("commands.combat_flight")
-local gathering = require("commands.nest_gather")
+local toll = require("commands.worm_toll")
 local worm_fight = require("commands.nest_worm_fight")
 local lures = require("commands.nest_lure")
+local stages = require("commands.nest_stage")
+local longer = require("commands.nest_backline_longer")
 local place = require("commands.nest_backline_place")
 local backline_way = require("commands.nest_backline_way")
 local home_way = require("commands.nest_way_home")
 local rearm = require("commands.nest_backline_rearm")
 local repair = require("commands.nest_backline_repair")
+local strengths = require("commands.nest_strength")
+local supply = require("commands.nest_supply")
+local together = require("commands.nest_together")
 
 local M = {}
 
--- Where the members come back to: the backline's home, else the gather point.
-local function home_of(order)
-  return order.backline and order.backline.home or order.gather
+M.stage, M.rushes, M.lured, M.units_of = stages.stage, stages.rushes, stages.lured, stages.units_of
+M.left, M.at_home, M.target = stages.left, stages.at_home, stages.target
+local home_of, worm_bodies = stages.home_of, stages.worm_bodies
+
+-- the kinds of her moves that are work of her own, for which the others come home and wait: none is left
+-- alone at it, none fights without her (P28) -- a turret inside the nest, set or taken back, is part of the
+-- attack
+local WORK = { heal = true, refill = true, repair = true, ["magazines for another"] = true,
+  ["magazines from a turret"] = true }
+
+-- `move` (nil or false: none) told as `kind`.
+local function as(kind, move)
+  if move then
+    move.kind = kind
+  end
+  return move
 end
 
--- The order's worms and spawners standing (the dead dropped from order.units), each list nearest
--- `from` first.
-local function standing(order, from)
-  local worms, spawners = {}, {}
-  for unit in pairs(order.units) do
-    local part = nest_book.entity_of(unit)
-    if part and part.valid then
-      local list = part.type == "turret" and worms or spawners
-      list[#list + 1] = { entity = part, distance = u.distance(from, part.position) }
-    else
-      order.units[unit] = nil
-    end
-  end
-  local function nearest(a, b)
-    if a.distance ~= b.distance then
-      return a.distance < b.distance
-    end
-    return a.entity.unit_number < b.entity.unit_number
-  end
-  table.sort(worms, nearest)
-  table.sort(spawners, nearest)
-  return worms, spawners
-end
-
-function M.units_of(order)
-  local area = gathering.nest_area(order.parts, order.x, order.y)
-  return seen_map.seen_units(game.surfaces[order.si], { x = area.x, y = area.y }, area.radius)
-end
-
-function M.at_home(order, e, group)
-  local camp = order.camp
-  local spawners = camp and { { x = camp.x, y = camp.y, radius = camp.radius } } or {}
-  for _, rec in ipairs(order.parts) do
-    spawners[#spawners + 1] = rec.type == "unit-spawner" and rec or nil
-  end
-  for _, one in ipairs(group.units) do
-    local p = one.entity.position
-    local home = false
-    for _, rec in ipairs(spawners) do
-      home = home or u.distance(p, rec) <= (rec.radius or threat.structure_reach(rec.name, e))
-    end
-    if not home then
-      return false
-    end
-  end
-  return #group.units > 0
-end
-
-function M.left(order)
-  local worms, spawners = standing(order, home_of(order))
-  return #worms + #spawners
-end
-
-function M.stage(order)
-  local worms, spawners = standing(order, home_of(order))
-  if not (worms[1] or spawners[1]) then
-    return nil
-  end
-  if order.backline and #M.units_of(order) > 0 then
-    return "units"
-  end
-  return worms[1] and "worms" or "spawners"
-end
-
--- The first of the standing `worms` in the circling plan's kill order (nest_technique: the
--- outermost first, each on its arc out of the others' reach), else the first of them (nearest
--- the home).
-local function next_worm(order, worms)
-  local technique = order.technique
-  if not (technique and technique.kind == "circle") then
-    return worms[1]
-  end
-  local by_unit = {}
-  for _, rec in ipairs(worms) do
-    by_unit[rec.entity.unit_number] = rec
-  end
-  for _, planned in ipairs(technique.worms) do
-    if by_unit[planned.unit] then
-      return by_unit[planned.unit]
-    end
-  end
-  return worms[1]
-end
-
-function M.target(order, e)
-  local worms, spawners = standing(order, home_of(order))
-  local first = next_worm(order, worms) or spawners[1]
-  if not first then
-    return nil
-  end
-  return { entity = first.entity, distance = u.distance(e.position, first.entity.position) }
-end
-
--- Her walk to `goal` in the lure off the order's own worms: straight there where the leg enters no
--- keep-off, else her next place round the one it enters; nil when that leg enters one too.
-local function lure_walk(order, e, goal)
-  local skip = backline_way.own_spawners(order)
-  local bar = flight_way.nest_on_leg(e, e.position, goal, skip)
-  if not bar then
-    return { walk = goal }
-  end
-  local round = { centre = bar, radius = threat.structure_reach(bar.name, e) + 2 * u.ARRIVE }
-  local point = backline_way.toward(round, e.position, goal)
-  return not flight_way.nest_on_leg(e, e.position, point, skip) and { walk = point } or nil
-end
-
--- The live units a lure can reach, nearest the backline's home first: {unit, stand = her place at her gun's
--- range of it, off every standing worm's keep-off}; none: the worms' stage goes on meanwhile.
-local function lurable(order, e, nums)
-  local home, worms, out = order.backline.home, {}, {}
-  for _, worm in ipairs((standing(order, home))) do
-    worms[#worms + 1] = worm.entity
-  end
-  for _, unit in ipairs(M.units_of(order)) do
-    local stand = u.toward(unit.position, home, nums.range - u.ARRIVE)
-    if threat.off_worms(e, stand, worms) then
-      out[#out + 1] = { unit = unit, stand = stand }
-    end
-  end
-  table.sort(out, function(a, b)
-    return u.distance(a.unit.position, home) < u.distance(b.unit.position, home)
-  end)
-  return out
-end
-
--- The lure (module header) of the first of `found` (lurable) she can reach from where she stands: her walk
--- to her stand off it, her shot once there; nil with none.
-local function lure(order, e, nums, found)
-  for _, one in ipairs(found) do
-    if u.distance(e.position, one.unit.position) <= nums.range then
-      return { target = one.unit }
-    end
-    local move = lure_walk(order, e, one.stand)
-    if move then
-      return move
-    end
-  end
-  return nil
-end
-
--- Her move to the home of `order`: stood at once there.
-local function go_home(order, e)
+-- Her move to the home of `order`, round every other nest on her way: stood at once there.
+local function go_home(order, cid, e)
   local home = home_of(order)
-  return u.distance(e.position, home) <= u.ARRIVE and { stand = true } or { walk = home }
+  if u.distance(e.position, home) <= u.ARRIVE then
+    return { stand = true }
+  end
+  return home_way.off_others(order, cid, e, { walk = home }, worm_bodies(order))
 end
 
 -- Whether member `cid`'s heal at the home (heal_first) still runs: marked at her last look.
@@ -220,106 +97,61 @@ local function heals_first(order, cid)
   return mark ~= nil and game.tick - mark.last <= threat.LOOK_TICKS
 end
 
--- Her move while the attack waits for her heal (module header): not healed (HEAL_SHARE), back at the
--- order's home to heal there; healed, nil (and her heal's start forgotten). Not healed within her heal's
--- time (combat_threat.heal_ticks: the units keep her from it) over an unbroken run of her looks -- a
--- look passed without this move (a flight, another stage) starts it afresh --, false and why: the
--- order cannot go on.
-local function heal_first(order, cid, e)
+-- Her move while the attack waits for her heal (module header): her health below `least`, or her heal begun
+-- and not at its end (HEAL_SHARE), back at the order's home to heal there; else nil (and its start
+-- forgotten). Not healed within her heal's time (combat_threat.heal_ticks: the units keep her from it) over
+-- an unbroken run of her looks -- a look passed without this move (a flight, another stage) starts it afresh
+-- --, false and why: the order cannot go on.
+local function heal_first(order, cid, e, least)
   order.unhealed = order.unhealed or {}
-  if e.health >= threat.HEAL_SHARE * e.max_health then
+  local begun = heals_first(order, cid)
+  if e.health >= (begun and threat.HEAL_SHARE * e.max_health or least) then
     order.unhealed[cid] = nil
     return nil
   end
-  local mark = heals_first(order, cid) and order.unhealed[cid] or { since = game.tick }
+  local mark = begun and order.unhealed[cid] or { since = game.tick }
   mark.last = game.tick
   order.unhealed[cid] = mark
-  local since = mark.since
-  if game.tick - since > threat.heal_ticks(e) then
-    return false, string.format("the units keep #%d from healing (%d %% of her health after %d ticks)",
-      cid, math.floor(100 * e.health / e.max_health), game.tick - since)
+  local ticks, share = game.tick - mark.since, math.floor(100 * e.health / e.max_health)
+  if ticks > threat.heal_ticks(e) then
+    local text = "the units keep #%d from healing (%d %% of her health after %d ticks)"
+    return false, strengths.note(order) .. string.format(text, cid, share, ticks)
   end
-  return go_home(order, e)
+  return as("heal", go_home(order, cid, e))
 end
 
--- the states of her combat loop in which a member is out of the group's attack
-local OUT = { flee = true, wait = true, heal = true }
-
-local function state_of(cid)
-  local rec = storage.combat_loop and storage.combat_loop[cid]
-  return rec and rec.state
-end
-
-function M.heals(order)
+function M.pauses(order)
   for cid in pairs(order.members) do
-    if state_of(cid) == "heal" or heals_first(order, cid) then
+    local rec = storage.combat_loop and storage.combat_loop[cid]
+    if rec and rec.state == "heal" or heals_first(order, cid) then
       return true
     end
   end
   return false
 end
 
--- Whether member `other` is out of the reach of a fight at her body `e` (her watch): in a camp's fight
--- wherever it stands so -- both come back to the gather point --, in a nest's while it fights there.
-local function apart(order, other, e)
-  local body = u.body(other)
-  local counts = order.camp ~= nil or state_of(other) == "engage"
-  return counts and body ~= nil and u.distance(body.position, e.position) > threat.WATCH
+function M.supplied(order, cid)
+  return supply.supplied(order, cid, home_of(order))
 end
 
-function M.held(order, cid, e)
-  for other in pairs(order.members) do
-    if other ~= cid and (OUT[state_of(other)] or heals_first(order, other) or apart(order, other, e)) then
-      return true
-    end
+-- Her move beside the others (module header; `target`: the structure attacked, nil at a camp), or nil: the
+-- attack goes on.
+local function beside(order, cid, e, target)
+  local other, does = together.waits_for(order, cid)
+  if other then
+    return as(string.format("held for #%s (%s)", tostring(other), does), go_home(order, cid, e))
   end
-  return false
-end
-
--- The health she spends leaving the reach of the order's standing worms that hold her: their
--- damage a second to her (nums.by_name) over her run out of the farthest of those reaches.
-local function exit_damage(order, e, nums)
-  local fire, way = 0, 0
-  for unit in pairs(order.units) do
-    local part = nest_book.entity_of(unit)
-    if part and part.valid and part.type == "turret" then
-      local out = numbers.reach(part.name) - u.distance(e.position, part.position)
-      if out > 0 then
-        local row = nums.by_name[part.name]
-        fire, way = fire + (row and row.dps or 0), math.max(way, out)
-      end
-    end
+  local meet = order.meet
+  if not meet or meet.busy or together.goes_on(order, cid, e)
+    or (target and worm_fight.goes_in(order, cid, e, target.entity)) then
+    return nil -- (`busy`: her own work, done)
+  elseif meet.home then
+    return as("to the others", go_home(order, cid, e))
+  elseif u.distance(e.position, meet) <= u.ARRIVE then
+    return as("to the others", { stand = true })
   end
-  return fire * way / (threat.run_speed(e) * 60)
-end
-
--- Her move back to a turret her stands in this camp's fight left behind, or nil: none, or one that does not
--- come down (told by its pick-up; after the order it is her pick-up task's).
-local function take_back(order, cid, e)
-  local stuck = order.waits and order.waits[cid]
-  return not stuck and place.pickup(order, cid, e) or nil
-end
-
--- Her move in a camp's fight: fled from below the reserve; her turrets of its last fight taken back first,
--- for the next one may need them; then to its centre (the loop engages its units as the order's expected
--- fight), or -- none left there -- to where her watch holds the last place of a unit the camp still books
--- (roam_book.last_place): seen gone from there too, it is the camp's no more.
-local function camp_move(order, cid, e)
-  local centre = { x = order.camp.x, y = order.camp.y }
-  if e.health < threat.RESERVE_SHARE * e.max_health then
-    return { flee = centre }
-  end
-  local back = take_back(order, cid, e)
-  if back then
-    return back
-  end
-  local last = roam_book.last_place(game.surfaces[order.si], order.camp)
-  if last then
-    local off = threat.WATCH - roam_members.MILLS
-    return u.distance(e.position, last) <= off and { stand = true }
-      or { walk = u.toward(last, e.position, off - u.ARRIVE) }
-  end
-  return u.distance(e.position, centre) <= u.ARRIVE and { stand = true } or { walk = centre }
+  local walk = { walk = { x = meet.x, y = meet.y }, meets = true }
+  return as("to the others", home_way.off_others(order, cid, e, walk, worm_bodies(order)))
 end
 
 -- Her technique's step `move` round the worm `target` booked, `off` tiles off it (`was`: the last one, her
@@ -336,6 +168,19 @@ local function book_step(order, cid, e, target, off, was, move)
     at = { x = e.position.x, y = e.position.y }, tick = game.tick, booked = game.tick, moving = moving }
 end
 
+function M.meets(order, worms)
+  order.technique_step = order.technique_step or {}
+  for cid in pairs(order.members) do
+    local e = u.body(cid)
+    for _, worm in ipairs(e and worms or {}) do
+      local off, entity = u.distance(e.position, worm), nest_book.entity_of(worm.unit)
+      if entity and off <= threat.structure_reach(worm.name, e) then
+        book_step(order, cid, e, { entity = entity }, off, nil, { stand = true })
+      end
+    end
+  end
+end
+
 -- Her move at a structure (a spawner, or a worm by its technique; `was`: her last look's step round it):
 -- false and why when the order cannot go on.
 local function at_structure(order, cid, e, target, nums, was)
@@ -343,7 +188,7 @@ local function at_structure(order, cid, e, target, nums, was)
   if move == false then
     return move, why
   elseif move ~= nil then
-    book_step(order, cid, e, target, move.off or worm_fight.stand_off(order, e, nums), was, move)
+    book_step(order, cid, e, target, worm_fight.stand_off(order, e, nums), was, move)
     return move, why
   end
   if target.distance <= nums.range then
@@ -353,65 +198,85 @@ local function at_structure(order, cid, e, target, nums, was)
   return { walk = u.toward(target.entity.position, e.position, nums.range - u.ARRIVE) }
 end
 
--- Whether she heals before her next step at the target: out of its reach, or in a worm's when a fight with
--- units broke her technique's steps off (`was`: her last one), until she is out of it.
-local function heals_now(order, cid, e, target, was)
-  if target.distance > threat.structure_reach(target.entity.name, e) then
-    return true
+-- The health her body `e` goes on in the attack on `target` from without a heal first: healed (HEAL_SHARE) in
+-- the lure (`units`), wherever she stands; what her next go takes with the `nums` of her gun and armour
+-- (nest_worm_fight.goes_from) out of the target's reach, or in a worm's when a fight with units broke her
+-- technique's steps off (`was`: her last one), until she is out of it; nil: she is in the midst of a go.
+local function goes_on_from(order, cid, e, nums, units, target, was)
+  if units then
+    return threat.HEAL_SHARE * e.max_health
+  elseif target.distance <= threat.structure_reach(target.entity.name, e) then
+    local broken = heals_first(order, cid) or not (was and game.tick - (was.booked or 0) <= threat.LOOK_TICKS)
+    if target.entity.type ~= "turret" or not broken then
+      return nil
+    end
   end
-  local broken = heals_first(order, cid) or not (was and game.tick - (was.booked or 0) <= threat.LOOK_TICKS)
-  return target.entity.type == "turret" and broken
+  return worm_fight.goes_from(order, e, nums, target.entity)
 end
 
--- Her step out of the attacked worm's reach, booked as its fight's; nil out of it.
+-- Her step out of the worms' reach, booked as the attacked one's fight; nil out of it or let be (leave).
 local function out_of_reach(order, cid, e, target, was)
   local out = worm_fight.leave(order, cid, e, target.entity)
   if out then
-    book_step(order, cid, e, target, target.distance, was, out)
+    book_step(order, cid, e, target, target.distance + worm_fight.clear_of(e, target.entity), was, out)
   end
   return out
 end
 
--- Her rest `move` off the worms' reach: out of the attacked one's by her steps; a walk that enters one's
--- keep-off is not begun, she waits where she is. Either would be a danger fled, the end of the whole
--- group's attack.
-local function off_worms(order, cid, e, target, move, was)
-  local out = out_of_reach(order, cid, e, target, was)
-  if out then
-    return out
+-- Her rest `move` off the worms' reach: a walk that enters one's keep-off is not begun, she waits where she
+-- is. It would be a danger fled, the end of the whole group's attack.
+local function off_worms(order, e, move)
+  return move.walk and backline_way.crosses(order, e, move.walk) and { stand = true } or move
+end
+
+-- The tiles her body `e` keeps off a worm on her ways, as nest_way_home asks them.
+local function clear_for(e)
+  return function(worm)
+    return worm_fight.clear_of(e, worm)
   end
-  local crossed = move.walk
-    and flight_way.nest_on_leg(e, e.position, move.walk, backline_way.own_spawners(order), true)
-  return crossed and { stand = true } or move
 end
 
 -- Her walk to the backline's home before a round or for a rest, off the nest's standing worms; nil with no
 -- way in time.
 local function way_home(order, cid, e)
-  local bodies = {}
-  for _, worm in ipairs((standing(order, order.backline.home))) do
-    bodies[#bodies + 1] = worm.entity
-  end
-  return home_way.move(order, cid, e, bodies, function(worm)
-    return worm_fight.clear_of(e, worm)
-  end)
+  return home_way.move(order, cid, e, worm_bodies(order), clear_for(e))
 end
 
--- Her rest `move`, off the worms' reach: home round the nest where a backline has one -- a stand on the
--- nest's far side, the straight way home crossing it, let its units gather on her alone --, else off_worms.
+-- Her rest where the worms let her be (nest_worm_fight.leave: she stands in the keep-off of one, out of every
+-- range, and no way out is free): `move`, or none for a rest at `home` -- a walk there would lead through a
+-- range. Booked as the attacked one's fight, else her loop flees that worm at its next look, the end of the
+-- whole group's attack; yet no step of her technique: hurt she heals before she goes in (goes_on_from).
+local function let_be(order, cid, e, target, move, home, was)
+  local rest = home and { stand = true } or move
+  -- (as far off as takes in every worm whose keep-off holds her here, one behind her too)
+  book_step(order, cid, e, target, target.distance + worm_fight.clear_of(e, target.entity), was, rest)
+  order.technique_step[cid].booked = nil
+  return rest
+end
+
+-- Her rest `move`, off the worms' reach: out of it by her steps, then home round the nest where a backline
+-- has one -- a stand on the nest's far side, the straight way home crossing it, let its units gather on her
+-- alone --, but a walk to where the members meet (`meets`): straight there; else off_worms; with no way out
+-- of it let_be.
 -- Each rest's way has a time of its own (order.rest_look: her last look at rest).
 local function rest_way(order, cid, e, target, move, was)
   order.rest_look = order.rest_look or {}
   local last = order.rest_look[cid]
   order.rest_look[cid] = game.tick
-  if order.backline and not (move.walk and last and game.tick - last <= 2 * threat.LOOK_TICKS) then
+  local homeward = order.backline and move.walk and not move.meets
+  if order.backline and not (homeward and last and game.tick - last <= 2 * threat.LOOK_TICKS) then
     home_way.done(order, cid)
   end
-  local way = order.backline and move.walk and way_home(order, cid, e)
-  if way then
-    return out_of_reach(order, cid, e, target, was) or way
+  local way = homeward and way_home(order, cid, e)
+  local out = out_of_reach(order, cid, e, target, was)
+  if out then
+    return out
   end
-  return off_worms(order, cid, e, target, move, was)
+  local rest = way or off_worms(order, e, move)
+  if target.entity.type == "turret" and order.worm_state[cid].way then
+    return let_be(order, cid, e, target, rest, move.walk == home_of(order), was)
+  end
+  return rest
 end
 
 -- A rest of hers that is over closed: the next round's way home has its own time.
@@ -422,26 +287,87 @@ local function rest_over(order, cid)
   end
 end
 
--- Her move while the attack on `target` rests: healed first (heal_first) -- in the lure (`units`) wherever
--- she stands, else when heals_now --, then held for another member, in either off the worms' reach
--- (`was`: her last look's step); or nil (false and why: the order cannot go on).
-local function rests(order, cid, e, units, target, was)
-  local move, why
-  if units or heals_now(order, cid, e, target, was) then
-    move, why = heal_first(order, cid, e)
+-- Her move while the backline is to hold more magazines for the units the order reckons with now: home round
+-- the nest, the turrets she adds to it set there (nest_backline_longer), then hers one by one; nil with none
+-- of hers to load, or no way to it; false and why when the line cannot be made as long as the nest takes.
+local function load_first(order, cid, e, target, was)
+  local stage = rearm.loading(order, cid)
+  if stage == "home" and not place.by_home(order, e) then
+    local move = rest_way(order, cid, e, target, { walk = order.backline.home }, was)
+    if not move.stand then
+      return as("home to load", move)
+    end
+    rearm.loaded(order, cid) -- (no way home is free: she loads none)
+    return nil
+  elseif stage == "home" then
+    rearm.at_home(order, cid)
+    local why = longer.set(order, cid, e)
+    if why then
+      return false, why
+    end
   end
-  if move == nil and M.held(order, cid, e) then
-    move = go_home(order, e)
-  end
-  return move and rest_way(order, cid, e, target, move, was) or move, why
+  return stage and as("load", rearm.load(order, cid, e)) or nil
 end
 
--- Whether every other member of `order` than `cid` is at the backline's home, out in the lure already, or
--- has no unit her own gun can lure.
+-- Her work on the backline's turrets off every danger: magazines where none stands armed (the attack counts
+-- on one: nest_clear_reads.expects), else a repair; nil: none.
+local function mending(order, cid, e)
+  return as("refill", not place.armed(order) and rearm.refill(order, cid, e, false) or nil)
+    or as("repair", repair.move(order, cid, e, repair.damaged(order, e)))
+end
+
+-- Her work at the home while the attack rests for the others: her magazines for one who has none, else -- not
+-- in the lure (`units`) -- the backline's turrets; nil: none; false and why when the order cannot go on.
+local function work_meanwhile(order, cid, e, units)
+  local move, why = supply.give(order, cid, e, home_of(order))
+  if move ~= nil then
+    return as("magazines for another", move), why
+  end
+  return order.backline and not units and mending(order, cid, e) or nil
+end
+
+-- Her walk to a member who flees with no round left: held at the home she would leave her to the units that
+-- keep her from it; nil with none, or a danger on the way there.
+local function to_unarmed(order, cid, e)
+  local other, goal = together.out_of_rounds(order, cid, e)
+  return other and as("to #" .. other .. ", who has no round left", backline_way.safe_walk(order, e, goal))
+end
+
+-- Her move while the attack on `target` rests: healed first where her health does not do (goes_on_from,
+-- heal_first), her turrets loaded (load_first), then beside one with no round left (to_unarmed), else beside
+-- the others, at work on the turrets meanwhile, in either off the worms' reach (`was`: her last look's step);
+-- or nil (false and why: the order cannot go on).
+local function rests(order, cid, e, nums, units, target, was)
+  local least, move, why = goes_on_from(order, cid, e, nums, units, target, was), nil, nil
+  if least then
+    move, why = heal_first(order, cid, e, least)
+  end
+  if move == nil then
+    move, why = load_first(order, cid, e, target, was)
+    if move ~= nil then
+      return move, why
+    end
+  end
+  local helps = move == nil and to_unarmed(order, cid, e)
+  if helps then
+    return helps
+  end
+  local rest = move == nil and beside(order, cid, e, target)
+  if rest then
+    local work, refused = work_meanwhile(order, cid, e, units)
+    if work ~= nil then
+      return work and out_of_reach(order, cid, e, target, was) or work, refused
+    end
+    move = rest
+  end
+  return move and as(move.kind, rest_way(order, cid, e, target, move, was)) or move, why
+end
+
+-- Whether every other member of `order` than `cid` is at the backline's home or out in the lure already.
 local function others_ready(order, cid)
   for other in pairs(order.members) do
     local body, rec = other ~= cid and u.body(other), lures.under_way(order, other)
-    if body and not (rec and (rec.out or rec.none) or place.at_backline(order, body)) then
+    if body and not (rec and rec.out or place.at_backline(order, body)) then
       return false
     end
   end
@@ -454,20 +380,22 @@ end
 -- (nest_way_home: she counts as out, the others wait for her no longer; `rest`: next_round).
 local function muster(order, cid, e, own, rest)
   if not place.armed(order) then
-    return rest(go_home(order, e)) -- (the other member fills hers: no lure before one stands armed)
+    -- (the other member fills hers: no lure before one stands armed)
+    return as("muster (no turret armed)", rest(go_home(order, cid, e)))
   elseif own.out then
     return nil
   elseif not place.at_backline(order, e) then
     local move = way_home(order, cid, e)
-    return move and rest(move) or nil
+    return move and as("way home", rest(move)) or nil
   end
   home_way.done(order, cid)
-  return not others_ready(order, cid) and go_home(order, e) or nil
+  return not others_ready(order, cid) and as("muster", go_home(order, cid, e)) or nil
 end
 
--- Her move while units live: her turrets that shot their magazines off filled again, then the lure; false and
--- why when the order cannot go on. `rest`(move): a move of hers in no attack, off the worms' reach.
-local function next_round(order, cid, e, nums, rest)
+-- Her move while `units` are lured: her turrets that shot their magazines off filled again, then the lure;
+-- nil once that is over; false and why when the order cannot go on. `rest`(move): a move of hers in no
+-- attack, off the worms' reach.
+local function next_round(order, cid, e, nums, units, rest)
   local rec, fought = lures.look(order, cid)
   local move, why
   if order.backline then
@@ -480,62 +408,139 @@ local function next_round(order, cid, e, nums, rest)
     rec.out, rec.shot = nil, nil
   end
   if move ~= nil then
-    return move, why
-  end
-  local found = lurable(order, e, nums)
-  rec.none = #found == 0
-  if rec.none then
-    home_way.done(order, cid)
-    return nil -- (no unit to lure: no way home from the worm she fights)
+    return as("refill", move), why
   end
   move = muster(order, cid, e, rec, rest)
   if move then
     return move
   end
   home_way.done(order, cid)
-  move = lure(order, e, nums, found)
+  if not lures.begins(order, units) then
+    return nil
+  end
+  move = as("lure", lures.move(order, e, nums, units))
   rec.out, rec.shot = true, rec.shot or (move ~= nil and move.target ~= nil)
   return move
 end
 
-function M.move(order, cid, e, nums)
+-- Her move off the lure before she goes at the target: a turret of hers inside the nest, once the backline
+-- stands armed, else work on the turrets.
+local function turrets_first(order, cid, e)
+  local armed = place.armed(order)
+  local inside = armed and place.place_move(order, cid, e, true)
+  local spent = not armed and not rearm.can_refill(order)
+  return as("turret inside", inside or nil)
+    or mending(order, cid, e)
+    or as("turret inside back", spent and place.pickup(order, cid, e, "loaded") or nil)
+end
+
+-- Her move to the home for another member's magazines, and there.
+local function fetch_rounds(order, cid, e, target, was)
+  return supply.take(order, cid, e, home_of(order))
+    or rest_way(order, cid, e, target, go_home(order, cid, e), was)
+end
+
+-- Her move with no round left: out of the worms' reach, then a turret of hers inside the nest taken back with
+-- its magazines, else another member's magazines, else any loaded turret taken so -- home round the nest
+-- first where the straight walk to it leads into a worm's reach, which her steps out of it would only undo
+-- --; false and why with none left.
+local function rearmed(order, cid, e, target, was)
+  local move, kind = out_of_reach(order, cid, e, target, was), "out of a worm's reach"
+  if not move then
+    move, kind = place.pickup(order, cid, e, "inside"), "turret inside back"
+    if not move and M.supplied(order, cid) then
+      return as("another's magazines", fetch_rounds(order, cid, e, target, was))
+    end
+    if not move then
+      move, kind = place.pickup(order, cid, e, "loaded"), "magazines from a turret"
+    end
+    if not move then
+      return false, strengths.note(order, true) .. "unarmed: #" .. cid
+    elseif move.walk and not home_way.straight(e.position, move.walk, worm_bodies(order), clear_for(e)) then
+      move = rest_way(order, cid, e, target, move, was)
+    else
+      rest_over(order, cid)
+    end
+  end
+  return as(kind, move)
+end
+
+-- Her move in the attack on `target`, rested: a round of the lure of `units`, if any, else her turrets first,
+-- then the structure; false and why when the order cannot go on.
+local function attack_move(order, cid, e, target, nums, units, was)
+  local move, why
+  if units then
+    move, why = next_round(order, cid, e, nums, units, function(rest)
+      return out_of_reach(order, cid, e, target, was) or rest
+    end)
+  else
+    home_way.done(order, cid) -- (no lure, or its round is over)
+    move = order.backline and turrets_first(order, cid, e) or nil
+  end
+  if move ~= nil then
+    return move, why
+  end
+  move, why = at_structure(order, cid, e, target, nums, was)
+  return as("attack " .. target.entity.name, move), why
+end
+
+-- Her move in a camp's order: the magazines of one member brought to another who has none, both at the home;
+-- beside the others; else commands/nest_camp_fight.lua. False and why when the order cannot go on.
+local function camp_move(order, cid, e, nums)
+  local home = home_of(order)
+  if not nums then
+    return as("another's magazines", supply.take(order, cid, e, home) or go_home(order, cid, e))
+  end
+  local rest = beside(order, cid, e)
+  if not rest then
+    return as("camp", camp_fight.move(order, cid, e))
+  end
+  local move, why = supply.give(order, cid, e, home)
+  if move ~= nil then
+    return as("magazines for another", move), why
+  end
+  return rest
+end
+
+-- Her next move (module header: move), not booked yet as work of her own.
+local function next_move(order, cid, e, nums)
   if order.camp then
-    return M.held(order, cid, e) and go_home(order, e) or camp_move(order, cid, e)
+    return camp_move(order, cid, e, nums)
   end
   order.technique_step = order.technique_step or {}
   local was = order.technique_step[cid]
   order.technique_step[cid] = nil
   local target = M.target(order, e)
   if not target then
-    return place.pickup(order, cid, e) or { stand = true } -- (every structure killed)
+    return as("pick-up", place.pickup(order, cid, e) or { stand = true }) -- (every structure killed)
   end
-  local units = M.stage(order) == "units"
-  local move, why = rests(order, cid, e, units, target, was)
+  local worm_at, leaves_at = toll.hold(e, nums, worm_bodies(order))
+  local spent = e.health < leaves_at
+  if spent and worm_at then
+    return { flee = worm_at } -- (her life before any rest: a worm shoots at her while she heals or waits)
+  elseif not nums then
+    return rearmed(order, cid, e, target, was)
+  end
+  local units = M.lured(order)
+  local move, why = rests(order, cid, e, nums, units, target, was)
   if move ~= nil then
     return move, why
   end
   rest_over(order, cid)
-  local reserve = math.max(threat.RESERVE_SHARE * e.max_health, exit_damage(order, e, nums))
-  if e.health < reserve then
+  if spent then
     return { flee = target.entity.position }
   end
-  if units then
-    move, why = next_round(order, cid, e, nums, function(rest)
-      return out_of_reach(order, cid, e, target, was) or rest
-    end)
-  else
-    home_way.done(order, cid) -- (no unit live: the round is over)
+  return attack_move(order, cid, e, target, nums, units, was)
+end
+
+function M.move(order, cid, e, nums)
+  local move, why = next_move(order, cid, e, nums)
+  if move and WORK[move.kind] then
+    together.works(order, cid, move.kind)
+  elseif move and move.kind == "turret inside" then
+    together.sets(order, cid)
   end
-  if move ~= nil then
-    return move, why
-  end
-  if order.backline and not units then -- (between the rounds: no unit live)
-    move = place.place_move(order, cid, e, true) or repair.move(order, cid, e, repair.damaged(order, e))
-    if move then
-      return move
-    end
-  end
-  return at_structure(order, cid, e, target, nums, was)
+  return move, why
 end
 
 return M

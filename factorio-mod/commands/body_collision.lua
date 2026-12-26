@@ -40,8 +40,10 @@ function M.blocks_characters(character, entity_name)
 end
 
 -- @param character LuaEntity her body
--- @return boolean true when an `entity_name` built at `position` would overlap it
-function M.blocks(character, entity_name, position, direction)
+-- @param margin number|nil tiles kept free round the footprint (nil: none)
+-- @return boolean true when an `entity_name` built at `position` would overlap it or lie
+--   within the margin of it
+function M.blocks(character, entity_name, position, direction, margin)
   local proto = prototypes.entity[entity_name]
   if not proto or not proto.collision_box then
     return false
@@ -50,8 +52,11 @@ function M.blocks(character, entity_name, position, direction)
     return false
   end
   local ax1, ay1, ax2, ay2 = box_at(proto, position, direction)
-  local bb = character.bounding_box
-  return ax1 < bb.right_bottom.x and bb.left_top.x < ax2 and ay1 < bb.right_bottom.y and bb.left_top.y < ay2
+  local bb, off = character.bounding_box, margin or 0
+  return ax1 - off < bb.right_bottom.x
+    and bb.left_top.x < ax2 + off
+    and ay1 - off < bb.right_bottom.y
+    and bb.left_top.y < ay2 + off
 end
 
 return M

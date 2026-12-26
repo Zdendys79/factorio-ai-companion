@@ -14,6 +14,7 @@
 -- /fac_area_info <x0> <y0> <x1> <y1> -- read-only: an area's sums (M.area_info; the map's
 -- areas: a line, a block, a corridor -- docs/dashboard.md, "Areas").
 local u = require("commands.init")
+local faults = require("commands.faults")
 local base_map = require("commands.base_map")
 local belt_contents = require("commands.belt_contents")
 local kinds = require("commands.entity_kinds")
@@ -108,12 +109,10 @@ local function network_of(en, memo)
   local max = 0
   for _, g in ipairs(base_map.find { surface = en.surface, type = GENERATORS, force = en.force }) do
     if g.electric_network_id == id then
-      local ok, w = pcall(function()
+      local ok, w = faults.try("tile_info", "power read: the max output of " .. g.name, function()
         return g.prototype.get_max_energy_production()
       end)
-      if not ok then
-        u.log_error("power read: the max output of " .. g.name .. " unreadable: " .. tostring(w), "tile_info")
-      elseif w then
+      if ok and w then
         max = max + w
       end
     end
@@ -356,13 +355,13 @@ commands.add_command("fac_area_info", nil, function(cmd)
       a[#a + 1] = tonumber(w)
     end
     if #a ~= 4 or not (a[1] and a[2] and a[3] and a[4]) then
-      u.json_response({ error = "usage: /fac_area_info <x0> <y0> <x1> <y1>" })
+      u.error_response("usage: /fac_area_info <x0> <y0> <x1> <y1>")
       return
     end
     local x0, y0 = math.floor(math.min(a[1], a[3])), math.floor(math.min(a[2], a[4]))
     local x1, y1 = math.floor(math.max(a[1], a[3])), math.floor(math.max(a[2], a[4]))
     if x1 - x0 >= M.AREA_MAX_SIDE or y1 - y0 >= M.AREA_MAX_SIDE then
-      u.json_response({ error = "area larger than " .. M.AREA_MAX_SIDE .. " tiles a side" })
+      u.error_response("area larger than " .. M.AREA_MAX_SIDE .. " tiles a side", "fac_area_info")
       return
     end
     u.json_response(M.area_info(x0, y0, x1, y1))
@@ -374,7 +373,7 @@ commands.add_command("fac_chunk_info", nil, function(cmd)
     local args = u.words(cmd.parameter)
     local x, y = tonumber(args[1]), tonumber(args[2])
     if not (x and y) then
-      u.json_response({ error = "usage: /fac_chunk_info <x0> <y0>" })
+      u.error_response("usage: /fac_chunk_info <x0> <y0>")
       return
     end
     u.json_response(M.chunk_info(math.floor(x), math.floor(y)))

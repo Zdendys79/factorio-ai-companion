@@ -6,14 +6,25 @@
 -- keep, Python only places them. A plain magazine hardly hurts a unit whose resistance swallows its shot:
 -- the turrets that face such units fire the stronger one as soon as it can be had.
 -- What:
--- - scan(cid, c, acting, log_once): with no open fill of hers, the turret of her force on her
---   surface nearest to her holding under LOW_SHARE of KEEP magazines and not taken by another
---   companion's task nor held off gets ONE task of the upkeep's kind: an ensure_item of the
---   magazines it lacks, or as many of them as can be had now (fill_count), and an insert of them, at
---   upkeep_carry.ARMS_PRIORITY (above every build: armed first) -- with `arms`: at that rank it never
---   waits for a furnace, which would hold the builds behind it (P2, P4). With none to be had now
---   nothing is submitted, logged with [WHY], and the next scan looks again: a shortage is no failure
---   of the turret and holds it off for no time once magazines or plates are back (P28);
+-- - scan(cid, c, acting, log_once): with no open fill of hers, the turret of her force on her surface
+--   nearest to her holding under LOW_SHARE of KEEP magazines (an empty one before any that fires), not
+--   taken by another companion's task nor held off, gets ONE task of the upkeep's kind: an ensure_item of
+--   the magazines it lacks, or as many as can be had now (fill_of), and an insert of them -- with
+--   `arms`: it never waits for a furnace. With none to be had now nothing is submitted, logged with
+--   [WHY], and the next scan looks again: a shortage is no failure of the turret and holds it off for no
+--   time once magazines or plates are back (P28);
+-- - a turret of hers to fill that holds no magazine is told as a fault in play at each scan until it holds
+--   one: it is set down loaded (task_pool_place.lua), so none should ever stand so;
+-- - that fill's rank (rank_now): while an attack hits her surface (attack_hot.hot)
+--   upkeep_carry.ARMS_PRIORITY, above every build, and it gives her to nobody; with no attack the one law
+--   of the upkeep's needs by the emptiest turret she may fill (upkeep_need.priority_of: half of LOW_SHARE of
+--   KEEP ranks as half the time left of any other, an empty one above the builds), its craft going on in her
+--   queue while she builds (`yields`: P2, P3). Every scan judges an open fill anew (judge_open); one whose
+--   turret is not hers to fill, or still fires while another is empty, ends unless she is at it (why_ended);
+-- - an empty turret goes before what a companion has for a nest (arms_kept.kept) and, its first load alone,
+--   before the hand-craft rule's "waits" of the magazines (the step's `keep`: of the magazine it asks alone,
+--   the ones that one is crafted of are taken as they lie there; arms_at_hand leaves what the dead plate's
+--   restart takes): it guards nothing until then;
 -- - which magazine a low turret gets: the one the sides it guards are reckoned with (base_fronts.asked_at)
 --   once a whole KEEP of it can be had, or whatever can be had to one that fires it already; else the kind
 --   that leaves it the most rounds -- never fewer than it holds, and never none while any kind can be had;
@@ -22,7 +33,8 @@
 --   needs the most turrets with the rounds in them first, the nearest of them first. It fires meanwhile,
 --   and those rounds take her hands long to make: such a task ranks below the builds
 --   (upkeep_carry.PRIORITY), and one not begun gives way to a turret that runs low;
--- - a task that failed holds its turret off (upkeep_part.hold_off), logged with [WHY];
+-- - a task that failed holds its turret off (upkeep_part.hold_off; one merely short of plates by its
+--   SHORT_RULE), logged with [WHY];
 -- - a turret whose belt runs (an inserter dropping into it holds a magazine or picks from a belt
 --   carrying one: a guard ring's ammo belt, factorio-ai docs/combat.md 3.8) is belt-fed and not
 --   filled by hand (P28: fed from the magazines' production); read at every scan from the
@@ -45,17 +57,21 @@ local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
 local base_map = require("commands.base_map")
-local FirstGroup = require("commands.first_group")
 local Carry = require("commands.upkeep_carry")
 local ArmsKeep = require("commands.arms_keep")
 local AtHand = require("commands.arms_at_hand")
 local ArmsKept = require("commands.arms_kept")
+local faults = require("commands.faults")
 local BaseFronts = require("commands.base_fronts")
 local belt_contents = require("commands.belt_contents")
 local Feeds = require("commands.upkeep_feeds")
 local links = require("commands.machine_links")
 local ClearingTurrets = require("commands.clearing_turrets")
 local R = require("commands.reservations")
+local step_cause = require("commands.step_cause")
+local attack_hot = require("commands.attack_hot")
+local Need = require("commands.upkeep_need")
+local task_book = require("commands.task_book")
 local Policy = require("commands.hand_craft_policy")
 local Fit = require("commands.recipe_fit")
 local tools = require("commands.combat_tools")
@@ -146,9 +162,9 @@ local function prune(s, cid, c)
   local unit = s.turret[cid]
   local open = Part.ended(s.tasks, cid, function(t)
     if unit and t.status == "failed" then
-      local ticks = Part.hold_off(s.backoff, unit, t.cause, c.entity)
-      local text = "[ai-companion] [WHY] upkeep turret: the fill of turret %d failed (%s) -- "
-        .. "held off %d ticks"
+      local rule = step_cause.merely_short(t.cause) and Part.SHORT_RULE or nil
+      local ticks = Part.hold_off(s.backoff, unit, t.cause, c.entity, rule)
+      local text = "[ai-companion] [WHY] upkeep turret: the fill of turret %d failed (%s), held off %d ticks"
       log(string.format(text, unit, tostring(t.error), ticks))
     elseif unit and t.status == "done" then
       s.backoff[unit] = nil
@@ -160,10 +176,9 @@ local function prune(s, cid, c)
   return open
 end
 
--- The turrets another companion's open task fills, and those the base's first turret group still loads
--- itself (first_group.to_load: the order of iron for arms, P28).
-local function taken(s, cid, e)
-  local out = FirstGroup.to_load(e)
+-- The turrets another companion's open task fills.
+local function taken(s, cid)
+  local out = {}
   for other, unit in pairs(s.turret) do
     if other ~= cid then
       out[unit] = true
@@ -201,11 +216,10 @@ end
 -- task's; the books of turrets no longer standing there dropped.
 local function fillable(s, cid, c)
   local e = c.entity
-  local busy = taken(s, cid, e)
+  local busy = taken(s, cid)
   local turrets = base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })
   forget_gone(s, turrets)
-  local fights = ClearingTurrets.units()
-  local out = {}
+  local fights, out = ClearingTurrets.units(), {}
   for _, turret in ipairs(turrets) do
     local fed = belted(s, turret) -- (every turret: kept_magazines counts the unfed ones)
     if not fed and not busy[turret.unit_number] and is_mine(s.backoff, turret, fights) then
@@ -223,28 +237,40 @@ end
 
 local to_be_had
 
--- The `magazine`s her hands make now for a fill at `rank` of what is at hand; none while the hand-craft
--- rule lets them wait for a starving production's plates (P3).
-local function craftable(cid, c, magazine, rank)
+-- The `magazine`s her hands make now of what is at hand for the `fill`; while the hand-craft rule lets them
+-- wait, only those of a step that may craft them all the same (`keep`), a first load at most.
+local function craftable(fill, magazine, keep)
+  local cid, c, rank = fill.cid, fill.c, fill.rank
   local recipe = c.entity.force.recipes[magazine]
-  if not (recipe and recipe.enabled) or Policy.reason(magazine) == "waits" then
+  local waits = Policy.reason(magazine) == "waits"
+  if not (recipe and recipe.enabled) or waits and not keep then
     return 0
+  end
+  for _, ingredient in pairs(recipe.ingredients) do -- (one not there at all: no place is judged for the rest)
+    if AtHand.at_most(cid, c, ingredient.name, rank) < ingredient.amount
+      and not ArmsKept.is_ammo(ingredient.name) then
+      return 0
+    end
   end
   local crafts = math.huge
   for _, ingredient in pairs(recipe.ingredients) do
     local name, amount = ingredient.name, ingredient.amount
-    local ready = ArmsKept.is_ammo(name) and to_be_had(cid, c, name, math.huge, rank)
+    local ready = ArmsKept.is_ammo(name) and to_be_had(fill, name, math.huge, false)
       or AtHand.at_hand(cid, c, name, amount, rank)
     crafts = math.min(crafts, math.floor(ready / amount))
   end
-  return crafts * Fit.yield_of(recipe, magazine)
+  local made = crafts * Fit.yield_of(recipe, magazine)
+  return waits and math.min(made, ArmsKept.first_fill()) or made
 end
 
--- How many of `lack` `magazine`s can be had now for a fill at `rank` beyond her own arms (P28), 0 for none.
-to_be_had = function(cid, c, magazine, lack, rank)
-  local ready = AtHand.at_hand(cid, c, magazine, 1, rank) - ArmsKept.kept(c, magazine)
+-- How many of `lack` `magazine`s can be had now beyond her own arms (P28), 0 for none, for the `fill`
+-- {cid, c, rank, steps (arms_kept.fill_steps)}; `keep`: its step crafts them past the hand-craft rule's
+-- "waits", as it does the magazine it asks for an empty turret and never what that one is crafted of.
+to_be_had = function(fill, magazine, lack, keep)
+  local ready = AtHand.at_hand(fill.cid, fill.c, magazine, 1, fill.rank)
+    - ArmsKept.kept(fill.c, magazine, fill.steps)
   if ready < lack then
-    ready = ready + craftable(cid, c, magazine, rank)
+    ready = ready + craftable(fill, magazine, keep)
   end
   return math.max(0, math.min(lack, ready))
 end
@@ -257,13 +283,26 @@ local function asked_at(turret)
   return need.magazine or ArmsKept.AMMO, need.turrets or 0
 end
 
--- What `turret`, low on magazines, gets now (module header): the magazine and how many, 0 for none.
-local function fill_of(cid, c, turret)
+-- The rank of a fill of one of `turrets` now (module header; `attacked`: an attack hits).
+local function rank_now(turrets, attacked)
+  if attacked then
+    return Carry.ARMS_PRIORITY
+  end
+  local rank = Need.MIN_P
+  for _, turret in ipairs(turrets) do
+    rank = math.max(rank, Need.priority_of((ArmsKept.loaded(turret)), M.LOW_SHARE * M.KEEP, 0) or rank)
+  end
+  return rank
+end
+
+-- What `turret`, low on magazines, gets now at `rank` (module header): the magazine and how many, 0 for none.
+local function fill_of(cid, c, turret, rank)
   local count, loaded = ArmsKept.loaded(turret)
   local asked, kind, most, gets = asked_at(turret), ArmsKept.AMMO, count, 0
+  local fill = { cid = cid, c = c, rank = rank, steps = ArmsKept.fill_steps(turret) }
   for _, magazine in ipairs(ArmsKept.MAGAZINES) do
     local has = loaded == magazine and count or 0
-    local ready = to_be_had(cid, c, magazine, M.KEEP - has, Carry.ARMS_PRIORITY)
+    local ready = to_be_had(fill, magazine, M.KEEP - has, count == 0)
     if magazine == asked and ready > 0 and has + ready >= (loaded == asked and 1 or M.KEEP) then
       return magazine, ready
     end
@@ -289,12 +328,13 @@ local function first_without(turrets, magazine)
   return first
 end
 
--- The turret of `turrets` to be loaded anew now and its magazine (module header), or nil.
+-- The turret of `turrets`, none of them low, to be loaded anew now and its magazine (module header), or nil.
 local function to_load_anew(cid, c, turrets)
+  local fill = { cid = cid, c = c, rank = Carry.PRIORITY, steps = ArmsKept.fill_steps(turrets[1]) }
   for rank = #ArmsKept.MAGAZINES, 2, -1 do
     local magazine = ArmsKept.MAGAZINES[rank]
     if tools.enabled(c.entity.force, magazine)
-      and to_be_had(cid, c, magazine, M.KEEP, Carry.PRIORITY) == M.KEEP then
+      and to_be_had(fill, magazine, M.KEEP, false) == M.KEEP then
       local turret = first_without(turrets, magazine)
       if turret then
         return turret, magazine
@@ -304,40 +344,83 @@ local function to_load_anew(cid, c, turrets)
   return nil
 end
 
--- The nearest low one of `turrets` (the nearest first), or nil.
-local function nearest_low(turrets)
+-- The one of `turrets` (nearest first) to fill first: the nearest empty one, else the nearest low, or nil.
+local function first_low(turrets)
+  local low
   for _, turret in ipairs(turrets) do
-    if is_low(turret) then
+    if ArmsKept.loaded(turret) == 0 then
       return turret
     end
+    low = low or is_low(turret) and turret or nil
   end
-  return nil
+  return low
 end
 
--- Whether the open fill `t` loads a turret anew that fires meanwhile (its rank says so).
+-- Whether the open fill `t` loads anew a turret that fires (its rank says so: below every need).
 local function loads_anew(t)
-  return t.priority < Carry.ARMS_PRIORITY
+  return t.priority < Need.MIN_P
 end
 
--- Whether her open fill `t`, if any, leaves the turret `low` to a fill now: one that loads another anew
--- and is not begun is cancelled for it.
-local function gives_way(s, cid, t, low, acting)
-  if not t then
-    return true
+-- What the steps `gather` and `fill` of a turret's fill tell of now: whether its craft gives her to other
+-- work (`yields`; `attacked`: an attack hits, then not), and whether the turret holds nothing (`holds`: its
+-- magazines).
+local function tell_steps(gather, fill, holds, attacked)
+  gather.yields = not attacked
+  fill.empty = holds == 0 or nil
+  gather.keep = fill.empty
+end
+
+-- The open fill `t` of `turret` judged by what `turrets` hold now (module header).
+local function judge_open(t, turret, turrets, attacked)
+  tell_steps(t.steps[1], t.steps[2], ArmsKept.loaded(turret), attacked)
+  local rank = rank_now(turrets, attacked)
+  if t.priority == rank then
+    return
   end
-  return low ~= nil and loads_anew(t) and Part.cancel_or_forget(s.tasks, cid, acting, "a turret runs low")
+  t.priority = rank
+  task_book.unpark(t) -- (it waits for the crafts of others no more)
+  R.look_again()
 end
 
--- The fill of `turret`, `count` of `magazine`, submitted at `rank` and booked; a refused one logged.
-local function submit(s, cid, turret, magazine, count, rank)
+-- Why: she has one fill open at a time, so one that serves nothing, or can wait, keeps her from an empty
+-- turret. What: why the open fill `t` of `turret` (nil: not hers to fill now) ends for `low`, or nil.
+local function why_ended(t, turret, low)
+  if not turret then
+    return "its turret is gone, fed by its belt or not hers to fill"
+  end
+  if loads_anew(t) then
+    return low and "a turret runs low"
+  end
+  return low and ArmsKept.loaded(low) == 0 and ArmsKept.loaded(turret) > 0 and "another turret stands empty"
+end
+
+-- Whether her open fill `t` goes on, judged by what `turrets` hold now (module header).
+local function goes_on(s, cid, t, turrets, low, acting, attacked)
+  local turret
+  for _, one in ipairs(turrets) do
+    turret = one.unit_number == s.turret[cid] and one or turret
+  end
+  local why = why_ended(t, turret, low)
+  if why and Part.cancel_or_forget(s.tasks, cid, acting, why) then
+    s.turret[cid] = nil
+    return false
+  end
+  if turret and not loads_anew(t) then
+    judge_open(t, turret, turrets, attacked)
+  end
+  return true
+end
+
+-- The fill of `turret`, `count` of `magazine`, submitted at `rank` and booked (`attacked`: an attack hits);
+-- a refused one logged.
+local function submit(s, cid, turret, magazine, count, rank, attacked)
   local p = turret.position
   local fill = { type = "insert", x = p.x, y = p.y, entity = turret.name, item = magazine, count = count }
   local holds, loaded = ArmsKept.loaded(turret)
   fill.swap = holds > 0 and loaded ~= magazine or nil
-  local r = ledger.submit_task(cid, {
-    { type = "ensure_item", item = magazine, count = count, arms = true },
-    fill,
-  }, "upkeep", rank)
+  local gather = { type = "ensure_item", item = magazine, count = count, arms = true }
+  tell_steps(gather, fill, holds, attacked)
+  local r = ledger.submit_task(cid, { gather, fill }, "upkeep", rank)
   if not r.task_id then
     log("[ai-companion] upkeep turret: the fill not submitted: " .. tostring(r.error))
     return
@@ -345,59 +428,70 @@ local function submit(s, cid, turret, magazine, count, rank)
   s.tasks[cid], s.turret[cid] = r.task_id, turret.unit_number
 end
 
+-- Each of `turrets` with no magazine told (module header).
+local function tell_empty(turrets)
+  for _, turret in ipairs(turrets) do
+    if ArmsKept.loaded(turret) == 0 then
+      local at = string.format("(%.1f,%.1f)", turret.position.x, turret.position.y)
+      faults.play_fault("the turret at " .. at .. " stands with no magazine", "turret_empty")
+    end
+  end
+end
+
 -- The fill scan of one companion (module header).
 function M.scan(cid, c, acting, log_once)
   local s = M.init()
   local open = prune(s, cid, c)
-  if open and not loads_anew(open) or not tools.enabled(c.entity.force, ArmsKept.AMMO) then
+  local attacked = attack_hot.hot(c.entity.surface.index) ~= nil
+  if not tools.enabled(c.entity.force, ArmsKept.AMMO) then
     return
   end
   local turrets = fillable(s, cid, c)
-  local low = nearest_low(turrets)
-  if #turrets == 0 or not gives_way(s, cid, open, low, acting) then
+  tell_empty(turrets)
+  local low = first_low(turrets)
+  if open and goes_on(s, cid, open, turrets, low, acting, attacked) or #turrets == 0 then
     return
   end
   if not low then
     local turret, magazine = to_load_anew(cid, c, turrets)
     if turret then
-      submit(s, cid, turret, magazine, M.KEEP, Carry.PRIORITY)
+      submit(s, cid, turret, magazine, M.KEEP, Carry.PRIORITY, attacked)
     end
     return
   end
-  local magazine, count = fill_of(cid, c, low)
+  local rank = rank_now(turrets, attacked)
+  local magazine, count = fill_of(cid, c, low, rank)
   if count > 0 then
-    submit(s, cid, low, magazine, count, Carry.ARMS_PRIORITY)
+    submit(s, cid, low, magazine, count, rank, attacked)
     return
   end
-  local text = "[WHY] upkeep turret: turret %d at (%.1f,%.1f) waits: no magazine to be had now, "
-    .. "nor the plates to make one"
-  local told = string.format(text, low.unit_number, low.position.x, low.position.y)
-  log_once("turret_short", cid, "fill", SHORT_LOG_TICKS, told)
+  local text, p = "[WHY] upkeep turret: turret %d at (%.1f,%.1f) waits: no magazine or plates", low.position
+  log_once("turret_short", cid, "fill", SHORT_LOG_TICKS, string.format(text, low.unit_number, p.x, p.y))
 end
 
--- Whether `e` can arm a turret now: she holds a magazine of any kind free beyond her own arms -- what her
--- open fill (`s`: the part's record, nil: none yet) holds reserved is for that -- or can hand-craft one
--- from what she holds.
-local function can_arm(e, s)
+-- Whether `e` can give the fill `steps` (arms_kept.fill_steps) a magazine now: she holds one of any kind free
+-- beyond her own arms -- what her open fill (`s`: the part's record, nil: none yet) holds reserved is for
+-- that -- or can hand-craft one from what she holds.
+local function can_arm(e, s, steps)
   local cid, c = R.cid_of(e), { entity = e }
   local open = s and storage.tasks[s.tasks[cid]]
   for _, magazine in ipairs(e.get_main_inventory() and ArmsKept.MAGAZINES or {}) do
-    if AtHand.own_free(cid, c, magazine, open) > ArmsKept.kept(c, magazine) then
+    if AtHand.own_free(cid, c, magazine, open) > ArmsKept.kept(c, magazine, steps) then
       return true
     end
   end
   return e.get_craftable_count(ArmsKept.AMMO) > 0
 end
 
--- Whether a companion's open task fills a low turret (`tasks`: the part's book).
-local function low_one_filled(tasks)
+-- The steps of a companion's open fill of a low turret (`tasks`: the part's book), or nil.
+local function low_fill(tasks)
   for _, id in pairs(tasks) do
     local t = storage.tasks[id]
     if t and not loads_anew(t) then
-      return true
+      return t.steps
     end
   end
-  return false
+  return nil
 end
 
 -- Whether a turret of `e`'s force on its surface wants a fill she can give now: any companion's open
@@ -407,16 +501,18 @@ end
 -- or can craft, no fill goes, and nothing yields to one that cannot.
 function M.any_dry(e)
   local s = storage.upkeep and storage.upkeep.turret
-  if not can_arm(e, s) then
-    return false
-  end
-  if s and low_one_filled(s.tasks) then
+  local open = s and low_fill(s.tasks)
+  if open and can_arm(e, s, open) then
     return true
   end
   local fed, off = s and s.belted or {}, s and s.backoff
   local fights = ClearingTurrets.units()
   for _, turret in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "ammo-turret" })) do
-    if not fed[turret.unit_number] and wants_fill(off, turret, fights) then
+    if
+      not fed[turret.unit_number]
+      and wants_fill(off, turret, fights)
+      and can_arm(e, s, ArmsKept.fill_steps(turret))
+    then
       return true
     end
   end

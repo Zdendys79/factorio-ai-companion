@@ -54,7 +54,8 @@
 -- - a wrong item in its output (one its recipe does not make: the furnace is stuck): a
 --   clear task -- a take_out of it when her inventory has room, priority log2(target)
 --   (a stuck furnace makes nothing: as one with no input left).
--- At most MAX_TASKS feed tasks per companion, the highest p; an open task's priority is
+-- A furnace whose input a task of the pool is about to put in (open_fills.lua) gets no feed. At most
+-- MAX_TASKS feed tasks per companion, the highest p; an open task's priority is
 -- kept up to date, one no longer needed (and not being acted on) cancelled; one that
 -- failed holds that furnace off (upkeep_part.hold_off), every failure logged. Every furnace
 -- fed by hand is listed once its feed is done
@@ -65,6 +66,7 @@
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local ledger = require("commands.task_pool_ledger")
+local open_fills = require("commands.open_fills")
 local Part = require("commands.upkeep_part")
 local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
@@ -294,6 +296,15 @@ local function submit(k, n)
   return true
 end
 
+-- Whether the furnace of the need `n` is left alone now: held off after a failure, served by another
+-- companion's upkeep, or its input is on its way with a task (open_fills).
+local function left_alone(k, n)
+  return BackOff.held(k.off, n.key) or k.others[n.key]
+    or not n.clear and open_fills.comes(k.fills, n.e, function(item)
+      return item == n.item
+    end)
+end
+
 -- The free task slots filled by priority.
 local function fill_slots(k, needs)
   table.sort(needs, function(a, b2)
@@ -301,8 +312,7 @@ local function fill_slots(k, needs)
   end)
   local open = Part.open_count(k.mine)
   for _, n in ipairs(needs) do
-    local held_off = BackOff.held(k.off, n.key) or k.others[n.key]
-    if not k.mine[n.key] and not held_off and open < M.MAX_TASKS and submit(k, n) then
+    if not k.mine[n.key] and not left_alone(k, n) and open < M.MAX_TASKS and submit(k, n) then
       open = open + 1
     end
   end
@@ -365,6 +375,7 @@ function M.scan(cid, c, acting, log_once)
     off = off,
     hand = hand,
     others = Served.by_others(f.tasks, cid),
+    fills = open_fills.read(),
     unknown = f.unknown[cid],
     seen = {},
     inv = c.entity.get_main_inventory(),

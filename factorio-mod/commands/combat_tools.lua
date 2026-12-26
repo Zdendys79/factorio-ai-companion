@@ -9,6 +9,7 @@
 --                            nil when the game has no such capsule
 --   turret(force, ammo)   -- {item, range, rate, round = {[type] = amount}, health, resistances,
 --                            magazine} of one gun turret firing `ammo`, or nil
+--   turret_range()        -- the tiles a gun turret fires
 --   armed(turret)         -- whether gun turret `turret` (an entity) can fight now: valid, and with ammo
 --                            in it or a target it shoots at (a turret firing its last loaded
 --                            magazine is armed though its inventory reads empty)
@@ -28,10 +29,8 @@
 --   any_holds(members, item) -- whether one of the companions `members` ({[cid] = ...}: an order's) holds one
 --                            so
 --   usable(group, item)   -- whether the companions `group` may use `item` in a clearing: its recipe
---                            is unlocked, or a member holds one
---   worm_stream(name)     -- {lead, speed, radius} of worm `name`'s spit (the speed its aim leads
---                            for, its stream's speed a tick, its splash radius -- data-final-fixes
---                            .lua copies them, the run-time API exposes none), or nil
+--                            is unlocked, a member holds one, or they are judged as if it were researched
+--                            (group.researched = {[item] = true}: nest_arms)
 local u = require("commands.init")
 local arms_kept = require("commands.arms_kept")
 local numbers = require("commands.combat_numbers")
@@ -41,7 +40,6 @@ local M = {}
 M.GRENADE = "grenade"
 M.TURRET = "gun-turret"
 M.AREAS = "ai-companion-projectile-areas"
-M.STREAMS = "ai-companion-worm-streams"
 
 -- The projectile one throw of `attack` creates (its ammo type's projectile delivery), or nil.
 local function projectile_of(attack)
@@ -99,6 +97,11 @@ function M.turret(force, ammo_name)
     resistances = proto.resistances,
     magazine = ammo.magazine_size,
   }
+end
+
+function M.turret_range()
+  local proto = prototypes.entity[M.TURRET]
+  return proto and proto.attack_parameters and proto.attack_parameters.range or 0
 end
 
 function M.armed(turret)
@@ -191,11 +194,6 @@ function M.lifts(force, ammo_name)
   return #names > 0 and " -- lifted by: " .. table.concat(names, ", ") or ""
 end
 
-function M.worm_stream(name)
-  local streams = prototypes.mod_data[M.STREAMS]
-  return streams and streams.data[name] or nil
-end
-
 function M.enabled(force, item)
   local recipe = force.recipes[item]
   return recipe ~= nil and recipe.enabled
@@ -217,7 +215,7 @@ function M.any_holds(members, item)
 end
 
 function M.usable(group, item)
-  if M.enabled(group[1].e.force, item) then
+  if M.enabled(group[1].e.force, item) or (group.researched or {})[item] then
     return true
   end
   for _, m in ipairs(group) do

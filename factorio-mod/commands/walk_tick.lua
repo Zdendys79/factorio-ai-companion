@@ -5,7 +5,8 @@
 -- obstacles, a way out when stuck -- and it ends the same way.
 -- What: M.tick() -- each walk checked (its companion and target), then ended (walk_end.lua) or
 -- steered (walk_path.lua's route, walk_waypoints.lua's next point, walk_steer.lua's direction),
--- the trees and rocks in her way felled (walk_clearing.lua).
+-- the trees and rocks in her way felled (walk_clearing.lua). One that fails by an error of ours is told
+-- as a fault and dropped, so whoever set it asks anew; the others go on.
 local u = require("commands.init")
 local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
@@ -119,7 +120,9 @@ end
 
 function M.tick()
   for cid, q in pairs(storage.walking_queues or {}) do
-    walk_one(cid, q)
+    if not u.guarded("walking", walk_one, cid, q) then
+      walks.stop(cid, u.body(cid))
+    end
   end
 end
 

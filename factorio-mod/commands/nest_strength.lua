@@ -16,42 +16,48 @@
 --   neighbour's too: they stand in the same crowd (nest_crowd.near);
 -- - of_order(order, evo): the same of what `order` fights, its nest or its camp;
 -- - of_worms(parts, evo): the same for its worms (their gun seconds, their grenades), at most WORMS_MOST;
--- - names(camp, counts): a camp's units (name -> count) at its strength;
+-- - names(camp, counts): a camp's units (name -> count) at its strength, and that strength;
 -- - lesson(order, group, evo, near, turrets): the strength a loss of `order`, given now, will book for its
---   target (order.lesson): one unit more than the group holds beside its `turrets` gun turrets (0: the guns
+--   target (order.on_loss): one unit more than the group holds beside its `turrets` gun turrets (0: the guns
 --   alone) -- at a nest beside one fewer than a turret a member more, so the next fight takes those; a camp's
 --   that holds against every turret they may stand is not gone to until it shrinks or their arms are better.
---   SPENT when half of its turrets (a nest's: MIN_TURRETS at least) win what is reckoned: lost with TWICE
---   those it was not for the units' number, and the next one is judged at the strength 1 (none is refused
---   for good, none asks for turrets without end). A nest of worms alone: WORMS_MORE times its strength
---   before, to WORMS_MOST;
--- - dry_lesson(share): what one ended for want of rounds teaches (order.dry), gone to with `share` times the
---   rounds the plain reckoning takes: ROUNDS_MORE times those, to TWICE the plain ones; SPENT with TWICE;
--- - begin(order): the order's gather over, its fight begins: its deadline from now on, and the rounds each
---   member and each of their turrets has (order.rounds);
--- - look(order): one look at its fight: whether those of them still there have fewer rounds than at the
---   last one, or an act of its technique was made (order.fired) -- a member or a turret lost before that
---   tells nothing;
+--   It is {strength, spent, arms = what they go with (nest_spent.arms)}: spent when half of its turrets (a
+--   nest's: MIN_TURRETS at least) win what is reckoned -- lost with TWICE those it was not for the units'
+--   number, and a nest is set aside with the strength it proved (set_aside). A nest of worms alone:
+--   WORMS_MORE times its strength before, to WORMS_MOST, spent past it;
+-- - dry_lesson(share): what one ended for want of rounds teaches (order.on_dry), gone to with `share` times
+--   the rounds the plain reckoning takes: that share, to a whole kit's (fight_kit.SHARE), and spent with it
+--   (less only an attack planned anew has, its kit part spent): the next one starts with a whole kit again;
+-- - set_aside(group, parts): why the nest of `parts`, lost as spent, is not fought by `group` now, or nil:
+--   its structures are fewer or the arms better (nest_spent.changed: judged as never fought, its units
+--   whole), or nothing else is on offer (nest_spent.hold: judged with the strength it proved);
+-- - begin(order): the order's gather over, its fight begins with the rounds each member and each of their
+--   turrets has (order.rounds);
+-- - look(order): one look at the order: whether those of them still there have fewer rounds than at the last
+--   one (their fire); once so in its fight, or an act of its technique made, order.fired -- a member or a
+--   turret lost before that tells nothing;
 -- - note(order, dry): the fight of `order` lost (`dry`: for want of rounds): its lesson booked; the head of
 --   the reason it ends with -- "stalemate: ", "spent: ", or "" (its fight had not begun, or no round of it
 --   was fired: nothing is learned).
 -- storage.nest_strength = {[a structure's unit number | "camp:<id>"] = {strength, evo = the evolution of
---   the lost fight (a camp: nil, its units are what they are), dry = true: no fight was lost to its units}}
+--   the lost fight (a camp: nil, its units are what they are), dry = true: no fight was lost to its units,
+--   spent = nest_spent's record: set aside}}
 local u = require("commands.init")
 local arms = require("commands.combat_arms")
 local arms_kept = require("commands.arms_kept")
 local nest_book = require("commands.nest_book")
+local fight_kit = require("commands.fight_kit")
 local tools = require("commands.combat_tools")
 local units = require("commands.nest_units_judge")
 local backline_rule = require("commands.nest_backline")
+local spent_rule = require("commands.nest_spent")
 
 local M = {}
 
 local CAMP = "camp:"
 local TWICE = 2
-local ROUNDS_MORE = 1.5
+local ROUNDING = 1e-6 -- (of the share reckoned back from whole rounds)
 local WORMS_MORE, WORMS_MOST = 1.5, 2
-local SPENT = 0
 M.SPENT_HEAD = "spent: "
 local MOST_UNITS = 1000 -- (units that hurt nobody are held in any number)
 
@@ -108,10 +114,10 @@ function M.names(camp, counts)
   for name, count in pairs(counts) do
     names[name] = units.at_strength(count, strength)
   end
-  return names
+  return names, strength
 end
 
--- Whether the fight is SPENT (lesson): `fewest` turrets or more, half of its own, win what is reckoned.
+-- Whether the fight is spent (lesson): `fewest` turrets or more, half of its own, win what is reckoned.
 local function is_spent(wins, reckoned, turrets, fewest)
   local half = math.floor(turrets / TWICE)
   return half >= fewest and wins(reckoned, half)
@@ -121,7 +127,8 @@ function M.lesson(order, group, evo, near, turrets)
   local parts, nest = order.parts, #order.parts > 0
   if nest and units.defenders(parts) == 0 then
     local before = M.of(parts, evo)
-    return before < WORMS_MOST and before * WORMS_MORE or SPENT
+    local strength = math.min(before * WORMS_MORE, WORMS_MOST)
+    return { strength = strength, spent = before >= WORMS_MOST, arms = spent_rule.arms(group) }
   end
   local reckoned = units.fought(parts, near)
   local turret = turrets > 0 and tools.turret(group[1].e.force, group[1].kit.ammo) or nil
@@ -131,18 +138,46 @@ function M.lesson(order, group, evo, near, turrets)
     local armed = turret and { count = beside, turret = turret, on_turret = units.on_turret(turret) }
     return not units.defenders_why(group, parts, evo, armed, crowd)
   end
-  if is_spent(wins, reckoned, turrets, nest and backline_rule.MIN_TURRETS or 1) then
-    return SPENT
-  end
   local beside, held = nest and turrets + #group - 1 or turrets, reckoned
   while held < MOST_UNITS and wins(held + 1, beside) do
     held = held + 1
   end
-  return (held + 1) / reckoned
+  local spent = is_spent(wins, reckoned, turrets, nest and backline_rule.MIN_TURRETS or 1)
+  return { strength = (held + 1) / reckoned, spent = spent, arms = spent_rule.arms(group) }
 end
 
 function M.dry_lesson(share)
-  return share < TWICE and math.min(TWICE, ROUNDS_MORE * share) or SPENT
+  local most = fight_kit.SHARE
+  return { strength = math.max(1, math.min(most, share)), spent = share >= most - ROUNDING }
+end
+
+-- The record of a structure of `parts` whose nest is set aside, or nil.
+local function record_aside(parts)
+  for _, rec in ipairs(parts) do
+    local proved = (storage.nest_strength or {})[rec.unit]
+    if proved and proved.spent then
+      return proved
+    end
+  end
+  return nil
+end
+
+function M.set_aside(group, parts)
+  local proved = record_aside(parts)
+  if not proved then
+    return nil
+  end
+  if spent_rule.changed(proved.spent, group) then
+    for unit in pairs(proved.spent.units) do
+      storage.nest_strength[unit] = { strength = 1, evo = proved.evo, dry = proved.dry }
+    end
+    return nil
+  end
+  if not spent_rule.hold(proved.spent) then
+    return nil
+  end
+  return M.SPENT_HEAD .. "lost with twice what its reckoning takes: offered again once fewer of its "
+    .. "structures stand or the arms are better"
 end
 
 -- The rounds the magazines in the gun turret `turret` hold.
@@ -171,40 +206,47 @@ local function rounds_of(order)
 end
 
 function M.begin(order)
-  order.phase, order.deadline = "fight", game.tick + order.span
-  order.rounds, order.fired = rounds_of(order), nil
+  order.phase, order.rounds, order.fired = "fight", rounds_of(order), nil
 end
 
 function M.look(order)
-  if order.fired or not order.rounds then
-    return
-  end
   local held, before, now = rounds_of(order), 0, 0 -- (together: rounds one hands to another are not fired)
+  local had = order.rounds or held
   for who, rounds in pairs(held) do
-    before, now = before + (order.rounds[who] or 0), now + rounds
+    before, now = before + (had[who] or 0), now + rounds
   end
+  local fires = now < before
   order.rounds = held
-  order.fired = now < before or (order.acts or 0) > 0 or nil
+  order.fired = order.fired or fires or (order.acts or 0) > 0 or nil
+  return fires
 end
 
--- What the fight of `order` lost now teaches (`dry`: for want of rounds), or nil: it had not begun, or no
--- round of it was fired.
+-- What the fight of `order` lost now teaches (`dry`: for want of rounds), or nil: it had not begun, no round
+-- of it was fired, or it is a dry one of an order that reckoned none (never on_loss for it: that tells of the
+-- units, which did not win).
 local function taught(order, dry)
   if order.phase ~= "fight" then
     return nil
   end
   M.look(order)
-  return order.fired and (dry and order.dry or order.lesson) or nil
+  if not order.fired then
+    return nil
+  elseif dry then
+    return order.on_dry
+  end
+  return order.on_loss
 end
 
--- What `lesson` books of the lost fight of `order` (`dry`: for want of rounds), or nil: nothing to keep.
+-- What `lesson` books of the lost fight of `order` (`dry`: for want of rounds). (A spent camp is not set
+-- aside -- its units move on or come to the base --: it is judged as never fought.)
 local function record_of(order, lesson, dry)
-  local spent, _, beaten = lesson == SPENT, M.of_order(order, order.evo)
+  local _, beaten = M.of_order(order, order.evo)
   local dry_only = dry and not beaten or nil -- (no fight was lost there to the units)
-  if spent and dry_only then
-    return nil
+  if lesson.spent and order.camp then
+    return { strength = 1, dry = dry_only }
   end
-  return { strength = spent and 1 or lesson, evo = order.evo, dry = dry_only }
+  local aside = lesson.spent and spent_rule.loss(order.units, order.on_loss.arms) or nil
+  return { strength = lesson.strength, evo = order.evo, dry = dry_only, spent = aside }
 end
 
 function M.note(order, dry)
@@ -224,7 +266,7 @@ function M.note(order, dry)
   for key in pairs(order.camp and { [key_of(order.camp.id)] = true } or order.units) do
     book[key] = record
   end
-  return lesson == SPENT and M.SPENT_HEAD or "stalemate: "
+  return lesson.spent and M.SPENT_HEAD or "stalemate: "
 end
 
 return M

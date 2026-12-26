@@ -23,6 +23,8 @@
 -- Craft-only (a part of busy): hand-crafting is the only thing busy -- she stands while
 -- it crafts (review: the measured ~68 % of a run's ticks spent hand-
 -- crafting research packs while Python waited would otherwise all read "busy").
+-- Fight, together (parts of busy): a fight, a clearing or a call of the combat loop holds her; it holds
+-- every companion that stands -- then nobody builds.
 local M = {}
 
 -- The job books: each keeps one entry per companion while a job of it has her. The one list of them
@@ -48,7 +50,8 @@ local MAX_STEP_TILES = 3
 
 function M.init()
   -- storage.activity[cid] = {busy = ticks, idle = ticks, craft_only = ticks (a part of
-  -- busy), last = tick of the last sample, walked = tiles, x, y = her last position}
+  -- busy), fight = ticks, together = ticks, last = tick of the last sample, walked = tiles,
+  -- x, y = her last position}
   storage.activity = storage.activity or {}
 end
 
@@ -98,14 +101,17 @@ function M.state(cid, entity)
   return "idle"
 end
 
--- Credit the ticks since the last sample to busy, idle and craft_only.
+-- Credit the ticks since the last sample to busy, idle, craft_only, fight and together.
 -- @param rec table her activity record (mutated)
 -- @param cid number the companion id
 -- @param entity LuaEntity her character
 -- @param tick number the current tick
-local function credit_time(rec, cid, entity, tick)
+-- @param all_fight boolean every companion that stands fights
+local function credit_time(rec, cid, entity, tick, all_fight)
   local dt = tick - (rec.last or tick)
   if dt > 0 and dt <= MAX_CREDIT_TICKS then
+    rec.fight = (rec.fight or 0) + (M.fighting(cid) and dt or 0)
+    rec.together = (rec.together or 0) + (all_fight and dt or 0)
     local state = M.state(cid, entity)
     if state == "idle" then
       rec.idle = (rec.idle or 0) + dt
@@ -133,12 +139,31 @@ local function credit_walk(rec, entity)
   rec.x, rec.y = pos.x, pos.y
 end
 
+local function stands(c)
+  return c.entity ~= nil and c.entity.valid
+end
+
+-- Whether every one of `companions` that stands fights (none standing: false).
+local function all_fighting(companions)
+  local met = false
+  for cid, c in pairs(companions) do
+    if stands(c) then
+      if not M.fighting(cid) then
+        return false
+      end
+      met = true
+    end
+  end
+  return met
+end
+
 -- Sample one companion: her record made on first sight, then time and walk credited.
 -- @param cid number the companion id
 -- @param c table her storage.companions entry
 -- @param tick number the current tick
-local function sample(cid, c, tick)
-  if not (c.entity and c.entity.valid) then
+-- @param all_fight boolean every companion that stands fights
+local function sample(cid, c, tick, all_fight)
+  if not stands(c) then
     return
   end
   local rec = storage.activity[cid]
@@ -146,7 +171,7 @@ local function sample(cid, c, tick)
     rec = { busy = 0, idle = 0, last = tick }
     storage.activity[cid] = rec
   end
-  credit_time(rec, cid, c.entity, tick)
+  credit_time(rec, cid, c.entity, tick, all_fight)
   credit_walk(rec, c.entity)
 end
 
@@ -163,8 +188,9 @@ function M.tick()
       storage.activity[cid] = nil
     end
   end
+  local all_fight = all_fighting(companions)
   for cid, c in pairs(companions) do
-    sample(cid, c, tick)
+    sample(cid, c, tick, all_fight)
   end
 end
 
@@ -178,8 +204,8 @@ end
 
 -- The companion's counters for a reply.
 -- @param cid number
--- @return table|nil {busy = ticks, idle = ticks, craft_only = ticks}, nil before her
---   first sample
+-- @return table|nil {busy, idle, craft_only, fight, together = ticks, walked = tiles}, nil
+--   before her first sample
 function M.counters(cid)
   local rec = storage.activity and storage.activity[cid]
   if not rec then
@@ -189,6 +215,8 @@ function M.counters(cid)
     busy = rec.busy or 0,
     idle = rec.idle or 0,
     craft_only = rec.craft_only or 0,
+    fight = rec.fight or 0,
+    together = rec.together or 0,
     walked = math.floor(rec.walked or 0),
   }
 end

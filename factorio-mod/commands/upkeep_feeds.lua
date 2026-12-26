@@ -2,6 +2,7 @@
 -- has a supply line of its own, or a fuel chest that is hers to fill (Zdendys: she
 -- supplies a production or a chest no belt with that material reaches yet).
 local u = require("commands.init")
+local faults = require("commands.faults")
 local roles = require("commands.chest_roles")
 local belt_contents = require("commands.belt_contents")
 local links = require("commands.machine_links")
@@ -49,24 +50,11 @@ end
 
 -- Whether a crafting machine's recipe makes a fuel (a furnace / assembler an inserter
 -- takes from feeds fuel only then -- review: plates from a furnace are no fuel). A
--- failed recipe read is logged once per machine name (review: it was silent).
-local recipe_read_failed = {}
+-- failed recipe read is told (commands/faults.lua).
 local function makes_fuel(machine)
-  local ok, recipe = pcall(machine.get_recipe)
-  if not ok then
-    if not recipe_read_failed[machine.name] then
-      recipe_read_failed[machine.name] = true
-      log(
-        "[ai-companion] upkeep: reading the recipe of a "
-          .. machine.name
-          .. " failed ("
-          .. tostring(recipe)
-          .. ") -- counted as making no fuel"
-      )
-    end
-    return false
-  end
-  if not recipe then
+  local what = "reading the recipe of a " .. machine.name .. ", counted as making no fuel,"
+  local ok, recipe = faults.try("upkeep", what, machine.get_recipe)
+  if not (ok and recipe) then
     return false
   end
   for _, product in pairs(recipe.products or {}) do

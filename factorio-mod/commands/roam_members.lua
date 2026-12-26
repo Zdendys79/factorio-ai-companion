@@ -17,12 +17,15 @@
 --   units' pursuit time -- seen elsewhere, or not seen though its place was (of one that ran out of the
 --   camp's danger: that, or the camp's ground) -- is its own no more; one that died is once her look holds
 --   that;
--- - none_left(rec): whether every unit booked for the camp died, left it or joined another camp;
+-- - none_left(rec): whether every unit booked for the camp died, left it or joined another camp (what kills
+--   them is ours, so a death is known wherever it was);
 -- - any_lives(rec), last_place(rec): whether a unit it still books lives, wherever it stands; the place such
 --   a one was last seen at (the same one for every companion), or nil;
 -- - most_died(rec): whether the death of its units ended the camp: of all it ever booked -- those that left
 --   it are kept in `rec.past` = {[unit number] = entity} -- more are dead than live on, here or elsewhere;
--- - met(recs): the unit counts by name and their total of the records `recs`, each unit once.
+-- - met(recs, seen): the unit counts by name and their total of the records `recs` and the entities `seen`
+--   (nil: none), each living unit once;
+-- - tally(rec): the record's own counts, told as its size, read again.
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local motion = require("commands.roam_motion")
@@ -49,22 +52,30 @@ function M.names_of(group)
   return out, sight
 end
 
-function M.met(recs)
+function M.met(recs, seen)
   local names, units, counted = {}, 0, {}
-  for _, rec in ipairs(recs) do
-    for unit, one in pairs(rec.members or {}) do
-      if not counted[unit] then
-        counted[unit] = true
-        names[one.name], units = (names[one.name] or 0) + 1, units + 1
-      end
+  local function add(entity)
+    local unit = entity.valid and entity.unit_number
+    if unit and not counted[unit] then
+      counted[unit] = true
+      names[entity.name], units = (names[entity.name] or 0) + 1, units + 1
     end
+  end
+  for _, rec in ipairs(recs) do
+    for _, one in pairs(rec.members or {}) do
+      add(one.entity)
+    end
+  end
+  for _, entity in ipairs(seen or {}) do
+    add(entity)
   end
   return names, units
 end
 
--- The record's own counts, told as its size.
 function M.tally(rec)
-  rec.names, rec.units = M.met({ rec })
+  if rec.members then
+    rec.names, rec.units = M.met({ rec })
+  end
 end
 
 -- The unit `entity` a member of the record `rec`, where it stands now.
@@ -143,7 +154,7 @@ function M.look(cid, rec, there, p, seen)
 end
 
 function M.none_left(rec)
-  return rec.members ~= nil and next(rec.members) == nil
+  return rec.members ~= nil and not M.any_lives(rec)
 end
 
 function M.any_lives(rec)

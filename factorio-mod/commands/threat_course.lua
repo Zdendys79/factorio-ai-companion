@@ -21,7 +21,8 @@
 -- - upon(cid, e, units): `units` less every knot that stands apart, as one read
 --   (combat_threat.group_of), or nil: what a fight of hers now is fought with. A knot stands apart when
 --   none of it sees her and, watched since her last look, it neither comes at her nor is on its way
---   (roam_motion.heading: the rear of a wave is) -- a camp in her watch is no part of a raid;
+--   (roam_motion.heading: the rear of a wave is); not watched yet, none of it marches in a unit group
+--   (combat_threat.wave_of) -- a camp in her watch is no part of a raid, nor at the look its edge comes in;
 -- - passed(cid, e): her flight over with nothing near her and she unhurt (combat_loop heal): each
 --   unit noted at this look kept with its distance -- its knot no reason again until nearer;
 -- - leave(cid, units): the units of a fight that did not come to her marked while she watches them;
@@ -180,14 +181,18 @@ end
 
 -- Whether the knot `part` stands apart from a fight of hers now (module header: upon).
 local function apart(cid, e, part)
-  local watched = 0
+  local watched, marches = 0, false
   for _, one in ipairs(part) do
     if threat.sees(e, one) then
       return false
     end
     watched = watched + (motion.run_of(cid, one) and 1 or 0)
+    marches = marches or threat.wave_of(one.entity) ~= nil
   end
-  return watched * 2 > #part and not motion.heading(cid, part) and not M.comes(cid, e, part)
+  if watched * 2 <= #part then
+    return not marches
+  end
+  return not motion.heading(cid, part) and not M.comes(cid, e, part)
 end
 
 function M.upon(cid, e, units)

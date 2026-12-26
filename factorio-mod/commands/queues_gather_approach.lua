@@ -10,6 +10,7 @@ local stand_spot = require("commands.stand_spot")
 local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
 local find = require("commands.queues_gather_find")
+local step_cause = require("commands.step_cause")
 
 local _tile_key = core.tile_key
 local MINE_ADJACENT_RANGE = core.MINE_ADJACENT_RANGE
@@ -101,8 +102,6 @@ local function give_up_no_route(cid, q, c)
     string.format("gather_queues: companion %d's gather ends -- %s", cid, q.none_why),
     "gather_no_route"
   )
-  q.walk = nil
-  walks.stop(cid, c.entity)
   q.run_end_tick = game.tick
   q.state = "done"
 end
@@ -110,7 +109,7 @@ end
 -- The pathfinder found no route to this tile (`why`: walk_path.no_route): left at its first
 -- verdict -- the straight way toward it would hold her until the deadline -- and the next one tried.
 -- A verdict is about her start and the tile together: a second tile in a row ends the gather
--- (give_up_no_route). `fault` "waypoint": the tile itself was never judged -- skipped, not condemned
+-- (give_up_no_route). `fault` WAYPOINT: the tile itself was never judged -- skipped, not condemned
 -- (queues_gather_find.bar).
 local function no_route(cid, q, c, why, fault)
   q.no_route_run = (q.no_route_run or 0) + 1
@@ -118,7 +117,7 @@ local function no_route(cid, q, c, why, fault)
     give_up_no_route(cid, q, c)
     return
   end
-  if fault == "waypoint" then
+  if fault == step_cause.WAYPOINT then
     q.last_no_route = nil
     find.bar(cid, q, q.entity_pos, why)
     walks.stop(cid, c.entity)

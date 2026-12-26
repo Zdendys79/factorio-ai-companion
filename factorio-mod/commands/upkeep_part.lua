@@ -9,6 +9,8 @@
 -- ids by key: the first form itself with the key cid, or a companion's table of the second.
 -- - record(name, books): the part's record with each of its `books` standing;
 -- - per(book, cid): the companion's table in `book`;
+-- - drop_tasks(book, key): what `book` holds of `key` -- a task, or a companion's tasks -- dropped with
+--   the records of those tasks;
 -- - ended(book, key, on_end): the task of `key` when it is open, else nil with its record forgotten
 --   -- on_end(t) told first of a task that ended (its hold, its back-off's end: the part's own);
 -- - ended_all(book, on_end): the same for every key, on_end(key, t);
@@ -25,9 +27,11 @@
 -- - open_count(book), open_list(book, extra): how many tasks a book holds; the open ones for the
 --   status, {task_id, priority} and the fields extra(t, key) names;
 -- - has_tasks(name, cid): whether the companion has a task record of the part `name` left;
--- - hold_off(off, key, cause, body): a failure of `key` booked in the back-off book `off` by RULE; the
---   place of the danger its `cause` names (step_cause.lua; nil: none known) kept with it, on the
---   surface of her `body` (nil: she is gone); the ticks it waits and the failures in a row;
+-- - hold_off(off, key, cause, body, rule): a failure of `key` booked in the back-off book `off` by `rule`
+--   (nil: RULE; SHORT_RULE for arms merely short of their plates: they are made of what is there at the next
+--   look, and a first wait of a minute left a turret or her gun without them all that time); the place of the
+--   danger its `cause` names (step_cause.lua; nil: none known) kept with it, on the surface of her `body`
+--   (nil: she is gone); the ticks it waits and the failures in a row;
 -- - tidy_holds(off, si, stands): of a back-off book and of the books by companion or surface
 --   within it, the holds of a danger on the surface `si` that is gone (stands(si, place) false:
 --   task_pool_hold_refusal.refusal_stands) ended -- what a fight refused is hers again at once --,
@@ -39,6 +43,7 @@ local BackOff = require("commands.back_off")
 local M = {}
 
 M.RULE = { base = 3600, doublings = 4 } -- a minute at the least, sixteen at the most
+M.SHORT_RULE = { base = 240, doublings = 3 } -- two scans at first, half a minute at the most
 M.SWITCHED_OFF = "upkeep switched off"
 
 function M.record(name, books)
@@ -64,6 +69,17 @@ local function forget_task(book, key)
   if book[key] then
     storage.tasks[book[key]] = nil
     book[key] = nil
+  end
+end
+
+function M.drop_tasks(book, key)
+  if type(book[key]) == "table" then
+    for item in pairs(book[key]) do
+      forget_task(book[key], item)
+    end
+    book[key] = nil
+  else
+    forget_task(book, key)
   end
 end
 
@@ -172,8 +188,8 @@ local function danger_named(cause, body)
   return { x = danger.x, y = danger.y, surface = body and body.surface.index }
 end
 
-function M.hold_off(off, key, cause, body)
-  local entry = BackOff.hold_off(off, key, M.RULE)
+function M.hold_off(off, key, cause, body, rule)
+  local entry = BackOff.hold_off(off, key, rule or M.RULE)
   entry.danger = danger_named(cause, body)
   return entry.until_tick - game.tick, entry.n
 end

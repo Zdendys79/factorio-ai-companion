@@ -25,12 +25,10 @@ local dispatch = require("commands.task_pool_dispatch")
 local hand_mining = require("commands.hand_mining")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
-local relief = require("commands.upkeep_relief")
 local marks = require("commands.roam_marks")
 local step_end = require("commands.task_pool_tick_common")
-local stand_in = require("commands.upkeep_stand_in")
-local surplus = require("commands.upkeep_surplus")
 local task_pool = require("commands.task_pool")
+local upkeep_books = require("commands.upkeep_books")
 local walks = require("commands.walk")
 
 local M = {}
@@ -41,7 +39,6 @@ M.BOOKS = {
   "activity",
   "build_queues",
   "combat_counts",
-  "combat_defend_answer",
   "combat_defend_way",
   "combat_health",
   "combat_help",
@@ -122,7 +119,8 @@ end
 
 -- The task `task_id` (nil: none) cancelled, its name added to `stopped`.
 local function cancel_task(task_id, stopped)
-  if task_id and task_pool.cancel_task(task_id).cancelled then
+  local reason = "cancelled: all its companion does was stopped (fac_companion_stop_all)"
+  if task_id and task_pool.cancel_task(task_id, reason).cancelled then
     stopped[#stopped + 1] = "task " .. task_id
   end
 end
@@ -170,12 +168,7 @@ function M.forget(cid)
   aside.forget(cid)
   arms_ready.forget(cid)
   marks.forget(cid)
-  if storage.upkeep then
-    storage.upkeep.arms_only[cid] = nil -- (a new companion's upkeep is switched anew)
-    stand_in.forget(cid)
-    relief.forget(cid)
-    surplus.forget(cid)
-  end
+  upkeep_books.forget(cid)
   for _, name in ipairs(M.BOOKS) do
     if storage[name] then
       storage[name][cid] = nil

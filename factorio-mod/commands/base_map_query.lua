@@ -10,12 +10,10 @@
 -- /fac_map_entity <unit> | <x> <y> [types]
 --                                       one building in full
 -- /fac_map_served <x> <y> <types|all>   the inserters and drills that feed or empty a building
--- /fac_map_carries <item> <x> <y>       whether a belt or the belts upstream of it carry item
 -- (types: a comma list of entity types; the reply shapes are in docs/mod_base_map.md)
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local belt_contents = require("commands.belt_contents")
-local belt_steps = require("commands.belt_steps")
 local roles = require("commands.chest_roles")
 local entity_at = require("commands.entity_at")
 local machine_links = require("commands.machine_links")
@@ -27,7 +25,6 @@ local M = {}
 M.CHANGES_PAGE = 500
 M.LIST_PAGE = 300
 M.CONTENTS_PAGE = 100
-M.CARRY_WALK = 40 -- belts a carries read looks at, the asked one and those upstream of it
 
 -- defines.entity_status number -> its name
 local STATUS_NAMES = {}
@@ -43,8 +40,6 @@ local CRAFTER = {
 }
 local CHEST = { { "chest", defines.inventory.chest } }
 local BURNER = { { "fuel", defines.inventory.fuel } }
--- the belt pieces a carries read starts on
-local WALK_TYPES = { "transport-belt", "underground-belt" }
 local INVENTORIES = {
   container = CHEST,
   ["logistic-container"] = CHEST,
@@ -350,27 +345,6 @@ function M.served(building)
   return { unit = unit, name = name, type = kind, x = p.x, y = p.y, links = links }
 end
 
--- Whether the belt piece `belt` or one of the belts upstream of it (its inputs -- at an
--- underground exit the belts side-loading into it too -- and an underground exit's entrance;
--- nearest first, each belt once, CARRY_WALK belts at most) carries `item` on a lane.
-function M.carries(belt, item)
-  local seen, queue, i = { [belt.unit_number] = true }, { belt }, 1
-  while i <= #queue and i <= M.CARRY_WALK do
-    local b = queue[i]
-    i = i + 1
-    if belt_contents.carries(b, item) then
-      return true
-    end
-    for _, up in ipairs(belt_steps.prev_belts(b)) do
-      if up.valid and not seen[up.unit_number] then
-        seen[up.unit_number] = true
-        queue[#queue + 1] = up
-      end
-    end
-  end
-  return false
-end
-
 -- The map's building with `unit`, or the nearest within a tile of (x, y) of the types (all when
 -- none are given), or nil.
 local function building_of(args)
@@ -435,24 +409,6 @@ commands.add_command("fac_map_served", nil, function(cmd)
       return
     end
     u.json_response(M.served(e))
-  end)
-end)
-
-local CARRIES_USAGE = "Usage: fac_map_carries <item> <x> <y>"
-commands.add_command("fac_map_carries", nil, function(cmd)
-  u.safe_command(function()
-    local words = u.words(cmd.parameter)
-    local item, x, y = words[1], tonumber(words[2]), tonumber(words[3])
-    if #words ~= 3 or not (item and prototypes.item[item] and x and y) then
-      u.error_response(CARRIES_USAGE)
-      return
-    end
-    local belt = base_map.nearest(query_surface(), { x = x, y = y }, 0.5, WALK_TYPES)
-    if not belt then
-      u.json_response({ error = "no belt at " .. tostring(cmd.parameter) })
-      return
-    end
-    u.json_response({ carries = M.carries(belt, item) })
   end)
 end)
 

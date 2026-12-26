@@ -13,7 +13,13 @@
 --   pseudo-task {cid} for a command) may use, and may give away (less her own arms): never below the
 --   task's own reservation, whatever the builds still hold. Both also return what others reserved;
 -- - own_of(t, item): what of `item` is task `t`'s own: its unused reservation and what its step got;
--- - reservable(t, c, item): what task `t` may reserve of `item` beyond what is its own already.
+-- - build_rank(t): the rank task `t` goes by among the builds, nil for a chore of her upkeep that has none;
+-- - takeable(t, c, item, count): what of her `count` a gather or a reservation of task `t` may take: the
+--   balance less what the short tasks ranked above it claim (task_pool_claims.above, told by know_claims
+--   as that module loads: it reads the needs this count books), less her own arms. Below 0 as balance;
+-- - reservable(t, c, item): what task `t` may reserve of `item` beyond what is its own already: takeable,
+--   for a chore without a rank what is free -- its own scan weighed the builds' needs before it was
+--   made (task_pool_claims.short_of).
 -- opts (nil: other tasks' reservations alone are left):
 --   task -- who asks: what it reserved and its step gathered is its own, and the stocks it names
 --     (stock_owners) are no hold against it; one that comes first (comes_first: a burner about to go
@@ -24,7 +30,6 @@
 --   fetched -- what of `item` she fetched for this very use (commands/upkeep_fetched.lua), a count (nil:
 --     not asked): no hold keeps that back, and the holds keep back no more than she has (free is
 --     then never below 0 for a hold: what the builds still want is not the asker's own shortage).
--- The claims of the short tasks ranked above are no part of it (task_pool_claims.above).
 local R = require("commands.reservations")
 local Hold = require("commands.controller_hold")
 local ArmsKept = require("commands.arms_kept")
@@ -42,7 +47,8 @@ M.own_of = own_of
 
 -- The rank task `t` goes by against the builds' stocks, or nil: none. An upkeep task's priority is on
 -- another scale (a put-away's doubles without end) and would free every stock; only an arms top-up
--- of hers is ranked among the builds (upkeep_carry.ARMS_PRIORITY: armed first, P28).
+-- of hers is ranked among the builds (upkeep_carry.ARMS_PRIORITY: armed first, P28), and a turret's fill
+-- by its own rank (upkeep_turret.rank_of).
 local function build_rank(t)
   if t.kind ~= priority.UPKEEP_KIND then
     return t.priority
@@ -54,6 +60,8 @@ local function build_rank(t)
   end
   return nil
 end
+
+M.build_rank = build_rank
 
 local HELD = {
   stock = function(cid, item, t)
@@ -111,8 +119,28 @@ function M.givable(t, c, item, count)
   return ArmsKept.givable(c, item, math.max(0, free), t.steps), others
 end
 
+local claims_above = function()
+  return 0
+end
+
+function M.know_claims(above)
+  claims_above = above
+end
+
+function M.takeable(t, c, item, count)
+  local claimed = claims_above(t, item, c.entity.get_main_inventory())
+  local free = M.balance(t.cid, item, count, { task = t, hold = "stock" }) - claimed
+  return free > 0 and ArmsKept.givable(c, item, free, t.steps) or free
+end
+
 function M.reservable(t, c, item)
-  return math.max(0, M.free(t.cid, c, item, { task = t, hold = "stock" }) - own_of(t, item))
+  local free
+  if build_rank(t) then
+    free = M.takeable(t, c, item, c.entity.get_main_inventory().get_item_count(item))
+  else
+    free = M.free(t.cid, c, item, { task = t, hold = "stock" })
+  end
+  return math.max(0, free - own_of(t, item))
 end
 
 return M

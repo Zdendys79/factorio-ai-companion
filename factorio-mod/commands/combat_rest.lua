@@ -7,6 +7,8 @@
 -- What (`rec`: her loop's record, nil in none; `group`: her look's read):
 -- - under_way(rec): whether she rests now -- healing, or stepping aside in the middle of it, until the
 --   rest's own end: whoever would send her to a fight asks this;
+-- - only_waits(rec, e): whether that rest heals nothing more -- she is healed and waits out the units she
+--   fled --: a companion who needs her comes before it;
 -- - why_over(rec, e): "healed" after a wound in this fight, else "unhurt";
 -- - calm(rec, e, group): whether her fight ends calm: no unit saw her in it (rec.came), she is unhurt,
 --   and no unit is in her read nor a threat to her (`group.threat`);
@@ -22,6 +24,10 @@ function M.under_way(rec)
     return false
   end
   return rec.state == "heal" or (rec.state == "aside" and rec.rest_ends ~= nil and game.tick <= rec.rest_ends)
+end
+
+function M.only_waits(rec, e)
+  return rec ~= nil and rec.state == "heal" and e.health >= threat.HEAL_SHARE * e.max_health
 end
 
 function M.why_over(rec, e)

@@ -24,19 +24,27 @@ local STALL_WINDOWS = 10
 local WINDOW_TICKS = 60
 local WINDOW_MOVE = 0.3
 
--- How the controller's walk ended (`result`, `why`), kept for its next poll.
-function M.book_outcome(cid, result, why)
-  storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why }
+-- How the controller's walk ended (`result`, `why`; `flees`: the place of the danger that took it), kept
+-- for every reply naming her until its next walk is asked for.
+function M.book_outcome(cid, result, why, flees)
+  storage.walk_last_outcome[cid] = { result = result, tick = game.tick, why = why, flees = flees }
+end
+
+-- The end of the controller's last walk forgotten: read as its next one's, that walk would look over.
+function M.forget_outcome(cid)
+  for _, book in ipairs({ storage.walk_last_outcome or {}, storage.walk_last_arrived or {} }) do
+    book[cid] = nil
+  end
 end
 
 -- the controller's walk replaced by one of the mod's own (a task-pool step, a flight, a build's
--- approach): its end as a job-end event, status "taken", and as the walk_result of the next reply
--- naming her, with the walk that took it -- its waiter otherwise saw it only by its next position
--- poll, and a waiter that reads no events (the scout's look) waited on a walk that no longer runs
+-- approach): its end as a job-end event, status "taken", and as the walk_result of the replies naming
+-- her, with the walk that took it and the danger that one flees -- a waiter that reads no events (the
+-- scout's look) would wait on a walk that no longer runs
 function M.note_taken(cid, q)
   if storage.controller_walk_open and storage.controller_walk_open[cid] and not q.controller then
     storage.controller_walk_open[cid] = nil
-    M.book_outcome(cid, "taken", q.by)
+    M.book_outcome(cid, "taken", q.by, q.flees)
     events.emit({ kind = "walk", id = cid, cid = cid, status = "taken" })
   end
 end
@@ -140,7 +148,9 @@ function M.gave_up(cid, q, e, dist)
   if near and q.then_walk then
     M.arrive(cid, q, e) -- (a way round's point near enough: on to the walk it leads)
   else
-    give_up(cid, q, e, near and "approx_arrived" or "unreachable")
+    local text = "no ground covered in %d ticks, %.0f tiles from its goal"
+    local why = string.format(text, STALL_WINDOWS * WINDOW_TICKS, dist)
+    give_up(cid, q, e, near and "approx_arrived" or "unreachable", why)
   end
   return true
 end

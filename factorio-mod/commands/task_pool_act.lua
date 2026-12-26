@@ -20,6 +20,7 @@ local ensure_step = require("commands.task_pool_ensure_step")
 local common = require("commands.task_pool_tick_common")
 local reach_steps = require("commands.task_pool_reach_steps")
 local swap_belt = require("commands.task_pool_swap_belt")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -93,7 +94,7 @@ end
 -- distance (independent review: a pick-up mined from tens of tiles away). Out
 -- of reach it fails "Too far". Where it may be done from is targeting.in_reach's answer, the
 -- same its walk's goal asks (a wire step: every end within her reach).
--- The "Too far" reason of a step out of her reach, or nil.
+-- The "Too far" reason of a step out of her reach and its cause, or nil.
 local function too_far(c, active, t, step)
   local reach_pos = REACH_STEPS[step.type] and step_target_pos(t, step)
   local here = c.entity.position
@@ -103,7 +104,7 @@ local function too_far(c, active, t, step)
   if not far then
     return nil
   end
-  return string.format(
+  local text = string.format(
     "Too far: %s target (%.1f,%.1f) is %.1f tiles from her at (%.1f,%.1f)%s",
     step.type,
     reach_pos.x,
@@ -113,6 +114,7 @@ local function too_far(c, active, t, step)
     here.y,
     targeting.wire_ends(step) and ", an end of the wire beyond her reach" or ""
   )
+  return text, step_cause.unreached(reach_pos, u.distance(here, reach_pos), step_cause.PLACE)
 end
 
 -- The "remove" step's target, or why it cannot be picked up: ok, err.
@@ -120,6 +122,7 @@ local function begin_remove(c, active, t, step)
   local pos = step_target_pos(t, step)
   local want_dir = rail_parts.valid_index(step.dir16) and rail_parts.direction(step.dir16) or nil
   local target = pos and entity_at.find(c.entity.surface, step.entity, pos, c.entity.force, want_dir)
+  local kept = entity_at.kept(target)
   if step.dir16 ~= nil and not want_dir then
     return false, "remove: dir16 must be 0-15"
   elseif not pos then
@@ -128,11 +131,10 @@ local function begin_remove(c, active, t, step)
     -- "Not found" first: a caller tells a part already gone from a real
     -- failure by it (CompanionAPI.pick_up)
     return false, "Not found: no " .. step.entity .. " at the target"
-  elseif entity_at.player_built(target) then
-    -- (a player's build: judged by its function, never taken down for its shape;
-    -- "Kept" is no "Not found": the caller must not take it for gone)
-    return false,
-      "Kept: the " .. step.entity .. " at the target was built by a " .. "player -- not taken down"
+  elseif kept then
+    -- (a player's build: judged by its function, never taken down for its shape; the ship: it
+    -- stays; "Kept" is no "Not found": the caller must not take it for gone)
+    return false, "Kept: the " .. step.entity .. " at the target " .. kept .. " -- not taken down"
   else
     pickup.begin(c, active, target)
   end
@@ -179,9 +181,9 @@ end
 -- step that failed), false when it goes on in the state the step went to.
 function M.act(cid, c, active, t, step)
   local ok, err, result = true, nil, nil
-  local far = too_far(c, active, t, step)
+  local far, unreached = too_far(c, active, t, step)
   if far then
-    ok, err = false, far
+    ok, err, result = false, far, unreached
   elseif step.type == "lay" then
     -- a run of belt pieces (task_pool_lay.lua): laid in its own "laying" state below,
     -- this same tick on (each piece recorded in t.placed as it stands); the opening
@@ -242,11 +244,12 @@ function M.poll_building(cid, active, t, step)
   end
   if st.placed then
     record_placed(t, step, st)
+    place.load(u.get_companion(cid), t, step, st.position)
     -- step_ticks: see the "ensure_item" cursor-advance site for the full rationale.
     -- This is the "place" step's own completion point.
     common.finish_step(cid, active, t, step)
   else
-    common.fail_step(cid, active, st.error or "build failed", st.cause)
+    common.fail_step(cid, active, st.error, st.cause)
   end
   return true
 end

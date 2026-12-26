@@ -4,7 +4,7 @@
 -- the builds one owner's ground refuses: queues_build.STRICT_KEEP_OFF. This file owns the
 -- register and the one test of a point against such rectangles (on_rect, covers); a run's start
 -- clears it.
--- /fac_keep_off <owner> add x1 y1 x2 y2 | remove | list; /fac_keep_off clear
+-- /fac_keep_off <owner> add x1 y1 x2 y2 | remove; /fac_keep_off clear
 --   (owner not "clear"; an identical rectangle is added once) -> {owner, rects} or
 --   {cleared} or {error}
 local u = require("commands.init")
@@ -70,17 +70,17 @@ commands.add_command("fac_keep_off", nil, function(cmd)
       return
     end
     local owner, op = w[1], w[2]
-    if not owner or owner == "clear" or not (op == "add" or op == "remove" or op == "list") then
-      u.json_response({ error = "usage: <owner> add x1 y1 x2 y2 | remove | list; clear" })
+    if not owner or owner == "clear" or not (op == "add" or op == "remove") then
+      u.error_response("usage: <owner> add x1 y1 x2 y2 | remove; clear", "fac_keep_off")
       return
     end
     if op == "add" then
       local err = add_rect(owner, w)
       if err then
-        u.json_response({ error = err })
+        u.error_response(err, "fac_keep_off")
         return
       end
-    elseif op == "remove" then
+    else
       storage.keep_off[owner] = nil
     end
     u.json_response({ owner = owner, rects = storage.keep_off[owner] or {} })

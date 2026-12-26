@@ -29,8 +29,11 @@
 --   {type="verify_tile", resource=NAME}                -> aborts task if patch gone
 --   {type="place", which=/x,y, entity=NAME, dir=N,
 --                  mirror=true|nil, filter=ITEM|"ITEM|..."|nil,
---                  ug="input"|"output"|nil, dir16=0-15|nil}
---                                                       -> dir16: a rail's, signal's or
+--                  ug="input"|"output"|nil, dir16=0-15|nil, loads={{item=, count=}, ...}|nil}
+--                                                       -> loads: put into it as it stands,
+--                                                             in the same act (a gun turret's
+--                                                             magazines: task_pool_place.lua);
+--                                                             dir16: a rail's, signal's or
 --                                                             stop's sixteen-way direction
 --                                                             (rail_parts.lua), over dir;
 --                                                             mirror: horizontal mirror (live-
@@ -118,15 +121,17 @@
 --     (a raw material only from the stores / the drills' wait -- where it would have
 --     to mine, the step fails "would mine NAME ...": the controller mines itself;
 --     no_mine="never": the same, and nobody mines it -- the furnace feed's, a clearing kit's;
---     carried down to a crafted item's ingredients); no_wait=true
---     (a raw material only from what the stores hold now: where it would wait for the
---     drills, the step fails "no store of NAME ..." at once, and where it would wait for room,
---     "no room in her inventory for NAME" -- the controller's pick from the stores);
+--     carried down to a crafted item's ingredients); to_labs=true
+--     (science packs made for research: what she holds free of them joins the task, and it carries what
+--     is made into the labs that take them, an insert step a lab, whenever one of them stands empty and
+--     once all are made -- lab_choice);
 --     arms=true (no wait for it or its ingredients -- a furnace, the drills, room: where it
---     would wait, the step fails "arms: no wait for NAME (it would wait: N short)" at once --
---     the carry upkeep's arms); keep=true (her own arms keep, bounded by it: crafted though
---     the hand-craft rule's verdict is "waits" -- P28, the carry upkeep's); carried=true (from
---     what she carries alone, its ingredients too: nothing from places -- the scout away)
+--     would wait, the step fails "arms: no wait for NAME (it would wait: N short)" at once, but
+--     for the end of a craft of it in her own queue -- the carry upkeep's arms); at_once=true (no wait
+--     at all: the fuel of a dark base -- upkeep_dark_fuel); keep=true (her
+--     own arms keep, bounded by it: crafted though the hand-craft rule's verdict is "waits" -- P28,
+--     the carry upkeep's); carried=true (from what she carries alone, its ingredients
+--     too: nothing from places -- the scout away)
 -- Any step: optional=true -- when it fails, its error goes into the task's step_errors
 -- and the task goes on with the next step (task_pool_ledger.step_failed). An optional
 -- fuel / insert step does not hold its task back for its items (task_ready: it runs
@@ -224,12 +229,12 @@ function M.get_task_status(task_id)
 end
 
 -- Withdraw a task its submitter no longer waits for (/fac_task_cancel: Python gave up
--- on it -- left in the pool, it would still run later, unseen). Status "cancelled",
+-- on it -- left in the pool, it would still run later, unseen) for `reason`, in words. Status "cancelled",
 -- its reservations released (ledger.cancel_task); when it is her current step, the step is
 -- dropped first (task_pool_tick_common.drop_step): what it left running stops, and a piece its
 -- build had just placed is on the task's list of placed pieces when the cancel is reported.
 -- Returns {cancelled = true} or {cancelled = false, status | error}.
-function M.cancel_task(task_id)
+function M.cancel_task(task_id, reason)
   local t = storage.tasks[task_id]
   if not t then
     return { cancelled = false, error = "no task " .. tostring(task_id) }
@@ -241,7 +246,7 @@ function M.cancel_task(task_id)
   if active and active.task_id == task_id then
     common.drop_step(t.cid, u.get_companion(t.cid), active, t)
   end
-  ledger.cancel_task(task_id, "cancelled by its submitter")
+  ledger.cancel_task(task_id, reason)
   return { cancelled = true }
 end
 
@@ -311,12 +316,8 @@ end
 -- next (walking -> acting, acting -> laying / building / ensuring) goes on this same tick.
 local function tick_one(cid, active)
   local c = u.get_companion(cid)
-  if not c then
-    storage.active_step[cid] = nil
-    return
-  end
   local t = storage.tasks[active.task_id]
-  if not t or t.status ~= "active" then
+  if not (c and t and t.status == "active") then
     common.drop_step(cid, c, active, t)
     return
   end

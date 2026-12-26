@@ -20,7 +20,7 @@
 -- The decision is recorded (storage.crash_site_checked, freeplay's disable flag)
 -- BEFORE the build: a build that fails half way is logged once, never built again on
 -- top of itself (independent review).
-local u = require("commands.init")
+local faults = require("commands.faults")
 local crash_site = require("crash-site")
 
 local M = {}
@@ -88,7 +88,9 @@ function M.tick()
   end -- built on a later tick, still at the start
   storage.crash_site_checked = true
   remote.call("freeplay", "set_disable_crashsite", true)
-  local ok, err = pcall(
+  local built = faults.try(
+    "crash_site",
+    "building the crash site",
     crash_site.create_crash_site,
     surf,
     SITE,
@@ -96,7 +98,7 @@ function M.tick()
     remote.call("freeplay", "get_debris_items") or {},
     remote.call("freeplay", "get_ship_parts")
   )
-  if ok then
+  if built then
     log(
       "[ai-companion] crash site: built at the map's start (tick "
         .. game.tick
@@ -106,8 +108,6 @@ function M.tick()
         .. SITE[2]
         .. "}); freeplay's own on the first join disabled"
     )
-  else
-    u.log_error("crash site: building it failed: " .. tostring(err), "crash_site")
   end
 end
 

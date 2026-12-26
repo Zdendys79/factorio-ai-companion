@@ -7,6 +7,8 @@ local pick = require("commands.task_pool_pick")
 local stand_spot = require("commands.stand_spot")
 local common = require("commands.task_pool_tick_common")
 local walk_path = require("commands.walk_path")
+local task_book = require("commands.task_book")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -79,7 +81,7 @@ end
 local function end_turn(active)
   local t = storage.tasks[active.task_id]
   if t then
-    t.turn_due = nil
+    task_book.end_turn(t)
   end
 end
 
@@ -89,28 +91,23 @@ local function begin_acting(active)
   end_turn(active)
 end
 
--- The step fails with `why`: her walk is over, she cannot act on it.
-local function fail(cid, c, active, why)
+-- The step fails with its `cause`: her walk is over (`how`), she cannot act on it.
+local function fail(cid, active, how, cause)
+  local why = "could not reach step target" .. how
   end_turn(active)
-  common.release(cid, c, active) -- (the walk's obstacle mining stops with it)
   u.log_error(why, "task_pool")
-  common.fail_step(cid, active, why)
+  common.fail_step(cid, active, why, cause)
 end
 
--- The start of every reason of a step she never got to: the upkeep (upkeep.lua UNREACHABLE) and the
--- controller (companion_tasks.UNREACHED) tell such a failure by it.
-local NOT_REACHED = "could not reach step target"
-
--- Her walk is given up: `no_route` (walk_path.no_route), or its deadline passed ("walking timed
--- out: <tiles left>"): the controller judges the spot by them (build_blame.walk_short_of_spot). The
+-- Her walk is given up: `no_route` for what is at `fault` (walk_path.no_route), or its deadline passed. The
 -- reason tells where the walk stood: the tiles left, her position, the path's progress, the
 -- walker's stuck state (stuck = 5-tick samples without moving, reset by each bypass round; bypass
 -- = the samples left in the current round; tries = the bypass rounds of this stuck spell), the
 -- ticks she has not reached the next waypoint, the walk's age.
-local function give_up(cid, c, active, walk_pos, step, no_route)
+local function give_up(cid, c, active, walk_pos, step, no_route, fault)
   local q = storage.walking_queues[cid] or {}
   local pos = c.entity.position
-  local left = walk_pos and string.format("%.1f", u.distance(pos, walk_pos)) or "?"
+  local left = walk_pos and u.distance(pos, walk_pos) or nil
   -- (what held her besides the path: an obstacle she was mining on the way -- a
   -- tree or rock, the stuck count does not run meanwhile -- and her free slots:
   -- a full inventory cannot take its wood; factorio-ai smoke_full_1119h, 9 walks
@@ -118,9 +115,9 @@ local function give_up(cid, c, active, walk_pos, step, no_route)
   local inv = c.entity.get_main_inventory()
   local obstacle = q.clearing_target
   local why = string.format(
-    NOT_REACHED .. " (%s: %s tiles left, she at %.1f,%.1f, path %s/%s%s, ",
+    " (%s: %s tiles left, she at %.1f,%.1f, path %s/%s%s, ",
     no_route or "walking timed out",
-    left,
+    left and string.format("%.1f", left) or "?",
     pos.x,
     pos.y,
     tostring(q.path_idx or "-"),
@@ -134,14 +131,13 @@ local function give_up(cid, c, active, walk_pos, step, no_route)
   if walk_pos and not targeting.in_reach(c.entity, step, walk_pos, pos) then
     why = why .. "; not where the step may be done from (task_pool_targeting.in_reach)"
   end
-  fail(cid, c, active, why)
+  fail(cid, active, why, step_cause.unreached(walk_pos, left, fault))
 end
 
 -- a better step takes over (walk_preempted): the walk dropped, the task keeps its
 -- cursor; the idle pick starts the better one this same tick
-local function preempt(cid, c, active)
-  common.release(cid, c, active) -- (the walk's obstacle mining stops with it)
-  storage.active_step[cid] = nil
+local function preempt(cid, c, active, t)
+  common.drop_step(cid, c, active, t)
   storage.walk_preempts = storage.walk_preempts or {}
   storage.walk_preempts[cid] = (storage.walk_preempts[cid] or 0) + 1
 end
@@ -157,7 +153,8 @@ local function may_act(c, step, walk_pos)
 end
 
 -- Her walk ended (arrived, ended with no spot to stop on, or ended by the walker): she acts only
--- from within the step's reach off every belt and rail, else the step fails with its reason.
+-- from within the step's reach off every belt and rail, else the step fails with its reason: she could
+-- stand nowhere from where it is done, the place's own fault.
 local function walk_over(cid, c, active, step, walk_pos)
   local no_stand = stand_spot.no_stand_of(cid)
   if not no_stand and may_act(c, step, walk_pos) then
@@ -176,7 +173,8 @@ local function walk_over(cid, c, active, step, walk_pos)
       targeting.stand_radius(c.entity, step),
       stand_spot.why_not(c.entity.surface, pos) or "nothing"
     )
-  fail(cid, c, active, NOT_REACHED .. ": " .. why)
+  local left = walk_pos and u.distance(pos, walk_pos) or nil
+  fail(cid, active, ": " .. why, step_cause.unreached(walk_pos, left, step_cause.PLACE))
   return false
 end
 
@@ -191,19 +189,19 @@ function M.tick(cid, c, active, t, step)
     -- within the step's reach (targeting.step_reach: a build, take, fill or empty
     -- reaches 10 tiles) and off every belt and rail: no need to come closer -- an enclosed
     -- burner's centre was never reached, the walk timed out 2.5 tiles from it
-    common.release(cid, c, active) -- (an obstacle she was mining on the way stops too)
+    common.release(cid, c) -- (an obstacle she was mining on the way stops too)
     begin_acting(active)
     return true
   end
-  local no_route = walk_path.no_route(storage.walking_queues[cid])
+  local no_route, fault = walk_path.no_route(storage.walking_queues[cid])
   if
     no_route
     or (active.approach_deadline and game.tick >= active.approach_deadline + u.walk_grace(cid))
     or walk_blocked(cid, c, active)
   then
-    give_up(cid, c, active, walk_pos, step, no_route)
+    give_up(cid, c, active, walk_pos, step, no_route, fault)
   elseif game.tick % pick.PREEMPT_CHECK_TICKS == 0 and pick.walk_preempted(cid, c, active, t) then
-    preempt(cid, c, active)
+    preempt(cid, c, active, t)
   end
   -- (else still walking, check again next tick)
   return false

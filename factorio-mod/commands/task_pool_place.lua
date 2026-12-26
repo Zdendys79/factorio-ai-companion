@@ -1,6 +1,7 @@
 -- The task pool's "place" step (task_pool.lua acting state): the build of its piece started
 -- exactly where its plan puts it (factorio-ai P7: Python decides the place) -- polled to its end
--- in the "building" state.
+-- in the "building" state. What goes into it at once, a gun turret's magazines (the step's `loads`:
+-- build_plan.lua), is in her hand before it is set down, and put in as it stands (load).
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local queues = require("commands.queues")
@@ -9,7 +10,9 @@ local rail_parts = require("commands.rail_parts")
 local lane_check = require("commands.lane_check")
 local common = require("commands.task_pool_tick_common")
 local ArmsKept = require("commands.arms_kept")
+local Free = require("commands.free_stock")
 local step_cause = require("commands.step_cause")
+local steps = require("commands.task_pool_steps")
 
 local M = {}
 
@@ -20,6 +23,32 @@ local function place_direction(step)
     return rail_parts.valid_index(step.dir16) and rail_parts.direction(step.dir16) or nil
   end
   return step.dir == nil and 0 or u.dir_map[step.dir]
+end
+
+-- What of the step's `loads` she has none to give of, in words with its cause (step_cause.lua), or nil.
+local function load_lacked(c, t, step)
+  for _, load in ipairs(step.loads or {}) do
+    local held = c.entity.get_main_inventory().get_item_count(load.item)
+    if Free.givable(t, c, load.item, held) <= 0 then
+      local why = string.format("place: no %s to load the %s with", load.item, step.entity)
+      return why, step_cause.short(load.item, load.count)
+    end
+  end
+  return nil
+end
+
+-- The step's `loads` put into its piece, which stands at `position` now; one that did not go in is told as a
+-- failed step of the task (task_end_line.lua), whose piece stands.
+function M.load(c, t, step, position)
+  for _, load in ipairs(step.loads or {}) do
+    local fill = { entity = step.entity, item = load.item, count = load.count }
+    fill.x, fill.y = position.x, position.y
+    local ok, why, cause = steps.run_insert(c, t, fill)
+    if not ok then
+      t.step_errors = t.step_errors or {}
+      t.step_errors[#t.step_errors + 1] = { step = t.cursor, error = why, cause = cause }
+    end
+  end
 end
 
 -- The place step acted on: its build started, or the step failed with the reason it cannot be.
@@ -44,12 +73,19 @@ function M.run(cid, c, active, t, step)
     common.fail_step(cid, active, lane_check.reason(lane))
     return true
   end
-  -- (her own arms are placed by no build: arms_kept.givable -- the piece waits for its own item)
+  -- (her own arms are placed by no build: arms_kept.givable -- the piece waits for its own item; what is
+  -- reserved for the task was no arm of hers as it was, whatever a clearing asks of her since)
   local item, count = rail_parts.item_of(step.entity)
   local held = c.entity.get_main_inventory().get_item_count(item)
-  if held >= count and ArmsKept.givable(c, item, held, t.steps) < count then
+  local own = Free.own_of(t, item)
+  if held >= count and own < count and ArmsKept.givable(c, item, held, t.steps) < count then
     local why = "place: no " .. item .. " to give but her own arms"
     common.fail_step(cid, active, why, step_cause.short(item, count))
+    return true
+  end
+  local lacked, cause = load_lacked(c, t, step)
+  if lacked then
+    common.fail_step(cid, active, lacked, cause)
     return true
   end
   -- (the whole plan's bounds: a piece must not close her in them -- escape.lua, rule 93)

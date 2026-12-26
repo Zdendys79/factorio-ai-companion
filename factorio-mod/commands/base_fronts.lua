@@ -2,32 +2,54 @@
 --
 -- Why: a nest the pollution reaches sends a wave soon. It comes at the base where its way ends: at the
 -- building nearest the nest as long as nothing else is known, and where that nest's waves were seen to
--- strike. A turret stands for every side it reaches, so its magazine is the one those sides are reckoned
--- with, whatever nest lies nearest to it.
+-- strike. What sent a wave sends the next one, whether anybody saw the nest or not: a side known by its open
+-- attack alone was forgotten as that one closed, no turret there. A turret stands for every side it reaches,
+-- so its magazine is the one those sides are reckoned with, whatever nest lies nearest to it.
 -- What:
 -- - list(surface) -> how many chunks of seen nests the pollution reaches or nears within FRONT, and the
--- fronts, one {x, y, ex, ey, turrets, needs, least, magazine, research, waves} each: the nest, the base's
--- building of that side (ex, ey), the turrets that guard it and those it needs against that nest with the
--- rounds in them and once they fire the magazine they are to (guard_need.guard_of), that magazine, what makes
--- even that one hurt the crowd and how many waves the nest was seen to send (nest_waves.lua). A nest's
--- sides are the building nearest it, for each of its chunks the pollution nears, and the building nearest
--- the first hit of each of its waves, one a chunk of the base. The base's turrets are no side: a group
--- would move its own side outward;
+-- fronts, one {x, y, ex, ey, turrets, loaded, needs, least, magazine, research, waves} each: the nest, the
+-- base's building of that side (ex, ey), the turrets that guard it, how many of them had their first load,
+-- those it needs against that nest with the rounds in them and once they fire the magazine they are to
+-- (guard_need.guard_of), that magazine, what makes even that one hurt the crowd and how many waves the nest
+-- was seen to send (nest_waves.lua). A nest's
+-- sides are the building nearest the first hit of each of its waves, one a chunk of the base, the latest
+-- struck first, then the building nearest it, for each of its chunks the pollution nears: the order its
+-- wall goes to them (factorio-ai defence_sides.asking). All of them name the nest by one structure of it
+-- (named). A nest that sent waves has its fronts wherever the pollution is. A wave whose nest is not known
+-- yet (nest_waves.lua) has its own, one a chunk where it struck first, named by its first hit and told with
+-- its number (wave: its attacks tell the same, attack_book.lua), their need the one asked at that place
+-- (asked_at), until its nest is known and has them. A nest nobody saw that absorbs the base's pollution
+-- (pollution_wave.unseen_nest) sends its wave within minutes, sooner than a look finds it and a group stands:
+-- it has one front (unseen = true) at the side toward the nearest ground nobody saw beside the polluted one,
+-- until it is seen. None before the first research from packs (AFTER): the opening's plates and hands go into
+-- that, her look alone into the nest. The base's turrets are no side: a group would move its own side
+-- outward;
+-- - nearest(surface, p) -> the side of the base toward the seen spawner nearest `p`, {x, y, turrets} (the
+--   base's building there, the turrets that guard it), or nil: none seen, or nothing stands -- where
+--   turrets go before any front is known;
+-- - works(surface) -> the places her burner units mine at, {x, y, turrets (that guard it)}, one for all
+--   within a turret's reach of it: a deposit without a line, so without a line's guard ring, is guarded too;
+-- - faces(si, part) -> the front of the last list the nest of the seen structure `part` on surface `si` has
+--   (its book entry), or nil;
 -- - asked_at(surface, p, fired) -> the need of the place `p` of the base with turrets firing `fired`, as
 --   guard_need.of_nest tells it ({turrets, magazine, research}): the most turrets and the strongest magazine
 --   any nest it faces asks -- the nest of each front of the last list and of each wave (nest_waves.struck)
---   whose side a turret at `p` reaches, else the seen nest nearest to `p`; nil for what is not known. The
+--   whose side a turret at `p` reaches, else the seen spawner nearest to `p`; nil for what is not known. The
 --   one answer for an attacked side (attack_book.lua) and for the turrets that guard it
 --   (upkeep_turret.lua loads that magazine; factorio-ai defence_sides.py has the research done).
--- storage.base_fronts = {{surface, x, y (the side), nest = {x, y}}}: the last list's.
+-- storage.base_fronts = {{surface, x, y (the side), nest = {x, y}, waves}}: the last list's of known nests.
 local u = require("commands.init")
 local arms_kept = require("commands.arms_kept")
+local CENTRE = require("commands.cleared_tally").CENTRE
 local chunk_key = require("commands.map_keys").chunk_key
 local guard_need = require("commands.guard_need")
 local nest_book = require("commands.nest_book")
 local nest_waves = require("commands.nest_waves")
+local pollution_wave = require("commands.pollution_wave")
 
 local M = {}
+
+local AFTER = "automation" -- the research that ends the opening
 
 M.FRONT = 64 -- tiles: a nest this near the pollution's edge (two chunks) is reached within minutes
 
@@ -55,9 +77,36 @@ local function edge_toward(surface, x, y)
   return best
 end
 
--- The side of the base nearest `place` as a front of the nest at `at`, which sent `waves`, added to `fronts`
--- once a chunk of `taken`, its place's and its building's.
-local function add(fronts, taken, surface, at, place, waves)
+-- Whether one of `places` lies within `reach` of `p`.
+local function any_within(places, p, reach)
+  for _, place in ipairs(places) do
+    if u.distance(place, p) <= reach then
+      return true
+    end
+  end
+  return false
+end
+
+-- The structure a nest of the records `parts` is named by: the one booked first, so its fronts keep one name
+-- while it stands, whichever of its chunks the pollution reaches.
+local function named(parts)
+  local first = parts[1]
+  for _, part in ipairs(parts) do
+    first = part.unit < first.unit and part or first
+  end
+  return first
+end
+
+function M.nearest(surface, p)
+  local spawner = nest_book.closest(surface.index, p, nest_book.SPAWNER)
+  local edge = spawner and edge_toward(surface, spawner.x, spawner.y)
+  return edge and { x = edge.x, y = edge.y, turrets = (guard_need.guards_at(surface, edge)) } or nil
+end
+
+-- The side of the base nearest `place` as a front of `source`, {x, y, waves (how many it sent), need(fired)
+-- (its need with turrets firing `fired`)}, added to `fronts` once a chunk of `taken`, its place's and its
+-- building's; its number (`wave`) or `unseen` told with it: its nest not known.
+local function add(fronts, taken, surface, source, place)
   local chunk = chunk_key(place.x, place.y)
   local edge = not taken[chunk] and edge_toward(surface, place.x, place.y)
   if not edge then
@@ -69,11 +118,11 @@ local function add(fronts, taken, surface, at, place, waves)
   if told then
     return
   end
-  local side = { x = at.x, y = at.y, ex = edge.x, ey = edge.y, waves = waves }
-  local guards, need = guard_need.guard_of(surface, edge, function(fired)
-    return guard_need.of_nest(surface, at, fired)
-  end)
-  side.turrets, side.needs, side.least = guards, need.turrets, need.least
+  local side = { x = source.x, y = source.y, ex = edge.x, ey = edge.y }
+  side.waves, side.wave, side.unseen = source.waves, source.wave, source.unseen
+  local guards, need = guard_need.guard_of(surface, edge, source.need)
+  side.turrets, side.loaded = guards, need.loaded
+  side.needs, side.least = need.turrets, need.least
   side.magazine, side.research = need.magazine, need.research
   fronts[#fronts + 1] = side
 end
@@ -86,14 +135,47 @@ local function add_nest(fronts, sides, surface, at)
     sides[part.unit] = taken
   end
   local sent, firsts = nest_waves.sent(surface.index, parts)
-  add(fronts, taken, surface, at, edge_toward(surface, at.x, at.y) or at, sent)
+  local nest = named(parts)
+  local source = { x = nest.x, y = nest.y, waves = sent }
+  function source.need(fired)
+    return guard_need.of_nest(surface, nest, fired)
+  end
   for _, first in ipairs(firsts) do
-    add(fronts, taken, surface, at, first, sent)
+    add(fronts, taken, surface, source, first)
+  end
+  add(fronts, taken, surface, source, edge_toward(surface, at.x, at.y) or at)
+end
+
+-- The fronts of the `waves` whose nest is not known yet added to `fronts` (module header).
+local function add_unknown(fronts, surface, waves)
+  local taken = {}
+  for _, wave in ipairs(waves) do
+    for _, first in ipairs(nest_waves.firsts(wave)) do
+      local source = { x = wave.hits[1].x, y = wave.hits[1].y, waves = wave.count or 1, wave = wave.id }
+      function source.need(fired)
+        return M.asked_at(surface, first, fired)
+      end
+      add(fronts, taken, surface, source, first)
+    end
   end
 end
 
+-- The front of the nest nobody saw that absorbs the pollution added to `fronts` (module header).
+local function add_unseen(fronts, surface)
+  local hole = pollution_wave.clouded(surface, CENTRE)[1]
+  if not (hole and game.forces.player.technologies[AFTER].researched) then
+    return
+  end
+  local place = { x = hole.cx * 32 + 16, y = hole.cy * 32 + 16 }
+  local source = { x = place.x, y = place.y, waves = 0, unseen = true }
+  function source.need(fired)
+    return guard_need.of_unseen(surface, fired)
+  end
+  add(fronts, {}, surface, source, place)
+end
+
 function M.list(surface)
-  local count, fronts, sides = 0, {}, {}
+  local count, fronts, sides, unknown = 0, {}, {}, {}
   for _, chunk in pairs((storage.nest_book or {})[surface.index] or {}) do
     local _, at = next(chunk)
     if at and polluted_near(surface, at) then
@@ -101,12 +183,45 @@ function M.list(surface)
       add_nest(fronts, sides, surface, at)
     end
   end
+  for _, wave in ipairs(nest_waves.struck(surface.index, CENTRE, math.huge)) do
+    local at = nest_waves.nest_of(wave)
+    if at then
+      add_nest(fronts, sides, surface, at)
+    else
+      unknown[#unknown + 1] = wave
+    end
+  end
   storage.base_fronts = {}
   for i, front in ipairs(fronts) do
     local nest = { x = front.x, y = front.y }
-    storage.base_fronts[i] = { surface = surface.index, x = front.ex, y = front.ey, nest = nest }
+    storage.base_fronts[i] =
+      { surface = surface.index, x = front.ex, y = front.ey, nest = nest, waves = front.waves }
   end
+  add_unknown(fronts, surface, unknown)
+  add_unseen(fronts, surface)
   return count, fronts
+end
+
+function M.works(surface)
+  local places, reach = {}, guard_need.reach()
+  for _, entry in pairs((storage.base_map or {}).entries or {}) do
+    local mines = entry.type == "mining-drill" and entry.surface == surface.index
+    if mines and prototypes.entity[entry.name].burner_prototype and not any_within(places, entry, reach) then
+      places[#places + 1] = { x = entry.x, y = entry.y, turrets = (guard_need.guards_at(surface, entry)) }
+    end
+  end
+  return places
+end
+
+function M.faces(si, part)
+  for _, member in ipairs(nest_book.members(si, part) or {}) do
+    for _, front in ipairs(storage.base_fronts or {}) do
+      if front.surface == si and front.nest.x == member.x and front.nest.y == member.y then
+        return front
+      end
+    end
+  end
+  return nil
 end
 
 -- The nests (their places) and the waves a guard at `p` faces (asked_at): two lists, empty with none known.
@@ -119,7 +234,7 @@ local function faced(surface, p)
   end
   local waves = nest_waves.struck(surface.index, p, reach)
   if #nests + #waves == 0 then
-    nests[1] = nest_book.closest(surface.index, p)
+    nests[1] = nest_book.closest(surface.index, p, nest_book.SPAWNER)
   end
   return nests, waves
 end

@@ -9,7 +9,8 @@
 -- The caller keeps one state table per footprint (`st`, a fresh {} for each) and calls
 -- M.step every cycle while it answers "busy"; "done" means nothing is left that can be
 -- cleared (an obstacle she cannot reach or cannot mine -- a full inventory -- is
--- skipped after a bound, so the build then fails its collision check as before).
+-- skipped after a bound, so the build then fails its collision check as before). A caller that
+-- ends or leaves the clearing before "done" stops it by commands/job_release.lua.
 local u = require("commands.init")
 local Surplus = require("commands.upkeep_surplus")
 local Room = require("commands.upkeep_room")
@@ -22,6 +23,7 @@ local hand_mining = require("commands.hand_mining")
 local clearable = require("commands.clearable")
 local felling = require("commands.felling")
 local ground_pick = require("commands.ground_pick")
+local machine_fill = require("commands.machine_fill")
 
 local M = {}
 
@@ -34,10 +36,10 @@ M.STUCK_REACH = 3.1
 -- the longest she mines from the stuck spot (a tree ~66 ticks; a build's no-progress
 -- backstop pauses while she mines -- queues_core.update_stale)
 M.STUCK_MINE_TICKS = 150
--- a walk that moves her less than STUCK_MOVE tiles this long: she tries from here, then leaves
--- the obstacle
+-- a walk that brings her no NEARER_TILES nearer to the obstacle this long: she tries from here, then
+-- leaves the obstacle
 M.PATH_STUCK_TICKS = 200
-M.STUCK_MOVE = 0.3
+local NEARER_TILES = 0.3
 local key = clearable.key
 
 -- The entity's collision box on the build's direction, padded by half a tile (the area
@@ -143,12 +145,9 @@ end
 
 -- `offer.count` of `offer.item` from her inventory into the chest `offer.box` in her reach: how many
 -- went in.
-local function put_away(e, offer)
+local function put_away(c, offer)
   local chest = offer.box
-  local put = chest.insert({ name = offer.item, count = offer.count })
-  if put > 0 then
-    e.remove_item({ name = offer.item, count = put })
-  end
+  local put = machine_fill.put(c, chest, offer.item, offer.count) or 0
   local text = "clearing: her inventory was full -- %d %s put into the chest at (%.1f,%.1f)"
   u.log_error(string.format(text, put, offer.item, chest.position.x, chest.position.y), "clearing")
   return put
@@ -186,7 +185,7 @@ local function make_room(cid, c, st)
   if not offer.box then
     return "busy" -- (Python asked: she waits, bounded by ROOM_TICKS again)
   end
-  if put_away(e, offer) == 0 then
+  if put_away(c, offer) == 0 then
     return "busy" -- (a full chest keeps the ROOM_TICKS clock running)
   end
   st.room_since = nil
@@ -232,7 +231,7 @@ local function take_target(st, best)
   if st.target ~= best then
     st.target, st.mining = best, nil
     st.walk, st.reach_ext = nil, nil
-    st.path_ticks = nil
+    st.path_gap = nil
     st.started = game.tick
   end
 end
@@ -263,21 +262,22 @@ local function walks_to_stand(cid, st, e)
 end
 
 -- Why: a walk that gets her no nearer is left sooner than the no-progress backstop of the queues and
--- the lay (queues_core.UNIVERSAL_STALE_TICKS), which would fail the whole build. What: whether her body
--- `e` stood where it is for PATH_STUCK_TICKS of her walk; the time she waits for its route or fells what
--- stands in its way is none of it.
-local function walk_stuck(cid, st, e)
-  local p = e.position
+-- the lay (queues_core.UNIVERSAL_STALE_TICKS), which would fail the whole build; and steps to and fro
+-- before the obstacle are no way made. What: whether she, `gap` tiles from the target now, came no
+-- nearer to it than she was before (st.path_gap) for PATH_STUCK_TICKS of her walk and what its route
+-- leads round (init.lua walk_grace); the time she waits for the route or fells what stands in its way
+-- is none of it.
+local function walk_stuck(cid, st, e, gap)
   -- (no ticks counted yet: a new target)
-  if not st.path_ticks or u.distance(st.path_pos, p) >= M.STUCK_MOVE then
-    st.path_pos, st.path_ticks = { x = p.x, y = p.y }, 0
+  if not st.path_gap or gap <= st.path_gap - NEARER_TILES then
+    st.path_gap, st.path_ticks = gap, 0
     return false
   end
   local walk = walks.get(cid)
   if not (walk and walk.path_pending) and not e.mining_state.mining then
     st.path_ticks = st.path_ticks + u.WALK_UPDATE_TICKS
   end
-  return st.path_ticks >= M.PATH_STUCK_TICKS
+  return st.path_ticks >= M.PATH_STUCK_TICKS + u.walk_grace(cid)
 end
 
 -- She walks closer to `best`, `best_d` tiles off at `spot`; it is left after WALK_TICKS, or once her walk
@@ -285,15 +285,15 @@ end
 -- @return string "busy"
 local function walk_closer(cid, c, st, best, spot, best_d, waited)
   local late = waited >= M.WALK_TICKS and string.format("not reached in %d ticks", waited) or nil
-  local stuck = not late and walk_stuck(cid, st, c.entity)
-  local why = late or stuck and string.format("the walk got her no nearer in %d ticks", M.PATH_STUCK_TICKS)
+  local stuck = not late and walk_stuck(cid, st, c.entity, best_d)
+  local why = late or stuck and string.format("the walk got her no nearer in %d ticks", st.path_ticks)
   if not why then
     path_to(cid, st, c.entity.position, spot, best_d)
     st.walking = true
     return "busy"
   end
   stand_down(cid, c, st)
-  st.walk, st.path_ticks = nil, nil
+  st.walk, st.path_gap = nil, nil
   if stuck and best_d <= M.STUCK_REACH and not st.reach_ext then
     -- (the engine mines a tree from its selection box, a little farther than REACH)
     st.reach_ext = true
@@ -315,12 +315,16 @@ local function walk_closer(cid, c, st, best, spot, best_d, waited)
 end
 
 -- A loose item within reach: picked up (instant in the game too); one that does not fit whole is
--- left, her inventory is full.
+-- left, her inventory is full (told).
 local function pick_up(e, st, best)
   local _, gone = ground_pick.take(e.get_main_inventory(), best)
-  if not gone then
-    st.skip[key(best)] = true
+  if gone then
+    return
   end
+  st.skip[key(best)] = true
+  local text = "clearing: %d %s at (%.1f,%.1f) left on the ground: her inventory is full"
+  local at = best.position
+  u.log_error(string.format(text, best.stack.count, best.stack.name, at.x, at.y), "clearing")
 end
 
 -- The clearing's cycle of mining `best` from `spot` (from the stuck spot only a while: the task
@@ -428,17 +432,6 @@ function M.step_target(cid, c, st, target)
     return "done"
   end
   return work(cid, c, st, target)
-end
-
--- Her mining stops at once, and her walk when it is the clearing's own or one the job `by` set (its
--- setter's name in commands/walk.lua): a task, a build or a lay that ends or is cancelled
--- mid-clearing, which nothing else resets. Her walk of any other job -- a fight that took her
--- meanwhile -- goes on.
-function M.release(cid, c, by)
-  hand_mining.stop(cid, c.entity)
-  if walks.stop_of(cid, "clearing") or walks.stop_of(cid, by) then
-    walks.still(c.entity)
-  end
 end
 
 return M

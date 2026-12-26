@@ -5,6 +5,7 @@
 -- What:
 -- - is_chemical(name): whether the item is a fuel of the burners the upkeep serves (all of them burn
 --   chemical fuel) -- for a source judged with no burner at hand;
+-- - names(): all those fuels, in one order (read once: the prototypes never change in a game);
 -- - burns(entity, name): whether `entity`'s own burner burns the item;
 -- - energy(inventory): the joules an inventory holds as fuel (nil: none).
 local M = {}
@@ -27,6 +28,22 @@ end
 
 function M.is_chemical(name)
   return is_fuel_of(name, CHEMICAL)
+end
+
+local names
+
+function M.names()
+  if names then
+    return names
+  end
+  names = {}
+  for name in pairs(prototypes.item) do
+    if M.is_chemical(name) then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  return names
 end
 
 function M.burns(entity, name)

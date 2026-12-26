@@ -10,11 +10,13 @@
 --   party(group, ways, cannot, why, judge) -- the whole group when every member has a way and it
 --                                        wins (judge); else why not: while one companion has no
 --                                        way the others wait for her, however strong (P28: as one
---                                        group, never one alone) -- a lone survivor goes alone
+--                                        group, never one alone), and a lone one goes to none (alone)
+--   alone(group)                       -- why so few companions attack nothing, or nil: TOGETHER at least
 --   reroute(order, group)              -- the order's ways renewed to its moved gather point, or why
 --                                        not and the member with none
 --   ways(group, base, gather, walk)   -- each member's way to the gather point (straight, round
---                                        one danger, or home first) for a walk of `walk`'s purpose
+--                                        one danger, home first, or out of the order's own nest
+--                                        round it) for a walk of `walk`'s purpose
 --                                        (combat_flight.bars), who has none, and why; a member's
 --                                        way from her place `at`, where the caller asks of one
 --   gather_walk(place, parts)          -- a clearing's gather walk: the order's own units -- its
@@ -51,40 +53,32 @@
 --                                        way left now (asked again at the next look), or the
 --                                        pathfinder's route refused ({x, y} points from where she
 --                                        stood: refused while it enters a keep-off)
---   unsafe(group, target)              -- why a member is not safe to take an order now ("busy:
---                                        #cid flees" -- units or a wave, not a structure
---                                        (combat_threat.FLIGHT_FROM) nor the target's own
---                                        units -- or fights, "busy: #cid has N units in her
---                                        watch" beyond the target's own),
---                                        or her research packs go into a lab first ("busy: #cid
---                                        fills a lab": her lab fill her active step, within its
---                                        walk's bound -- a clearing never holds the base's
---                                        research), or nil: it waits
---   parts_of(e, members)               -- the structures a fight with the nest `members` meets
+--   unsafe, busy                       -- commands/nest_busy.lua's
+--   parts_of(e, members)               -- the structures a fight with the nest `members` meets from where
+--                                        a companion's gun reaches it (`e`: the body of one)
 --   nest_area(parts, x, y)             -- the nest's own units' area: its farthest structure plus
 --                                        her watch ({x, y, radius}): the one area the order's
 --                                        judge, its limit and its fight count its units in
---   busy(group, target)                -- unsafe bounded: "busy" for BUSY_BOUND_TICKS, past it
---                                        "unsafe: ..." with a [HOLD FAULT] line once
 --   on_its_ground(order, group)        -- whether `group` stands in the very danger of the order's target
 --   its_units(order, group)            -- whether `group` (a flight's threat) is units met within her
 --                                        watch of the order's nest's or camp's danger: its own
 local u = require("commands.init")
+local arms = require("commands.combat_arms")
 local nest_book = require("commands.nest_book")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local numbers = require("commands.combat_numbers")
-local bounded_hold = require("commands.bounded_hold")
 local geometry = require("commands.geometry")
 local ground = require("commands.combat_flight_ground")
 local walks = require("commands.walk")
 local arrival = require("commands.nest_arrival")
+local safe = require("commands.nest_busy")
+local way_out = require("commands.nest_way_out")
 
 local M = {}
 
--- the longest a clearing order waits for its members to be safe ("busy") before each refusal is
--- a failed order ("unsafe"): five game minutes, the run's no-progress window
-M.BUSY_BOUND_TICKS = 18000
+M.unsafe, M.busy, M.BUSY_BOUND_TICKS = safe.unsafe, safe.busy, safe.BUSY_BOUND_TICKS
+local TOGETHER = 2 -- the fewest companions that attack (P28: never one alone)
 M.ALSO = "; also: " -- between the reasons of two members with no way (src/rl/clear_refusal.py)
 
 -- The first point `off` tiles from (cx, cy) toward `base`, moved on toward the base by u.ARRIVE
@@ -159,23 +153,39 @@ function M.order_point(order, e)
   return M.point(order.si, order.parts, order.base, order.back, e, order.turn)
 end
 
+-- Whether the leg `a` -> `b` of member `m` keeps to seen ground off every danger: a walk to a fight
+-- (`fights`) to seen ground alone, since what it goes to stands in its way's end.
+local function leg_clear(m, a, b, fights)
+  if not fights then
+    return flight_way.way_clear(m.e, b, a)
+  end
+  for _, q in ipairs(ground.samples(a, b)) do
+    if not flight_way.known(m.e, q) then
+      return false
+    end
+  end
+  return true
+end
+
 -- Why the straight leg `a` -> `b` of member `m` is refused, or nil: it comes nearer to a seen
 -- structure or a booked group that bars her walk (m.walk: combat_flight.bars) within its keep-off
 -- (the one it enters is the second answer); or, from a member farther from the base than her
--- watch beyond the gather point (`far`), it crosses unseen ground, or any booked group's sight: the
--- order's own camp too, which only a walk from the base has behind its gather point.
+-- watch beyond the gather point (`far`), it is not leg_clear, or enters any booked group's sight: the
+-- order's own camp too, which only a walk from the base has behind its gather point -- a walk to a
+-- fight alone is not barred by what it goes to.
 local function leg_why(m, a, b, far)
   local rec = flight_way.way_enters(m.e, { a, b }, m.walk)
   if rec then
     local text = "way: #%d at (%.0f,%.0f): her way enters the reach of %s at (%.0f,%.0f)"
     return string.format(text, m.cid, a.x, a.y, rec.name, rec.x, rec.y), rec
   end
-  local group = far and flight_way.way_enters(m.e, { a, b })
+  local fights = m.walk ~= nil and m.walk.purpose == "fight"
+  local group = far and not fights and flight_way.way_enters(m.e, { a, b })
   if group then
     local text = "far: #%d at (%.0f,%.0f): her way enters the reach of %s at (%.0f,%.0f)"
     return string.format(text, m.cid, a.x, a.y, group.name, group.x, group.y), group
   end
-  if far and not flight_way.way_clear(m.e, b, a) then
+  if far and not leg_clear(m, a, b, fights) then
     local text = "far: #%d at (%.0f,%.0f): her way crosses a seen nest's danger or unseen ground"
     return string.format(text, m.cid, a.x, a.y)
   end
@@ -187,14 +197,16 @@ function M.detours(e, a, b, rec)
 end
 
 -- A known waypoint off the danger `rec` on the leg `a` -> `b` for her body `e` from which both
--- legs are clear (`clear(from, to)`), or nil.
+-- legs are clear (`clear(from, to)`), that of the shortest way of them, or nil.
 function M.detour_off(e, a, b, rec, clear)
+  local best, shortest = nil, math.huge
   for _, w in ipairs(M.detours(e, a, b, rec)) do
-    if flight_way.known(e, w) and clear(a, w) and clear(w, b) then
-      return w
+    local tiles = u.distance(a, w) + u.distance(w, b)
+    if tiles < shortest and flight_way.known(e, w) and clear(a, w) and clear(w, b) then
+      best, shortest = w, tiles
     end
   end
-  return nil
+  return best
 end
 
 function M.round_nests(e, points)
@@ -246,7 +258,8 @@ function M.way_back(cid, e, from, to)
 end
 
 -- The waypoints of member `m`'s way to the gather point, the gather point last: straight or round
--- one danger (way), else home first (the base, each leg so) -- or nil and why not.
+-- one danger (way), else home first (the base, each leg so), else out of the order's own nest she
+-- stands in and round it (nest_way_out) -- or nil and why not.
 local function member_way(m, base, gather)
   local p = m.at or m.e.position
   local far = u.distance(p, base) > u.distance(gather, base) + threat.WATCH
@@ -258,7 +271,8 @@ local function member_way(m, base, gather)
   local home = way(m, p, base, far)
   local on = home and way(m, base, gather, false)
   if not on then
-    return nil, why
+    local out = way_out.points(m, gather)
+    return out, not out and why or nil
   end
   home[#home + 1] = base
   for _, w in ipairs(on) do
@@ -285,12 +299,20 @@ function M.ways(group, base, gather, walk)
   return ways, cannot, #whys > 0 and table.concat(whys, M.ALSO) or nil
 end
 
--- The structures a fight of hers `e` with the nest `members` meets: one of another nest whose reach covers
--- this one's fight is fought and judged too.
+-- The structures a fight of the group with the nest `members` meets: one of another nest whose reach covers
+-- ground a companion shoots this one from, the longest gun of theirs counted -- one of them may have no round
+-- left --, is fought and judged too, with the worms that reach it (nest_book.fight_parts); any other stays a
+-- keep-off of their walks.
 function M.parts_of(e, members)
+  local range = 0
+  for cid in pairs(storage.companions or {}) do
+    local body = u.body(cid)
+    local nums = body and select(2, arms.armed(body))
+    range = math.max(range, nums and nums.range or 0)
+  end
   return nest_book.fight_parts(e.surface.index, members, function(rec)
     return threat.structure_reach(rec.name, e)
-  end, threat.widest_reach(e))
+  end, threat.widest_reach(e), range)
 end
 
 -- The nest at (x, y) as the area its own units keep to: round its farthest structure of `parts`,
@@ -305,7 +327,8 @@ function M.gather_walk(place, parts)
   for _, rec in ipairs(parts or {}) do
     radius = math.max(radius, u.distance(rec, place) + numbers.danger(rec.name))
   end
-  return { purpose = "gather", own = { x = place.x, y = place.y, radius = radius, id = place.id } }
+  local own = { x = place.x, y = place.y, radius = radius, id = place.id, parts = parts }
+  return { purpose = "gather", own = own }
 end
 
 -- The walk of `order`'s ways (combat_flight.bars): its own (a home or fight walk of her defence,
@@ -314,109 +337,23 @@ function M.walk_of(order)
   return order.walk or M.gather_walk(order.camp or order, not order.camp and order.parts or nil)
 end
 
--- The states of her combat loop an order never takes her out of (commands/combat_loop.lua).
-local FIGHTING = { flee = true, engage = true }
-
--- Whether her loop's record `rec` holds her in a fight the order waits for: a flight or an
--- engagement -- but a step aside off a structure (combat_threat.FLIGHT_FROM: the order's ways
--- keep off them) or a flight from the target's own units (the group she fled from stood within `own` of
--- the target: the units the order's judge counts -- a camp on the base is fled from at every step
--- near it, and its clearing never waits for that).
-local function fights(rec, target, own)
-  if not (rec and FIGHTING[rec.state]) then
-    return false
-  end
-  local flight = rec.state == "flee" and rec.flight
-  if flight and threat.FLIGHT_FROM[flight.why] == "structure" then
-    return false
-  end
-  local from = flight and flight.threat
-  return not (from and u.distance(from, target) <= own)
-end
-
--- The units in member `m`'s watch beyond `own` of the target (the target's own: the judge's).
-local function outside_units(m, target, own)
-  local count = 0
-  local near = { position = m.e.position, radius = threat.WATCH, type = "unit", force = "enemy" }
-  for _, unit in pairs(m.e.surface.find_entities_filtered(near)) do
-    if u.distance(unit.position, target) > own then
-      count = count + 1
-    end
-  end
-  return count
-end
-
--- Whether member `cid` is filling a lab now: her lab fill (the research packs she carries a
--- powered lab has room for) is her active step, not held by a fight, within its walk's own bound
--- (its approach deadline; an insert acts at once) -- the packs go in before she leaves on a
--- clearing; a fill not running now holds no clearing. The fill's record
--- (storage.upkeep.lab_fill.tasks, commands/upkeep_lab_fill.lua) is read, not its module: that one
--- carries the whole upkeep.
-local function fills_lab(cid)
-  local fills = storage.upkeep and storage.upkeep.lab_fill
-  local task_id = fills and fills.tasks[cid]
-  local step = task_id and storage.active_step and storage.active_step[cid]
-  if not (step and step.task_id == task_id) or (storage.held_step and storage.held_step[cid] == task_id) then
-    return false
-  end
-  local task = storage.tasks and storage.tasks[task_id]
-  return task ~= nil and task.status == "active"
-    and not (step.state == "walking" and game.tick > step.approach_deadline + u.walk_grace(cid))
-end
-
-function M.unsafe(group, target)
-  local own = math.max(threat.WATCH, target.radius or 0)
-  for _, m in ipairs(group) do
-    if fills_lab(m.cid) then
-      return string.format("busy: #%d fills a lab with her research packs first", m.cid)
-    end
-    local rec = storage.combat_loop and storage.combat_loop[m.cid]
-    if fights(rec, target, own) then
-      return string.format("busy: #%d %s", m.cid, rec.state == "flee" and "flees" or "fights")
-    end
-    local count = outside_units(m, target, own)
-    if count > 0 then
-      return string.format("busy: #%d has %d units in her watch", m.cid, count)
-    end
-  end
-  return nil
-end
-
--- Why the group is not safe to take an order of `target` now (unsafe), bounded: refused "busy"
--- since its first refusal for that target (storage.clear_busy, keyed by the target: a camp's id,
--- a nest's place) for BUSY_BOUND_TICKS, past it "unsafe: ..." -- a failed order the controller
--- counts and Python books, so no row of the watch -- with a [HOLD FAULT] line once; a target's
--- entry drops once every member is safe for it, and any entry past four bounds.
-function M.busy(group, target)
-  local why = M.unsafe(group, target)
-  storage.clear_busy = storage.clear_busy or {}
-  local books = storage.clear_busy
-  for k, entry in pairs(books) do
-    if game.tick - entry.since > 4 * M.BUSY_BOUND_TICKS then
-      books[k] = nil
-    end
-  end
-  local key = target.id and ("camp#" .. target.id) or string.format("%.0f,%.0f", target.x, target.y)
-  if not why then
-    books[key] = nil
+function M.alone(group)
+  if #group >= TOGETHER then
     return nil
   end
-  books[key] = books[key] or { since = game.tick, told = false }
-  local book = books[key]
-  local held = game.tick - book.since
-  if held < M.BUSY_BOUND_TICKS then
-    return why
-  end
-  bounded_hold.fault_once(book, "clearing", why .. " held the order", held, M.BUSY_BOUND_TICKS,
-    "each refusal is a failed order now")
-  return string.format("unsafe: %s past its bound (%d ticks)", why, held)
+  return string.format("alone: %d companion(s), at least %d attack together", #group, TOGETHER)
 end
 
--- Who goes on a clearing: the whole `group`, when `judge(group)` -- nil, or why not, then its answers --
--- finds it winning and every member has a way (`ways`, `cannot`, `why`: M.ways'). {group, ways} and the
--- judge's answers, or nil, why not and what a member lacks for it (the judge's step_cause.need): a fight the
--- whole group loses is that reason alone, for nobody's way home would send the order out.
+-- Who goes on a clearing: the whole `group`, never one alone (alone), when `judge(group)` -- nil, or why not,
+-- then its answers -- finds it winning and every member has a way (`ways`, `cannot`, `why`: M.ways').
+-- {group, ways} and the judge's answers, or nil, why not and what a member lacks for it (the judge's
+-- step_cause.need): a fight the whole group loses is that reason alone, for nobody's way home would send the
+-- order out.
 function M.party(group, ways, cannot, why, judge)
+  local alone = M.alone(group)
+  if alone then
+    return nil, alone
+  end
   if #cannot == #group then
     return nil, why
   end
@@ -488,14 +425,33 @@ local function rerouted(cid, e, order, points, goal, rec)
   end
   order.detours[cid] = used + 1
   table.insert(points, 1, w)
+  points.out = nil -- (no straight way passes the one she walks round that danger by)
   return true
 end
 
--- Member `cid`'s way (order.ways, its waypoints reached dropped) from where she stands, planned
+-- The waypoints `points` of member `m` on her way out of the nest and round it (nest_way_out) before the last
+-- one she walks straight to from where she stands dropped: a flight or a fight led her on, and back to the
+-- first of them she would never arrive.
+local function cut_short(m, points)
+  if not points.out then
+    return
+  end
+  for i = #points, 2, -1 do
+    if not leg_why(m, m.e.position, points[i], true) then
+      for _ = 1, i - 1 do
+        table.remove(points, 1)
+      end
+      return
+    end
+  end
+end
+
+-- Member `cid`'s way (order.ways, its waypoints reached or passed dropped) from where she stands, planned
 -- anew (member_way) once it enters a keep-off that bars her walk (walk_of: combat_flight.bars) --
 -- a group booked on it meanwhile, or one on its way that came onto it: the one place every walk
 -- of an order looks at it, every look. With no way round a group on its way, a gather walk waits
--- for it (`true` second: the order's deadline bounds the wait); nil and why when no way is left.
+-- for it (`true` second: a wait too long is the order's standstill, planned anew); nil and why when no way
+-- is left.
 local function way_now(cid, e, order)
   order.ways = order.ways or {}
   order.ways[cid] = order.ways[cid] or { order.gather }
@@ -503,16 +459,14 @@ local function way_now(cid, e, order)
   walks.next_point(points, function(point)
     return arrival.reached(cid, e, point)
   end)
-  local ahead = { e.position }
-  for _, p in ipairs(points) do
-    ahead[#ahead + 1] = p
-  end
   local walk = M.walk_of(order)
-  local rec = flight_way.way_enters(e, ahead, walk)
+  local member = { cid = cid, e = e, walk = walk }
+  cut_short(member, points)
+  local rec = way_out.enters(e, points, walk)
   if not rec then
     return points
   end
-  local fresh, why = member_way({ cid = cid, e = e, walk = walk }, order.base, order.gather)
+  local fresh, why = member_way(member, order.base, order.gather)
   if fresh then
     order.ways[cid] = fresh
     return fresh
@@ -541,7 +495,7 @@ function M.move(cid, e, order)
   if ended then
     return nil, string.format("her walk to (%.0f,%.0f) %s", goal.x, goal.y, ended)
   end
-  local refused, rec, route = route_why(cid, e, goal, M.walk_of(order))
+  local refused, rec, route = route_why(cid, e, goal, way_out.walk_to(points, M.walk_of(order)))
   if refused and not (rec and rerouted(cid, e, order, points, goal, rec)) then
     return nil, refused, route
   elseif refused then

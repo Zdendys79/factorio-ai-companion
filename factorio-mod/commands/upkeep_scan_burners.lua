@@ -4,12 +4,12 @@
 -- tasks from. The whole surface, not a radius round her (factorio-ai P4, rule C: the
 -- upkeep is the mod's alone -- the controller fuels nothing, so a burner beyond a radius
 -- would be nobody's); the task pool ranks a far need below a near one. A burner another
--- companion's upkeep task already serves is left to her. Kept apart from upkeep.lua so
--- each file has one job; the upkeep's settings come in as `cfg` (the upkeep module
--- itself).
+-- companion's upkeep task already serves, or a task's own fuel step (commands/open_fills.lua), is
+-- left to it. Kept apart from upkeep.lua so each file has one job; the upkeep's settings come in as
+-- `cfg` (the upkeep module itself).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
-local task_book = require("commands.task_book")
+local open_fills = require("commands.open_fills")
 local F = require("commands.upkeep_feeds")
 local N = require("commands.upkeep_need")
 local Chests = require("commands.upkeep_chests")
@@ -129,38 +129,11 @@ local function mark_giving_way(needs)
   end
 end
 
--- The fuel fills an active task of hers still has to do ([{entity, x, y}]): a build
--- plan's fills come after all its pieces, so a burner it placed already stands, burner
--- and maybe fed with ore, before its fill -- the plan fuels it; served by hand first, its
--- slot would hold her wood and take none of the plan's coal.
-local function pending_fuel_fills(cid)
-  local fills = {}
-  for _, t in task_book.open_of(cid) do
-    for i = t.cursor or 1, #(t.steps or {}) do
-      local step = t.steps[i]
-      if step.type == "insert" and step.x and Fuel.is_chemical(step.item or "") then
-        fills[#fills + 1] = { entity = step.entity, x = step.x, y = step.y }
-      end
-    end
-  end
-  return fills
-end
-
--- Whether a fill of `fills` (pending_fuel_fills) is the burner's own: its entity at its place.
-local function fill_pending(fills, e)
-  for _, f in ipairs(fills) do
-    if f.entity == e.name and u.distance(f, e.position) < 1 then
-      return true
-    end
-  end
-  return false
-end
-
--- Whether the burner is held off after its task failed (upkeep.lua prune, back_off), or another
--- companion's upkeep task serves it.
+-- Whether the burner (or fuel chest) is held off after its task failed (upkeep.lua prune, back_off),
+-- another companion's upkeep task serves it, or its fuel is on its way (open_fills).
 local function is_off(s, e)
   local key = pos_key(e.position)
-  if s.others[key] then
+  if s.others[key] or open_fills.comes(s.fills, e, Fuel.is_chemical) then
     return true
   end
   return back_off.held(s.off, key) ~= nil
@@ -261,22 +234,14 @@ end
 -- (`left`: its seconds of fuel; `answer`: what is done about it).
 local function tell_line_down(s, e, f, left, answer)
   local key = pos_key(e.position)
-  local tag = e.type == "boiler" and "[PLANT FAULT]" or "[UNDERFED]"
-  log_once(
-    "underfed",
-    s.cid,
-    key .. "|" .. answer,
-    UNDERFED_LOG_TICKS,
-    string.format(
-      "%s %s at %s: its supply line delivers nothing (%s), %.0f s of fuel left -- %s",
-      tag,
-      e.name,
-      key,
-      f.why or "no inserter feeds it from a belt",
-      left,
-      answer
-    )
-  )
+  local text = "%s at %s: its supply line delivers nothing (%s), %.0f s of fuel left -- %s"
+  local why = f.why or "no inserter feeds it from a belt"
+  local told = string.format(text, e.name, key, why, left, answer)
+  if e.type == "boiler" then
+    Logs.plant_fault("underfed", s.si, key .. "|" .. answer, UNDERFED_LOG_TICKS, told)
+  else
+    log_once("underfed", s.cid, key .. "|" .. answer, UNDERFED_LOG_TICKS, "[UNDERFED] " .. told)
+  end
 end
 
 -- Whether a coal pair (`partner`: upkeep_feeds.feeds) goes on by itself: one of the two still has fuel,
@@ -334,13 +299,13 @@ local function chest_fed(s, e, f, own_t)
       -- with coal and a dark plant is a fault -- the inserter and the boiler named; with no
       -- belt inserter at its front the side feed alone cannot keep a boiler at full load:
       -- the plant's coal belt along the boilers is what is missing)
-      log_once(
+      Logs.plant_fault(
         "underfed",
-        s.cid,
+        s.si,
         pos_key(e.position),
         UNDERFED_LOG_TICKS,
         string.format(
-          "[PLANT FAULT] boiler at %s: %.0f s of fuel left though its fuel chest at %s "
+          "boiler at %s: %.0f s of fuel left though its fuel chest at %s "
             .. "holds fuel -- its chest's inserter: %s; the boiler: %s; no belt inserter feeds it "
             .. "from the front (its coal belt is missing)",
           pos_key(e.position),
@@ -441,11 +406,10 @@ local function fuel_state(s, e)
   return own_t, k, low
 end
 
--- One burner of the scan judged: its fuel low and no task's fill of it pending, then its
--- feeds (kept or read afresh).
+-- One burner of the scan judged: its fuel low, then its feeds (kept or read afresh).
 local function judge_burner(s, e)
   local own_t, k, low = fuel_state(s, e)
-  if not low or fill_pending(s.fills, e) then
+  if not low then
     return
   end
   if (s.dark and e.type == "boiler") or s.dark_drills[e.unit_number] then -- (upkeep_dark_plant)
@@ -552,15 +516,17 @@ function M.collect(cfg, cid, c, off)
     fill = fill,
     seen_feeds = feeds_book(cfg, cid),
     chests = chests,
-    fills = pending_fuel_fills(cid),
+    fills = open_fills.read(),
     others = Served.by_others(storage.upkeep.tasks or {}, cid),
   }
   s.period = cfg.SCAN_TICKS
-  s.dark, s.dark_drills = Dark.judge(c, cid, plant, s.belt_fed), {}
+  s.dark, s.dark_drills = Dark.judge(c, plant, s.belt_fed), {}
+  local starved = Dark.starved_drills(c, plant, s.belt_fed) -- (judged with the plant)
+  s.promised.sharers = (s.dark and #plant or 0) + #starved
   for _, e in ipairs(plant) do
     judge_burner(s, e)
   end
-  for _, e in ipairs(Dark.starved_drills(c, cid, plant, s.belt_fed)) do -- (judged with the plant)
+  for _, e in ipairs(starved) do
     s.dark_drills[e.unit_number] = true
     judge_burner(s, e)
   end

@@ -5,7 +5,8 @@
 -- everybody else ask is a module of its own, needing nothing.
 -- What: on(rec, si) -- whether the attack `rec` hits surface `si` now: damage dealt, its last hit within
 -- TICKS; hot(si, keep) -- the one of them whose last hit is the newest (of those `keep(rec)` takes, when
--- given), or nil; GAP -- how long after its last hit an attack, and its wave, still goes on.
+-- given), or nil; GAP -- how long after its last hit an attack, and its wave, still goes on; lasts(id) --
+-- whether the attack `id` does.
 local M = {}
 
 M.TICKS = 1200 -- a wave is at the base while its last hit is this recent
@@ -17,6 +18,11 @@ function M.on(rec, si)
     and rec.x1 ~= nil
     and (rec.damage or 0) > 0
     and game.tick - rec.last <= M.TICKS
+end
+
+function M.lasts(id)
+  local rec = ((storage.attack_book or {}).attacks or {})[id]
+  return rec ~= nil and game.tick - rec.last <= M.GAP
 end
 
 function M.hot(si, keep)

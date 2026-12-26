@@ -6,7 +6,9 @@
 -- behind -- is repaired first while she holds a repair pack (commands/nest_backline_repair.lua, the
 -- one repair of every pick-up; P28: before they are picked up). The step's active state is
 -- "removing"; this module polls it.
+local u = require("commands.init")
 local clearing = require("commands.clearing")
+local job_release = require("commands.job_release")
 local repair = require("commands.nest_backline_repair")
 local tools = require("commands.combat_tools")
 local step_cause = require("commands.step_cause")
@@ -49,7 +51,7 @@ function M.tick(cid, c, active)
   then
     return true
   end
-  clearing.release(cid, c)
+  job_release.release(cid, c.entity, "step")
   local ok = not (target and target.valid)
   local st = active.remove_st
   active.remove_target, active.remove_st, active.remove_deadline = nil, nil, nil
@@ -58,9 +60,11 @@ function M.tick(cid, c, active)
     return false, true, nil
   end
   -- (still standing: her inventory could not take it, or she never got to it / it did not
-  -- come down in time -- callers tell the two by the start of the reason)
+  -- come down in time)
   if over or not (st and st.room_failed) and st and next(st.skip or {}) then
-    return false, false, "could not reach: not reached or not mined in time"
+    local left = u.distance(c.entity.position, target.position)
+    return false, false, "could not reach: not reached or not mined in time",
+      step_cause.unreached(target.position, left)
   end
   return false, false, "Cannot remove (inventory full?)", step_cause.no_room(target.name)
 end

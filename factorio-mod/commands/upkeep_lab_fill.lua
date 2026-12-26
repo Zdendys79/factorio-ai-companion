@@ -1,21 +1,19 @@
--- The science packs she carries put into a lab (factorio-ai P8 and P23; the rules refactor's point C:
--- hand feeding is the mod's). Called by the upkeep's scan (commands/upkeep.lua) every SCAN_TICKS for a
--- companion with upkeep on.
+-- The science packs that lie over in her bag put into a lab (factorio-ai P8 and P23; the rules refactor's
+-- point C: hand feeding is the mod's). Called by the upkeep's scan (commands/upkeep.lua) every SCAN_TICKS
+-- for a companion with upkeep on.
 --
--- Why: research never stands still while a powered lab has room and she holds its packs. A fill asked
--- by the controller as a build task ranked below her upkeep's own steps (a coal fetch, a flight) and
--- never got a step; what she carries is the mod's to put where it is used.
+-- Why: the task that makes packs by hand carries them into the labs itself (task_pool_ensure_step); what no
+-- lab took then -- none stood, all were full or closed to her -- is still hers, and research never stands
+-- still while a lab has room and she holds its packs. What she carries is the mod's to put where it is used.
 -- What:
 -- - scan(cid, c, acting, log_once): with no open task of hers, the science packs she holds free (less
 --   what other tasks reserved and the controller holds) go by ONE task of the upkeep's kind -- an insert
---   of one pack kind into the powered lab with room for it (energy above 0, open to her:
---   item_sources; packs only a closed lab would take wait, logged with [WHY]; a lab another companion
---   is about to fill with that kind is hers, these packs wait) that holds the most packs
---   already (a hand-made kind joins the kinds an assembler line feeds it), the nearest on a tie --, at
---   the put-away's priority (upkeep_surplus: doubled every DOUBLING_TICKS) from PRIORITY, counted from
---   the tick her packs first found such a lab and never reset while they do: it wins over every other
---   step within a bound (PRIORITY 3, below the arms' fill, is past a starving burner's need in two
---   doublings, past a dark plant's in three), kept up to date on every scan -- but while a wave hits
+--   of one pack kind into the lab lab_choice picks, as many as it gives it (packs only a lab closed to her
+--   would take wait, logged with [WHY]; a lab another companion is about to fill with that kind is hers,
+--   these packs wait) --, at the put-away's priority (upkeep_surplus: doubled every DOUBLING_TICKS) from
+--   PRIORITY, counted from the tick her packs first found such a lab and never reset while they do: it wins
+--   over every other step within a bound (PRIORITY 3, below the arms' fill, is past a starving burner's need
+--   in two doublings, past a dark plant's in three), kept up to date on every scan -- but while a wave hits
 --   her surface (attack_book.hot) it stays at PRIORITY, below the arms (upkeep_carry.ARMS_PRIORITY):
 --   the base is defended first (P28); with no wave, a turret that wants ammo she holds or can craft
 --   (upkeep_turret.any_dry) holds it there only DRY_BOUND_TICKS from that tick, and never while she
@@ -27,8 +25,7 @@ local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
-local base_map = require("commands.base_map")
-local Sources = require("commands.item_sources")
+local LabChoice = require("commands.lab_choice")
 local Free = require("commands.free_stock")
 local Surplus = require("commands.upkeep_surplus")
 local Carry = require("commands.upkeep_carry")
@@ -44,12 +41,13 @@ M.PRIORITY = Carry.ARMS_PRIORITY - 1 -- (below the arms' fill: the base is defen
 M.DRY_BOUND_TICKS = 7200
 M.NEAR = 10 -- tiles: her reach, within which the packs go in with no walk worth yielding
 local CLOSED_LOG_TICKS = 18000
-M.LOG_BOOKS = { lab_closed = CLOSED_LOG_TICKS } -- (its log book, pruned by commands/upkeep.lua)
+-- its log books, pruned by commands/upkeep.lua
+M.LOG_BOOKS = { lab_closed = CLOSED_LOG_TICKS }
 
 function M.init()
   -- storage.upkeep.lab_fill = {tasks = {[cid] = task_id}, lab = {[cid] = "unit|pack"},
-  --   since = {[cid] = tick her packs first found a lab with room}, backoff = {["unit|pack"] = its
-  --   hold (upkeep_part.hold_off)}}
+  --   since = {[cid] = tick her packs first found a lab with room},
+  --   backoff = {["unit|pack"] = its hold (upkeep_part.hold_off)}}
   return Part.record("lab_fill", { "tasks", "lab", "since", "backoff" })
 end
 
@@ -87,69 +85,33 @@ local function prune(s, cid, c)
   return open
 end
 
--- Whether a lab's input takes another `pack`. Its get_insertable_count ignores the slot each kind has
--- (live: 2000 read with the slot full at 220); can_insert knows the slot, but answers only whether
--- any fit, not how many -- the insert then puts in what fits.
-local function takes(inv, pack)
-  return inv.can_insert({ name = pack, count = 1 })
+-- How much of a pack she may give, asked of her stock once for all the labs of a scan.
+local function free_packs(cid, c)
+  local known = {}
+  return function(pack)
+    known[pack] = known[pack] or Free.free(cid, c, pack, { hold = "all" })
+    return known[pack]
+  end
 end
 
--- The packs a lab's input holds, of every kind.
-local function packs_in(inv)
-  local n = 0
-  for _, it in pairs(inv.get_contents()) do
-    n = n + it.count
-  end
-  return n
-end
-
--- Whether `a` (a lab's {held, distance}) ranks before `b`: more packs held, then nearer.
-local function better(a, b)
-  if not b then
-    return true
-  end
-  if a.held ~= b.held then
-    return a.held > b.held
-  end
-  return a.distance < b.distance
-end
-
--- The best {lab, pack, count} for the packs she holds free (module header), or nil. A pack is
--- what the lab's prototype takes (lab_inputs: the science packs are plain items, no item type
--- marks them). With it, why a lab that would take them is closed to her, or nil, and whether
--- another companion is about to fill one.
+-- The {lab, pack, key, count} for the packs she holds free (lab_choice), those another companion is about
+-- to fill or a failed fill holds off left out, or nil; with it, why a lab that would take them is closed to
+-- her, or nil, and whether another companion is about to fill one.
 local function best_fill(s, c, cid)
-  local e = c.entity
+  local free_of = free_packs(cid, c)
   local others = Served.by_others(s.tasks, cid, function(other)
     return s.lab[other]
   end)
-  local best, closed, served
-  for _, lab in ipairs(base_map.find({ surface = e.surface, force = e.force, type = "lab" })) do
-    local inv = lab.energy > 0 and lab.get_inventory(defines.inventory.lab_input)
-    for _, pack in ipairs(inv and lab.prototype.lab_inputs or {}) do
-      local key = lab.unit_number .. "|" .. pack
-      local free = Free.free(cid, c, pack, { hold = "all" })
-      local room = free > 0 and takes(inv, pack)
-      if room and others[key] then
-        served = true
-      elseif room and not BackOff.held(s.backoff, key) then
-        local cand = {
-          lab = lab,
-          pack = pack,
-          key = key,
-          count = free,
-          held = packs_in(inv),
-          distance = (lab.position.x - e.position.x) ^ 2 + (lab.position.y - e.position.y) ^ 2,
-        }
-        if better(cand, best) then
-          local open, why = Sources.open_place(lab)
-          best = open and cand or best
-          closed = closed or why
-        end
-      end
-    end
+  local served = nil
+  local labs, closed = LabChoice.open(c, free_of, function(key)
+    served = served or others[key]
+    return others[key] or BackOff.held(s.backoff, key)
+  end)
+  local fill, count = LabChoice.best(labs, free_of)
+  if fill then
+    fill.count = count
   end
-  return best, closed, served
+  return fill, closed, served
 end
 
 -- One fill task submitted (module header); a refused submit logged.
@@ -218,7 +180,7 @@ function M.has_tasks(cid)
 end
 
 -- Upkeep switched off: her open task cancelled unless being acted on (its record then kept until it
--- ended); her packs' time forgotten.
+-- ended); her packs' times forgotten.
 function M.stop(cid, acting)
   local s = M.init()
   s.since[cid] = nil

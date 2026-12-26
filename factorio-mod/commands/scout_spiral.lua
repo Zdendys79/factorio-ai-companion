@@ -1,8 +1,8 @@
--- The scout's spiral, walked by the mod itself (factorio-ai docs/second_helper_serine.md, "The
+-- The scout's spiral, walked by the mod itself (factorio-ai docs/second_helper.md, "The
 -- scout"; Zdendys: "spirala je jasne definovany matematicky termin, to si muze resit mod sam.
 -- Pathfinding ma sice obcas potize, ale to neznamena, ze nemuze pokracovat. Kdyz je na cilovem
--- miste voda, pak zkusi dalsi bod. Vodu i utesy Serine obchazi po brehu z vnejsi strany (dal od
--- zakladny).").
+-- miste voda, pak zkusi dalsi bod."; water and cliffs are gone round along the shore, on the side
+-- away from the base).
 --
 -- Why: a waypoint given by the controller came only at a look of its cycle, so the scout stood
 -- at every reached waypoint. What: a companion with the role "scout", her spiral on and no task of the
@@ -25,15 +25,15 @@
 -- the cliffs on their outer side. She never waits for the controller.
 --
 -- The charting's bound (P28: the clearing is part of the charting, outward ring by ring; set by
--- the controller, src/rl/chart_bound.py): "none" -- the spiral goes on; "hold" -- a seen nest
--- inside the ring waits to be cleared: no new waypoint, the spiral kept where it is until the
--- bound lifts; "home" -- a nest within the base's reach stands: held the same, and her combat
--- loop's defence calls her home to guard the base (commands/combat_defend.lua). A camp sitting in
+-- the controller, src/rl/chart_bound.py): "none" -- the spiral goes on; "home" -- a nest within the
+-- base's reach stands: no new waypoint, the spiral kept where it is until the bound lifts, and her
+-- combat loop's defence calls her home to guard the base (commands/combat_defend.lua); "base" -- the base's
+-- first building-up needs her hands: no new waypoint and no call home, she builds from where she stands
+-- wherever a builder may (commands/scout_builds.lua). A camp sitting in
 -- the base holds it the same whatever the bound (combat_defend.camp_in_base: the defence calls her
 -- home for it, and a spiral walking her out again would turn that call on and off at every look).
 -- While she stands in for the base's hand upkeep (commands/upkeep_stand_in.lua) and the restart of a
 -- dead plate is open (commands/dead_restart.lua) she charts nothing: the base's work is hers meanwhile.
--- (Standing in for helpers away or fighting she charts between the chores.)
 -- While it is held she builds for the base (P2; judge_part): called home first (home_recall's call
 -- "charting", made with a way home off every danger, ended with none left: cut off she waits there) she
 -- takes the team's tasks at home (team.lua) from her arrival until the hold ends, whichever it is, and
@@ -45,13 +45,19 @@
 -- one given up is set again only once she was called away or another place is hers.
 --
 -- /fac_scout_spiral <cid> on [cx cy]  -> her spiral on (kept where it was; the centre once)
--- /fac_scout_spiral <cid> bound <none|hold|home> -> the charting's bound set
+-- /fac_scout_spiral <cid> bound <none|home|base> -> the charting's bound set
 -- /fac_scout_spiral <cid> off         -> off, her walk stopped (the controller's own errand)
+-- /fac_scout_spiral <cid> look <first|next> -> off for a look of the controller's at a chunk; `first`: one an
+--                                        attack of the whole group waits for, which no chore of the base
+--                                        cuts into (scout_builds.undisturbed). With `arms`, the magazines she
+--                                        lacks, while she waits at the base for them, as before a waypoint of
+--                                        the spiral (arms_ready.waits): she does not set out yet
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
 --                                         late, water, nest, no_way_home, fled, out, target, bound,
---                                         camp_since: a base camp holds it since that tick,
---                                         asked at this read, her spiral on or off,
---                                         builds: she takes the team's tasks, or has one to finish}
+--                                         camp_since: a base camp holds it since then, asked at each read,
+--                                         restart: a dead plate's restart keeps her at the base's work,
+--                                         builds: she takes the team's tasks, or has one to finish,
+--                                         at_work (scout_builds.at_work), wave (scout_wave.ground)}
 local u = require("commands.init")
 local command_args = require("commands.command_args")
 local seen_map = require("commands.seen_map")
@@ -67,6 +73,7 @@ local StandIn = require("commands.upkeep_stand_in")
 local dead_restart = require("commands.dead_restart")
 local ScoutSurplus = require("commands.scout_surplus")
 local scout_builds = require("commands.scout_builds")
+local scout_wave = require("commands.scout_wave")
 local nest_clear = require("commands.nest_clear")
 local recall = require("commands.home_recall")
 local stranded = require("commands.combat_stranded")
@@ -277,7 +284,7 @@ end
 
 -- A walker with a task: her spiral's own walk stopped, so the pool's dispatch starts the task.
 local function yield_walk(cid, c, s)
-  walks.drop(cid, s.queue, c.entity)
+  walks.stop_of(cid, "charting", c.entity)
   s.target, s.queue, s.post = nil, nil, nil
 end
 
@@ -298,10 +305,18 @@ local function wait_at_post(cid, e, s)
   s.queue = walks.set(cid, { target = { x = post.x, y = post.y }, giveup_enabled = true }, "guard post")
 end
 
+-- The task of `cid` whose last step waits for nothing but her own craft, or nil.
+local function last_craft(cid)
+  local active = (storage.active_step or {})[cid]
+  local t = active and storage.tasks[active.task_id]
+  local crafts = t and active.state == "ensuring" and active.ensuring_kind == "craft"
+  return crafts and (t.cursor or 1) >= #t.steps and active.task_id or nil
+end
+
 -- Her spiral free: her walk judged, else the next waypoint once her magazines are full.
 local function step(cid, c, s)
   local e = c.entity
-  if storage.active_step and storage.active_step[cid] then
+  if storage.active_step and storage.active_step[cid] and not last_craft(cid) then
     return
   end -- (a task of hers runs)
   local q = walks.get(cid)
@@ -322,9 +337,16 @@ local function step(cid, c, s)
   next_waypoint(cid, e, s)
 end
 
--- Whether companion `cid` has a task of the pool still open (her spiral yields to it).
+-- Whether companion `cid` has a task of the pool open that needs her body (her spiral yields to it): one
+-- whose last step only crafts (last_craft) goes on in her crafting queue while she walks.
 local function has_task(cid)
-  return task_book.open_of(cid)() ~= nil
+  local crafts = last_craft(cid)
+  for task_id in task_book.open_of(cid) do
+    if task_id ~= crafts then
+      return true
+    end
+  end
+  return false
 end
 
 -- Whether a camp in the base holds her spiral (module header); the tick it began held in
@@ -349,7 +371,7 @@ end
 local function held_by(cid, c, s)
   if camp_hold(c, s) then
     return "a camp in the base"
-  elseif s.bound == "hold" or s.bound == "home" then
+  elseif s.bound then
     return "the charting's bound " .. s.bound
   end
   return restart_hold(cid) and "a dead plate's restart" or nil
@@ -365,13 +387,14 @@ local function end_part(cid, s)
   end
 end
 
--- Whether companion `cid` may begin to build where her body `e` stands: with her spiral held
--- (`held`) at home, with it free anywhere she can walk home from. (A peaceful map has no danger
--- between her and home, and answers no call.)
-local function may_begin(cid, e, held)
+-- Whether companion `cid` (record `c`) may begin to build where her body stands: with her spiral held
+-- (`held`) at home, with it free, or held for the base's first building-up, anywhere she can walk home
+-- from. (A peaceful map has no danger between her and home, and answers no call.)
+local function may_begin(cid, c, held)
+  local e = c.entity
   if e.surface.peaceful_mode then
     return true
-  elseif held then
+  elseif held and not scout_builds.anywhere(cid, c) then
     return defend.is_home(cid, e)
   end
   return home_from(cid, e, e.position)
@@ -398,7 +421,7 @@ local function judge_part(cid, c, s, held)
     return end_part(cid, s)
   elseif s.builds then
     return
-  elseif may_begin(cid, c.entity, held) then
+  elseif may_begin(cid, c, held) then
     s.builds = true
     recall.clear(cid, CHARTING)
     log(string.format("[ai-companion] scout: #%d builds now -- %s", cid, held or "her due radius is charted"))
@@ -436,13 +459,17 @@ function M.tick()
   end
   for cid, s in pairs(storage.scout_spiral) do
     local c = storage.companions and storage.companions[cid]
-    if s.on and c and combat_loop.guards(c) and u.body(cid) then
+    local walker = c and combat_loop.guards(c)
+    if s.on and walker and u.body(cid) then
       look(cid, c, s)
+    elseif s.queue and u.body(cid) and not walker then
+      yield_walk(cid, c, s) -- (a scout no more: her spiral's walk ends with her part)
     end
   end
 end
 
 local function status(cid, s)
+  local body = u.body(cid)
   return {
     id = cid,
     on = s.on,
@@ -462,14 +489,17 @@ local function status(cid, s)
     target = s.target,
     bound = s.bound or "none",
     camp_since = s.camp_since,
+    restart = restart_hold(cid),
     builds = scout_builds.works(cid),
+    at_work = scout_builds.at_work(cid),
+    wave = body and scout_wave.ground(body.surface),
   }
 end
 
 -- /fac_scout_spiral <cid> on [cx cy]: her spiral on (made with its centre the first time).
 local function spiral_on(id, c, s, w)
   if not combat_loop.guards(c) then
-    u.json_response({ error = "not a scout" })
+    u.error_response("not a scout", "fac_scout_spiral")
     return
   end
   if not s then
@@ -483,7 +513,7 @@ local function spiral_on(id, c, s, w)
     }
     storage.scout_spiral[id] = s
   end
-  s.on, s.hold = true, true
+  s.on, s.hold, s.looks = true, true, nil
   -- (a walk of the spiral's own still running, from a saved game, goes on as hers)
   if not walks.is_mine(id, s.queue) then
     s.target, s.queue = nil, nil
@@ -491,13 +521,13 @@ local function spiral_on(id, c, s, w)
   u.json_response(status(id, s))
 end
 
-M.BOUNDS = { none = true, hold = true, home = true }
+M.BOUNDS = { none = true, home = true, base = true }
 
 -- /fac_scout_spiral <cid> bound <mode>: the charting's bound set (module header); a spiral walk
--- under way is stopped once the ring holds.
+-- under way is stopped once it is bound.
 local function spiral_bound(id, c, s, mode)
   if not M.BOUNDS[mode or ""] then
-    u.json_response({ error = "usage: /fac_scout_spiral <cid> bound <none|hold|home>" })
+    u.error_response("usage: /fac_scout_spiral <cid> bound <none|home|base>")
     return
   end
   s.bound = mode ~= "none" and mode or nil
@@ -507,14 +537,33 @@ local function spiral_bound(id, c, s, mode)
   u.json_response(status(id, s))
 end
 
--- /fac_scout_spiral <cid> off: her spiral off, its own walk stopped.
-local function spiral_off(id, c, s)
-  s.on = false
+-- Her spiral off, its own walk stopped; `looks`: for a look an attack waits for.
+local function turn_off(id, c, s, looks)
+  s.on, s.looks = false, looks or nil
   end_part(id, s) -- (no new task: those she has are finished before her errand)
   -- (her spiral's own walk stopped; any other owner's walk is not hers to stop)
   yield_walk(id, c, s)
+end
+
+-- /fac_scout_spiral <cid> off (module header).
+local function spiral_off(id, c, s)
+  turn_off(id, c, s)
   u.json_response(status(id, s))
 end
+
+-- /fac_scout_spiral <cid> look <first|next> (module header).
+local function spiral_look(id, c, s, which)
+  if which ~= "first" and which ~= "next" then
+    u.error_response("usage: /fac_scout_spiral <cid> look <first|next>")
+    return
+  end
+  turn_off(id, c, s, which == "first")
+  local reply = status(id, s)
+  reply.arms = arms_ready.waits(id, c, "a look") and arms_ready.short(c) or nil
+  u.json_response(reply)
+end
+
+local WORDS = { on = true, off = true, look = true, status = true, bound = true }
 
 commands.add_command("fac_scout_spiral", nil, function(cmd)
   u.safe_command(function()
@@ -522,8 +571,8 @@ commands.add_command("fac_scout_spiral", nil, function(cmd)
     if not id then
       return
     end
-    if w[2] ~= "on" and w[2] ~= "off" and w[2] ~= "status" and w[2] ~= "bound" then
-      u.json_response({ error = "usage: /fac_scout_spiral <cid> <on|off|status|bound> [cx cy|mode]" })
+    if not WORDS[w[2]] then
+      u.error_response("usage: /fac_scout_spiral <cid> <on|off|look|status|bound> [cx cy|which|mode]")
       return
     end
     local s = state(id)
@@ -540,6 +589,8 @@ commands.add_command("fac_scout_spiral", nil, function(cmd)
       u.json_response(status(id, s))
     elseif w[2] == "bound" then
       spiral_bound(id, c, s, w[3])
+    elseif w[2] == "look" then
+      spiral_look(id, c, s, w[3])
     else
       spiral_off(id, c, s)
     end

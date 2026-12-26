@@ -7,13 +7,14 @@
 -- What:
 -- - check(cid, e, group, kit, nums, reach): the judge's plan for a stand against `group` now
 --   (at a camp she clears -- nest_clear.camp_members -- her part of what the order's own judge plans:
---   nest_safety.judge_camp, camp_stand)
+--   nest_camp_judge.judge, camp_stand; so too with those who walk to their order's gather point beside
+--   her: party)
 --   ({seconds, rounds, magazines, new}: `new` turrets still to set down), or false -- nothing set
 --   down (a flight's turn asks it: combat_engage_rule.turns); none in a clearing with a backline
---   (nest_clear.lined: its turrets, kept for it and set beforehand off the trigger distance, are
---   her refuge once armed); none against a group whose nearest unit does not see her
---   (combat_threat.sees: it does not come to the turrets, which she would leave behind as she
---   walks on, P6); second, for a refusal: its kind (below);
+--   (nest_clear.lined: its turrets, set beforehand off the trigger distance, are her refuge once
+--   armed) but on that walk, where what comes at them is met with the turrets in their hands; none
+--   against a group whose nearest unit does not see her (combat_threat.sees: it does not come to the
+--   turrets, which she would leave behind as she walks on, P6); second, for a refusal: its kind (below);
 -- - ready(cid, e, group, kit, nums, reach): whether she fights `group` beside her turrets now --
 --   check's plan carried out (commands/combat_loop.lua's decide, when she cannot kill the group
 --   alone). Her turrets of this
@@ -21,7 +22,8 @@
 --   refuses, one more she carries is counted, up to MAX_TURRETS less the fight's turrets standing
 --   farther off; the first count it passes is set down -- every new turret's spot found first
 --   (none set down unless all are): free ground within `reach` of her, on her side away from the
---   group's centre (off the units' way to her), off every seen nest's danger, SPOT_GAP apart --
+--   group's centre (off the units' way to her), off every seen nest's danger, SPOT_GAP apart in a row,
+--   where the row has no room for all of them wherever there is some --
 --   and loaded from her magazines as real stacks (commands/turret_place.lua: her main inventory
 --   first, then her ammo slot), a turret of hers beside her below its share of the fight topped
 --   up the same way, the stand logged ("[combat] #cid stand"). Every refusal
@@ -32,26 +34,26 @@
 --   (`spread`: tiles to the farthest of them), or nil with none: what she fights beside and circles
 --   (commands/combat_engage_rule.lua);
 -- - wins(cid, e, group, kit, nums): whether `group` falls to her beside gun turrets she carries
---   free, wherever it meets her -- the judge alone, no ground asked, nothing set down (a member
---   asks it before she goes to an attack: commands/combat_defend.lua);
--- - holds_at(cid, e, at, group, kit, nums): whether she and our gun turrets that fire on what
---   comes to the place `at` (she stands there) beat `group` -- the camp's reckoning
---   (nest_safety.camp_at) with those turrets as they are loaded (guard_need.loaded_at, not what she
---   carries: the weakest magazine where they differ), their rounds and hers enough for it, and
---   she left above her reserve, or alive when the units see her and outrun her (as the judge's stand: no
---   flight succeeds): whether a group that comes at her there is theirs, or she leaves (combat_aside,
---   combat_engage_rule.stays). She is reckoned alone: another companion at the same turrets may be
---   called off them any time, and a step aside too many costs less than a fight lost;
--- - saves_at(cid, e, at, group, kit, nums): whether she lives through `group` at the place `at` beside those
---   turrets as they are loaded, though one of them may fall (nest_units_judge.survives_beside), their
---   rounds and hers enough for it -- unarmed (no `kit`): whether they alone lose none to it, their rounds
---   enough (nest_units_judge.hold_alone) --: whether a flight goes there or ends there (P28; a lone
---   turret in a wave's way saves nobody);
+--   free, wherever it meets her -- the judge alone, no ground asked, nothing set down (she steps
+--   aside from no such group: commands/combat_aside.lua). In an attack on the base rounds that alone keep
+--   her from it are asked of her, here and in check (ask_rounds);
+-- - party(cid, e, group): with whom she shares one stand against `group`, she among them: her camp's order's
+--   members in its fight, else the armed members who walk beside her to their order's gather point; nil:
+--   nobody, the stand is hers alone;
+-- - set_beside(cid, e, group, kit, plan, count): `count` turrets of hers set down beside her as `plan` loads
+--   them (check's), at a place a flight ended at (commands/combat_refuge.lua), whose fight it stays:
+--   at_refuge(cid);
+-- - take_back(cid, e): her order's walk, and a camp's fight, which counts them as hers (camp_stand.holds),
+--   go on with what she set down before: her move to the next of her
+--   stand's turrets, and her own mining of it; nil once she has them all (one that does not come down, or
+--   stands in a danger, is left to her later pick-up: nest_turret_left);
 -- - release(cid): her fight over -- its turrets still standing booked for her pick-up
 --   (commands/nest_turret_left.lua: her own mining as a task of hers once their place is off every
 --   seen nest's and wave's danger, at most its TRIES, then a fault), or in her open camp's order kept by
---   it, for she takes them back before she goes on (nest_clear.keep_turrets); the record dropped.
--- storage.combat_stand[cid] = {turrets = {{turret}}, told = {[kind] = true}}
+--   it, for she takes them back before she goes on (nest_clear.keep_turrets); the record dropped -- but
+--   before her order's fight kept: she takes them back at once (take_back).
+-- storage.combat_stand[cid] = {turrets = {{turret}}, told = {[kind] = true}, refuge = true (set at one),
+--   clock = the one of her mining (felling.mine)}
 local u = require("commands.init")
 local geometry = require("commands.geometry")
 local tools = require("commands.combat_tools")
@@ -61,13 +63,19 @@ local spots = require("commands.nest_turret_spots")
 local turret_place = require("commands.turret_place")
 local turrets_left = require("commands.nest_turret_left")
 local judge = require("commands.combat_stand_judge")
+local combat_arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
 local nest_clear = require("commands.nest_clear")
-local safety = require("commands.nest_safety")
+local camp_judge = require("commands.nest_camp_judge")
 local camp_stand = require("commands.camp_stand")
 local backline = require("commands.nest_backline")
-local guard_need = require("commands.guard_need")
-local units = require("commands.nest_units_judge")
+local roam_members = require("commands.roam_members")
+local safety = require("commands.nest_safety")
+local felling = require("commands.felling")
+local command_args = require("commands.command_args")
+local attack_hot = require("commands.attack_hot")
+local Asks = require("commands.arms_asks")
+local ArmsKeep = require("commands.arms_keep")
 
 local M = {}
 
@@ -112,7 +120,8 @@ end
 
 -- `count` spots for new turrets (module header), all found before any is set down, or nil. The
 -- search starts SPOT_GAP behind her, then that far to either side in turn, each start a whole
--- tile (a gun turret's centre), at most TRIES x `count` starts (nest_turret_spots.collect).
+-- tile (a gun turret's centre), at most TRIES x `count` starts (nest_turret_spots.collect); a row with no
+-- room for them all: the ground behind her, the nearest first.
 local function spots_for(e, group, reach, count)
   local p, gap = e.position, spots.SPOT_GAP
   local dx, dy = geometry.heading(group, p)
@@ -121,9 +130,16 @@ local function spots_for(e, group, reach, count)
     local start = spots.whole({ x = p.x + dx * gap - dy * side, y = p.y + dy * gap + dx * side })
     return e.surface.find_non_colliding_position(tools.TURRET, start, reach - gap, 1)
   end
-  return spots.collect(count, {}, gap, place_at, function(at)
+  local function fits(at)
     return suits(e, group, reach, at)
-  end)
+  end
+  local row = spots.collect(count, {}, gap, place_at, fits)
+  if row then
+    return row
+  end
+  local behind = { x = p.x + dx * gap, y = p.y + dy * gap }
+  local found = spots.first_of(spots.around(p, behind, reach), count, {}, fits)
+  return #found == count and found or nil
 end
 
 -- Her turrets beside her topped up to their share (plan.tops), then `new` turrets set down --
@@ -159,19 +175,11 @@ local function set_down(cid, e, st, group, kit, plan, new, reach)
   return true
 end
 
--- The units of `group` counted by name.
-local function names_of(group)
-  local names = {}
-  for _, one in ipairs(group.units) do
-    names[one.entity.name] = (names[one.entity.name] or 0) + 1
-  end
-  return names
-end
-
--- Her part of the stand at a camp she clears with `members` (nest_clear.camp_members) against `group`'s
--- units: what the order's own judge plans for her (nest_safety.judge_camp), or nil and why.
+-- Her part of the stand she shares with `members` (party) against `group`'s
+-- units: what the order's own judge plans for her (nest_camp_judge.judge), or nil and why.
 local function camp_plan(cid, group, members)
-  local why, _, plan = safety.judge_camp(members, names_of(group))
+  local names = roam_members.names_of(group)
+  local why, _, plan = camp_judge.judge(members, names, 1, nest_clear.beside(cid, group))
   if why or plan.turrets == 0 then
     return nil, why or "turret: the camp's fight has none its members' rounds load"
   end
@@ -185,25 +193,73 @@ local function turret_for(e, kit)
   return judge.fires(kit.ammo) and tools.turret(e.force, kit.ammo) or nil
 end
 
+-- The `rounds` of the kind `ammo` in her gun whose lack alone keeps her from a stand in an attack on the base
+-- asked of her until that attack is over (arms_asks: her own top-up gets them, for no clearing's kit is made
+-- for a wave).
+local function ask_rounds(e, ammo, rounds)
+  local attack = attack_hot.hot(e.surface.index)
+  if not attack then
+    return
+  end
+  local one = { e = e }
+  Asks.want(one, ArmsKeep.AMMO, math.ceil(rounds / combat_arms.magazine_rounds(ArmsKeep.AMMO, ammo)))
+  ArmsKeep.note_asks({ attack = attack.id, body = e.unit_number }, { one })
+end
+
 -- The judge's plan with the fewest turrets, those of `near` beside her counted, at most `most` in
--- all; or nil and the last refusal (nil: none asked).
+-- all; or nil and the last refusal (nil: none asked), rounds alone lacking asked of her (ask_rounds).
 local function fewest(e, group, kit, nums, turret, near, most)
-  local why
+  local why, rounds
   for guns = math.max(1, #near), most do
-    local ok, plan = judge.judge(e, group, kit, nums, turret, counted(near, guns, turret, kit.ammo))
+    local stand = counted(near, guns, turret, kit.ammo)
+    local ok, plan, lacked = judge.judge(e, group, kit, nums, turret, stand)
     if ok then
       plan.new, plan.near = guns - #near, near
       return plan
     end
-    why = plan
+    why, rounds = plan, lacked
+  end
+  if rounds then
+    ask_rounds(e, kit.ammo, rounds)
   end
   return nil, why
 end
 
-function M.check(cid, e, group, kit, nums, reach)
+-- Her order until its fight begins, or nil.
+local function order_before_fight(cid)
+  local order = storage.nest_clear and storage.nest_clear[cid]
+  return order and order.phase ~= "fight" and order or nil
+end
+
+-- Her order while its members still walk to its gather point, or nil.
+local function walks_for(cid)
+  local order = order_before_fight(cid)
+  return order and order.phase == "gather" and order or nil
+end
+
+function M.party(cid, e, group)
+  local order = walks_for(cid)
+  if not order then
+    return nest_clear.camp_members(cid, group)
+  end
+  local out = {}
+  for _, m in ipairs(safety.members()) do
+    local beside = order.members[m.cid] and u.distance(m.e.position, e.position) <= threat.SIGHT
+    out[#out + 1] = beside and m.kit and m or nil
+  end
+  return #out > 1 and out or nil
+end
+
+-- Her fight's record, begun with none.
+local function record_of(cid)
   local st = stands()[cid] or { turrets = {}, told = {} }
   stands()[cid] = st
-  if nest_clear.lined(cid) then
+  return st
+end
+
+function M.check(cid, e, group, kit, nums, reach)
+  local st = record_of(cid)
+  if nest_clear.lined(cid) and not walks_for(cid) then
     return refuse(cid, e, st, group, "backline", "her turrets are her clearing's backline (P28)")
   end
   local carried = backline.free_turrets({ cid = cid, e = e })
@@ -220,8 +276,8 @@ function M.check(cid, e, group, kit, nums, reach)
     return refuse(cid, e, st, group, "far", string.format("its nearest unit %.0f tiles off does not "
       .. "see her (%.0f)", nearest.distance, threat.sight_of(e, nearest.entity) or 0))
   end
-  local members = nest_clear.camp_members(cid, group)
-  if members then -- (a camp's stand: the order's own judge)
+  local members = M.party(cid, e, group)
+  if members then -- (one stand of all of them: the order's own judge)
     local plan, why = camp_plan(cid, group, members)
     return plan or refuse(cid, e, st, group, why:match("^%a+"), why)
   end
@@ -241,48 +297,23 @@ function M.wins(cid, e, group, kit, nums)
   return turret ~= nil and fewest(e, group, kit, nums, turret, {}, most) ~= nil
 end
 
--- Her body as the camp's reckoning reads it, which keeps her reserve: from units that see her and outrun
--- her the reserve on top of her health, so that her whole health is its bar.
-local function body_for(e, group)
-  if not threat.sees(e, group.nearest) or flight_way.escapes(e, group) then
-    return e
-  end
-  local reserve = threat.RESERVE_SHARE * e.max_health
-  return { force = e.force, health = e.health + reserve, max_health = e.max_health }
-end
-
-function M.holds_at(cid, e, at, group, kit, nums)
-  local count, loaded, ammo = guard_need.loaded_at(e.surface, at)
-  if count == 0 then
-    return false
-  end
-  local her = { cid = cid, e = body_for(e, group), kit = kit, nums = nums }
-  local lost, seconds, rounds = safety.camp_at({ her }, names_of(group), count, false, ammo)
-  -- (what her rounds do not last for is the turrets' to fire)
-  return not lost and rounds + math.max(0, seconds * nums.rate - kit.rounds) <= loaded
-end
-
-function M.saves_at(cid, e, at, group, kit, nums)
-  local count, loaded, ammo = guard_need.loaded_at(e.surface, at)
-  if count == 0 then
-    return false
-  end
-  local turret, names = tools.turret(e.force, ammo), names_of(group)
-  if not (kit and nums) then
-    local hold, needed = units.hold_alone(turret, names, count)
-    return hold and needed <= loaded
-  end
-  local her = { cid = cid, e = e, kit = kit, nums = nums }
-  local lives, rounds = units.survives_beside(her, names, { turret = turret, count = count })
-  return lives and rounds <= loaded + kit.rounds
-end
-
 function M.ready(cid, e, group, kit, nums, reach)
   local plan, kind = M.check(cid, e, group, kit, nums, reach)
   if not plan then
     return false, kind
   end
   return set_down(cid, e, stands()[cid], group, kit, plan, plan.new, reach)
+end
+
+function M.set_beside(cid, e, group, kit, plan, count)
+  local st = record_of(cid)
+  st.refuge = true
+  return set_down(cid, e, st, group, kit, plan, count, flight_way.STAND)
+end
+
+function M.at_refuge(cid)
+  local st = stands()[cid]
+  return st ~= nil and st.refuge == true
 end
 
 function M.beside(cid, e)
@@ -300,9 +331,39 @@ function M.beside(cid, e)
   return middle
 end
 
+-- Her move that takes the turret `turret` back, or nil: it does not come down, or stands in a danger.
+local function taking(st, cid, e, turret)
+  local p, reach = turret.position, command_args.reach(e) - 0.5
+  if flight_way.in_danger(e, p) then
+    return nil
+  elseif u.distance(e.position, p) > reach then
+    return { walk = u.toward(p, e.position, reach - u.ARRIVE) }
+  end
+  st.clock = st.clock or {}
+  return felling.mine(cid, e, st.clock, turret) == "mining" and { still = true } or nil
+end
+
+function M.take_back(cid, e)
+  local order = storage.nest_clear and storage.nest_clear[cid]
+  local st = order and (order.camp or order.phase ~= "fight") and stands()[cid]
+  while st and #st.turrets > 0 do
+    local rec = st.turrets[1]
+    local move = rec.turret.valid and taking(st, cid, e, rec.turret)
+    if move then
+      return move
+    end
+    turrets_left.book({ rec }, nil, cid)
+    table.remove(st.turrets, 1)
+  end
+  return nil
+end
+
 function M.release(cid)
   local st = storage.combat_stand and storage.combat_stand[cid]
   if not st then
+    return
+  elseif order_before_fight(cid) and #st.turrets > 0 then
+    st.told, st.refuge = {}, nil
     return
   end
   storage.combat_stand[cid] = nil

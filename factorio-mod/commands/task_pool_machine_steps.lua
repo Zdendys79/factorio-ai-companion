@@ -9,6 +9,7 @@ local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
 local machine_fill = require("commands.machine_fill")
 local machine_empty = require("commands.machine_empty")
+local Sources = require("commands.item_sources")
 local kinds = require("commands.entity_kinds")
 
 local M = {}
@@ -95,7 +96,7 @@ local function nearest_first(belts, pos)
 end
 
 -- Up to `count` of `item` off every lane of the belts covering `pos`. Returns how many.
-local function purge(c, pos, item, count)
+local function purge(c, _, pos, item, count)
   local got = 0
   local covering = base_map.covering(c.entity.surface, pos, PURGE_HALF, kinds.BELTS, c.entity.force)
   for _, b in ipairs(nearest_first(covering, pos)) do
@@ -108,8 +109,10 @@ local function purge(c, pos, item, count)
   return got
 end
 
--- Up to `count` of `item` off the full ends of the belts at `pos` and next to it. Returns how many.
-local function take_ends(c, pos, item, count)
+-- Up to `count` of `item` off the full ends of the belts at `pos` and next to it, of each what the task
+-- `t` may take there now (item_sources.share_there: less may stand there than when it was planned).
+-- Returns how many.
+local function take_ends(c, t, pos, item, count)
   local got = 0
   local near = base_map.find {
     surface = c.entity.surface,
@@ -120,7 +123,8 @@ local function take_ends(c, pos, item, count)
   }
   for _, b in ipairs(nearest_first(near, pos)) do
     if got < count then
-      got = got + machine_empty.from_belt(c, b, item, count - got)
+      local share = Sources.share_there(b, item, t.id)
+      got = got + machine_empty.from_belt(c, b, item, math.min(count - got, share))
     end
   end
   return got
@@ -129,10 +133,10 @@ end
 -- {type="take_belt", x=, y=, item=NAME, count=N, reach=R|nil}: up to N of the item taken off the
 -- full belt ends at (x, y) and next to it (within 1.5 tiles) into her inventory -- a player's
 -- pick-up off a belt, by the one rule of what is hers there (belt_stock: only what stands
--- backed up behind a belt's last tile, a production fed by the belt keeps priority -- factorio-ai
--- game rule 11 answer 2). Never more than her inventory takes; taking none fails the step (the
--- upkeep's back-off). `reach`: how near she comes (task_pool_targeting.step_reach). Result
--- {extracted, item}.
+-- backed up behind a belt's last tile, a production fed by the belt keeps priority;
+-- item_sources.share_there: how much of it). Never more than her inventory takes; taking none
+-- fails the step (the upkeep's back-off). `reach`: how near she comes
+-- (task_pool_targeting.step_reach). Result {extracted, item}.
 -- purge=true (factorio-ai's belt auditor: an item no consumer of the belt takes, stuck on
 -- it): the item off every lane of the belt, underground or splitter covering the tile at
 -- (x, y), wherever on the run and however few -- taking none is no failure then (the
@@ -147,7 +151,7 @@ function M.run_take_belt(c, t, step)
     return false, "take_belt: no room in her inventory for " .. item, step_cause.no_room(item)
   end
   local from = step.purge and purge or take_ends
-  local got = from(c, pos, item, count)
+  local got = from(c, t, pos, item, count)
   if got < 1 and not step.purge then
     local why = "take_belt: no belt end with a full lane of " .. item .. " there (nothing taken)"
     return false, why, step_cause.short(item, count)

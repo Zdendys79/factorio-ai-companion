@@ -17,7 +17,7 @@
 -- - not as a clearing's member or on her stranded way home (those walks are planned round it at every
 --   look), nor where she stands at an armed turret of ours (combat_flight.turret_refuge within STAND:
 --   one she would first have to run to answers nothing, for nobody sends her there before she is seen)
---   and beats it with the turrets there (combat_stand.holds_at), or holds free ones beside which she
+--   and beats it with the turrets there (combat_refuge.holds_at), or holds free ones beside which she
 --   does (combat_stand.wins): such a fight at the turrets is hers;
 -- - along the way off that course that gets her out of its sight (commands/combat_aside_way.lua), taken
 --   anew before its end, once the group's course turned by more than TURNED or another group comes
@@ -36,6 +36,7 @@ local flight_way = require("commands.combat_flight")
 local geometry = require("commands.geometry")
 local nest_clear = require("commands.nest_clear")
 local rule = require("commands.combat_engage_rule")
+local refuge = require("commands.combat_refuge")
 local stand = require("commands.combat_stand")
 local stranded = require("commands.combat_stranded")
 local threat = require("commands.combat_threat")
@@ -70,7 +71,7 @@ local function answered(cid, e, one, kit, nums)
   end
   local at = kit and flight_way.turret_refuge(e, flight_way.STAND)
   return kit ~= nil
-    and ((at and stand.holds_at(cid, e, at, one, kit, nums)) or stand.wins(cid, e, one, kit, nums))
+    and ((at and refuge.holds_at(cid, e, at, one, kit, nums)) or stand.wins(cid, e, one, kit, nums))
 end
 
 -- The knot of `group` she steps aside from now, with its run per tick, or nil.
@@ -140,7 +141,8 @@ function M.run(cid, e, rec, group, kit, nums, enter)
   local deadline = not stepping(rec) and game.tick + one.pursue_ticks or nil
   rec = enter(cid, e, "aside", deadline, combat_log.about(one), "it comes at her and does not see her yet")
   rec.run, rec.step, rec.target = one.run, nil, nil
-  local walk = { target = goal, giveup_enabled = true, moves_at_once = true, no_clearing = true }
+  local walk = { target = goal, giveup_enabled = true, moves_at_once = true, no_clearing = true,
+    flees = threat.fled_from(one) }
   rec.walk = walks.set(cid, walk, "combat aside")
   return true
 end

@@ -13,18 +13,24 @@
 --   once round the arc's circle and back in, kept through her flights until `done`). Her place on the
 --   circle is kept until she is there, she fought or fled, or it leads across the circle
 --   (order.home_leg[cid] = {point, look});
--- - done(order, cid): she is home, sets out without, or has no unit to lure: the round of that way is
---   over, her next way home has its own time.
+-- - off_others(order, cid, e, move, worms): her walk `move` as it stands where it keeps off every nest but
+--   the order's own (its spawners and `worms`), else her walk round the first in its way (nest_gather's
+--   detour_off), kept until she is there (order.round_other[cid]); with no way round `move` itself: her loop
+--   fled that nest at every look and the order sent her back;
+-- - straight(from, home, worms, clear): whether the straight way `from` -> `home` keeps off every worm so;
+-- - done(order, cid): she is home, or sets out without: the round of that way is over, her next way home has
+--   its own time.
 local u = require("commands.init")
 local geometry = require("commands.geometry")
 local threat = require("commands.combat_threat")
 local arrival = require("commands.nest_arrival")
 local backline_way = require("commands.nest_backline_way")
+local flight_way = require("commands.combat_flight")
+local gathering = require("commands.nest_gather")
 
 local M = {}
 
--- Whether the straight way `from` -> `home` keeps off every worm.
-local function straight(from, home, worms, clear)
+function M.straight(from, home, worms, clear)
   for _, worm in ipairs(worms) do
     local at = worm.position
     local _, near2 = geometry.leg_share(at.x, at.y, from.x, from.y, home.x, home.y)
@@ -45,9 +51,28 @@ local function own_parts(order, worms)
   return skip
 end
 
+function M.off_others(order, cid, e, move, worms)
+  local skip = own_parts(order, worms)
+  local kept = order.round_other and order.round_other[cid]
+  local function bar(from, to)
+    return flight_way.nest_on_leg(e, from, to, skip)
+  end
+  if kept and not arrival.reached(cid, e, kept) and not bar(e.position, kept) then
+    return { walk = kept }
+  end
+  local other = move.walk and bar(e.position, move.walk)
+  local point = other and gathering.detour_off(e, e.position, move.walk, other, function(from, to)
+    return not bar(from, to)
+  end)
+  order.round_other = order.round_other or {}
+  order.round_other[cid] = point or nil
+  return point and { walk = point } or move
+end
+
 -- The circle round the nest with every worm's reach in it, as an arc of her way (nest_backline_way).
 local function wide_circle(order, worms, clear)
-  local centre, radius = order.backline.centre, order.backline.radius
+  local centre = order.backline.centre
+  local radius = backline_way.walked(order.backline, order.backline.home).radius
   for _, worm in ipairs(worms) do
     radius = math.max(radius, u.distance(centre, worm.position) + clear(worm))
   end
@@ -108,9 +133,10 @@ function M.move(order, cid, e, worms, clear)
     return nil
   end
   local direct = #worms == 0
-    or backline_way.toward(backline, from, home) == home and straight(from, home, worms, clear)
+    or backline_way.toward(backline, from, home) == home and M.straight(from, home, worms, clear)
   if direct then
-    return backline_way.go(order, cid, e, home) or nil
+    local go = backline_way.go(order, cid, e, home)
+    return go and M.off_others(order, cid, e, go, worms) or nil
   end
   return circle_walk(order, cid, e, worms, clear)
 end

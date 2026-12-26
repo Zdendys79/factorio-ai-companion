@@ -18,6 +18,7 @@
 -- neither a step nor a fight holds her, so its own guards pass.
 -- /fac_controller_cancel <cid> drops a pending request (the controller gave up on it).
 local u = require("commands.init")
+local faults = require("commands.faults")
 local activity = require("commands.activity")
 local priority = require("commands.priority")
 
@@ -163,11 +164,8 @@ function M.run(cid)
   if not fn then
     result = { error = "no starter registered for a " .. r.kind .. " request" }
   else
-    local ok, res = pcall(fn, cid, r.args)
-    result = ok and res or { error = "starting the " .. r.kind .. " request failed: " .. tostring(res) }
-  end
-  if type(result) ~= "table" then
-    result = {}
+    local ok, answer = faults.guarded("controller request", fn, cid, r.args)
+    result = ok and answer or { error = "starting the " .. r.kind .. " request failed: " .. tostring(answer) }
   end
   if result.error then
     results[cid] = { kind = r.kind, result = result }

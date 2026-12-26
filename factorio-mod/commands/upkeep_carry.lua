@@ -26,15 +26,17 @@
 --   hold her builds; it fails at once, held off and logged);
 --   it is asked whenever its recipe is unlocked and all it takes is at hand (arms_at_hand.missing),
 --   magazines else for as many as can be had now (arms_at_hand.some): a shortage is no failure and
---   holds nothing off (one the step met holds it off the shortest wait, never a doubled one) -- told
+--   holds nothing off (one the step met holds it off for a few scans: upkeep_part.SHORT_RULE) -- told
 --   ([WHY], what is missing), reported to the controller, booked for her
---   errands (arms_ready.waits; her gun's magazines anew at every scan) and looked at again at the next
---   scan, so she has her arms as soon as their plates are there; of two arms equally short the one first
---   in arms_kept.ORDER;
+--   errands (arms_ready.waits; her gun's magazines anew at every scan) and, of what goes first, for the
+--   claims, which leave her the plates it takes (task_pool_claims), and looked at again at the next
+--   scan, so she has her arms as soon as their plates are there; what goes first (arms_kept.first_load:
+--   her gun's magazines, then her light armour) before all others, of two others equally short the one
+--   first in arms_kept.ORDER;
 -- - the iron for arms goes in one order while the base has no whole turret group (first_group.stands;
---   P28): her gun's magazines (arms_kept.first_load) at ARMS_PRIORITY; the group's turrets with their
---   first magazines (none of the rest is asked while a task of it is open: arms_keep's keep; an open
---   top-up of the rest is cancelled for it); the rest of her keep at REST_PRIORITY. A failed top-up of
+--   P28): her gun's magazines and her light armour (arms_kept.first_load) at ARMS_PRIORITY; the turrets
+--   with their first magazines (none of the rest is asked while a task of it is open: arms_keep's keep; an
+--   open top-up of the rest is cancelled for it); the rest of her keep at REST_PRIORITY. A failed top-up of
 --   the rest holds off no gun's magazines (arms_kept.held_off), whose own failures count from the first;
 -- - scan(cid, c, acting, log_once, arms_only): not while a build of hers is ready
 --   (task_pool_ready_builds.building) or with `arms_only` (a companion whose upkeep keeps only her arms:
@@ -56,12 +58,13 @@
 --   the keep lacks (stock_surplus: the opening's plates are the builds'); wood is chopped when
 --   no store holds it -- P3, P8); its
 --   priority PRIORITY, below every need of the upkeep and her surplus put-away; its wait gives
---   way to any other ready step (task_pool_pick.wait_preempted); a task that failed holds its item
---   off (upkeep_part.hold_off), logged, the FAULT_AFTER-th since one succeeded a fault reported
---   once (hold_off); an open task no longer wanted (the stock filled, a build ready) cancelled
+--   way to any other ready step (task_pool_pick.wait_preempted); a task that failed, as one that would
+--   get none, holds its item off (upkeep_part.hold_off), logged, the FAULT_AFTER-th since one succeeded
+--   reported short once (hold_off); an open task no longer wanted (the stock filled, a build ready) cancelled
 --   unless being acted on;
 -- - status(cid): her open task and the items held off, for /fac_upkeep;
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
+local faults = require("commands.faults")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local BackOff = require("commands.back_off")
@@ -77,6 +80,7 @@ local ArmsKeep = require("commands.arms_keep")
 local ArmsKept = require("commands.arms_kept")
 local ArmsReady = require("commands.arms_ready")
 local FirstGroup = require("commands.first_group")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -153,38 +157,28 @@ local function obtainable(c, item)
   return recipe ~= nil and recipe.enabled
 end
 
--- `item` held off after a top-up that failed (by `cause`: step_cause.lua) or could get none, told as
--- `why`; the FAULT_AFTER-th failure since one succeeded, however far apart they came, is a fault: logged
--- as one with its reason and reported to the controller as a shortage (supply_stores.report:
--- /fac_upkeep's shortages -- its production is wanted, P25), told again only once a top-up of it
--- succeeded in between. `short`: her arms' plates went to another between the look and the step -- no
--- failure of hers: it counts for no fault.
-local function hold_off(s, cid, c, item, why, cause, short)
-  local ticks = Part.hold_off(Part.per(s.backoff, cid), item, cause, c.entity)
+-- `item` held off after a top-up that could get none (`failed` nil) or a task of it that failed (`failed` =
+-- {cause = step_cause.lua's or nil, short}), told as `why`. The FAULT_AFTER-th in a row since one succeeded,
+-- however far apart they came, is reported to the controller as a shortage (supply_stores.report:
+-- /fac_upkeep's shortages -- its production is wanted, P25), once until a top-up of it succeeded in between:
+-- a fault when a task failed; that nothing gives any is how things stand before its production does.
+-- `short`: her arms' plates went to another between the look and the step -- it counts for neither.
+local function hold_off(s, cid, c, item, why, failed)
+  local cause, short = failed and failed.cause, failed and failed.short
+  local rule = short and Part.SHORT_RULE or nil
+  local ticks = Part.hold_off(Part.per(s.backoff, cid), item, cause, c.entity, rule)
   local failures = Part.per(s.failures, cid)
   failures[item] = (failures[item] or 0) + (short and 0 or 1)
+  local text = string.format("the top-up of %s %s -- held off %d ticks", item, why, ticks)
   if not short and failures[item] == FAULT_AFTER then
     Supply.report(cid, item, M.keep_of(c, item), false)
-    log(
-      string.format(
-        "[ai-companion] [FAULT] upkeep carry: the top-up of %s %s %d times in a row -- reported "
-          .. "short, tried again in %d ticks",
-        item,
-        why,
-        FAULT_AFTER,
-        ticks
-      )
-    )
-    return
+    text = string.format("%s, %d times in a row: reported short", text, FAULT_AFTER)
+    if failed then
+      faults.play_fault(text, "upkeep carry")
+      return
+    end
   end
-  log(
-    string.format(
-      "[ai-companion] [WHY] upkeep carry: the top-up of %s %s -- held off %d ticks",
-      item,
-      why,
-      ticks
-    )
-  )
+  log("[ai-companion] [WHY] upkeep carry: " .. text)
 end
 
 -- Her own task's end: a failure holds its item off, a success ends the back-off; the record
@@ -194,11 +188,11 @@ local function prune(s, cid, c)
   local open = Part.ended(s.tasks, cid, function(t)
     if item and t.status == "failed" then
       local off = Part.per(s.backoff, cid)
-      local short = M.ARMS[item] and t.cause and t.cause.kind == "short" and not t.cause.room
-      if short or (off[item] and off[item].rest and not target.rest) then
+      local short = M.ARMS[item] and step_cause.merely_short(t.cause)
+      if off[item] and off[item].rest and not target.rest then
         off[item] = nil
       end
-      hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", t.cause, short)
+      hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", { cause = t.cause, short = short })
       off[item].rest = target.rest
     elseif item and t.status == "done" then
       Part.per(s.backoff, cid)[item], Part.per(s.failures, cid)[item] = nil, nil
@@ -267,16 +261,17 @@ function M.gets_any(cid, c, item, want)
 end
 
 -- The want of her own arms `item` of which she has `have`, under the share `low` of its `keep`: the
--- whole keep once a whole turret group stands, before it her gun's magazines (`first`), then the
--- `rest` (module header).
+-- whole keep once a whole turret group stands, before it what goes first alone, then the `rest`; `first`:
+-- she lacks what of it goes before all her other arms (module header).
 local function arms_want(c, item, have, keep, low)
   local want = { item = item, keep = keep, share = have / keep, urgent = true }
+  local first = ArmsKept.first_load(c, item)
+  want.first = first > 0 and have / first < low or nil
   if FirstGroup.stands(c.entity) then
     return want
   end
-  local first = ArmsKept.first_load(c, item)
-  if first > 0 and have / first < low then
-    want.keep, want.share, want.first = first, have / first, true
+  if want.first then
+    want.keep, want.share = first, have / first
   else
     want.rest = true
   end
@@ -289,8 +284,11 @@ end
 local function want_of(c, item)
   local keep = M.keep_of(c, item)
   local have = ArmsKept.carried(c.entity, item)
+  if have >= keep then -- (full: where she stands, a count of the base round her, is not asked)
+    return nil
+  end
   local low = M.ARMS[item] and ArmsReady.top_up_share(c) or M.LOW_SHARE
-  if keep <= 0 or have / keep >= low then
+  if have / keep >= low then
     return nil
   end
   if M.ARMS[item] then
@@ -309,7 +307,7 @@ local function held_off(c, off, w)
 end
 
 -- The items a top-up is wanted for (want_of; `arms_only`: only her urgent arms), not held off
--- and obtainable: her gun's magazines before the first turret group, then the furthest below its keep.
+-- and obtainable: what goes first (arms_kept.first_load) in its order, then the furthest below its keep.
 local function wanted(s, cid, c, arms_only)
   local off = s.backoff[cid] or {}
   local out = {}
@@ -323,7 +321,7 @@ local function wanted(s, cid, c, arms_only)
     if a.first ~= b.first then
       return a.first == true
     end
-    if a.share ~= b.share then
+    if a.share ~= b.share and not a.first then
       return a.share < b.share
     end
     local first, second = ArmsKept.ORDER[a.item] or math.huge, ArmsKept.ORDER[b.item] or math.huge
@@ -422,9 +420,8 @@ local function submit(s, cid, w, only_carried)
       count = w.keep,
       stock = not arms or nil,
       arms = arms or nil,
-      -- (her own keep of ammo alone, bounded by it: crafted though its plates' production starves,
-      -- task_pool_ensure_item's "waits" -- P28, magazines made steadily; her gun and armour wait like
-      -- any craft)
+      -- (her own keep of ammo alone, bounded by it: crafted though every maker of its plate is dead,
+      -- task_pool_ensure_item's "waits" -- P28, magazines made steadily)
       keep = (arms and ArmsKept.is_ammo(w.item)) or nil,
       carried = only_carried or nil,
     },

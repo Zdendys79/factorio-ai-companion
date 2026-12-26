@@ -12,8 +12,8 @@
 --   within her watch: a clearing's backline turrets are no base, nor is a chest the scout left);
 -- - top_up_share(c): under which share of her keep her magazines are topped up -- 1 at the base
 --   (any of it full), else LOW_SHARE (on her way she crafts below half);
--- - waits(cid, c, errand): whether an errand that leaves the base (charting, a clearing's walk)
---   waits for her keep: at the base, short of it, its top-up not held off (a top-up that can get
+-- - waits(cid, c, errand): whether an errand that leaves the base (charting) waits
+--   for her keep: at the base, short of it, its top-up not held off (a top-up that can get
 --   none -- upkeep_carry's backoff, or its shortage -- never holds an errand) and the wait within
 --   BOUND_TICKS of its start (B2: past it a [HOLD FAULT] once, and she goes with what she has); logged once a
 --   wait; a defence of the base is never held (it goes with what she has, crafting on the way).

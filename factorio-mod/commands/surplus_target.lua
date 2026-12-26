@@ -5,18 +5,21 @@
 -- targets; the search itself holds no state.
 -- What: RADIUS; store_for(c, item, off, near) the best chest of `item` by role within RADIUS
 -- (chest_roles.target_rank: its store, else a surplus chest of it at a consumer or a belt's
--- start, else a central one; the nearest within a rank; not held off in `off`, not closed to her
+-- start, else a central one -- none of a material with a site of its own (OWN_SITE) --; the nearest
+-- within a rank; not held off in `off`, not closed to her
 -- -- item_sources.open_place --, never a unit's output chest), or nil and why one with room is
 -- closed to her: that surplus waits, no further chest is wanted for it;
--- store_anywhere the same on the whole surface;
+-- store_anywhere the same on the whole surface; central_for the nearest central chest of any item,
+-- for an inventory at its floor alone (before an emergency chest is set up);
 -- relief_for(c, item, near) the same for what her relief takes out of a full output, by
 -- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near, off) the nearest
 -- furnace smelting the ore with room in its input, open to her and not held off. Her wood
 -- (Zdendys's answer B, P8) goes by wood_rank: the small pole cell's wood chest (a side feed: chest_roles)
 -- first, then any surplus chest of fuel -- wood's own, or coal's at a belt's start or at a boiler
--- (wood burns there as coal does) --, then wood's store, then a central one;
--- put_away_rank(chest, item) a chest's place in that order, nil when the put-away would not take it
--- now: Python empties a chest it removes by it (factorio-ai chest_removal.py).
+-- (wood burns there as coal does) --, then wood's store;
+-- put_away_rank(chest, item) a chest's place in that order, nil when nothing may go in now; a central
+-- one last, whatever its item: Python empties a chest it removes by it, into the central store too
+-- (factorio-ai chest_removal.py; P9).
 --
 -- /fac_chests -- {count, chests = [{x, y, role, kind, item, at, name, count, slots, stack, room,
 --   rank, also}]}: the chest register (chest_roles.rows); `room` counts what still fits, `rank` is
@@ -34,6 +37,27 @@ local M = {}
 
 M.RADIUS = 300 -- the stores looked for first within this many tiles of her (then anywhere)
 local WOOD = "wood"
+-- The materials whose surplus chests have a site of their own (P9: at their chain's start, an ore's at
+-- its station), so the central store, which is only for materials no production consumes, takes none of
+-- hers. The one answer is factorio-ai's central_store_ops.has_surplus_site; its tests hold this list to it.
+local OWN_SITE = {
+  ["iron-ore"] = true,
+  ["copper-ore"] = true,
+  ["iron-plate"] = true,
+  ["copper-plate"] = true,
+  ["steel-plate"] = true,
+  ["stone"] = true,
+  ["stone-brick"] = true,
+  ["iron-gear-wheel"] = true,
+  ["copper-cable"] = true,
+  ["electronic-circuit"] = true,
+  ["automation-science-pack"] = true,
+  ["logistic-science-pack"] = true,
+  ["military-science-pack"] = true,
+  ["chemical-science-pack"] = true,
+  ["coal"] = true,
+  ["wood"] = true,
+}
 -- wood's rank by chest_roles.target_rank of a chest of wood: a surplus chest of it (a boiler's
 -- or any other) is a fuel chest (1), its store next (2), a central one last (3)
 local WOOD_BY_ROLE_RANK = { [0] = 1, [1] = 2, [2] = 1, [3] = 3 }
@@ -65,6 +89,20 @@ local function rank_for(chest, item)
   return roles.target_rank(chest, item)
 end
 
+-- Whether `chest` is a central surplus chest.
+local function is_central(chest)
+  local r = roles.get(chest)
+  return r ~= nil and r.role == "surplus" and r.at == "central"
+end
+
+-- rank_for of what she puts away herself: none in the central store of a material with a site of its own.
+local function own_rank(chest, item)
+  if OWN_SITE[item] and is_central(chest) then
+    return nil
+  end
+  return rank_for(chest, item)
+end
+
 -- The candidate chests of `item`: those with a role for it (chest_roles.chests_of: the role book,
 -- cheap enough for every call); for wood also the coal chests.
 local function candidates(c, item)
@@ -93,16 +131,17 @@ end
 
 -- The rank of `chest` as a target of what her relief takes out of a full output of `item`
 -- (relief_for), or nil: a chest that gives what it holds -- a store, a supply chest, a central
--- surplus chest, where the builds fetch from -- first, beside a consumer's or a belt's surplus
--- chest that is short (under one stack: its consumer draws on it); any other consumer's or
+-- surplus chest of a material without a site of its own, where the builds fetch from -- first, beside
+-- a consumer's or a belt's surplus chest that is short (under one stack: its consumer draws on it); any
+-- other consumer's or
 -- belt's surplus chest only when none of those has room (what is parked there is given out to
 -- that consumer alone); the plant's side fuel chest before all (chest_roles.target_rank 0);
--- wood by wood_rank.
+-- wood by its own order.
 function M.relief_rank(chest, item)
   if item == WOOD then
-    return M.wood_rank(chest)
+    return own_rank(chest, item)
   end
-  local rank = roles.target_rank(chest, item)
+  local rank = own_rank(chest, item)
   if rank == nil or rank == 0 then
     return rank
   end
@@ -165,11 +204,11 @@ local function best_chest(chests, item, off, pos, rank_of)
   return best, not best and closed or nil
 end
 
--- The chest for her surplus of `item` within RADIUS (best_chest by rank_for) -- or nil. `near`:
+-- The chest for her surplus of `item` within RADIUS (best_chest by own_rank) -- or nil. `near`:
 -- the point the radius and the distances are taken from, default her.
 function M.store_for(c, item, off, near)
   local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos, rank_for)
+  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos, own_rank)
 end
 
 -- The same on the whole surface: whether a chest has room does not depend on where she
@@ -177,7 +216,16 @@ end
 -- chest only when none anywhere has room.
 function M.store_anywhere(c, item, off, near)
   local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, nil), item, off, pos, rank_for)
+  return best_chest(role_chests(c, item, pos, nil), item, off, pos, own_rank)
+end
+
+-- The nearest central chest of `item` with room, whatever the item: at her inventory's floor what stands
+-- is filled before the mod sets up a further chest (upkeep_emergency.lua); the layout audit moves it on.
+function M.central_for(c, item, off)
+  local pos = c.entity.position
+  return best_chest(role_chests(c, item, pos, nil), item, off, pos, function(chest)
+    return is_central(chest) and 1 or nil
+  end)
 end
 
 -- The chest for what her relief takes out of a full output of `item` at `near`: best_chest by

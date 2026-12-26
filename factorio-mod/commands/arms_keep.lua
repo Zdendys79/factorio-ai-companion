@@ -15,7 +15,11 @@
 --   latches -- the force researched by labs: storage.arms_keep.researched; a threat met -- are
 --   kept as she is read: an enemy unit within her sight, or a seen nest structure she stands
 --   within its keep-off of);
--- - while the base's first turret group is built (first_group.goes_first) her gun's keep alone;
+-- - while the base's first turret group is built (first_group.goes_first) her gun's keep alone (what of
+--   her gear goes before the group is arms_kept.first_load's);
+-- - while an attack on the base she would win beside her turrets waits for her rounds alone
+--   (combat_stand.ask_rounds), what that fight takes: no kit is made for a wave, so her own top-up gets
+--   them; the ask ends with the attack;
 -- - while a nest clearing waits for her ammo (commands/nest_clear.lua: its rounds x its margin),
 --   at least that (arms_asks) -- once she is armed, met a threat (latched per
 --   body: storage.arms_keep.met, by her character's unit number) or the base was attacked (the
@@ -26,18 +30,22 @@
 -- gear(c, item): 1 of an UPGRADES item or of her own gun turret (TURRET: each companion carries
 --   one with its magazines as soon as they can be made, P28) once she is armed and its recipe is
 --   unlocked and no better one of it is carried, else 0 (arms_kept.gear_at, her level read afresh)
---   -- and 0 while the base's first turret group is built;
+--   -- and while the base's first turret group is built what goes before it (arms_kept.first_load:
+--   her light armour) alone; else, while an attack on the base takes more turrets of her (arms_asks.defence:
+--   her share of the number that wins), those: made at once, as her arms are;
 -- the book's rest ({[unit_number] = {[item] = count}}: arms_kept.rest_had) is read afresh with her
 --   keep: her own turret and its load, as far as she has them; what comes in while a group is built is
 --   the group's;
 -- AMMO, MAGAZINE_KEEP, PISTOL_KEEP, TURRET, UPGRADES, is_gear: arms_kept's (her own arms
 --   read only, and kept/givable: what she may give away);
--- note_asks(target, group): what the judged fight of `target` asks of its `group` booked (arms_asks.note),
---   and the gun turrets each member has for it (arms_kept.note_had). Nothing is gathered for them here:
---   the clearing's kit gets them through the build queue (factorio-ai clearing_kit.py). Of each two
---   counts are read: the fewest any target asks, the production plan's demand (known, item), and the
---   most, what she does not put away: a kit is sized to one of those targets. A target gone from its
---   book (nest_book.to_clear) asks no more, seen as her keep is read (magazines);
+-- note_asks(target, group, whole): what the judged fight of `target` asks of its `group` booked
+--   (arms_asks.note), and what each member has for it (note_hands). Nothing is gathered for them here: the
+--   clearing's kit gets them through the build queue (factorio-ai clearing_kit.py). Of each two counts are
+--   read: the fewest any target asks, the production plan's demand (known, item), and the most, what she does
+--   not put away: a kit is sized to one of those targets. A target gone from its book (nest_book.to_clear),
+--   or an attack over (attack_hot.lasts), asks no more, seen as her keep is read (magazines);
+-- note_hands(group): what each member has of what her fight asks (m.asks: arms_asks) is hers for it
+--   (arms_kept.note_had);
 -- item(c, item): the fewest of `item` (0: none, and none before a clearing may ask);
 -- asked(c, item): the most of `item`, magazines too (0 as item) -- read by her put-aways
 --   (commands/upkeep_surplus.lua).
@@ -47,6 +55,8 @@ local threat = require("commands.combat_threat")
 local Kept = require("commands.arms_kept")
 local Asks = require("commands.arms_asks")
 local FirstGroup = require("commands.first_group")
+local Free = require("commands.free_stock")
+local attack_hot = require("commands.attack_hot")
 
 local M = {}
 
@@ -148,36 +158,52 @@ local function read_rest(c)
   rest[e.unit_number] = has
 end
 
--- The magazines companion `c` keeps now (module header): her own keep, a clearing's ask apart
--- (asked); the book's latches read afresh.
+-- Whether what asks for arms still stands: a clearing's target, or the attack on the base.
+local function stands(target)
+  if target.attack then
+    return attack_hot.lasts(target.attack)
+  end
+  return nest_book.to_clear(target)
+end
+
+-- The magazines companion `c` keeps now (module header): her own keep or what the base's defence asks of
+-- her, a clearing's ask apart (asked); the book's latches read afresh.
 function M.magazines(c, full)
   arms_level(c, full)
   read_rest(c)
-  Asks.keep(nest_book.to_clear)
-  -- (those of a clearing's set down or lost since are hers no more)
-  Kept.note_had(c, M.TURRET, math.min(Kept.had(c), Kept.carried(c.entity, M.TURRET)))
+  Asks.keep(stands)
+  Kept.keep_had(c)
   local load = turret_load(c)
   if load > 0 and FirstGroup.goes_first(c.entity) then
     load = 0
   end
-  return gun_keep(c, full) + load
+  return math.max(gun_keep(c, full) + load, Asks.defence(c.entity.unit_number, M.AMMO))
 end
 
 -- The count of the gear `item` she keeps now (module header; a clearing's ask raises none).
 function M.gear(c, item)
   local count = Kept.gear_at(c, item, arms_level(c, 1))
-  return count > 0 and FirstGroup.goes_first(c.entity) and 0 or count
+  if count > 0 and FirstGroup.goes_first(c.entity) then
+    return Kept.first_load(c, item)
+  end
+  return count > 0 and math.max(count, Asks.defence(c.entity.unit_number, item)) or 0
 end
 
-function M.note_asks(target, group)
-  book_of()
-  Asks.note(target, group)
+function M.note_hands(group)
   for _, m in ipairs(group) do
-    local turrets = (m.asks or {})[M.TURRET]
-    if turrets then
-      Kept.note_had(m.c, M.TURRET, turrets.have)
+    for item, ask in pairs(m.asks or {}) do
+      if ask.have then -- (what a task of hers gathered is that task's; no `have`: no kit is made for it)
+        local free = Free.of_step({ cid = m.cid }, item, Kept.carried(m.c.entity, item))
+        Kept.note_had(m.c, item, math.max(0, math.min(ask.have, free)))
+      end
     end
   end
+end
+
+function M.note_asks(target, group, whole)
+  book_of()
+  Asks.note(target, group, whole)
+  M.note_hands(group)
 end
 
 function M.asked(c, item)

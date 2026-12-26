@@ -3,7 +3,7 @@
 -- craft for the crafts of others in her queue. Each answers "wait" until its deadline (kept in the
 -- task's ctx per item, a craft's on its need), then the failure, in words and as its cause's record
 -- (step_cause.lua) -- a craft is queued behind them; over
--- tells whether what a parked step waits for is there.
+-- tells whether what a parked step waits for is there, move_on gives a step left for another its time back.
 
 local Stores = require("commands.supply_stores")
 local Fetch = require("commands.task_pool_fetch")
@@ -93,9 +93,9 @@ end
 -- held her for its whole ENSURE_STEP_MAX_TICKS, so no other task's step that frees room could run),
 -- no fetch and no mining, but "wait" -- a wait yields her to another ready step
 -- (task_pool_ensure_step wait_preempted: a pour's insert, a fuel step) -- until ROOM_WAIT_TICKS have
--- passed, then the failure. A step that takes only what is to be had now (no_wait: a pick from the
--- stores; stock: her own stock's top-up, a part made ahead -- P8) fails at once instead, its cause
--- told. A slot is asked for either way: the wait's end, or the next try's room.
+-- passed, then the failure. A step that takes only what is to be had now (stock: her own stock's
+-- top-up, a part made ahead -- P8; arms: her arms) fails at once
+-- instead, its cause told. A slot is asked for either way: the wait's end, or the next try's room.
 -- @return string|nil kind, string|nil err, table|nil cause
 function M.room_wait(t, need, inv)
   t.ctx.room_wait_deadline = t.ctx.room_wait_deadline or {}
@@ -103,7 +103,7 @@ function M.room_wait(t, need, inv)
     t.ctx.room_wait_deadline[need.item] = nil
     return nil
   end
-  if need.no_wait or need.stock then
+  if need.stock or need.arms then
     ask_for_slot(t, need.item)
     return nil, Room.no_room_for(need.item), step_cause.no_room(need.item, true)
   end
@@ -129,16 +129,49 @@ end
 -- chain's, the controller's) held her with nothing to do until all of them were made. What: "wait"
 -- while her queue holds the crafts of others -- the step's own earlier ones are made by then --, so
 -- that the wait gives her to other work; nil: craft now -- the queue empty, CRAFT_WAIT_TICKS over (its
--- craft goes behind them), or a need that never waits (arms, no_wait) or only wants its craft queued
--- (until_queued).
+-- craft goes behind them), or a need that never waits (arms, but for a step that `yields`: a
+-- turret's fill with no attack).
 -- @return string|nil kind
-function M.craft_wait(c, need)
-  if need.arms or need.no_wait or need.until_queued or c.entity.crafting_queue_size == 0 then
+function M.craft_wait(c, need, yields)
+  if need.arms and not yields or c.entity.crafting_queue_size == 0 then
     need.craft_wait_until = nil
     return nil
   end
   need.craft_wait_until = need.craft_wait_until or game.tick + CRAFT_WAIT_TICKS
   return game.tick < need.craft_wait_until and "wait" or nil
+end
+
+-- the waits of a step by their item (its ctx): when each ends
+local OPEN_WAITS = { "smelt_wait_deadline", "raw_wait_deadline", "room_wait_deadline" }
+
+-- Why: a need given up without a wait has begun none; one of the same item later has its whole time.
+-- What: the waits of `item` in the step's `ctx` forgotten.
+function M.forget(ctx, item)
+  for _, wait in ipairs(OPEN_WAITS) do
+    if ctx[wait] then
+      ctx[wait][item] = nil
+    end
+  end
+end
+
+-- Why: a step left for a task that goes before it waits for nothing meanwhile; its waits run out while it was
+-- away failed it at her first look back, and a dig cut short tells nothing of the patch. What: every open
+-- wait of task `t`'s step ends `ticks` later, and its digs so far are not counted against it; the
+-- slot a wait for room asked for is asked for again, as the request may have ended meanwhile.
+function M.move_on(t, ticks)
+  local ctx = t.ctx
+  ctx.gather_attempts = nil
+  for item in pairs(ctx.room_wait_deadline or {}) do
+    ask_for_slot(t, item)
+  end
+  for _, wait in ipairs(OPEN_WAITS) do
+    for item, deadline in pairs(ctx[wait] or {}) do
+      ctx[wait][item] = deadline + ticks
+    end
+  end
+  for _, need in ipairs(ctx.ensure_stack or {}) do
+    need.craft_wait_until = need.craft_wait_until and need.craft_wait_until + ticks
+  end
 end
 
 -- Why: a parked step is taken up again when what it waits for is there, not at its next look alone.

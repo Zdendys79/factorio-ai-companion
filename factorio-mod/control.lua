@@ -1,5 +1,6 @@
 -- AI Companion - Factorio 2.x
 local u = require("commands.init")
+local faults = require("commands.faults")
 local queues = require("commands.queues")
 local task_pool = require("commands.task_pool")
 local activity = require("commands.activity")
@@ -39,7 +40,6 @@ local function init_storage()
   storage.companion_next_id = storage.companion_next_id or 1
   walks.init()
   storage.context_clear_requests = storage.context_clear_requests or {}
-  storage.errors = storage.errors or {}
   storage.companion_markers = storage.companion_markers or {}
   storage.path_requests = storage.path_requests or {}
   -- walk_last_outcome: how a controller's walk given up ended ("approx_arrived", "unreachable";
@@ -203,34 +203,35 @@ local function run_or_broadcast(player, param)
 end
 
 local function handle_fac(cmd)
-  local ok, err = pcall(function()
-    local player = cmd.player_index and game.players[cmd.player_index]
-    if cmd.player_index and (not player or not player.valid) then
-      return
-    end
-    local param = cmd.parameter
-    if not param or param == "" then
-      if player then
-        player.print(
-          "/fac <msg> | <id> <msg> | spawn | list | kill | clear | name",
-          u.print_color(u.COLORS.system)
-        )
-      end
-      return
-    end
-    local first, rest = param:match("^(%S+)%s+(.+)$")
-    if first and rest and not subcommands[first] and message_to_companion(player, first, rest) then
-      return
-    end
-    run_or_broadcast(player, param)
-  end)
-  if not ok then
-    u.error_response(err, "fac")
-    game.print("Error: " .. tostring(err), u.print_color(u.COLORS.error))
+  local player = cmd.player_index and game.players[cmd.player_index]
+  if cmd.player_index and (not player or not player.valid) then
+    return
   end
+  local param = cmd.parameter
+  if not param or param == "" then
+    if player then
+      player.print(
+        "/fac <msg> | <id> <msg> | spawn | list | kill | clear | name",
+        u.print_color(u.COLORS.system)
+      )
+    end
+    return
+  end
+  local first, rest = param:match("^(%S+)%s+(.+)$")
+  if first and rest and not subcommands[first] and message_to_companion(player, first, rest) then
+    return
+  end
+  run_or_broadcast(player, param)
 end
 
-commands.add_command("fac", "AI Companion", handle_fac)
+commands.add_command("fac", "AI Companion", function(cmd)
+  local ran = u.safe_command(function()
+    handle_fac(cmd)
+  end)
+  if not ran then
+    game.print("Error: /fac failed, the game's log names where", u.print_color(u.COLORS.error))
+  end
+end)
 
 require("commands.building")
 require("commands.chat")
@@ -247,7 +248,9 @@ require("commands.reserved_tiles")
 require("commands.inserter_circuit")
 require("commands.combat")
 require("commands.fight_reckon")
+require("commands.technique_trial")
 require("commands.enemies")
+require("commands.nests_told")
 require("commands.cleared_radius")
 require("commands.help")
 require("commands.base_map_query")
@@ -311,6 +314,10 @@ end)
 script.on_nth_tick(5, function(ev)
   if ev.tick % 1800 == 0 then
     cleanup_messages()
+  end
+  -- the errors told before, told again while they last (commands/faults.lua)
+  if ev.tick % faults.FIRST_PAUSE == 0 then
+    faults.sweep()
   end
   -- Update map markers every 30 ticks (0.5 sec)
   if ev.tick % 30 == 0 then

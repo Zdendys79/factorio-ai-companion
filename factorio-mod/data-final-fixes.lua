@@ -49,19 +49,21 @@ for name, projectile in pairs(data.raw.projectile or {}) do
 end
 data:extend({ { type = "mod-data", name = "ai-companion-projectile-areas", data = areas } })
 
--- A fire's damage a tick to what stands in it, for the combat numbers (commands/combat_numbers.lua:
--- a spitter's or worm's acid splash burns on after its hit): its damage_per_tick and the instant
--- damage of its on_damage_tick_effect ({[type] = amount}), which the run-time API does not expose.
+-- A fire's damage to what stands in it, for the combat numbers (commands/combat_numbers.lua: a spitter's or
+-- worm's acid splash burns on after its hit), which the run-time API does not expose: what one hit of it does
+-- ({[type] = amount}) and the ticks between two (the game deals the instant damage of a fire's
+-- on_damage_tick_effect every 10 ticks, its damage_per_tick every tick).
+local EFFECT_TICKS = 10
 local function fire_damage(fire)
-  local damage = {}
-  local own = fire.damage_per_tick
-  if own and own.amount > 0 then
-    damage[own.type] = own.amount
-  end
+  local effect = {}
   for _, trigger in ipairs(listed(fire.on_damage_tick_effect)) do
-    add_area_damage(trigger, damage)
+    add_area_damage(trigger, effect)
   end
-  return next(damage) and damage or nil
+  if next(effect) then
+    return { damage = effect, ticks = EFFECT_TICKS }
+  end
+  local own = fire.damage_per_tick
+  return own and own.amount > 0 and { damage = { [own.type] = own.amount }, ticks = 1 } or nil
 end
 
 local fires = {}
@@ -69,73 +71,3 @@ for name, fire in pairs(data.raw.fire or {}) do
   fires[name] = fire_damage(fire)
 end
 data:extend({ { type = "mod-data", name = "ai-companion-fire-damage", data = fires } })
-
--- A worm's spit for the judge of her circling fight (commands/combat_dodge.lua hit_share): the
--- speed the worm leads its aim for, its stream's speed and the radius its splash hits within --
--- the run-time API exposes no stream -- and the slow its hit's sticker puts on her. Per worm (a
--- turret whose attack delivers a stream): spit_of's record, as every mod left them.
-local function stream_of(attack)
-  for _, trigger in ipairs(listed(attack and attack.ammo_type and attack.ammo_type.action)) do
-    for _, delivery in ipairs(listed(trigger.action_delivery)) do
-      if delivery.type == "stream" and delivery.stream then
-        return data.raw.stream and data.raw.stream[delivery.stream]
-      end
-    end
-  end
-  return nil
-end
-
--- The largest area radius of the stream's actions.
-local function splash_radius(stream)
-  local radius = 0
-  for _, key in ipairs({ "initial_action", "action" }) do
-    for _, trigger in ipairs(listed(stream[key])) do
-      if trigger.type == "area" and trigger.radius then
-        radius = math.max(radius, trigger.radius)
-      end
-    end
-  end
-  return radius
-end
-
--- The sticker the stream's actions stick on what they hit (create-sticker), or nil.
-local function sticker_of(stream)
-  for _, key in ipairs({ "initial_action", "action" }) do
-    for _, trigger in ipairs(listed(stream[key])) do
-      for _, delivery in ipairs(listed(trigger.action_delivery)) do
-        for _, effect in ipairs(listed(delivery.target_effects)) do
-          if effect.type == "create-sticker" and data.raw.sticker then
-            return data.raw.sticker[effect.sticker]
-          end
-        end
-      end
-    end
-  end
-  return nil
-end
-
--- One worm's spit ({lead, speed, deviation, radius, slow, slow_ticks}: its sticker's movement
--- modifier and duration), or nil when it spits no stream.
-local function spit_of(turret)
-  local attack = turret.attack_parameters
-  local stream = stream_of(attack)
-  if not (stream and stream.particle_horizontal_speed and stream.particle_horizontal_speed > 0) then
-    return nil
-  end
-  local sticker = sticker_of(stream)
-  return {
-    lead = attack.lead_target_for_projectile_speed or 0,
-    speed = stream.particle_horizontal_speed,
-    deviation = stream.particle_horizontal_speed_deviation or 0,
-    radius = splash_radius(stream),
-    -- (a sticker's slow: its from-to ramp's start, else its flat modifier)
-    slow = sticker and (sticker.target_movement_modifier_from or sticker.target_movement_modifier) or 1,
-    slow_ticks = sticker and sticker.duration_in_ticks or 0,
-  }
-end
-
-local streams = {}
-for name, turret in pairs(data.raw.turret or {}) do
-  streams[name] = spit_of(turret)
-end
-data:extend({ { type = "mod-data", name = "ai-companion-worm-streams", data = streams } })

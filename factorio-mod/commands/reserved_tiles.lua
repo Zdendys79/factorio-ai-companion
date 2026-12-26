@@ -151,14 +151,14 @@ commands.add_command("fac_reserve_tiles", nil, function(cmd)
     local words = u.words(cmd.parameter)
     local owner, op = words[1], words[2]
     if not owner or not OPS[op] then
-      u.json_response({ error = "usage: <owner> add|remove|list|all [x y ...]" })
+      u.error_response("usage: <owner> add|remove|list|all [x y ...]", "fac_reserve_tiles")
       return
     end
     storage.reserved_tiles = storage.reserved_tiles or {}
     local book = storage.reserved_tiles
     local reply, err = run_op(book, owner, op, words)
     if not reply then
-      u.json_response({ error = err })
+      u.error_response(err, "fac_reserve_tiles")
       return
     end
     reply.owner, reply.tiles = owner, count_of(book, owner)

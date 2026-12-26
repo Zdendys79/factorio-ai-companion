@@ -13,10 +13,12 @@
 --   of it can stand yet, or one of P3's exceptions: not in Python's verdicts), "build_first"
 --   (its production can stand and is built first: from the stores first, crafted only for a
 --   need due now, never for stock; Python gives its production priority), "waits" (combat
---   ammo whose input a starving production needs first -- the research's packs, or the rebuild
---   of a plate with no living maker: taken from the stores only, never crafted -- factorio-ai
+--   ammo made of a plate with no living maker: taken from the stores only, never crafted but as
+--   her gun's magazines and the first load of an empty turret -- factorio-ai
 --   src/rl/ammo_wait.py) -- or nil: its production stands, the craft
 --   makes up its shortfall;
+-- - kept(item): how many of the plate `item` with no living maker the restart of one takes (0: none) --
+--   what is there beyond them is her gun's and the empty turrets' (arms_at_hand);
 -- - note(item, pieces, why): a hand craft booked -- a shortfall (why nil, logged
 --   [HAND_SHORT], at most once per LOG_TICKS per item) or a far one ("far": the store
 --   holding it lay beyond FAR_DIST and she needed at most FAR_MAX pieces -- the walk
@@ -26,8 +28,8 @@
 --   fetched from a place that far;
 -- - refusal(item): the error of a manual tick-based craft (/fac_item_craft_start: it takes
 --   nothing from the stores) of a product the rule does not leave free;
--- - /fac_craft_rule <json>: Python's verdicts {[item] = "build_first" | "stands" | "waits"}, each item a
---   prototype of the game.
+-- - /fac_craft_rule <json>: Python's verdicts {[item] = "build_first" | "stands" | "waits", or the count
+--   kept of a plate (kept)}, each item a prototype of the game.
 local u = require("commands.init")
 
 local M = {}
@@ -38,13 +40,14 @@ M.LOG_TICKS = 3600 -- a shortfall of an item logged at most this often
 -- the verdicts Python tells (src/rl/hand_craft_rule.py's BUILD_FIRST, STANDS)
 local VERDICTS = { build_first = true, stands = true, waits = true }
 
--- storage.hand_policy = {rule = {[item] = verdict}, short = {[item] = {pieces, tick,
+-- storage.hand_policy = {rule = {[item] = verdict}, kept = {[item] = count}, short = {[item] = {pieces, tick,
 --   logged_tick, logged_pieces}}, far = {[item] = {pieces, tick}}}; created on first use
 --   (an entry without the logged fields logs at its next craft)
 local function book()
   storage.hand_policy = storage.hand_policy or {}
   local b = storage.hand_policy
   b.rule = b.rule or {}
+  b.kept = b.kept or {}
   b.short = b.short or {}
   b.far = b.far or {}
   return b
@@ -62,11 +65,15 @@ function M.reason(item)
   return nil
 end
 
+function M.kept(item)
+  return book().kept[item] or 0
+end
+
 -- The refusal of a hand craft of `item` the rule does not leave free (module header).
 function M.refusal(item)
   local verdict = book().rule[item]
   if verdict == "waits" then
-    return "hand-craft rule (P3): " .. item .. " waits -- its input goes to a starving production first"
+    return "hand-craft rule (P3): " .. item .. " waits -- its last plates restart their dead maker first"
   end
   return "hand-craft rule (P3): the production of "
     .. item
@@ -125,25 +132,32 @@ function M.status()
   return { rule = b.rule, short = b.short, far = b.far }
 end
 
+-- Whether `value` is a count of a plate kept for its restart (kept).
+local function is_count(value)
+  return type(value) == "number" and value >= 0
+end
+
 -- /fac_craft_rule <json>: Python's verdicts (module header), the whole table each time; an
 -- unknown verdict is refused. Replies {rule = count held}.
 commands.add_command("fac_craft_rule", nil, function(cmd)
   u.safe_command(function()
-    local ok, table_in = pcall(helpers.json_to_table, cmd.parameter or "")
-    if not ok or type(table_in) ~= "table" then
-      u.json_response({ error = "usage: /fac_craft_rule <json {item: verdict}>" })
+    local table_in = u.json_param(cmd.parameter, "fac_craft_rule")
+    if not table_in then
       return
     end
-    local rule, count = {}, 0
+    local rule, kept, count = {}, {}, 0
     for item, verdict in pairs(table_in) do
-      if type(item) ~= "string" or not prototypes.item[item] or not VERDICTS[verdict] then
-        u.json_response({ error = "fac_craft_rule: no item or bad verdict: " .. tostring(item) })
+      local is_known = VERDICTS[verdict] or is_count(verdict)
+      if type(item) ~= "string" or not prototypes.item[item] or not is_known then
+        u.error_response("no item or bad verdict: " .. tostring(item), "fac_craft_rule")
         return
       end
-      rule[item] = verdict
+      local shelf = is_count(verdict) and kept or rule
+      shelf[item] = verdict
       count = count + 1
     end
-    book().rule = rule
+    local b = book()
+    b.rule, b.kept = rule, kept
     u.json_response({ rule = count })
   end)
 end)

@@ -23,6 +23,7 @@
 --   logged and the turret given up as lost: out of the book, a guard of the base while it stands
 --   (commands/clearing_turrets.lua).
 local u = require("commands.init")
+local faults = require("commands.faults")
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
 local back_off = require("commands.back_off")
@@ -126,15 +127,10 @@ end
 -- The turret of `rec` given up as lost after TRIES pick-ups: a fault.
 local function lost(rec)
   local p = rec.turret.position
-  log(
-    string.format(
-      "[ai-companion] [FAULT] nest turrets: the turret at (%.1f,%.1f) not picked up in %d tries"
-        .. " -- given up as lost",
-      p.x,
-      p.y,
-      M.TRIES
-    )
-  )
+  faults.play_fault(
+    string.format("the turret at (%.1f,%.1f) not picked up in %d tries -- given up as lost", p.x, p.y,
+      M.TRIES),
+    "nest turrets")
 end
 
 function M.sweep()

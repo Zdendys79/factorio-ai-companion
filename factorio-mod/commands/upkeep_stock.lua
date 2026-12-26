@@ -97,9 +97,25 @@ end
 -- {entity, count, distance} or nil, and why a place holding it is closed to her, or nil.
 local function source_for(k, item, want)
   local source, _, closed = Sources.pick(k.places, item, want, k.c.entity.position, function(e)
-    return passed_over(k, e, item) and 0 or source_count(e, item)
+    local count = source_count(e, item)
+    return count > 0 and not passed_over(k, e, item) and count or 0
   end)
   return source, closed
+end
+
+-- The belt ends within BELT_SEARCH_R of her: the few of all the belts there anything can stand backed up at.
+local function ends_near(c)
+  local ends = {}
+  for _, belt in ipairs(base_map.find {
+    surface = c.entity.surface,
+    type = "transport-belt",
+    position = c.entity.position,
+    radius = BELT_SEARCH_R,
+    force = c.entity.force,
+  }) do
+    ends[#ends + 1] = belt_stock.belt_end(belt) and belt or nil
+  end
+  return ends
 end
 
 -- The nearest belt end within BELT_SEARCH_R (and nearer than `limit`) at which at least `least` of
@@ -108,18 +124,10 @@ end
 -- take's own rule: belt_stock.lua), none passed over; and why one that would do is closed to her, or
 -- nil.
 local function belt_source(k, item, least, limit)
-  local c = k.c
-  local pos = c.entity.position
+  local pos = k.c.entity.position
   local best, best_d, best_n, closed = nil, math.min(limit, BELT_SEARCH_R), 0, nil
-  for _, b in
-    pairs(base_map.find {
-      surface = c.entity.surface,
-      type = "transport-belt",
-      position = pos,
-      radius = best_d,
-      force = c.entity.force,
-    })
-  do
+  k.ends = k.ends or ends_near(k.c) -- (one search per scan, for every item of it)
+  for _, b in ipairs(k.ends) do
     local d = u.distance(pos, b.position)
     if d < best_d and not passed_over(k, b, item) then
       local n = Sources.held(b, item)

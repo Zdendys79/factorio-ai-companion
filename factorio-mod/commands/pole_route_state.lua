@@ -2,6 +2,7 @@
 -- the parameters of /fac_pole_route_start (each checked, an error named), and ended with
 -- its reason. Also the tile key and the constants the search and its parameters share, and the
 -- dangers its spots lay in.
+local landfill_tile = require("commands.landfill_tile")
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local step_cause = require("commands.step_cause")
 
@@ -87,6 +88,24 @@ local function reach_of(p, kind, wire)
   return reach
 end
 
+-- The places of the poles of a plant being built (p.from.to_come: {{x, y}, ...}) booked in
+-- s.to_come, none ever taken by the route; an error, or nil.
+local function to_come_into(s, p)
+  local places = type(p.from) == "table" and p.from.to_come or {}
+  if type(places) ~= "table" then
+    return "from.to_come: {{x, y}, ...}"
+  end
+  for _, place in ipairs(places) do
+    local x, y = xy(place)
+    if not x then
+      return "from.to_come: {{x, y}, ...}, each on the map"
+    end
+    s.to_come[#s.to_come + 1] = { x, y }
+    s.avoid[key(math.floor(x), math.floor(y))] = true
+  end
+  return nil
+end
+
 -- The named start pole {x, y} (nil: the plant's poles), or false and an error.
 local function from_of(p)
   if p.from == nil then
@@ -161,6 +180,11 @@ local function keep_off_into(s, p)
   return nil
 end
 
+-- The ground no pole of the search takes, and the places its start's poles come to; an error, or nil.
+local function ground_into(s, p)
+  return avoid_into(s, p) or keep_off_into(s, p) or to_come_into(s, p)
+end
+
 -- A new search's state from its parameters, or nil and an error.
 function M.new_search(p)
   local kind, gx, gy = goal_of(p)
@@ -199,6 +223,7 @@ function M.new_search(p)
     stride = (size == 2 and kind == "pole") and STRIDE_BIG or 1,
     reach = reach,
     from = from,
+    to_come = {},
     max_poles = math.floor(max_poles or MAX_POLES),
     rcost = rcost or RESOURCE_COST,
     avoid = {},
@@ -212,11 +237,15 @@ function M.new_search(p)
     worked = 0,
     units = 0,
     expanded = 0,
+    -- water filled under a pole (P35): once landfill is researched; the spots on it wait here until
+    -- dry ground gives no route
+    fill = landfill_tile.open(game.forces.player),
+    wet = {},
     units_max = units_max and math.min(math.floor(units_max), M.DEADLINE_UNITS),
     status = "running",
     seen_tick = game.tick,
   }
-  local aerr = avoid_into(s, p) or keep_off_into(s, p)
+  local aerr = ground_into(s, p)
   if aerr then
     return nil, aerr
   end
@@ -242,7 +271,7 @@ end
 -- The search ended: its reason, route and start kept, its working state dropped.
 function M.finish(s, reason, route, start)
   s.status, s.reason, s.route, s.start = "done", reason, route or {}, start
-  s.heap, s.nodes, s.labels, s.dead, s.free = nil, nil, nil, nil, nil
+  s.heap, s.nodes, s.labels, s.dead, s.free, s.wet = nil, nil, nil, nil, nil, nil
   s.avoid, s.starts = nil, nil
   s.done_tick = game.tick
 end

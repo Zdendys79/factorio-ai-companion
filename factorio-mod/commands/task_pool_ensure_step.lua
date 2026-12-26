@@ -15,9 +15,15 @@ local nearest = require("commands.nearest")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local LeftCraft = require("commands.task_pool_left_craft")
 local task_book = require("commands.task_book")
-local step_cause = require("commands.step_cause")
+local Held = require("commands.task_pool_ensure_held")
+local Ahead = require("commands.task_pool_ensure_ahead")
 local ArmsKept = require("commands.arms_kept")
 local Free = require("commands.free_stock")
+local LabChoice = require("commands.lab_choice")
+local Needs = require("commands.task_pool_needs")
+local step_cause = require("commands.step_cause")
+local wait_log = require("commands.task_pool_wait_log")
+local Waits = require("commands.task_pool_ensure_waits")
 
 local M = {}
 
@@ -36,27 +42,6 @@ local function nearest_tree(surface, pos)
   return nearest.closest_in(surface.find_entities_filtered { type = "tree", position = pos, radius = 1 }, pos)
 end
 
--- The timed chop of the tree at the task's wood target begins (its wood counted first).
-local function begin_chop(c, active, t)
-  active.ensuring_kind = "chop"
-  active.chop_st = {}
-  active.chop_wood_before = c.entity.get_main_inventory().get_item_count("wood")
-  Gathered.start(active, "wood", c.entity.get_main_inventory()) -- (what it fells is the step's)
-  active.chop_tree = nearest_tree(c.entity.surface, t.ctx.wood_target)
-end
-
--- What the need on top of the step's stack still lacks, as a cause (step_cause.lua), or nil.
-local function top_short(c, t)
-  local stack = t.ctx and t.ctx.ensure_stack
-  local need = stack and stack[#stack]
-  if not (need and need.item and need.count) then
-    return nil
-  end
-  local held = need.own and ArmsKept.for_step(c, need.item, need)
-    or c.entity.get_main_inventory().get_item_count(need.item)
-  return step_cause.short(need.item, math.max(need.count - held, 0))
-end
-
 -- The reason an ensure_item step failed at its bound: its age, its action and the need
 -- on top of its stack.
 local function timeout_why(active, t)
@@ -73,6 +58,21 @@ local function timeout_why(active, t)
   return why
 end
 
+-- The time task `t`'s step was left for a task that goes before it (leave_for_rank) is no time of its own:
+-- the start its bound counts from and the ends of its waits moved on by it.
+local function count_on(t)
+  local ctx = t.ctx
+  if not ctx.left_tick then
+    return
+  end
+  local ticks = game.tick - ctx.left_tick
+  if ctx.ensure_since then
+    ctx.ensure_since.tick = ctx.ensure_since.tick + ticks
+  end
+  Waits.move_on(t, ticks)
+  ctx.left_tick = nil
+end
+
 -- The ensure_item step's start is kept in its task's ctx (ensure_since, by cursor); past
 -- ENSURE_STEP_MAX_TICKS -- or its own `max_ticks`, when shorter (a caller's bound: the coal
 -- rescue's) -- the step fails, the action it runs stopped. True when it failed.
@@ -81,6 +81,7 @@ function M.timed_out(cid, c, active, t, step)
     return false
   end
   t.ctx = t.ctx or {}
+  count_on(t)
   local since = t.ctx.ensure_since
   if not since or since.cursor ~= t.cursor then
     since = { cursor = t.cursor, tick = active.step_start_tick or game.tick }
@@ -90,17 +91,16 @@ function M.timed_out(cid, c, active, t, step)
   if game.tick - t.ctx.ensure_since.tick <= bound then
     return false
   end
-  local why, cause = timeout_why(active, t), top_short(c, t)
-  common.drop_step(cid, c, active, t)
+  local why, cause = timeout_why(active, t), Held.short(c, t)
   u.log_error(why, "task_pool")
   common.fail_step(cid, active, why, cause)
   return true
 end
 
--- What companion `c` has of a `more` step's item (arms_kept.for_step), and on an until_queued step in
--- her crafting queue too (a craft queued is the step's: task_pool_ensure_item.held_counter).
+-- What companion `c` has of a `more` step's item (arms_kept.for_step), and of the packs for the labs in her
+-- crafting queue too: a craft of theirs that runs on over a fight's hold or a move is made all the same.
 local function had_of(c, step)
-  return ArmsKept.for_step(c, step.item, step) + (step.until_queued and queues.queued_of(c, step.item) or 0)
+  return ArmsKept.for_step(c, step.item, step) + (step.to_labs and queues.queued_of(c, step.item) or 0)
 end
 
 -- The count a `more` step asks her to hold: fixed at its first start (step.fixed) and kept across
@@ -115,17 +115,54 @@ local function more_count(c, t, step)
   if fixed and u.body(fixed.cid) then
     left = math.max(0, fixed.count - had_of(storage.companions[fixed.cid], step))
   end
-  step.fixed = { cid = t.cid, count = had_of(c, step) + left }
+  local had = had_of(c, step)
+  -- (packs another task of hers carries to a lab now are gone before these are made)
+  step.fixed = { cid = t.cid, count = (step.to_labs and Free.of_step(t, step.item, had) or had) + left }
   return step.fixed.count
 end
 
--- The step's need stack, made at its first action.
+-- Whether what the arms step gets stays hers: no step ahead puts it into a turret or on the ground. What she
+-- wears, wields and has loaded then counts for it (arms_kept.for_step); for a turret's fill it does not --
+-- the fill takes from her main inventory alone.
+local function stays_hers(t, step)
+  return step.arms and ledger.derive_needs(t.steps)[step.item] == nil or nil
+end
+
+-- Why: packs she still holds would be carried to the labs by the upkeep while the task makes the next ones,
+-- and the count it makes up to would be short of them again. What: what she holds free of a to_labs step's
+-- packs joins the task, which brings them all in one trip.
+local function take_in(c, t, step)
+  Gathered.add(t, step.item, Free.reservable(t, c, step.item))
+end
+
+-- Why: packs made and left in her bag wait for a trip of their own while the labs stand empty. What: an
+-- insert step a lab that takes them (lab_choice.deliveries) after the last step of the task, its packs the
+-- task's own until they are in; with no lab that takes them they lie over for the upkeep (upkeep_lab_fill).
+-- Returns how many are brought.
+local function bring_to_labs(c, t, step)
+  local made, brought = Gathered.own(t, step.item), 0
+  for _, delivery in ipairs(LabChoice.deliveries(c, step.item, made)) do
+    t.steps[#t.steps + 1] = delivery
+    t.needs[step.item] = (t.needs[step.item] or 0) + delivery.count
+    brought = brought + delivery.count
+  end
+  if brought == 0 then
+    log(string.format("[ai-companion] [WHY] #%d keeps %d %s: no lab takes them now", t.cid, made, step.item))
+  end
+  return brought
+end
+
+-- The step's need stack, made at its first action, with the raw items of it and of the build's gathers right
+-- after it on top (task_pool_ensure_ahead).
 local function init_stack(c, t, step)
-  -- (no_pull / raw / no_mine / no_wait / stock / arms / until_queued: the step's options,
+  -- (no_pull / raw / no_mine / stock / arms / at_once / yields: the step's options,
   -- task_pool_ensure_item.lua; more = N: the count is what she has of the item when the step
   -- first starts plus N, more_count -- review: a count the controller read earlier made her get
   -- what she burned meanwhile too)
   if not t.ctx.ensure_stack then
+    if step.to_labs then
+      take_in(c, t, step)
+    end
     local count = step.count
     if type(step.more) == "number" then
       count = more_count(c, t, step)
@@ -138,50 +175,67 @@ local function init_stack(c, t, step)
         carried = step.carried,
         raw = step.raw,
         no_mine = step.no_mine,
-        no_wait = step.no_wait,
         stock = step.stock,
         arms = step.arms,
-        own = step.arms, -- (the step's own item, not an ingredient of it: arms_kept.for_step)
+        at_once = step.at_once,
+        own = stays_hers(t, step), -- (the step's own item, not an ingredient of it)
         keep = step.keep,
-        until_queued = step.until_queued,
       },
     }
+    Ahead.push(c, t)
   end
+end
+
+-- The step over: what it gathered goes to the task's steps ahead, the rest given back or, where the task
+-- gathers on (`goes_on`), kept -- not at a fight's hold, which clears its ctx too: the held step keeps it.
+local function end_step(cid, c, active, t, step, goes_on)
+  Gathered.hand_over(t, goes_on)
+  -- (and what she held free of it, which the step counted: nothing but a change of her inventory would
+  -- look at the task's needs again)
+  Needs.reserve(t, c)
+  if stays_hers(t, step) then
+    -- (hers alone: what another task of hers reserved is that task's -- and a turret's fill is given away:
+    -- counted as a clearing's, the insert after it would find nothing it may give)
+    local free = Free.of_step(t, step.item, ArmsKept.for_step(c, step.item, step))
+    ArmsKept.note_had(c, step.item, math.max(0, free))
+  end
+  -- (the ctx is shared by all steps of the task: the next one begins with none of this one's)
+  ledger.clear_ensure_ctx(t)
+  common.finish_step(cid, active, t, step)
 end
 
 -- An action of the step satisfied: off the stack; the step done with an empty stack.
 local function on_satisfied(cid, c, active, t, step)
   table.remove(t.ctx.ensure_stack)
-  if #t.ctx.ensure_stack == 0 then
-    -- (the step ended: what it gathered goes to the task's steps ahead, the rest given back --
-    -- not at a fight's hold, which clears its ctx too: the held step keeps it)
-    Gathered.hand_over(t)
-    if step.arms then
-      -- (hers alone: what another task of hers reserved is that task's)
-      local free = Free.of_step(t, step.item, ArmsKept.for_step(c, step.item, step))
-      ArmsKept.note_had(c, step.item, math.max(0, free))
-    end
-    -- the step's shared ctx state cleared (ledger.clear_ensure_ctx): its
-    -- ensure stack to nil, not just an empty table (2026-07-17, live-caught
-    -- crash: t.ctx is shared across ALL steps of this task, and a task can have
-    -- MULTIPLE ensure_item steps in a row -- an empty table is truthy in Lua, so
-    -- the next step ran on a permanently empty stack, crashing every tick), its
-    -- smelt wait (2026-07-27: a stale deadline let a later step for the same
-    -- item skip its own wait) and its fetch books (task_pool_fetch.lua)
-    ledger.clear_ensure_ctx(t)
-    -- step_ticks (2026-07-28, action-timing instrumentation): recorded at
-    -- every cursor advance, keyed by the PRE-increment cursor (the step
-    -- that just finished) -- active.step_start_tick was stamped once when
-    -- this step first entered active_step (see the 2 creation sites below),
-    -- and survives the walking->acting sub-state transition untouched, so
-    -- this captures the full wall-to-wall duration, not just the final
-    -- sub-phase.
-    common.finish_step(cid, active, t, step)
+  if #t.ctx.ensure_stack > 0 then
+    return
   end
-  -- else: stay in "acting" this same tick's next pass (goto continue below
-  -- falls through to end-of-loop; re-entering "acting" next tick reassesses
-  -- the now-shorter stack) -- no state change needed, active.state is
-  -- already "acting".
+  if step.to_labs then
+    bring_to_labs(c, t, step)
+  end
+  end_step(cid, c, active, t, step, Ahead.goes_on(t))
+end
+
+-- Whether packs the step of `t` has made are to be carried now: a lab stands empty (lab_choice.runs_dry).
+local function carry_due(c, t, step)
+  return step and step.to_labs and Gathered.own(t, step.item) > 0 and LabChoice.runs_dry(c, step.item)
+end
+
+-- Why: a lab that stands empty burns the packs she has made already, not only the whole count (P23). What:
+-- the step ends with what is made on its way to the labs, and the rest of its count is the task's step after
+-- these trips: its craft runs on in her queue, its plates stay the task's. Returns whether it did.
+local function carry_made(cid, c, active, t)
+  local step = t.steps[t.cursor]
+  if not carry_due(c, t, step) then
+    return false
+  end
+  local left = t.ctx.ensure_stack[1].count - bring_to_labs(c, t, step)
+  if left > 0 then
+    t.steps[#t.steps + 1] = { type = "ensure_item", item = step.item, count = left, more = left,
+      fixed = { cid = t.cid, count = left }, to_labs = true, optional = step.optional }
+  end
+  end_step(cid, c, active, t, step, true)
+  return true
 end
 
 -- Why: the task journal tells how long her work took, and a step taken up again is recorded from its last
@@ -195,24 +249,43 @@ local function note_stretch(cid, active, t)
   t.earlier = before
 end
 
--- Why: a step waiting for something to be made -- a smelted ingredient (task_pool_ensure_item's
--- SMELT_WAIT_TICKS), a raw one from the drills, room, the end of the crafts of others
--- (task_pool_ensure_waits) -- does nothing until it comes, and must not hold her from work that can go
--- on.
--- What: at the wait's first look and every PREEMPT_CHECK_TICKS it gives her away when a task may take
--- her (task_pool_pick.wait_preempted): the task is parked (task_book.park) with its cursor, its ctx (the
--- wait's deadline) and all it holds; no state change else -- the next tick judges the step afresh.
--- @return boolean whether it gave her away
-local function on_wait(cid, c, active, t)
+-- Whether her step may be looked at again for a task that takes her: every PREEMPT_CHECK_TICKS.
+local function look_due(t)
   if game.tick < (t.next_wait_look or 0) then
     return false
   end
   t.next_wait_look = game.tick + pick.PREEMPT_CHECK_TICKS
+  return true
+end
+
+-- Why: a gather is one step of many trips and crafts, and a task that goes before it (task_pool_pick
+-- .outranked) must not wait for its end. What: between two of its actions and while she mines, looked at
+-- every PREEMPT_CHECK_TICKS, the step leaves her to such a task: it keeps its cursor, its ctx and all it
+-- got, and it waits for its turn like any other (not parked: it waits for no item). Returns whether it did.
+local function leave_for_rank(cid, c, active, t)
+  if not t.ctx.ensure_stack or game.tick < (t.next_rank_look or 0) then
+    return false
+  end
+  t.next_rank_look = game.tick + pick.PREEMPT_CHECK_TICKS
+  if not pick.outranked(cid, c, active) then
+    return false
+  end
+  note_stretch(cid, active, t)
+  common.drop_step(cid, c, active, t)
+  t.ctx.left_tick = game.tick
+  log(string.format("[ai-companion] [TURN] #%d leaves the gather of task %d (rank %g) for a task that goes "
+    .. "before it", cid, active.task_id, t.priority))
+  return true
+end
+
+-- Her step gives her away when a task may take her (task_pool_pick.wait_preempted): the task is parked
+-- (task_book.park) with its cursor, its ctx (a wait's deadline) and all it holds. Returns whether it did.
+local function give_away(cid, c, active, t)
   if not pick.wait_preempted(cid, c, active) then
     return false
   end
   note_stretch(cid, active, t)
-  storage.active_step[cid] = nil
+  common.drop_step(cid, c, active, t)
   -- (held out of the picks: else its full priority picked it again at once and the other step never
   -- started)
   task_book.park(t, WAIT_YIELD_TICKS)
@@ -221,16 +294,51 @@ local function on_wait(cid, c, active, t)
   return true
 end
 
--- Why: her crafting queue runs on while she walks and places, so the step's own craft needs her no more
--- than a furnace does. What: the step whose craft still runs gives her away like any wait (on_wait), its
--- products booked for it as they come (task_pool_left_craft); not an arms top-up, which waits for
--- nothing, nor for a short rest of the queue.
-local function leave_craft(cid, c, active, t)
-  local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
-  if need.arms or game.tick < (t.next_wait_look or 0) then
+-- Why: a step waiting for something to be made -- a smelted ingredient (task_pool_ensure_item's
+-- SMELT_WAIT_TICKS), a raw one from the drills, room, the end of the crafts of others
+-- (task_pool_ensure_waits) -- does nothing until it comes, and must not hold her from work that can go
+-- on.
+-- What: at the wait's first look and every PREEMPT_CHECK_TICKS it carries the packs an empty lab waits for
+-- (carry_made), gives her away (give_away) or tells why it keeps her (task_pool_wait_log); no state change
+-- else -- the next tick judges the step afresh.
+-- @return boolean whether her step ended or gave her away
+local function on_wait(cid, c, active, t)
+  if not look_due(t) then
+    return false
+  end
+  if carry_made(cid, c, active, t) or give_away(cid, c, active, t) then
+    return true
+  end
+  wait_log.note(cid, active, t)
+  return false
+end
+
+-- The timed chop of the tree at the task's wood target begins: she walks to it and fells it with real
+-- mining time (clearing.step_target), its wood counted first. A stock's top-up (`step.stock`) is no need:
+-- between two trees it gives her away to any ready task, so no build waits for her whole stock (P8).
+local function begin_chop(cid, c, active, t, step)
+  if step.stock and look_due(t) and give_away(cid, c, active, t) then
     return
   end
-  if not LeftCraft.may_leave(active.task_id, c, need.item) or not on_wait(cid, c, active, t) then
+  active.state = "ensuring"
+  active.ensuring_kind = "chop"
+  active.chop_st = {}
+  active.chop_wood_before = c.entity.get_main_inventory().get_item_count("wood")
+  Gathered.start(active, "wood", c.entity.get_main_inventory()) -- (what it fells is the step's)
+  active.chop_tree = nearest_tree(c.entity.surface, t.ctx.wood_target)
+end
+
+-- Why: her crafting queue runs on while she walks and places, so the step's own craft needs her no more
+-- than a furnace does. What: the step whose craft still runs gives her away like any wait (on_wait), its
+-- products booked for it as they come (task_pool_left_craft) -- her arms, a clearing's kit too; not a
+-- turret's fill in an attack (upkeep_turret.tell_steps), nor for a short rest of the queue.
+local function leave_craft(cid, c, active, t)
+  local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+  local keeps_her = t.steps[t.cursor].yields == false
+  if keeps_her or game.tick < (t.next_wait_look or 0) then
+    return
+  end
+  if not LeftCraft.may_leave(active.task_id, c) or not on_wait(cid, c, active, t) then
     return
   end
   Gathered.finish(active, t, c.entity.get_main_inventory())
@@ -239,17 +347,35 @@ end
 
 -- Why: a gather that gave her away goes on as soon as its items can be had, and from then on waits for
 -- its turn like any other task. What: every PREEMPT_CHECK_TICKS each parked task whose wait is over
--- (task_pool_ensure_item.wait_over) is unparked.
+-- (task_pool_ensure_item.wait_over), or whose packs an empty lab waits for (carry_due), is unparked.
 function M.look_at_parked()
   if game.tick % pick.PREEMPT_CHECK_TICKS ~= 0 then
     return
   end
   for _, t in task_book.open_of() do
     local c = task_book.parked(t) and u.get_companion(t.cid)
-    if c and ensure_item.wait_over(c, t) then
+    if c and (ensure_item.wait_over(c, t) or carry_due(c, t, t.steps[t.cursor])) then
       task_book.unpark(t)
     end
   end
+end
+
+-- Whether the step fails where the need `need` would wait: one wanted at once always, an arms step's but for
+-- the end of a craft in her own queue -- of that very item (task_pool_left_craft), or of others
+-- (Waits.craft_wait) --, which gives her away to other work meanwhile.
+local function fails_waiting(cid, need)
+  return need.at_once or need.arms and not need.craft_wait_until and not LeftCraft.making(cid, need.item)
+end
+
+-- The next action of the step (task_pool_ensure_item), a raw item got ahead given up where it can be had no
+-- more now (task_pool_ensure_ahead).
+local function next_action(c, cid, t)
+  local kind, why, cause = ensure_item.start_ensure_item_action(c, cid, t)
+  if (kind == nil or kind == "wait") and t.ctx.ensure_stack[#t.ctx.ensure_stack].ahead then
+    Ahead.give_up(t)
+    return "push"
+  end
+  return kind, why, cause
 end
 
 -- Handled entirely inline, like "place" above (see this step type's own
@@ -257,8 +383,11 @@ end
 -- async (gather/craft/chop can each take many ticks) -- excluded from the
 -- generic ok/err fall-through below the same way "place" is.
 function M.act(cid, c, active, t, step)
+  if leave_for_rank(cid, c, active, t) then
+    return
+  end
   init_stack(c, t, step)
-  local kind, err2, cause = ensure_item.start_ensure_item_action(c, cid, t)
+  local kind, err2, cause = next_action(c, cid, t)
   if kind == "push" then
     -- A deeper ingredient need was pushed -- reassess next tick against the
     -- new top of stack, same as "satisfied"'s implicit re-entry above.
@@ -266,20 +395,17 @@ function M.act(cid, c, active, t, step)
   end
   if kind == "satisfied" then
     on_satisfied(cid, c, active, t, step)
-  elseif kind == "wait" and t.ctx.ensure_stack[#t.ctx.ensure_stack].arms then
-    -- (an arms top-up ranks above every build: any wait of it -- a furnace, the drills, room --
+  elseif kind == "wait" and fails_waiting(cid, t.ctx.ensure_stack[#t.ctx.ensure_stack]) then
+    local reason = step.at_once and ensure_item.AT_ONCE_REASON or ensure_item.ARMS_REASON
+    -- (an arms top-up ranks above every build: any wait of it -- a furnace, the drills --
     -- would hold her builds; it fails at once, the carry upkeep holds it off and logs it; the
     -- count she lacks named, so the controller waits for that shortfall alone)
-    local short = top_short(c, t)
+    local short = Held.short(c, t)
     short.waited = true
     local why = string.format("%s (it would wait: %d short)", short.item, short.count)
-    common.fail_step(cid, active, ensure_item.ARMS_REASON .. why, short)
+    common.fail_step(cid, active, reason .. why, short)
   elseif kind == "wait" then
     on_wait(cid, c, active, t)
-  elseif kind == "craft" and t.ctx.ensure_stack[#t.ctx.ensure_stack].until_queued then
-    -- (its craft queued holds its ingredients and is the step's: she is free while it crafts,
-    -- P3 -- the next pass finds the need met)
-    return
   elseif kind == "gather" or kind == "craft" then
     active.state = "ensuring"
     active.ensuring_kind = kind
@@ -290,11 +416,9 @@ function M.act(cid, c, active, t, step)
     -- a walk to the place holding the item (task_pool_fetch.lua)
     fetch.begin_walk(c, cid, active, t)
   elseif kind == "chop" then
-    -- she walks to the tree and fells it with real mining time (clearing.step_target)
-    active.state = "ensuring"
-    begin_chop(c, active, t)
+    begin_chop(cid, c, active, t, step)
   else
-    common.fail_step(cid, active, err2 or "ensure_item failed", cause or top_short(c, t))
+    common.fail_step(cid, active, err2, cause or Held.short(c, t))
   end
 end
 
@@ -344,8 +468,17 @@ function M.poll(cid, c, active, t)
   local kind = active.ensuring_kind
   if kind == "gather" then
     local st = queues.get_gather_status(cid)
-    if not st.active then
+    if st.active then
+      leave_for_rank(cid, c, active, t)
+    else
       Gathered.finish(active, t, c.entity.get_main_inventory())
+      if step_cause.fight_held(st.none_cause) then
+        -- (no further try takes her into the danger: the task waits for its end)
+        local item = t.ctx.ensure_stack[#t.ctx.ensure_stack].item
+        local why = string.format("could not gather enough %s (%s)", item, st.none_why)
+        common.fail_step(cid, active, why, st.none_cause)
+        return
+      end
       -- (ensure_item's failure names the last one)
       t.ctx.gather_none_why, t.ctx.gather_none_cause = st.none_why, st.none_cause
       active.state = "acting"

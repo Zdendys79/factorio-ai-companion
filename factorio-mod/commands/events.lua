@@ -22,6 +22,7 @@
 -- and every hook of M.died_hooks (a backline turret's under a pick-up: the clearing,
 -- commands/nest_backline_place.lua, its hook added by control.lua).
 local u = require("commands.init")
+local faults = require("commands.faults")
 local base_map = require("commands.base_map")
 local attack_book = require("commands.attack_book")
 local nest_book = require("commands.nest_book")
@@ -91,14 +92,10 @@ function M.emit(ev)
   storage.event_seq = (storage.event_seq or 0) + 1
   ev.seq = storage.event_seq
   ev.tick = game.tick
-  local ok, err = pcall(function()
+  local written = faults.try("events", "writing the event of the " .. tostring(ev.kind), function()
     helpers.write_file(M.FILE, helpers.table_to_json(ev) .. "\n", session_started, 0)
   end)
-  if ok then
-    session_started = true
-  else
-    u.log_error("event not written: " .. tostring(err), "events")
-  end
+  session_started = session_started or written
 end
 
 -- /fac_events: the number of the last event (module header).

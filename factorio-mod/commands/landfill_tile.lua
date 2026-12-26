@@ -12,6 +12,12 @@ function M.result()
   return item and item.place_as_tile_result or nil
 end
 
+-- Whether the `force` may make landfill (its recipe is researched).
+function M.open(force)
+  local recipe = force.recipes[M.ITEM]
+  return recipe ~= nil and recipe.enabled
+end
+
 -- Whether the tile `tile` (a LuaTile) is water the landfill may fill: it collides with
 -- the water layer, with none of the placement condition's layers (with `invert`: with
 -- one of them), and it is one of the tiles the condition lists when it lists any.

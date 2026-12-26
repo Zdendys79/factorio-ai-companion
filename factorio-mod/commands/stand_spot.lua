@@ -2,7 +2,7 @@
 -- spot"; "add functions to the mod that stop Nyara from stopping on a belt, or on rails"):
 -- never on what conveys a character (a belt, an underground belt's entry or exit, a splitter, a
 -- loader: on their whole tiles), nor on a rail or the track of a train stop or signal (a train would hit
--- her), nor on the rail corridor round the build bound once rails stand there (factorio-ai P30). The one
+-- her), nor on the rail corridor round the build bound once rails stand there. The one
 -- rule of every stop: a walk's goal, its arrival, a step's or a build's spot, her stand while she works.
 -- What:
 --   why_not(surface, p), may_stop(entity) -- whether she may stop at a point, where she stands
@@ -16,51 +16,18 @@
 --   no_stand_of(), note_no_stand()        -- why a walk of hers found no spot to stop on
 --   step_off(), tick()                    -- her stand while she works
 local u = require("commands.init")
-local build_area = require("commands.build_area")
+local faults = require("commands.faults")
+local no_stop = require("commands.no_stop")
 local targeting = require("commands.task_pool_targeting")
 local body_speed = require("commands.body_speed")
 local walks = require("commands.walk")
 local back_off = require("commands.back_off")
 local hand_mining = require("commands.hand_mining")
 
-local M = {}
+local M = {
+  why_not = no_stop.why_not,
+}
 
--- the entity types that carry a character standing on them (the game's own prototypes)
-M.CONVEYING = {
-  "transport-belt",
-  "underground-belt",
-  "splitter",
-  "lane-splitter",
-  "linked-belt",
-  "loader",
-  "loader-1x1",
-}
--- the rail entity types, the elevated ones too: a train runs over their tiles
-M.RAILS = {
-  "straight-rail",
-  "curved-rail-a",
-  "curved-rail-b",
-  "half-diagonal-rail",
-  "legacy-straight-rail",
-  "legacy-curved-rail",
-  "rail-ramp",
-  "rail-support",
-  "elevated-straight-rail",
-  "elevated-curved-rail-a",
-  "elevated-curved-rail-b",
-  "elevated-half-diagonal-rail",
-  "rail-signal",
-  "rail-chain-signal",
-  "train-stop",
-}
-local NO_STOP, CONVEYS = {}, {}
-for _, list in ipairs({ M.CONVEYING, M.RAILS }) do
-  for _, kind in ipairs(list) do
-    NO_STOP[#NO_STOP + 1] = kind
-    CONVEYS[kind] = list == M.CONVEYING
-  end
-end
-M.NO_STOP = NO_STOP
 -- how far round a spot a free one is looked for first (tiles), and at most (free_widening): far enough
 -- to cross the rail corridor round the bound (16 tiles: build_area.BOUND..RING) from anywhere on it
 M.SEARCH_RADIUS = 6
@@ -75,54 +42,13 @@ M.HOLD_TRIES = 3
 local STEP_OFF = { base = M.HOLD_TICKS, doublings = M.HOLD_TRIES - 1, tries = M.HOLD_TRIES }
 -- the gather's own reach of its ore tile (queues_core.MINE_ADJACENT_RANGE)
 local GATHER_REACH = 2
--- what a belt's collision box leaves free of its tile on each side (0.1, and the game's rounding)
-local BELT_RIM = 0.11
 -- her own collision box's half side: a goal it fits at is left where it is
-local HER_HALF = 0.2
+local HER_HALF = no_stop.HER_HALF
 -- how near a route ends to a tile she walks onto (the pathfinder's own default, over half a tile's
 -- diagonal): the walker's usual two tiles may lie across the very gap she has to pass
 local ONTO_ROUTE = 1
-
--- Whether (x, y) lies on the rail corridor round the build bound (P30: +-742..+-758).
-local function in_corridor(p)
-  local m = math.max(math.abs(p.x), math.abs(p.y))
-  return m >= build_area.BOUND and m <= build_area.RING
-end
-
--- Whether `p` lies within the collision box of `e` turned by its direction (a curved or diagonal
--- rail's box along its track, not the axis-aligned box round it); of what conveys within its whole tiles.
-local function covers(e, p)
-  local box = e.prototype.collision_box
-  local rim = CONVEYS[e.type] and BELT_RIM or 0
-  local turn = -(e.direction or 0) / 16 * 2 * math.pi
-  local dx, dy = p.x - e.position.x, p.y - e.position.y
-  local x = dx * math.cos(turn) - dy * math.sin(turn)
-  local y = dx * math.sin(turn) + dy * math.cos(turn)
-  return x >= box.left_top.x - rim and x <= box.right_bottom.x + rim
-    and y >= box.left_top.y - rim and y <= box.right_bottom.y + rim
-end
-
--- Why she may not stop at `p` on `surface` (a text naming what stands there), or nil: an
--- entity of NO_STOP that covers it (a search by the point alone misses a belt at its tile's rim).
--- Any one found blocks the spot -- which one only names it.
-function M.why_not(surface, p)
-  local body = { { p.x - HER_HALF, p.y - HER_HALF }, { p.x + HER_HALF, p.y + HER_HALF } }
-  for _, found in ipairs(surface.find_entities_filtered({ area = body, type = NO_STOP })) do
-    if covers(found, p) then
-      return string.format("a %s at (%.1f,%.1f)", found.name, found.position.x, found.position.y)
-    end
-  end
-  if in_corridor(p) then
-    local band = {
-      { p.x - build_area.RING + build_area.BOUND, p.y - build_area.RING + build_area.BOUND },
-      { p.x + build_area.RING - build_area.BOUND, p.y + build_area.RING - build_area.BOUND },
-    }
-    if surface.count_entities_filtered({ area = band, type = M.RAILS, limit = 1 }) > 0 then
-      return "the rail corridor round the bound, rails standing on it"
-    end
-  end
-  return nil
-end
+-- the steerings inside the dead zone onto a goal's centre (steered_on), at most: one does at her own speed
+local LAST_STEPS = 3
 
 -- Whether she may stop where `entity` (her character) stands.
 function M.may_stop(entity)
@@ -367,7 +293,6 @@ function M.fix_goal(cid, q, e, radius)
   end
   local why, taken = goal_unfit(q, e)
   local under_way = q.stand_ok -- (one she could end at when the walk began)
-  local usual = taken or under_way -- (set onto a building, or built over since)
   q.stand_ok = not why or nil
   if not why then
     return
@@ -391,7 +316,7 @@ function M.fix_goal(cid, q, e, radius)
   end
   local text = "companion %d: walk goal (%.1f,%.1f) is %s -- moved to (%.1f,%.1f)"
   text = string.format(text, cid, q.target.x, q.target.y, why, spot.x, spot.y)
-  u.log_error(text, usual and "walk_target_retargeted" or "stand_spot")
+  u.log_error(text, "walk_target_retargeted")
   q.target, q.stand_ok = spot, true
 end
 
@@ -433,13 +358,26 @@ local function out_of_place(q, e)
   return q.stand_within ~= nil and u.distance(at, origin) > q.stand_within
 end
 
+-- Whether her walk is still steered onto its free goal: a follow walk's, one outside the dead zone, and at
+-- most LAST_STEPS times inside it (q.last_steps: counted where a step is given, walk_steer.steer, so none
+-- is lost while she waits for a route), onto the goal's centre (q.onto_centre: walk_waypoints.direction) --
+-- not when she runs too fast to stop within it (stop_margin).
+local function steered_on(q, e)
+  q.onto_centre = nil
+  if q.follow_player or u.get_direction(e.position, q.target) then
+    return true
+  end
+  q.onto_centre = (q.last_steps or 0) < LAST_STEPS and stop_margin(e) <= u.WALK_DEAD or nil
+  return q.onto_centre ~= nil
+end
+
 -- Whether a walk within its arrival distance must go on to its goal itself: the goal is one she may stop on
 -- (q.stand_ok), and where she is now is not or lies out of place (out_of_place). A goal that is no end any
 -- more is checked anew at the walk's next update (walk_tick.lua, fix_goal), else she would stand there for
 -- ever: one built over since (a lay's belts come to it before she does), and once a walk (q.no_way_on) one
--- in the walker's dead zone, with no direction left to steer her by. There again, or where a pool step's
--- goal, chosen for its reach, leaves her out of it, she can come no closer: the walk ends at once with that
--- cause (q.no_stand, walk_end.no_stand). A follow walk's goal moves with the player.
+-- she is steered to no more (steered_on). There again, or where a pool step's goal, chosen for its reach,
+-- leaves her out of it, she can come no closer: the walk ends at once with that cause (q.no_stand,
+-- walk_end.no_stand). A follow walk's goal moves with the player.
 function M.walk_on(q, e)
   if q.stand_ok ~= true then
     return false
@@ -449,7 +387,7 @@ function M.walk_on(q, e)
     return false
   end
   local taken = goal_taken(q, e) ~= nil
-  if not taken and (q.follow_player or u.get_direction(e.position, q.target)) then
+  if not taken and steered_on(q, e) then
     return true
   end
   if taken or not (q.no_way_on or (beyond and q.stand_step)) then
@@ -517,7 +455,7 @@ function M.step_off(cid, c, anchor, within, what, step)
     )
     return false
   end
-  e.mining_state = { mining = false }
+  hand_mining.stop(cid, e)
   walks.set(cid, {
     target = spot,
     target_checked = true,
@@ -525,7 +463,7 @@ function M.step_off(cid, c, anchor, within, what, step)
     step_off_until = u.approach_deadline(e.position, spot),
   }, "step off")
   local text = "companion %d stood on %s during %s -- she steps off to (%.1f,%.1f)"
-  u.log_error(string.format(text, cid, why, what, spot.x, spot.y), "stand_spot")
+  faults.usual(string.format(text, cid, why, what, spot.x, spot.y), "walk_step_off")
   return true
 end
 

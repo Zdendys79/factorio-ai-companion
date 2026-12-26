@@ -6,6 +6,7 @@ local books = require("commands.companion_books")
 local R = require("commands.reservations")
 local walks = require("commands.walk")
 local ArmsKept = require("commands.arms_kept")
+local give_back = require("commands.give_back")
 
 commands.add_command("fac_companion_list", nil, function(_cmd)
   u.safe_command(function()
@@ -79,11 +80,8 @@ end
 -- freeplay game grants any player character; this companion just never went
 -- through that normal on_player_created flow to receive it automatically).
 local function give_starting_kit(e)
-  local inv = e.get_inventory(defines.inventory.character_main)
-  if inv then
-    for item, count in pairs(STARTING_ITEMS) do
-      inv.insert({ name = item, count = count })
-    end
+  for item, count in pairs(STARTING_ITEMS) do
+    give_back.give(e, { name = item, count = count }, e.position, "companion_spawn")
   end
 end
 

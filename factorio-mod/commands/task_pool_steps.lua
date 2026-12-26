@@ -48,31 +48,30 @@ local function contents_text(inventory)
   return #inside > 0 and table.concat(inside, ", ") or "nothing"
 end
 
--- An insert the target took none of.
--- the inventory the item belongs in (a fuel's: the fuel slot) full of it already:
--- the fill's aim is met, no failure; else a failure naming what that inventory
--- holds (factorio-ai smokes 1118zc, 1119d: "the stone-furnace took no coal" -- not
--- a full slot: a script insert keeps no inserter limit, probe_furnace_insert_limit)
--- @return boolean ok, string|nil err
-local function took_none(target, item)
-  local fi = target.get_fuel_inventory and target.get_fuel_inventory()
-  local is_fuel = fi ~= nil and Fuel.burns(target, item)
-  local held = is_fuel and fi.get_item_count(item) or target.get_item_count(item)
-  local room = is_fuel and fi.get_insertable_count(item) or 0
-  if held > 0 and room == 0 then
+-- A fuel insert the burner `target` took none of (`fi`: its fuel inventory): full of `item` the fill's aim is
+-- met, no failure -- not a full slot: a script insert keeps no inserter limit --; else it burns other fuel.
+local function fuel_not_taken(target, fi, item)
+  if fi.get_item_count(item) > 0 and fi.get_insertable_count(item) == 0 then
     return true, nil
   end
-  local inside = contents_text((is_fuel and fi) or target.get_output_inventory())
-  return false,
-    "insert: the "
-      .. target.name
-      .. " took no "
-      .. item
-      .. " ("
-      .. (is_fuel and "its fuel slot" or "it")
-      .. " holds "
-      .. inside
-      .. ")"
+  local text = "insert: the %s took no %s (its fuel slot holds %s)"
+  local cause = not fi.is_empty() and step_cause.fuelled() or nil -- (an empty slot takes its fuel)
+  return false, string.format(text, target.name, item, contents_text(fi)), cause
+end
+
+-- An insert the target took none of: one that holds the item already is full of it, the fill's aim met; else
+-- a failure naming what it holds.
+-- @return boolean ok, string|nil err, table|nil its cause (step_cause.lua)
+local function took_none(target, item)
+  local fi = target.get_fuel_inventory and target.get_fuel_inventory()
+  if fi and Fuel.burns(target, item) then
+    return fuel_not_taken(target, fi, item)
+  end
+  if target.get_item_count(item) > 0 then
+    return true, nil
+  end
+  local holds = contents_text(target.get_output_inventory())
+  return false, string.format("insert: the %s took no %s (it holds %s)", target.name, item, holds)
 end
 
 -- The early coal wait's trace of an insert step: where her coal goes.
@@ -180,15 +179,15 @@ function M.run_insert(c, t, step)
   end
   local target = nearest.hand_target(c, pos, step.entity)
   if not target then
-    return false, "insert: no " .. tostring(step.entity or "entity") .. " at the target"
+    return false, "insert: no " .. tostring(step.entity or "entity") .. " at the target", step_cause.gone()
   end
   local refused = step.swap and swap_ammo(c, target, step.item, count, have)
   if refused then
     return false, refused
   end
-  local put, taken = machine_fill.put(c, target, step.item, math.min(count, have))
+  local put, taken, why = machine_fill.put(c, target, step.item, math.min(count, have))
   if not put then
-    return false, "insert: the " .. target.name .. " refused " .. step.item
+    return false, "insert: the " .. target.name .. " refused " .. step.item .. ": " .. why
   end
   if taken <= 0 then
     return took_none(target, step.item)

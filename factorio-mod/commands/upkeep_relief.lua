@@ -81,10 +81,10 @@ local function output_to_empty(e, off)
     return nil
   end
   local item, n = full_item(inv)
-  if not item or not Sources.open_place(e) or Sources.share_of(e, item) == 0 then
+  if not item or BackOff.held(off, key_of(e, item)) then
     return nil
   end
-  if BackOff.held(off, key_of(e, item)) then
+  if not Sources.open_place(e) or Sources.share_of(e, item) == 0 then
     return nil
   end
   return item, n
@@ -264,14 +264,6 @@ function M.stop(cid, acting)
     s.from[cid] = nil
   end
   s.backoff[cid], s.since[cid] = nil, nil
-end
-
--- Why: a companion that comes under a used id could not have emptied what was full before she came.
--- What: the outputs' ticks and back-offs of a gone companion dropped, and which output her task was
--- for: her failed task then holds no output off for the next one.
-function M.forget(cid)
-  local s = M.init()
-  s.from[cid], s.backoff[cid], s.since[cid] = nil, nil, nil
 end
 
 return M

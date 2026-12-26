@@ -14,15 +14,9 @@ local M = {}
 -- quickly when she covers no ground, its way planned from where she stands now round the seen
 -- dangers (walk_nest_way.clear_way: every leg of it the controller's), its goal moved off a seen
 -- structure's keep-off she would flee on arrival (`walking_to` the goal, `moved` why) -- or {error}
--- with why no way is clear of them. The last walk's end is forgotten first: read as this one's, a
--- walk given up at once would look arrived at the old target.
+-- with why no way is clear of them. The last walk's end is forgotten first (walk_end.forget_outcome).
 local function start_move(id, x, y)
-  if storage.walk_last_outcome then
-    storage.walk_last_outcome[id] = nil
-  end
-  if storage.walk_last_arrived then
-    storage.walk_last_arrived[id] = nil
-  end
+  walk_end.forget_outcome(id)
   local ways, target, moved = nest_way.clear_way(u.get_companion(id).entity, { x = x, y = y })
   if not ways then
     return { error = "no way there: " .. target }
@@ -71,7 +65,8 @@ commands.add_command("fac_move_to", nil, function(cmd)
       return
     end
     -- (while a task-pool step or a fight holds her the walk is queued -- controller_requests.lua --,
-    -- fac_companion_position reports walk_queued meanwhile)
+    -- fac_companion_position reports walk_queued meanwhile and tells of no earlier walk's end)
+    walk_end.forget_outcome(id)
     local queued = requests.gate(id, "move", pos, pos)
     if queued then
       queued.id = id

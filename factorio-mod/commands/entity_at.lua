@@ -1,5 +1,5 @@
 -- The entity a task step means at a position (the task pool's "remove" step; its
--- pick-up itself: task_pool_remove.lua).
+-- pick-up itself: task_pool_remove.lua), and what no step takes down (M.kept).
 local nearest = require("commands.nearest")
 local rail_parts = require("commands.rail_parts")
 
@@ -87,6 +87,19 @@ end
 -- taken down for its shape (factorio-ai principle P6): the pick-up and the replace step keep it.
 function M.player_built(e)
   return e ~= nil and e.valid and e.last_user ~= nil
+end
+
+-- What stays where it lies for the whole game, by its name, with the reason (factorio-ai principle
+-- P7: the crashed ship's main part is the companions' home base).
+local STAYS = { ["crash-site-spaceship"] = "is the companions' home base" }
+
+-- Why the entity `e` is never taken down or replaced, by whatever step names it: a player built it,
+-- or it stays the whole game (STAYS). The one place that says so. Returns the reason or nil.
+function M.kept(e)
+  if M.player_built(e) then
+    return "was built by a player"
+  end
+  return e ~= nil and e.valid and STAYS[e.name] or nil
 end
 
 return M

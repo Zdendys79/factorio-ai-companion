@@ -3,8 +3,10 @@
 -- Why: she crafts while she walks and places, so a gather that stood beside its own craft until it was
 -- made held her from every other ready step for a third of her working time. What is made meanwhile is
 -- still the task's: unbooked it would be free stock, and the first needy task would take it.
--- What: storage.left_crafts[task id] = {cid, item, left (crafts still queued), yield (items a craft),
--- until_tick (the bound: a craft whose result finds no room stands still)}. sweep books what the queue
+-- What: storage.left_crafts[task id] = {cid, item, left (crafts still queued), yield (items a craft), due
+-- (made and not in her main inventory yet: the engine puts a gun, ammunition or armour into a free slot of
+-- hers first, and queues_craft brings it back as its run ends, just before the sweep), until_tick (the bound:
+-- a craft whose result finds no room stands still)}. sweep books what the queue
 -- finished on the task (task_pool_ensure_gathered) and drops the record once none is left -- the task is
 -- ready again at once --, the bound is past, or the task ended or went to another companion; a stop of her
 -- crafts drops them (queues_craft.stop_craft). While one runs, whoever would craft its item too waits
@@ -16,22 +18,15 @@ local task_book = require("commands.task_book")
 
 local M = {}
 
-local WORN = { gun = true, ammo = true, armor = true }
-
 -- a shorter rest of her queue is waited for: no walk away and back pays for it
 local WORTH_LEAVING_TICKS = 300
 -- past twice the queue's own time and this margin the craft is told as over
 local MARGIN_TICKS = 1800
 
 -- Whether task `task_id` may leave its craft of `item` to her queue: enough of the queue is left for
--- another task's step, no other craft of its own is left there, and the item goes into her main inventory
--- (the engine puts a gun, ammunition or armour into a free slot of hers first).
-function M.may_leave(task_id, c, item)
-  local prototype = prototypes.item[item]
-  if M.under_way(task_id) or not prototype or WORN[prototype.type] then
-    return false
-  end
-  return queue.ticks(c) >= WORTH_LEAVING_TICKS
+-- another task's step, and no other craft of its own is left there.
+function M.may_leave(task_id, c)
+  return not M.under_way(task_id) and queue.ticks(c) >= WORTH_LEAVING_TICKS
 end
 
 -- Task `task_id`'s craft of `item` left to her queue.
@@ -86,12 +81,14 @@ function M.of_task(t, item)
   return false
 end
 
--- What her queue finished of `craft` since the last look booked on task `t`, never more than she holds.
+-- What her queue finished of `craft` since the last look booked on task `t`, never more than she holds; the
+-- rest stays due.
 local function book(c, t, craft)
   local left = queue.queued_of(c, craft.item)
-  local made = math.max(0, craft.left - left) * craft.yield
-  craft.left = left
-  Gathered.add(t, craft.item, math.min(made, c.entity.get_main_inventory().get_item_count(craft.item)))
+  local made = (craft.due or 0) + math.max(0, craft.left - left) * craft.yield
+  local booked = math.min(made, c.entity.get_main_inventory().get_item_count(craft.item))
+  craft.left, craft.due = left, made - booked
+  Gathered.add(t, craft.item, booked)
 end
 
 -- Every left craft one look on (task_pool.tick, before the refresh reads her inventory).

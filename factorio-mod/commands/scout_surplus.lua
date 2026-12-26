@@ -1,6 +1,6 @@
 -- The scout's put-away of what she gathers on her way (factorio-ai docs/game_principles.md P8: the
--- scout may leave what she gathers on her rounds and does not need in a chest on her way, never
--- within 8 tiles of a rail grid line; P4: the put-away is the mod's).
+-- scout may leave what she gathers on her rounds and does not need in a chest on her way; P4: the
+-- put-away is the mod's).
 --
 -- Why: her walk fells the trees and mines the rocks in her way; with her slots full they never come
 -- down. Her stores lie far behind her, so the base's put-away (upkeep_surplus.lua) would walk her
@@ -8,9 +8,8 @@
 -- What: under FREE_MIN empty slots a load of her YIELD goes into a wooden chest of her own beside her,
 -- made from the wood she carries, her spiral standing while it is made (holds):
 -- - its place is an emergency chest's (upkeep_emergency.spot_beside: no ore, no kept ground, no
---   danger) and off the grid lines' ground; on that ground she walks on and is looked at again. It may
---   stand outside the build area (build_area.scouts_chest). It has no role: a chest with one draws the
---   base's helpers far out (surplus_target, item_sources by role);
+--   danger). It may stand outside the build area (build_area.scouts_chest). It has no role: a chest with
+--   one draws the base's helpers far out (surplus_target, item_sources by role);
 -- - at the base (arms_ready.at_base: a chest she left makes none) a chest within Target.RADIUS that
 --   takes the item by role comes first; any other, however far, only when no chest of her own is
 --   possible: nothing to make it of, or two tries in a row that found no place or failed
@@ -24,7 +23,7 @@
 -- - holds(cid): whether her spiral stands for her chest being made (scout_spiral.lua): a bounded hold
 --   "surplus:<cid>" (bounded_hold.lua);
 -- - stop_others(serves, acting_of): the tasks, holds and back-offs of every companion serves(cid)
---   denies dropped.
+--   denies dropped; forget(cid): those of one who is gone.
 -- storage.upkeep.scout_surplus = {tasks = {[cid] = task_id}, crafting = {[cid] = true},
 --   backoff = {[cid] = {[CHEST_KEY | NOWHERE_KEY | "x,y|item"] = entry}}}
 local ledger = require("commands.task_pool_ledger")
@@ -47,8 +46,6 @@ local M = {}
 M.FREE_MIN = 6 -- empty slots below which she puts her yield away
 M.YIELD = { "wood", "stone", "coal" } -- what her clearing gathers (her tools stay)
 M.WOOD_KEPT = 10 -- wood she keeps for her next chests
-M.GRID = 250 -- tiles between two rail grid lines (factorio-ai src/rl/rail_grid.py)
-M.GRID_KEEP_OFF = 8 -- tiles off such a line that are the rails' ground
 M.CRAFT_BOUND_TICKS = 3600 -- her chest is made within this, or it is given up
 M.PRIORITY = 1 -- of her put-away's task (her arms' top-ups rank above it)
 M.LOG_BOOKS = { scout_full = 18000 }
@@ -185,17 +182,6 @@ local function is_crafting(cid, c, off, held)
   return false
 end
 
--- Whether (x, y) lies on a rail grid line's ground.
-local function on_grid_line(x, y)
-  for _, v in ipairs { x, y } do
-    local past = v % M.GRID
-    if math.min(past, M.GRID - past) <= M.GRID_KEEP_OFF then
-      return true
-    end
-  end
-  return false
-end
-
 local function submit(cid, steps, what)
   local r = ledger.submit_task(cid, steps, "upkeep", M.PRIORITY)
   if not r.task_id then
@@ -231,18 +217,14 @@ local function after_failure(off)
   return off[CHEST_KEY].n < 2 and "walk on" or nil
 end
 
--- Her own chest beside her: made, or set down and filled. "under way"; "walk on" where the grid
--- lines' ground leaves no place, or after one failure; nil: not possible now.
+-- Her own chest beside her: made, or set down and filled. "under way"; "walk on" after
+-- one failure; nil: not possible now.
 local function own_chest(cid, c, off, loads)
   if BackOff.held(off, CHEST_KEY) then
     return after_failure(off)
   end
-  local at = Emergency.spot_beside(c, on_grid_line)
+  local at = Emergency.spot_beside(c)
   if not at then
-    local here = c.entity.position
-    if on_grid_line(here.x, here.y) then
-      return "walk on"
-    end
     hold_off(cid, c, off, CHEST_KEY, "no place for it round her")
     return after_failure(off)
   end
@@ -317,6 +299,12 @@ local function stop(cid, acting)
   end_crafting(cid)
   book.backoff[cid] = nil
   Part.cancel_or_forget(book.tasks, cid, acting, "she scouts no more")
+end
+
+function M.forget(cid)
+  stop(cid, function()
+    return false
+  end)
 end
 
 function M.stop_others(serves, acting_of)

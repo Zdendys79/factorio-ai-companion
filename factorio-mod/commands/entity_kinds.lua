@@ -9,8 +9,7 @@
 -- - BELTS, IS_BELT: the belt pieces the program builds;
 -- - MAKERS, IS_MAKER: the machines that work by a recipe and give from an output of their own.
 -- A set that differs on purpose stays with its reader: upkeep_feeds.BELT_TYPES (whatever an inserter
--- may pick from as from a belt), belt_runs (what one lay carries), base_map_query.WALK_TYPES and
--- lane_check.FED_TYPES.
+-- may pick from as from a belt), belt_runs (what one lay carries) and lane_check.FED_TYPES.
 local M = {}
 
 local function set_of(types)

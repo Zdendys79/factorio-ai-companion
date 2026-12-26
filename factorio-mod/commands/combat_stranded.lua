@@ -47,7 +47,7 @@
 -- storage.combat_stranded[cid] = {cid, since, bound (tick), x, y, name (the structure her straight
 -- way home enters first, when one does), ways = {points}, fled = {{x, y, radius, until_tick}},
 -- none_at = {x, y, tick}, told = {[kind] = true}, over = whether the hold ended at its bound (false
--- again with no way on)} -- read by /fac_nests (nest_book.lua) for the controller (`over`: "walking"):
+-- again with no way on)} -- read by /fac_nests (nests_told.lua) for the controller (`over`: "walking"):
 -- the hold on its [WHY] path until she walks, the blocking nest a clearing target (P28).
 local u = require("commands.init")
 local flight_way = require("commands.combat_flight")

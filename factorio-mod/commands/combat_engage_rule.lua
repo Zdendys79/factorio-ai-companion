@@ -1,5 +1,6 @@
 -- The engage rule's arithmetic (factorio-ai docs/combat.md 3.4; commands/combat_loop.lua): whether
--- she kills a group, how long an engagement may last, where she aims and steps.
+-- she kills a group, how long an engagement may last, where she aims; where she steps (in_reach, round,
+-- circling, safe_orbit, mill, mill_here, engage_move): commands/combat_engage_step.lua.
 --   aim(rec, group, gun_range)       -- rec.target: the unit she shoots while it lives in her gun's
 --                                       range -- a round at each of a crowd in turn kills none --, else
 --                                       the nearest there, or nil
@@ -12,6 +13,11 @@
 --                                       from a stalemate or a structure)
 --   cornered(rec, e, group, kit, nums) -- whether units that outrun her, once she fled the fight,
 --                                       are fought (stands_ground; combat_loop's decide)
+--   foes(cid, e, group, nums) -- what of the look's `group` her fight now is with, a read of its own
+--                                       with the look's answers (threat, saves, beside), or nil: what is
+--                                       upon her (threat_course.upon) and the units that join its fight
+--                                       (combat_threat.joined); a clearing's member fights the whole of it
+--   fallen(units)                    -- how many of the entities `units` (a flight's, a look's) are dead
 --   judged(cid, rec, e, group, kit, nums) -- whether she fights `group`, its seconds and why:
 --                                       "killable" alone, else taken's reason; false with none
 --                                       (her own turrets, then the companions who reach her
@@ -41,7 +47,7 @@
 --                                       fight (nest_clear.expects)
 --   saves(cid, e, group, kit, nums) -- the judge of a turret's place against `group`: a function of
 --                                       that place, whether she lives there through what of the
---                                       group is upon her (threat_course.upon, combat_stand.saves_at).
+--                                       group her fight is with (foes, combat_refuge.saves_at).
 --                                       The look's group carries it (`group.saves`): the
 --                                       flight's refuge, its way there and her wait at it ask the same
 --   stays(cid, rec, e, group, kit, nums, refuge) -- whether she stays to fight at her refuge
@@ -49,8 +55,7 @@
 --                                       unit is in her reach (in_reach) or at her clearing's armed
 --                                       backline (she runs round its home: round), "wait" there
 --                                       before (she never walks out to it) while she and the
---                                       turrets there beat what of it comes (threat_course.upon,
---                                       combat_stand.holds_at) or her
+--                                       turrets there beat it (combat_refuge.holds_at) or her
 --                                       flight from it brought her there (fled_it: a refuge is a
 --                                       place she lives through it, combat_flight.at_refuge);
 --                                       past the group's pursuit time no pursuer: "leave"
@@ -58,14 +63,13 @@
 --                                       turrets she carries (combat_stand.ready, set down before
 --                                       the units come): "fight" -- once one stands beside her it
 --                                       comes before any other refuge, and she fights on beside it
---                                       (stand_holds); nil -- also unarmed
---   sets_stand(cid, e, group, kit, nums) -- a camp's order: her share of the turrets its members hold set
---                                       down beside her as its fight begins (combat_stand.ready), though
---                                       the guns may win without them (P28: they make it surer)
+--                                       (stand_holds) while anything is upon her (foes); nil -- also
+--                                       unarmed
+--   sets_stand(cid, e, group, kit, nums, alone) -- a camp's order: her share of the turrets its members
+--                                       hold set down beside her as its fight begins (combat_stand.ready),
+--                                       though the guns may win without them (P28: they make it surer); on
+--                                       an order's walk only where she does not win `alone`
 --   engage_ticks(e, group, nums, seconds) -- ticks an engagement may last from now
---   in_reach(e, group, nums, look_ticks) -- whether its nearest unit is within her gun's range plus
---                                       one look's run (on a clearing's walk a fight starts
---                                       only there)
 --   left_alone(cid, rec, e, group, nums, look_ticks) -- whether no fight with `group`, one she kills,
 --                                       begins: it stands out of her reach with no spawner, no unit
 --                                       of it within her SIGHT -- or it did not come to her in a
@@ -81,47 +85,27 @@
 --                                       the nest's own units at home (nest_clear.unroused, as large),
 --                                       while the backline is set those in her reach too, while
 --                                       they rest (lets_rest);
---                                       in its fight past those at home beyond her gun's range (`can`)
+--                                       in its fight past any beyond her gun's range (`can`); at
+--                                       a camp once none left comes to her; and in every phase past a
+--                                       group beyond her SIGHT that neither sees her nor comes (no_part)
 --   skipped(cid, rec) / fought_worm(cid, rec, e) -- the clearing's structures her look skips / the
 --                       worm whose spit is her technique's fire
---   mill_here(cid, e) -- her step milling where she stands (a fixed centre: storage.mill_at)
---   safe_orbit(cid, e, centre, radius, skip) -- her step round `centre` at `radius` off every seen
---                                       nest's danger but the `skip` ones: one way round, else the
---                                       other, else milling -- round a threat (circling) and round
---                                       a clearing's target (combat_errand)
---   circling(cid, e, group, skip) / mill(cid, e, centre) -- her step on an arc round the nearest threat /
---                                       round `centre` within ARRIVE (P28: never standing)
---   round(cid, e, group, stand_tiles) -- her step round the turrets she fights beside: a clearing's
---                                       backline (nest_clear.round), else the turrets of her own
---                                       stand (combat_stand.beside), however far off `group` is
---                                       still (P28: the units are killed at the turrets, she runs
---                                       round them), else -- `group` outruns her
---                                       (P28: never a long run) -- her nearest armed gun turret
---                                       within `stand_tiles` her flight may take as a refuge
---                                       (combat_flight.turret_refuge), circled at a turret spot's gap;
---                                       nil with neither
---   engage_move(cid, e, group, nums, look_ticks, held, skip, round) -- her step: `round` when given (her
---                                       step round the turrets she fights beside: round), else out
---                                       of the deepest keep she stands in on an arc: "kite"
---                                       (step_away); "close" in -- never `held`: she fights from
---                                       where she stands; only on a unit within her gun's range
---                                       plus one look's run or attacking the base
---                                       (attack_book.wave_at), never on one in a seen nest's
---                                       danger but the `skip` ones --, else "circle" (circling)
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
-local attack_book = require("commands.attack_book")
 local nest_clear = require("commands.nest_clear")
 local stand = require("commands.combat_stand")
-local dodge = require("commands.combat_dodge")
+local place = require("commands.combat_refuge")
 local rearm = require("commands.combat_rearm")
 local roam_book = require("commands.roam_book")
 local reckoning = require("commands.nest_units_judge")
-local spots = require("commands.nest_turret_spots")
 local course = require("commands.threat_course")
+local steps = require("commands.combat_engage_step")
 
 local M = {}
+
+M.in_reach, M.round, M.circling, M.safe_orbit = steps.in_reach, steps.round, steps.circling, steps.safe_orbit
+M.mill, M.mill_here, M.engage_move = steps.mill, steps.mill_here, steps.engage_move
 
 M.ENGAGE_MIN_TICKS = 600 -- an engagement may last at least this
 
@@ -143,42 +127,31 @@ function M.shoot(cid, e, rec, group, nums)
   rearm.craft(cid, e, group.units)
 end
 
--- Her step on an arc round the threat she stands deepest within the keep of -- out to its keep
--- and along it (circles and arcs, his base of every move in a fight) -- or nil: off a unit that must touch
--- her at her full speed (combat_dodge.arc), off one that spits, or a worm, by turns (combat_dodge.orbit).
-local function step_away(cid, e, group, gun_range, look_ticks)
-  local worst, depth, keep = nil, 0, 0
-  for _, list in ipairs({ group.units, group.worms }) do
-    for _, one in ipairs(list) do
-      local inside = threat.keep(e, one, gun_range, look_ticks) - one.distance
-      if inside > depth then
-        worst, depth, keep = one, inside, inside + one.distance
-      end
-    end
-  end
-  if not worst then
-    return nil
-  end
-  local bites = worst.entity.type == "unit" and (worst.row.range or 0) <= u.ARRIVE
-  local step = bites and dodge.arc or dodge.orbit
-  return step(cid, e, worst.entity.position, keep).step
-end
+M.killable = reckoning.killable
 
-function M.killable(e, group, kit, nums, health)
-  if not (kit and nums) or group.immune or group.rounds > kit.rounds then
-    return false
-  end
-  local seconds = group.rounds / nums.rate
-  return reckoning.group_damage(group, seconds) < reckoning.spare_health(e, health), seconds
-end
-
--- How many of the units a flight fled from (combat_threat.units_fled: `members`) are dead.
-local function dead_of(fled)
+function M.fallen(units)
   local dead = 0
-  for _, unit in ipairs(fled and fled.members or {}) do
+  for _, unit in ipairs(units or {}) do
     dead = dead + (unit.valid and 0 or 1)
   end
   return dead
+end
+
+function M.foes(cid, e, group, nums)
+  if nest_clear.owns(cid) then
+    return group
+  end
+  local upon = course.upon(cid, e, group.units)
+  if not upon then
+    return nil
+  end
+  local foes = threat.joined(e, upon, upon, nums and nums.by_name)
+  for _, worm in ipairs(group.worms) do
+    foes.dps = foes.dps + (worm.row.dps or 0) -- (a read's damage holds its worms': group_damage)
+  end
+  foes.worms, foes.spawners = group.worms, group.spawners
+  foes.threat, foes.saves, foes.beside = group.threat, group.saves, group.beside
+  return foes
 end
 
 -- Whether units in her watch caught her flight: they outrun her (combat_flight.escapes: their
@@ -188,7 +161,7 @@ end
 -- stalemate's once units of it died and no more stand in her watch than live of it (units that only
 -- left her watch make no other fight: no stalemate, refight and flight in a loop).
 function M.caught(e, flight, group)
-  local dead = dead_of(flight.threat)
+  local dead = M.fallen(flight.threat and flight.threat.members)
   local stalemate = flight.why == "stalemate"
   local fewer = stalemate and dead > 0 and #group.units <= flight.threat.units - dead
   local never = threat.FLIGHT_FROM[flight.why] == "structure" or (stalemate and not fewer)
@@ -217,6 +190,9 @@ function M.doomed(e, flight, group, kit)
 end
 
 function M.judged(cid, rec, e, group, kit, nums)
+  if not group then
+    return false
+  end
   local can, seconds = M.killable(e, group, kit, nums)
   if can then
     return true, seconds, "killable"
@@ -358,17 +334,11 @@ local function fled_it(rec, group)
   return count * 2 > #group.units
 end
 
--- What of `group` her fight now is with: what is upon her; a clearing's member fights the whole camp of
--- her order.
-local function foes_of(cid, e, group)
-  return nest_clear.owns(cid) and group or course.upon(cid, e, group.units)
-end
-
 function M.saves(cid, e, group, kit, nums)
   local foes
   return function(at)
-    foes = foes or foes_of(cid, e, group) or group -- (reckoned once, only when a place is asked for)
-    return stand.saves_at(cid, e, at, foes, kit, nums)
+    foes = foes or M.foes(cid, e, group, nums) or group -- (reckoned once, only when a place is asked for)
+    return place.saves_at(cid, e, at, foes, kit, nums)
   end
 end
 
@@ -377,24 +347,26 @@ function M.stays(cid, rec, e, group, kit, nums, refuge)
   if not (kit and nums) then
     return nil
   end
-  local foes = foes_of(cid, e, group)
   local set, backed = stand.beside(cid, e) ~= nil, nest_clear.backed(cid) ~= nil
-  if refuge and (backed or not set) then
+  if refuge and (backed or not set or stand.at_refuge(cid)) then
+    if not backed then
+      place.settle(cid, e, refuge, group, kit, nums)
+    end
     local near = backed or M.in_reach(e, group, nums, threat.LOOK_TICKS)
     local answer = refuge_wait(cid, e, group, near, function()
-      return foes ~= nil and (fled_it(rec, foes) or stand.holds_at(cid, e, refuge, foes, kit, nums))
+      return fled_it(rec, group) or place.holds_at(cid, e, refuge, group, kit, nums)
     end)
     if answer then
       return answer
     end
   end
   -- (tops up, adds one)
-  local ready, refusal = stand.ready(cid, e, foes or group, kit, nums, flight_way.STAND)
+  local ready, refusal = stand.ready(cid, e, group, kit, nums, flight_way.STAND)
   return (ready or (set and stand_holds(e, group, refusal))) and "fight" or nil
 end
 
-function M.sets_stand(cid, e, group, kit, nums)
-  if nest_clear.camp_members(cid, group) then
+function M.sets_stand(cid, e, group, kit, nums, alone)
+  if nest_clear.camp_members(cid, group) or (not alone and stand.party(cid, e, group)) then
     stand.ready(cid, e, group, kit, nums, flight_way.STAND)
   end
 end
@@ -408,12 +380,6 @@ function M.engage_ticks(e, group, nums, seconds)
   return math.max(M.ENGAGE_MIN_TICKS, math.ceil(threat.ENGAGE_SLACK * seconds * 60 + threat.WALK_SLACK * run))
 end
 
-function M.in_reach(e, group, nums, look_ticks)
-  local nearest = group.nearest
-  local run = threat.run_speed(e) * look_ticks
-  return nums ~= nil and nearest ~= nil and nearest.distance <= nums.range + run
-end
-
 function M.left_alone(cid, rec, e, group, nums, look_ticks)
   if group.spawners > 0 or M.in_reach(e, group, nums, look_ticks) then
     return false
@@ -422,13 +388,20 @@ function M.left_alone(cid, rec, e, group, nums, look_ticks)
   return not threat.sighted(group) or (not fighting and course.left(cid, group.units))
 end
 
--- Whether the units of her order's nest, which she kills, stay at home beyond her gun's range: closing in
--- on them past a worm is refused, circling them kills none -- the attack on the structures goes on and
+-- Whether `group` has no part in her order's fight: no unit of it sees her or comes at her (the look's
+-- answer), none stands in her SIGHT. Engaged with it, together or alone, she fires no shot and turns back.
+local function no_part(cid, group)
+  return nest_clear.owns(cid) ~= nil and group.threat == nil and not threat.sighted(group)
+end
+
+-- Whether her order goes on past units out of her gun's reach: those with no part in its fight, or, of an
+-- attack on a nest's structures, units she kills that stand beyond her gun's range: closing in on them past a
+-- worm is refused, circling them kills none and carries her away from the others -- the attack goes on and
 -- brings them, or her, in range.
 local function out_of_gun(cid, e, group, nums, can)
   local nearest = group.nearest
-  return can and nums ~= nil and nearest ~= nil and nearest.distance > nums.range
-    and nest_clear.at_nest(cid, e, group)
+  return no_part(cid, group) or (can and nums ~= nil and nearest ~= nil and nearest.distance > nums.range
+    and nest_clear.passes(cid, e, group))
 end
 
 -- Whether her shot would wake the units of `group` at rest while her order's turrets are being set: none came
@@ -438,12 +411,19 @@ local function lets_rest(cid, e, rec, group, nums, come)
   return nums ~= nil and not (come or fighting) and nest_clear.lets_rest(cid, e, group)
 end
 
+-- Whether her fight at a camp her order clears is over where she stands, `group` the units left: none of them
+-- comes to her, so she takes her turrets back and goes to them (P28: an attack goes on).
+local function none_comes(cid, e, rec, group)
+  return rec ~= nil and rec.state == "engage" and group.nearest ~= nil and not threat.sees(e, group.nearest)
+    and nest_clear.camp_members(cid, group) ~= nil
+end
+
 function M.walks_on(cid, e, rec, group, nums, can, look_ticks)
-  local come = nums and group.nearest and group.nearest.distance < nums.range - 2 * u.ARRIVE
+  local come = nums and nest_clear.closed_in(group, nums)
   if out_of_gun(cid, e, group, nums, can) or lets_rest(cid, e, rec, group, nums, come) then
     return true
   end
-  local walking = rec ~= nil and rec.state == "clear"
+  local walking = rec ~= nil and (rec.state == "clear" or none_comes(cid, e, rec, group))
     and (can or (nest_clear.luring(cid) and nest_clear.expected(cid, group)))
   if not (walking or (nums and nest_clear.unroused(cid, e, group))) then
     return false
@@ -453,114 +433,21 @@ function M.walks_on(cid, e, rec, group, nums, can, look_ticks)
   return rouses or not M.in_reach(e, group, nums, look_ticks)
 end
 
--- Whether she closes in on `nearest` (module header): beyond her gun's range by no more than one
--- look's run -- an attacker of the base (in a wave's area) by any distance --, and off every seen
--- nest's danger but the `skip` ones.
-local function closes(e, nearest, nums, look_ticks, skip)
-  local at = nearest.entity.position
-  local attacker = attack_book.wave_at(e.surface.index, at, 0) ~= nil -- (the base's: closed on)
-  return nearest.distance > nums.range
-    and (attacker or M.in_reach(e, { nearest = nearest }, nums, look_ticks))
-    and not flight_way.nest_danger(e, at, skip)
-end
-
-function M.round(cid, e, group, stand_tiles)
-  local backline = nest_clear.round(cid, e, stand_tiles)
-  if backline then
-    return backline
-  end
-  local hers = stand.beside(cid, e)
-  if hers then
-    -- (off every one of them: a circle through a turret's body would stop her)
-    return dodge.orbit(cid, e, hers, spots.SPOT_GAP + hers.spread).step
-  end
-  local turret = not flight_way.escapes(e, group) and flight_way.turret_refuge(e, stand_tiles)
-  return turret and dodge.round_refuge(cid, e, turret) or nil
-end
-
-function M.safe_orbit(cid, e, centre, radius, skip)
-  local function safe(q)
-    return flight_way.nest_danger(e, q, skip) == nil
-  end
-  local step = dodge.orbit(cid, e, centre, radius, safe).step
-  if step then
-    return step
-  end
-  dodge.reverse(cid)
-  return dodge.orbit(cid, e, centre, radius, safe).step or M.mill_here(cid, e)
-end
-
--- Her step on an arc round the nearest threat of `group` at her distance from it -- never inside
--- its attack's reach (its prototype's range plus ARRIVE: she steps out of it between its bites) --
--- by safe_orbit (standing in a seen nest's danger but the `skip` ones: straight out of it first),
--- or nil with no threat (P28, his word: she keeps moving in a fight, never holds a position).
-function M.circling(cid, e, group, skip)
-  local nearest = group.nearest or (group.worms and group.worms[1])
-  if not nearest then
-    return nil
-  end
-  local inside = flight_way.nest_danger(e, e.position, skip)
-  if inside then -- (in a seen structure's keep-off: straight out of it before any arc)
-    return u.get_direction(inside, e.position)
-  end
-  local attack = prototypes.entity[nearest.entity.name].attack_parameters
-  local reach = (attack and attack.range or 0) + u.ARRIVE
-  return M.safe_orbit(cid, e, nearest.entity.position, math.max(nearest.distance, reach), skip)
-end
-
 -- The order's structures her look skips (nest_clear.fighting): its worms only on her technique's
 -- own step (her errand's state, `rec` her loop's record), never while she engages.
 function M.skipped(cid, rec)
   return nest_clear.fighting(cid, rec ~= nil and rec.state == "clear")
 end
 
--- The worm whose spit on her is her technique's own fire (nest_clear.fought_worm): only the target
--- of her technique's step, never a neighbour (its spit sends her out: combat_worm_hit) -- also while
--- she steps in a fight with the nest's units: a flight off it would end the whole group's attack.
+-- The worms whose spit on her is her technique's own fire (nest_clear.fought_worm), never one its judge
+-- reckoned without (that spit sends her out: combat_worm_hit) -- also while she steps in a fight with the
+-- nest's units: a flight off them would end the whole group's attack.
 function M.fought_worm(cid, rec, e)
   local state = rec and rec.state
   if state ~= "clear" and state ~= "engage" then
     return nil
   end
   return nest_clear.fought_worm(cid, e, state == "engage")
-end
-
--- Her step milling round `centre` within u.ARRIVE of it: where she stays, she keeps moving (P28).
-function M.mill(cid, e, centre)
-  return dodge.orbit(cid, e, centre, u.ARRIVE / 2).step
-end
-
--- Her step milling where she stands: round the place she began milling (storage.mill_at[cid])
--- while she is within a mill's swing of it -- its radius and one look's run, plus u.ARRIVE / 2 --,
--- else round where she stands now. A centre taken afresh at every look would be her own place,
--- and a mill round it one direction without end.
-function M.mill_here(cid, e)
-  storage.mill_at = storage.mill_at or {}
-  local at = storage.mill_at[cid]
-  if not at or u.distance(at, e.position) > u.ARRIVE + threat.look_run(e) then
-    at = { x = e.position.x, y = e.position.y }
-    storage.mill_at[cid] = at
-  end
-  return M.mill(cid, e, at)
-end
-
--- Her move in an engagement: round the turrets she fights beside (`round`), else away from a threat whose
--- keep she stands in ("kite"), else towards the nearest unit while she closes on it ("close"; not
--- `held`), else on an arc round the nearest threat ("circle": never standing, P28).
-function M.engage_move(cid, e, group, nums, look_ticks, held, skip, round)
-  if round then
-    return round, "round" -- (the turrets kill the units)
-  end
-  local nearest = group.nearest
-  local away = step_away(cid, e, group, nums.range, look_ticks)
-  if away then
-    return away, "kite"
-  end
-  if nearest and not held and closes(e, nearest, nums, look_ticks, skip) then
-    return u.get_direction(e.position, nearest.entity.position), "close"
-  end
-  local arc = M.circling(cid, e, group, skip)
-  return arc, arc and "circle" or nil
 end
 
 return M

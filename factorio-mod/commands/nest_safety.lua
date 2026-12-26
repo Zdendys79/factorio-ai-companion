@@ -9,8 +9,9 @@
 --   each {cid, c, e, kit, nums} (kit nil: unarmed);
 -- - too_strong(name, nums, health): why one enemy kind kills one gun's holder first (the engage
 --   rule for one of it), or nil -- the defence's rule for a single companion;
--- - judge(members, parts, evo, gather, area): why the nest `parts` is not safe for the group now and
---   what the members lack for it -- the whole of it at once: grenades, turrets, repair packs and the
+-- - judge(members, parts, evo, gather, area, starts): why the nest `parts` is not safe for the group now and
+--   what the members lack for it (`starts`: an attack about to begin takes its whole kit, fight_kit; one
+--   under way the bare fight) -- the whole of it at once: grenades, turrets, repair packs and the
 --   magazines of both, of every member (step_cause.need, also) --, or nil,
 --   the seconds the fight takes, its worm technique and its backline; the units seen near the nest
 --   are those in `area` (nest_gather.nest_area). Safe is all of: every member
@@ -18,54 +19,61 @@
 --   (commands/nest_technique.lua: circling with her gun, else grenades -- never a gun fight
 --   standing in a worm's range, never static turrets: the needs as why, "grenade: ...", "worm:
 --   ...", the missing items noted: arms_keep); the units: every unit kind the spawners spawn at the
---   enemy's evolution now, all the nest's defenders of it at once, take the group no lower than
---   its reserve while they are killed one by one -- by the backline's turrets beside its guns
+--   enemy's evolution now or that is seen there, all the nest's defenders or -- with no spawner too --
+--   all those seen, of it at once, take the group no lower than its reserve while they are killed one by
+--   one -- by the backline's turrets beside its guns
 --   (commands/nest_backline.lua: at least three, the fewest that win, none of them destroyed; its
 --   needs as why, "turret: ..."), else by the guns alone where they win (P28: turrets make it surer,
 --   no attack waits for them; neither wins and the gun turret is neither researched nor held:
 --   NO_BACKLINE, the guns' own cause in brackets); the fight's
 --   seconds -- each structure at its live max health, each spawner's owned and owned defensive
 --   units of its dearest kind, and the units its spawn cooldown at that evolution adds while they
---   fight, and what each structure heals while it is shot -- held by each member's rounds at her rate, the
---   backline's magazines of her spots on top; what each takes is asked of her
---   (arms_asks) and the nest waits for a member short of them ("ammo: ...");
---   the rounds she holds beyond that may fill turrets inside the nest
+--   fight, and what each structure heals while it is shot -- held by the members' rounds, each at her rate,
+--   the backline's magazines of her spots on top; what each takes is asked of her (arms_asks), and the nest
+--   waits while the group together lacks it, or one of them her part of the bare fight ("ammo: ...");
+--   the rounds they hold beyond that may fill turrets inside the nest
 --   (nest_backline_forward.forward); after a lost fight the units, the worms and the seconds count at the
---   strength they proved there (nest_strength), so what lost it wins it no more;
--- - fight_seconds(group, parts, evo, strength), rounds_for(m, seconds, loads): that fight's seconds and
---   what it takes of one member's rounds;
--- - dry(group, parts, evo, backline): what the fight, should a member's rounds run out in it, teaches
---   (nest_strength.dry_lesson), or nil;
--- - reload_short(group, parts, evo, magazines): whether the group's rounds do not hold the fight with
---   `parts` once its members load `magazines` (cid -> count) more into the backline; second
---   why, in the words of that wait ("ammo: #cid needs ..."), third the need's record (step_cause.need) --
---   both also when they hold it: the first member's need with what she holds;
+--   strength they proved there (nest_strength), so what lost it wins it no more, and a nest lost as spent is
+--   refused, no kit asked, while it is set aside ("spent: ...": nest_strength.set_aside);
+-- - fight_seconds(group, parts, evo, strength, technique), rounds_for(m, seconds, loads): that fight's
+--   seconds (of a worm fought in goes by `technique` the guns' for what it regrows between them too) and what
+--   it takes of one member's rounds;
+-- - technique_of(group, parts, evo, near): the technique against the worms of `parts` among the units `near`
+--   (nest_crowd.near), or why none covers them and what a member lacks for it; nil with no worm among them;
+-- - dry(group, parts, evo, backline, technique): what the fight, should a member's rounds run out in it,
+--   teaches (nest_strength.dry_lesson), or nil;
+-- - reload_short(group, parts, evo, magazines, technique, shared): whether the group's rounds do not hold the
+--   fight with `parts` once its members load `magazines` (cid -> count) more into the backline; second why,
+--   in the words of that wait ("ammo: #cid needs ..."), third the need's record (step_cause.need); fourth,
+--   when they hold it, each member's magazines beyond her need (cid -> count); `shared`: in the fight, where
+--   a member out of rounds gets another's (nest_supply), only what she loads is asked of each;
 -- - swarm_damage, group_damage, above_reserve, spare_health, defenders: nest_units_judge's (the
 --   clearing's and the fight's other readers);
--- - a refusal for the group's guns, or for a worm no technique covers by her armour, asks for the
---   first arms of arms_keep.UPGRADES a member lacks whose recipe is unlocked ("arms: #cid needs N
---   item (gun: ...)": SMG, light, heavy armour);
--- - judge_camp(group, names): the same judge for a camp (roam_book: units camped on one place, `names` their
---   counts by name), before the fight and in it, and of each member's stand there (combat_stand): why the
---   group does not clear it and what a member lacks, or nil, the fight's seconds and its plan (camp_plan).
---   Safe is: armed; the guns win against all its units at once, alone or with the fewest turrets that do
---   (camp_fight; else NO_BACKLINE), which the stands hold ("turret: ...": camp_stand.holds); the rounds of
---   her gun and of her stand's turrets -- as many of those held as they load. A fight lost, or short of
---   turrets, only for a hurt member's health now is "busy: #cid heals first (...)": nothing asked for her;
--- - camp_at(group, names, turrets, healed, ammo), camp_fight(group, names, healed): that fight's reckoning;
+-- - a refusal for the group's guns, or for a worm no technique covers by her arms, asks for the
+--   fewest arms with which the same judge lets them win (nest_arms.lua: "arms: #cid needs N item
+--   (gun: ...)", SMG, light, heavy armour, piercing rounds); only locked ones do: its own words, the need's
+--   place taken by the research that wins it (step_cause.research); none: "unwinnable: ...", nothing asked;
+-- - held(m, item): how many of `item` member `m` has for a fight, the one count of it for its judge and for a
+--   kit booked: of the turrets those no other task of hers reserved, of the magazines, whatever their kind,
+--   as many as her rounds fill of the kind a kit is made of (arms_kept.AMMO), as every need of them is
+--   counted -- needs told in the stronger kind in her gun were never met with what is made --, one shot into
+--   counted as the item it is: one part-fired magazine asked for a new one;
+-- - unarmed(group), ammo_short(group, fight), holds_rounds(group, fight) (whether that is nil),
+--   arms_short(group, why, lost, nest), dry_of(group, plain, loads): what the judge of a camp
+--   (commands/nest_camp_judge.lua) shares with it.
 local nest_book = require("commands.nest_book")
 local combat_arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
-local ArmsKeep = require("commands.arms_keep")
+local nest_arms = require("commands.nest_arms")
 local ArmsKept = require("commands.arms_kept")
 local Asks = require("commands.arms_asks")
+local fight_kit = require("commands.fight_kit")
 local technique_rule = require("commands.nest_technique")
 local units = require("commands.nest_units_judge")
 local crowds = require("commands.nest_crowd")
 local tools = require("commands.combat_tools")
 local backline_rule = require("commands.nest_backline")
 local forward_rule = require("commands.nest_backline_forward")
-local camp_stand = require("commands.camp_stand")
 local step_cause = require("commands.step_cause")
 local strengths = require("commands.nest_strength")
 
@@ -75,10 +83,6 @@ M.NO_BACKLINE = "backline: no gun turret researched" -- (the refusal's cause: it
 
 M.swarm_damage, M.group_damage, M.defenders = units.swarm_damage, units.group_damage, units.defenders
 M.above_reserve, M.spare_health = units.above_reserve, units.spare_health
-
--- (P28, his answer 5 and his words on the clearing: a worm is fought on the move, circling it with
--- her gun, or by grenades and a timely retreat -- never standing in its range, never by turrets)
-local WORM_RULE = "a worm is fought only on the move or by grenades"
 
 function M.members()
   local out = {}
@@ -113,18 +117,25 @@ local function live_hp(rec, group)
   return entity and entity.valid and entity.max_health or units.health_of(group, rec.name)
 end
 
--- The backline the nest's units are fought beside (nest_backline.judge), or nil where the guns win
--- without one (P28: no attack waits for turrets); else why the units are too strong: the backline's
--- needs (with them the backline they are for) or cause, or -- with no gun turret to be had -- a refusal
--- naming the backline's research.
+-- The backline the units there are fought beside (nest_backline.judge), or nil where the guns win without
+-- one (P28: no attack waits for turrets), as they do at once where no spawner sends more; else why the units
+-- are too strong: the backline's needs (with them the backline they are for) or cause, or -- with no gun
+-- turret to be had -- a refusal naming the backline's research. One the guns win without asks for what it
+-- takes only when it is in hand: the fight waits for none of it, so nothing of it is made (P28).
 local function units_judged(group, parts, evo, gather, near)
-  local backline, why, need, lacking = backline_rule.judge(group, parts, evo, gather, near)
-  if backline or units.defenders(parts) == 0 then
-    return backline, why, need
-  end
   local lose = units.defenders_why(group, parts, evo, nil, near)
   if not lose then
-    return nil
+    if units.defenders(parts) == 0 then
+      return nil
+    end
+    local judged = Asks.apart(group)
+    local spare = backline_rule.judge(judged, parts, evo, gather, near)
+    Asks.join(group, spare and judged or {})
+    return spare
+  end
+  local backline, why, need, lacking = backline_rule.judge(group, parts, evo, gather, near, true)
+  if backline then
+    return backline
   end
   return nil, why or string.format("%s (%s)", M.NO_BACKLINE, lose), need, lacking
 end
@@ -153,16 +164,25 @@ local function structure_seconds(group, rec)
   return own / (1 - healed)
 end
 
+-- The seconds of the guns for what each worm regrows between the goes of `technique` (nil: none), by unit.
+local function regrown_of(technique)
+  local out = {}
+  for _, worm in ipairs(technique and technique.worms or {}) do
+    out[worm.unit] = worm.regrown
+  end
+  return out
+end
+
 -- The seconds of the whole fight (module header) `strength` times over, or nil and why: a structure heals
 -- or the spawners spawn faster than the group kills, or a kind's health is unknown.
-function M.fight_seconds(group, parts, evo, strength)
-  local seconds, respawn = 0, 0
+function M.fight_seconds(group, parts, evo, strength, technique)
+  local seconds, respawn, regrown = 0, 0, regrown_of(technique)
   for _, rec in ipairs(parts) do
     local own, why = structure_seconds(group, rec)
     if not own then
       return nil, why
     end
-    seconds = seconds + own
+    seconds = seconds + own + (regrown[rec.unit] or 0)
     if rec.type == "unit-spawner" then
       local dearest = 0
       for _, unit in ipairs(units.spawned(rec.name, evo)) do
@@ -185,12 +205,30 @@ function M.fight_seconds(group, parts, evo, strength)
   return strength * seconds / (1 - respawn)
 end
 
+-- The rounds of member `m` one magazine of a kit is worth to her.
+local function rounds_each(m)
+  return combat_arms.magazine_rounds(ArmsKept.AMMO, m.kit.ammo)
+end
+
+function M.held(m, item)
+  if item == ArmsKept.AMMO then
+    return m.kit and math.ceil(m.kit.rounds / rounds_each(m)) or 0
+  elseif item == ArmsKept.TURRET then
+    return backline_rule.free_turrets(m)
+  end
+  return ArmsKept.carried(m.e, item)
+end
+
+-- The rounds of member `m` as her magazines count (M.held).
+local function rounds_of(m)
+  return M.held(m, ArmsKept.AMMO) * rounds_each(m)
+end
+
 -- The need of member `m` for `rounds` in the words of a refusal ("ammo: #cid needs N magazines ...") and
 -- its record (step_cause.need).
 local function ammo_need(m, rounds)
-  local per_magazine = m.nums.magazine
   local text = "ammo: #%d needs %d magazines (%d rounds), holds %d (%d rounds)"
-  local magazines, held = math.ceil(rounds / per_magazine), math.floor(m.kit.rounds / per_magazine)
+  local magazines, held = math.ceil(rounds / rounds_each(m)), M.held(m, ArmsKept.AMMO)
   return string.format(text, m.cid, magazines, rounds, held, m.kit.rounds),
     step_cause.need("ammo", m.cid, ArmsKept.AMMO, magazines, held)
 end
@@ -200,18 +238,38 @@ function M.rounds_for(m, seconds, loads)
   return math.ceil(seconds * m.nums.rate) + (loads and loads[m.cid] or 0)
 end
 
--- Why a member's rounds do not hold the fight (what it takes of each asked of her: arms_asks), or nil; the
--- magazines of her backline spots, or the rounds she loads turrets with (`loads`: cid -> rounds), on
--- top. Second: the records of all who are short (step_cause.need, also). Third: each member's
--- magazines beyond her need (cid -> magazines).
-local function ammo_short(group, seconds, backline, loads)
+-- What the `fight` (ammo_short's) takes of each member's rounds, cid -> rounds, whether `group` holds it --
+-- all of it together, and each her part of the bare fight -- and the rounds it has beyond it together.
+local function rounds_held(group, fight)
+  local needs, kit, together, each = {}, fight.kit or 1, 0, true
+  for _, m in ipairs(group) do
+    local loads = backline_rule.magazines(fight.backline, m.cid) * m.nums.magazine
+    needs[m.cid] = M.rounds_for(m, kit * fight.seconds, fight.loads) + loads
+    together = together + rounds_of(m) - needs[m.cid]
+    each = each and rounds_of(m) >= M.rounds_for(m, fight.shared and 0 or fight.seconds, fight.loads) + loads
+  end
+  return needs, each and together >= 0, together
+end
+
+function M.holds_rounds(group, fight)
+  local _, holds = rounds_held(group, fight)
+  return holds
+end
+
+-- Why the group's rounds do not hold the `fight` (what it takes of each asked of her: arms_asks), or nil:
+-- `seconds` of it, `kit` such fights carried (nil: 1), the magazines of her spots in `backline`, or the
+-- rounds she loads turrets with (`loads`: cid -> rounds), on top; `shared`: whose guns fire another's rounds
+-- too (reload_short). Second: the records of all who are short of their part (step_cause.need, also).
+-- Third: the magazines each may spare (cid -> magazines), no more than the group has beyond its need.
+function M.ammo_short(group, fight)
+  local needs, holds, beyond = rounds_held(group, fight)
   local why, short, spare = nil, nil, {}
   for _, m in ipairs(group) do
-    local need = M.rounds_for(m, seconds, loads) + backline_rule.magazines(backline, m.cid) * m.nums.magazine
-    spare[m.cid] = math.max(0, math.floor((m.kit.rounds - need) / m.nums.magazine))
-    local held = math.floor(m.kit.rounds / m.nums.magazine)
-    Asks.want(m, ArmsKept.AMMO, math.ceil(need / m.nums.magazine), held)
-    if m.kit.rounds < need then
+    local need, magazine = needs[m.cid], m.nums.magazine
+    spare[m.cid] = math.max(0, math.floor(math.min(rounds_of(m) - need, beyond) / magazine))
+    beyond = beyond - spare[m.cid] * magazine
+    Asks.want(m, ArmsKept.AMMO, math.ceil(need / rounds_each(m)), M.held(m, ArmsKept.AMMO))
+    if not holds and rounds_of(m) < need then
       local words, record = ammo_need(m, need)
       why, short = why or words, step_cause.also(short, record)
     end
@@ -219,31 +277,39 @@ local function ammo_short(group, seconds, backline, loads)
   return why, short, spare
 end
 
-function M.dry(group, parts, evo, backline)
-  local plain = M.fight_seconds(group, parts, evo, 1)
-  local brought = math.huge
+-- What a fight of `plain` seconds as reckoned teaches once the group's rounds run out in it: its guns have
+-- what the members hold beyond the rounds they load turrets with (`loads`: cid -> rounds).
+function M.dry_of(group, plain, loads)
+  local brought, rate = 0, 0
   for _, m in ipairs(group) do
-    local loaded = backline_rule.magazines(backline, m.cid) * m.nums.magazine
-    brought = math.min(brought, (m.kit.rounds - loaded) / m.nums.rate)
+    brought, rate = brought + m.kit.rounds - loads[m.cid], rate + m.nums.rate
   end
-  return plain and strengths.dry_lesson(brought / plain)
+  return strengths.dry_lesson(brought / rate / plain)
 end
 
-function M.reload_short(group, parts, evo, magazines)
-  local seconds, unwon = M.fight_seconds(group, parts, evo, strengths.of(parts, evo))
+function M.dry(group, parts, evo, backline, technique)
+  local plain, loads = M.fight_seconds(group, parts, evo, 1, technique), {}
+  for _, m in ipairs(group) do
+    loads[m.cid] = backline_rule.magazines(backline, m.cid) * m.nums.magazine
+  end
+  return plain and M.dry_of(group, plain, loads)
+end
+
+function M.reload_short(group, parts, evo, magazines, technique, shared)
+  local strength = strengths.of(parts, evo)
+  local seconds, unwon = M.fight_seconds(group, parts, evo, strength, technique)
   if not seconds then
     return true, unwon
   end
-  local loads, first = {}, group[1]
+  local loads = {}
   for _, m in ipairs(group) do
     loads[m.cid] = (magazines[m.cid] or 0) * m.nums.magazine
   end
-  local why, need, spare = ammo_short(group, seconds, nil, loads)
-  if why then
-    return true, why, need
+  local short, _, spare = M.ammo_short(group, { seconds = seconds, loads = loads, shared = shared })
+  if short then -- (the next order starts with the whole kit: that is what they lack)
+    return true, M.ammo_short(group, { seconds = seconds, loads = loads, kit = fight_kit.over(strength) })
   end
-  why, need = ammo_need(first, math.ceil(seconds * first.nums.rate) + loads[first.cid])
-  return false, why, need, spare
+  return false, nil, nil, spare
 end
 
 -- The refusal `why` that no item changes: the fight asks for none any more (arms_asks.none) -- but one the
@@ -253,33 +319,6 @@ local function no_item(group, why)
     Asks.none(group)
   end
   return why
-end
-
--- A refusal for the group's guns (`why`), a lure a unit's range wins, or for a worm no technique covers
--- by her armour, as the first arms a member lacks ("arms: #cid needs N item (why)": made for her,
--- clearing_kit) and the records of that item for all who lack it (step_cause.need, also); else `why`
--- itself (no_item).
-local function arms_short(group, why)
-  local armour = why:sub(1, 5) == "worm:" and why:find("(armour)", 1, true)
-  local guns = why:sub(1, 4) == "gun:" or (why:sub(1, 9) == "backline:" and why:find("(gun:", 1, true) ~= nil)
-    or (why:sub(1, 5) == "lure:" and why:find("(range ", 1, true) ~= nil) -- (a unit outranges her gun)
-  if not guns and not armour then
-    return no_item(group, why)
-  end
-  for _, upgrade in ipairs(ArmsKeep.UPGRADES) do
-    local words, short
-    for _, m in ipairs(group) do
-      local keep = ArmsKept.gear_at(m.c, upgrade.item, 1)
-      if ArmsKept.carried(m.e, upgrade.item) < keep then
-        words = words or string.format("arms: #%d needs %d %s (%s)", m.cid, keep, upgrade.item, why)
-        short = step_cause.also(short, step_cause.need("arms", m.cid, upgrade.item, keep, 0))
-      end
-    end
-    if words then
-      return words, short
-    end
-  end
-  return no_item(group, why)
 end
 
 -- Whether a part of the fight is a worm.
@@ -292,8 +331,30 @@ local function has_worm(parts)
   return false
 end
 
+-- A refusal for the group's guns (`why`), a lure a unit's range wins, or for a worm no technique covers, as
+-- the arms with which the fight is won (nest_arms.short: `lost(group)`, the same fight judged for a group;
+-- `nest`: whose answer is kept; made for them, clearing_kit); `why` with the research that wins it
+-- (step_cause.research) where those arms are still locked; "unwinnable: ..." where none win -- but a lure,
+-- won from another gather point too; else `why` (no_item).
+function M.arms_short(group, why, lost, nest)
+  local lure = why:sub(1, 5) == "lure:"
+  local by_arms = why:sub(1, 4) == "gun:" or why:sub(1, 5) == "worm:"
+    or (why:sub(1, 9) == "backline:" and why:find("(gun:", 1, true) ~= nil)
+    or (lure and why:find("(range ", 1, true) ~= nil) -- (a unit outranges her gun)
+  if not by_arms then
+    return no_item(group, why)
+  end
+  local words, short, research = nest_arms.short(group, why, lost, nest)
+  if words then
+    return words, short
+  elseif research then
+    return no_item(group, why), step_cause.research(research)
+  end
+  return no_item(group, lure and why or string.format("unwinnable: no arms win it (%s)", why))
+end
+
 -- Why the group cannot fight at all (no member, one unarmed), or nil.
-local function unarmed(group)
+function M.unarmed(group)
   if #group == 0 then
     return "no companion"
   end
@@ -305,26 +366,53 @@ local function unarmed(group)
   return nil
 end
 
--- What the members' rounds lack for the fight of `seconds` beside `backline`, or beside the one the members
--- lack turrets or packs for (`lacking`): ammo_short's answers, and the backline they hold.
-local function rounds_short(group, seconds, backline, lacking, guns_win)
-  local why, need, spare = ammo_short(group, seconds, backline or lacking)
-  if why and backline and guns_win() then
-    backline = nil -- (her rounds do not fill its turrets too: the guns win without it)
-    why, need = ammo_short(group, seconds)
+-- The technique against the worms of `parts` (nest_technique.judge's answers) among the units `near`
+-- (nest_crowd.near), or nil where it has none; `starts`: as judge's.
+function M.technique_of(group, parts, evo, near, starts)
+  if not has_worm(parts) then
+    return nil
   end
-  return why, need, spare, backline
+  local strength = strengths.of_worms(parts, evo)
+  return technique_rule.judge(group, parts, function(worm)
+    return live_hp(worm, group)
+  end, units.at_worms(group, parts, evo, near), strength, starts and fight_kit.over(strength) or 1)
+end
+
+-- Why the units of `parts` win against `group` beside as many turrets as it may have (nest_backline.sized),
+-- or nil.
+local function units_win(group, parts, evo, near)
+  if not units.defenders_why(group, parts, evo, nil, near) then
+    return nil
+  end
+  local turret = backline_rule.usable(group) and tools.turret(group[1].e.force, group[1].kit.ammo)
+  if not turret then
+    return M.NO_BACKLINE
+  end
+  local count, why = backline_rule.sized(group, parts, evo, turret, near)
+  return not count and why or nil
+end
+
+-- The judge's fight as nest_arms asks it of a better armed group: why it is lost by the numbers alone, or
+-- nil. No ground is searched for the backline (its search runs on over the orders: nest_arc_search); a fight
+-- refused for the lure's run (`why`) is won by a gun that reaches farther.
+local function lost_by(parts, evo, near, why, range)
+  return function(group)
+    if why:sub(1, 5) == "lure:" then
+      return group[1].nums.range <= range and why or nil
+    end
+    local technique, uncovered, need = M.technique_of(group, parts, evo, near)
+    if uncovered and not need then
+      return uncovered
+    end
+    local _, unwon = M.fight_seconds(group, parts, evo, strengths.of(parts, evo), technique)
+    return unwon or units_win(group, parts, evo, near)
+  end
 end
 
 -- What wins the fight against the nest's worms and units, before any round is counted: the technique, the
 -- backline, or why not with every need of it (step_cause.also) and the backline that lacks them.
 local function plan_of(group, parts, evo, gather, near)
-  local technique, why, need
-  if has_worm(parts) then
-    technique, why, need = technique_rule.judge(group, parts, function(worm)
-      return live_hp(worm, group)
-    end, WORM_RULE, strengths.of_worms(parts, evo))
-  end
+  local technique, why, need = M.technique_of(group, parts, evo, near, near.kit > 1)
   if why and not need then
     return nil, nil, why
   end
@@ -335,25 +423,39 @@ local function plan_of(group, parts, evo, gather, near)
   return technique, backline, why or unwon, step_cause.also(need, short), lacking
 end
 
-function M.judge(group, parts, evo, gather, area)
-  local cannot = unarmed(group)
+-- The units at the nest in `area` as the judge counts them (nest_crowd.near), at the strength they proved
+-- there (`whole`: they won a fight), and how many such fights the kit is for (`starts`: as judge's).
+local function met_of(group, parts, evo, area, starts)
+  local surface = group[1].e.surface
+  local near = crowds.near(surface, area)
+  near.strength, near.whole = strengths.of(parts, evo), strengths.won(evo, surface, area)
+  near.kit = starts and fight_kit.over(near.strength) or 1
+  return near
+end
+
+function M.judge(group, parts, evo, gather, area, starts)
+  local cannot = M.unarmed(group)
   if cannot then
     return cannot
   end
-  local near = crowds.near(group[1].e.surface, area)
-  near.strength, near.whole = strengths.of(parts, evo), strengths.won(evo, group[1].e.surface, area)
+  local aside = strengths.set_aside(group, parts)
+  if aside then
+    return no_item(group, aside)
+  end
+  local near = met_of(group, parts, evo, area, starts)
   local technique, backline, why, need, lacking = plan_of(group, parts, evo, gather, near)
-  if why and not need then
-    return arms_short(group, why)
+  local seconds, unwon
+  if need or not why then
+    seconds, unwon = M.fight_seconds(group, parts, evo, near.strength, technique)
   end
-  local seconds, unwon = M.fight_seconds(group, parts, evo, strengths.of(parts, evo))
   if not seconds then
-    return arms_short(group, unwon)
+    unwon = unwon or why
+    -- (a lure is won by her gun's range alone: nothing worth keeping)
+    local nest = unwon:sub(1, 5) ~= "lure:" and { parts = parts, evo = evo, near = near } or nil
+    return M.arms_short(group, unwon, lost_by(parts, evo, near, unwon, group[1].nums.range), nest)
   end
-  local no_rounds, rounds, spare
-  no_rounds, rounds, spare, backline = rounds_short(group, seconds, backline, lacking, function()
-    return not units.defenders_why(group, parts, evo, nil, near)
-  end)
+  local no_rounds, rounds, spare = M.ammo_short(group,
+    { seconds = seconds, backline = backline or lacking, kit = near.kit })
   if why or no_rounds then
     return why or no_rounds, step_cause.also(need, rounds)
   end
@@ -361,165 +463,6 @@ function M.judge(group, parts, evo, gather, area)
     forward_rule.forward(group, parts, backline, spare)
   end
   return nil, seconds, technique, backline
-end
-
--- Why the camp's units (`names`: their counts by name) win the fight against the group's guns with `turrets`
--- gun turrets (0: none) beside it -- all at once, before their swarm takes a member below her reserve (from
--- her health now; `healed`: from her max health) or destroys a turret (nest_units_judge.defenders_why) --, or
--- nil, the fight's seconds, the rounds the turrets fire and the turret's numbers (nil with none). `ammo`: the
--- magazines in turrets that stand already; nil: the first member's, who loads them.
-function M.camp_at(group, names, turrets, healed, ammo)
-  ammo = ammo or group[1].kit.ammo
-  local turret = turrets > 0 and tools.turret(group[1].e.force, ammo) or nil
-  if turrets > 0 and not turret then
-    return "ammo: a gun turret does not fire " .. tostring(ammo)
-  end
-  local count = 0
-  for _, n in pairs(names) do
-    count = count + n
-  end
-  local near = { live = count, booked = 0, names = names, now = not healed }
-  local beside = turret and { turret = turret, on_turret = units.on_turret(turret), count = turrets }
-  local why, rounds, _, seconds = units.defenders_why(group, {}, 0, beside, near)
-  if why then
-    return why
-  end
-  return nil, seconds, rounds, turret
-end
-
--- The fewest gun turrets, to STAND_TURRETS a member, with which the group wins a camp's fight, and camp_at's
--- answers; or nil and why (more turrets help only against the units' strength: "gun: ..."); `healed`: as its.
-function M.camp_fight(group, names, healed)
-  local why
-  for turrets = 0, backline_rule.STAND_TURRETS * #group do
-    local seconds, rounds, turret
-    why, seconds, rounds, turret = M.camp_at(group, names, turrets, healed)
-    if not why then
-      return turrets, seconds, rounds, turret
-    elseif why:sub(1, 4) ~= "gun:" then
-      return nil, why
-    end
-  end
-  return nil, why
-end
-
--- The member of `group` with the least share of her max health.
-local function most_hurt(group)
-  local least, out = nil, group[1]
-  for _, m in ipairs(group) do
-    local share = m.e.health / m.e.max_health
-    if not least or share < least then
-      least, out = share, m
-    end
-  end
-  return out
-end
-
--- The refusal of a fight lost only for a hurt member's health now (`why`: what it is lost to).
-local function heals_first(group, why)
-  return string.format("busy: #%d heals first (%s)", most_hurt(group).cid, why)
-end
-
--- Why the group does not win a camp of `names` while no gun turret is to be had, or nil: its guns lose
--- alone -- a hurt member heals first where they win at the members' max health.
-local function guns_only(group, names)
-  local lose = not backline_rule.usable(group) and M.camp_at(group, names, 0) or nil
-  if not lose then
-    return nil
-  elseif not M.camp_at(group, names, 0, true) then
-    return heals_first(group, lose)
-  end
-  return arms_short(group, string.format("%s (%s)", M.NO_BACKLINE, lose))
-end
-
--- Why the stands of `group` hold fewer than `count` turrets together and what a member lacks, or nil.
-local function stands_short(group, count)
-  local why, need = backline_rule.camp_kit(group, count, camp_stand.holds) -- (asked of them, short or not)
-  local _, held = camp_stand.shares(group, count)
-  if held >= count then
-    return nil
-  end
-  return why, need
-end
-
--- The camp's fight (camp_fight) with its turrets at the members' stands or in their hands: nil, the turrets
--- and its seconds; or why not -- one lost, or short of turrets, only for a hurt member's health now: she
--- heals first (short of even those it takes at her max health: their kit).
-local function camp_in_hand(group, names)
-  local turrets, seconds = M.camp_fight(group, names)
-  local function healed() -- (the turrets it takes at their max health: asked only when it counts)
-    return M.camp_fight(group, names, true)
-  end
-  if not turrets then
-    if seconds:sub(1, 4) == "gun:" and healed() then
-      return heals_first(group, seconds)
-    end
-    return arms_short(group, seconds)
-  end
-  local why, need = stands_short(group, turrets)
-  local fewer = why and healed()
-  if fewer and fewer < turrets then -- (fewer once she heals: no turret asked for more)
-    local still, lacking = stands_short(group, fewer)
-    return still or heals_first(group, why), lacking
-  end
-  if why then
-    return why, need
-  end
-  return nil, turrets, seconds
-end
-
--- The camp's fight won with `turrets` at the members' stands: {turrets, seconds, magazines (each turret's),
--- parts, loads (cid -> camp_stand.part, and its rounds)}, or nil: lost.
-local function camp_plan(group, names, turrets)
-  local lost, seconds, rounds, turret = M.camp_at(group, names, turrets)
-  if lost then
-    return nil
-  end
-  local each = turret and camp_stand.magazines(rounds, turrets, turret.magazine) or 0
-  local plan = { turrets = turrets, seconds = seconds, magazines = each, parts = {}, loads = {} }
-  local shares = camp_stand.shares(group, turrets)
-  for _, m in ipairs(group) do
-    local part = camp_stand.part(m, shares[m.cid], each)
-    plan.parts[m.cid], plan.loads[m.cid] = part, turret and part.load * turret.magazine or 0
-  end
-  return plan
-end
-
--- Whether every member's rounds hold her part of `plan`.
-local function holds_plan(group, plan)
-  for _, m in ipairs(group) do
-    if m.kit.rounds < M.rounds_for(m, plan.seconds, plan.loads) then
-      return false
-    end
-  end
-  return true
-end
-
-function M.judge_camp(group, names)
-  local why = unarmed(group)
-  if why then
-    return why
-  end
-  if next(names or {}) == nil then
-    return "the camp's units are not known by name: no fight is judged on none"
-  end
-  local least, seconds, need
-  why, need = guns_only(group, names)
-  if why then
-    return why, need
-  end
-  why, least, seconds = camp_in_hand(group, names)
-  if why then
-    return why, least -- (refused: the second value is what a member lacks)
-  end
-  local _, held = camp_stand.shares(group, backline_rule.STAND_TURRETS * #group)
-  for turrets = held, least, -1 do
-    local plan = camp_plan(group, names, turrets)
-    if plan and holds_plan(group, plan) then
-      return nil, seconds, plan
-    end
-  end
-  return ammo_short(group, seconds, nil, camp_plan(group, names, least).loads)
 end
 
 return M

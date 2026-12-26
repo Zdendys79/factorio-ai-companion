@@ -5,6 +5,7 @@
 local u = require("commands.init")
 local clearable = require("commands.clearable")
 local clearing = require("commands.clearing")
+local job_release = require("commands.job_release")
 
 local M = {}
 
@@ -33,7 +34,7 @@ end
 
 -- Ends the clearing: her mining and walk stop, the queue remembers the tile was tried.
 local function finish(cid, c, q, oc, why)
-  clearing.release(cid, c)
+  job_release.release(cid, c.entity, "gather")
   q.obs_clear = nil
   q.obs_tried = q.obs_tried or {}
   q.obs_tried[oc.tile] = true

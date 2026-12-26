@@ -37,9 +37,9 @@ local SAME_SPOT = 0.1
 -- @return LuaEntity|nil
 local function nearest_own(surf, force, name, pos)
   local around = { name = name, position = pos, radius = REPLACE_RADIUS, force = force }
-  -- (a player's build is never replaced for its tier: P6)
+  -- (what is kept, a player's build above all, is never replaced for its tier: P6)
   return nearest.closest_in(surf.find_entities_filtered(around), pos, function(e)
-    return not entity_at.player_built(e)
+    return not entity_at.kept(e)
   end)
 end
 
@@ -68,7 +68,8 @@ local function carry_role(new, role)
   end
 end
 
--- NEW built over `old`, which comes back to her: the new building, or nil and why (`old` stands on).
+-- NEW built over `old`, which comes back to her: the new building, or nil, why and its cause (`old`
+-- stands on).
 local function fast_replace(char, new_name, old)
   local surf, at, dir = char.surface, old.position, old.direction
   local allowed = surf.can_fast_replace {
@@ -80,7 +81,7 @@ local function fast_replace(char, new_name, old)
   if not allowed then
     return nil, new_name .. " cannot replace the " .. old.name .. " there"
   end
-  local ok, new = pcall(surf.create_entity, {
+  return piece_place.create(char, {
     name = new_name,
     position = at,
     direction = dir,
@@ -89,11 +90,6 @@ local function fast_replace(char, new_name, old)
     fast_replace = true,
     character = char,
   })
-  if not (ok and new and new.valid) then
-    u.log_error("replace: create_entity " .. new_name .. " failed: " .. tostring(new), "task_pool")
-    return nil, "the " .. new_name .. " was not built"
-  end
-  return new, nil
 end
 
 -- @return boolean ok, string|nil err, table|nil its cause (step_cause.lua)
@@ -127,10 +123,10 @@ function M.run_replace(c, t, step)
   if not taken then
     return false, "replace: " .. missing, cause
   end
-  local new, refused = fast_replace(c.entity, step.entity, old)
+  local new, refused, spot = fast_replace(c.entity, step.entity, old)
   if not new then
     piece_place.hand_back(c.entity, item, n)
-    return false, "replace: " .. refused
+    return false, "replace: " .. refused, spot
   end
   -- (create_entity raises no build event: the mod's base map is told itself)
   base_map.add(new)

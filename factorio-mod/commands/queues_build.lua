@@ -21,6 +21,10 @@ local process_queue = core.process_queue
 
 local M = {}
 
+-- how far off the footprint a step aside ends (tiles): at its very rim the game may still refuse the piece
+-- for her body
+local STEP_CLEAR = 0.5
+
 -- Start a smart build: auto-approach + auto-clear + place
 -- State machine: approaching -> clearing -> building -> done
 
@@ -200,10 +204,11 @@ local function escaping(cid, q, c, _surf, reach)
   q.approach_deadline = u.approach_deadline(c.entity.position, q.position)
 end
 
--- STEPPING_AWAY: she walks off the build's footprint, until her body is off it, her walk ended or its
--- deadline passed; then she walks back within reach and the placement is tried afresh.
+-- STEPPING_AWAY: she walks off the build's footprint, until her body is STEP_CLEAR off it, her walk ended or
+-- its deadline passed; then she walks back within reach and the placement is tried afresh.
 local function stepping_away(cid, q, c, _surf, reach)
-  if steps_aside(cid, q) and body_collision.blocks(c.entity, q.entity, q.position, q.direction) then
+  local near = body_collision.blocks(c.entity, q.entity, q.position, q.direction, STEP_CLEAR)
+  if near and steps_aside(cid, q) then
     return
   end
   walks.stop(cid, c.entity)
@@ -226,12 +231,11 @@ end
 
 -- Her walk ended with no spot to stop on within reach of the build (stand_spot.no_stand_of):
 -- the build fails with that reason at once. True when it failed.
-local function no_stand_failed(cid, q, c)
+local function no_stand_failed(cid, q)
   local why = walks.get(cid) == nil and stand_spot.no_stand_of(cid)
   if not why then
     return false
   end
-  walks.still(c.entity)
   local at = string.format("(%s,%s)", q.position.x, q.position.y)
   spots.fail(q, "cannot stand within reach of the build target " .. at .. ": " .. why)
   return true
@@ -239,7 +243,7 @@ end
 
 -- APPROACHING: wait until character is within build reach of target
 local function approaching(cid, q, c, _surf, reach)
-  if no_stand_failed(cid, q, c) then
+  if no_stand_failed(cid, q) then
     return
   end
   if ready_to_build(cid, q, c, reach) then
@@ -249,7 +253,6 @@ local function approaching(cid, q, c, _surf, reach)
   end
   local no_route = walk_path.no_route(walks.get(cid))
   if no_route or game.tick >= q.approach_deadline + u.walk_grace(cid) then
-    walks.stop(cid, c.entity)
     local at = "(" .. q.position.x .. "," .. q.position.y .. ")"
     spots.fail(q, "cannot reach build target " .. at .. (no_route and ": " .. no_route or ""))
   end

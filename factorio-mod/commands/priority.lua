@@ -11,10 +11,15 @@ local M = {}
 -- a task's base priority by its kind
 M.BASE = { build = 2, relocate = 3, dismantle = 4 }
 M.DEFAULT_KIND = "build"
+M.TAKE_DOWN_KIND = "dismantle"
 -- the highest a build request may be raised to (/fac_task_submit "priority"): just below
 -- the plain relocation, so a build ranks below a relocation or a dismantling at equal
--- distance and age
+-- distance and age (but after one of this rank whose turn is due: task_pool_pick.build_below)
 M.BUILD_MAX = 2.9
+-- the rank from which a build goes before one half built (half_built.lua): the defence in an attack with
+-- the kit of the nest that sends it, the restart of a dead plate and the plant's repair (factorio-ai
+-- request_ranks.WAVE_DEAD_KIND, the lowest of them)
+M.FIRST_RANK = 2.88
 -- the mod's own upkeep tasks (commands/upkeep.lua): their priority is computed (the
 -- time a burner's fuel lasts, its output's fill) and kept up to date by the upkeep
 M.UPKEEP_KIND = "upkeep"
@@ -24,6 +29,11 @@ M.UPKEEP_KIND = "upkeep"
 M.FIRST_PLANT = "plant"
 M.FIRST_DRY = "dry"
 M.FIRST_DRY_YIELDS = "dry_yields"
+
+-- how long a build of hers lets nearer work of a lower rank go first (some walks across the base): work near
+-- her is done together (factorio-ai P2) till then, never a stream of it for good (P25); so long at most, too,
+-- the fuel trips wait for the unit she is at (upkeep_fetch.between_pieces)
+M.PATIENCE_TICKS = 3600
 
 -- The base priority of a task kind (nil for an unknown kind).
 -- @param kind string|nil

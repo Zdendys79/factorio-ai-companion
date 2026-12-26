@@ -1,4 +1,1072 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.377
+  Changes:
+    - A companion that stops at the very edge of a belt beside the tile she walks to takes the last half step onto that tile;
+      before, her step failed there, and a whole science line was taken down for it.
+    - The command /fac_map_carries is removed: nothing asked it any more.
+    - /fac_scout_spiral <id> bound takes none, home or base; "hold" is removed. Bound to base, the scout charts nothing and
+      builds wherever any builder may, without being called home first.
+    - The wave expected from a nest's pollution counts the map's own setting of how much pollution an attack costs.
+    - A fight that was open when an older save was made can be lost after the update without an error; it teaches nothing
+      about the nest.
+    - The main part of the crashed ship now stays where it lies for the whole game, as the companions' home base: no task
+      takes it down or replaces it. Its contents are still taken at the start, and the scattered wreck pieces are cleared as
+      before.
+    - The mod's map of the base now knows every tile the crashed ship stands on; before, its far ends counted as free ground.
+    - A task now goes to the companion who already carries most of its parts, so a build that was put aside is not gathered a
+      second time by the other one.
+    - When a full chest is taken down, its contents now go to the overflow chest of their belt or to the central store at the
+      middle of the map; no extra chest is set up beside it any more (the command /fac_emergency_spot is removed).
+    - The turrets a side of the base asks for now also count the wave that the pollution absorbed by the nest facing it can
+      feed, not only the enemies seen.
+    - A companion short of coal takes a whole load from a belt end that stands full, and nobody takes more than half of the
+      fuel standing at the end of a belt that feeds a boiler.
+    - A nest lost even with twice the turrets it should have taken is left alone until it has shrunk or the companions' arms
+      are better, and is tried again earlier only when there is nothing else to attack.
+    - Filling a gun turret no longer counts the magazines in the companion's own gun, so a fill that cannot be met ends at
+      once instead of holding her for 100 seconds.
+    - A companion felling trees for her own wood stock stops between two trees when a building or another task is ready for
+      her.
+    - The log says which other task a waiting companion could not go to, and why.
+    - The power plant's repair, once its turn is due, goes before a take-down that has not begun to put anything back: the
+      next removal waits, the dark base does not.
+    - With no worm left at a nest, the companions attack its spawners from their turrets at once instead of luring every unit
+      out first.
+    - When a nest's units come while the turrets are still being placed, the companions set and fill the turrets they carry
+      where they stand and fight there together, or all withdraw together.
+    - The companions keep farther from a nest while they set up their turrets, and repair damaged turrets during the fight.
+    - A turret under fire is no longer given up as one that cannot be repaired.
+    - Companions attack a nest's worms together from their turrets, one worm after the other, also where several worms stand
+      close, instead of luring the biters away first.
+    - A companion who runs out of ammunition in such a fight takes back one of her turrets with its magazines, and the attack
+      goes on.
+    - The log tells each change of what a companion does in an attack on a nest.
+    - A companion whose building, gathering or other task ends early -- it failed, was cancelled, gave way to another one
+      or was interrupted by a fight -- no longer keeps walking or mining for it; before, such a leftover walk could hold
+      her for the rest of the game.
+    - A companion who steps to and fro before a tree she has to fell notices that she comes no nearer: she fells it from
+      where she stands when it is close enough, else leaves it.
+    - A companion standing on a taken tile is no longer led back to the same free tile behind her again and again.
+    - A companion who is no scout any more stops walking her scouting round.
+    - The scout goes back to look at unseen ground near the middle of the map, so the cleared area is no longer cut short
+      by a spot nobody looked at.
+    - Before an attack a companion now gets everything she lacks in one go instead of one item at a time.
+    - Companions ask only for weapons and armour that actually win the fight; if nothing would win it, they say so and
+      make nothing for it.
+    - Arming for the nearest enemy base now goes ahead of further science expansion, but never ahead of the first science
+      packs.
+    - A companion who is short of an item because another of her tasks has reserved it now says how many are missing
+      instead of "0 short".
+    - A burner drill and furnace that are being taken down are kept only while nothing of them was picked up yet; once
+      a part is gone the take-down is finished, so no furnace is left standing without its inserter and chest.
+    - A burner unit is taken down once, whichever job asked for it; before, a second job could start over and leave
+      its chest behind.
+    - Two new mining lines or drill rows of the same ore no longer wait for each other's old units to be cleared.
+    - When the companion checks whether coal can reach a new mining line, poles, belts and planned buildings that will
+      be cleared away no longer count as obstacles.
+    - A deposit that was refused because of a planned line is looked at again as soon as that line loses its way for
+      coal.
+    - The supply chest for plates no longer moves along with a science line that is still being built; it is set up
+      once, at the line's finished end, and only for a plate that really comes there.
+    - Iron plates left over at the end of the first science line now run on into steel furnaces: an underground belt
+      lets only the plates through, so gears on the same belt stay behind and the copper belt beside it stays free to
+      be extended.
+    - A belt connection that was refused because it would have walled in another entrance is tried again as soon as
+      the ground there is free.
+    - The belt that brings science packs to the labs is no longer taken up when only the belt before or behind it is
+      missing; before, it could be laid and taken up again and again.
+    - A science pack belt that was cut and has to be laid again is built before the weapons for the next nest, because
+      it is the packs' only way to the labs.
+    - The belts of further red science lines now wait for the weapons for the next nest, as was meant; before, they
+      always went first.
+    - A green science block replaces the packs made by hand only once it has made its first pack, not as soon as its
+      belts are joined, and a machine it loses before that is placed again.
+    - The last belts of the first red science line are built with the urgency of the green science block that waits
+      for them.
+    - A red science line takes over from the hand-fed one as soon as its packs' way to the labs is seen to be whole,
+      without waiting for a look that happens to catch a pack on the belt.
+    - A red science line that gets its gears by belt no longer takes an iron plate row it does not need.
+    - Companions attacking a nest without worms now break the attack off when their gun turrets are lost or empty and
+      no magazines are left for them; before, they went on at the spawners among the living units.
+    - A damaged gun turret a companion is about to pick up is now repaired to the end and then taken, even when
+      another damaged turret stands nearer; before, she turned to the other one, reported a failed repair and took the
+      first one back damaged.
+    - The next research is chosen by the science packs that machines make: a few packs made by hand no longer pull the
+      companions into a dear research that takes a hundred more of them.
+    - The companions' look for arms and materials reads each machine and chest only once a tick, so the game should no
+      longer stutter while an item they need is nowhere to be had.
+    - A nest the companions cannot win yet is not reckoned through with better weapons again until their arms, the
+      nest or the enemy's evolution changes.
+    - The companions' stock, lab and full-output checks search the base less often.
+    - The first machine line of green science packs gets its iron, its copper and its way to the labs sooner: what has
+      to be taken away for its belts is now taken away as early as the belts themselves are due.
+    - Red science packs from a new line are no longer refused their way to the labs because the line is too new to be
+      known.
+    - A lost belt at the entry of the lab line, or at the end of a science pack line, is put back at once, also when
+      no attack broke it.
+    - A science line counts as supplied only when plates really reach all of its machines, and as cut off only when
+      they reach none.
+    - When furnaces stand full of a plate, the belt to the machines that starve of it is now built before more drills
+      and furnaces for that plate.
+    - A belt planned for a building that does not stand yet no longer blocks the only way out of a working production
+      line.
+    - A belt that is being relaid and is already cut is now finished instead of being put back when a fight or other
+      work keeps Nyara away.
+    - The first steel works waits at most ten minutes from the research of steel for the first green science block,
+      then goes ahead.
+    - The steel works' own coal line can now stand beside the base's coal line on the same coal field.
+    - When only an enemy nest keeps the steel works from its coal, that nest is cleared first.
+    - Steel furnaces that stand away from the end of the iron belt now get the surplus iron plates by a belt of their
+      own, after every other consumer.
+    - A store chest and the steel furnaces planned at the end of one belt no longer take each other's place.
+    - The turrets for a side that was attacked, and the arms against the next nest, are now built before most of the
+      base's further growth.
+    - A side whose nest has already sent waves keeps its priority for turrets after the attack is over.
+    - Companions no longer wait for a chest that enemies can see: they make the turrets and magazines from what they
+      carry, or take the material elsewhere.
+    - When only ammunition keeps a companion from joining the defence, she gathers the missing magazines while the
+      attack lasts.
+    - The companions repair a broken power plant before they go out to clear a nest, unless that nest is what broke it
+      or blocks its repair.
+    - A lasting problem is reported once instead of again and again.
+    - A build that has waited a minute of game time for its turn now goes before every less important build, however
+      near those are; its later steps do not wait again.
+    - The companion leaves a long gathering job between two actions when a more important build is due, keeps all she
+      got, and goes on with it afterwards.
+    - Routine chores are done in passing, but no longer hold back a more important build for good; fuel for burners
+      about to go dry still comes first.
+    - With two companions, the one about to start a less important build takes over a more important one still waiting
+      in the other's list.
+    - A turret group gives up its raised importance once the attack is over.
+    - Routine chores such as fuel and coal rounds are done in passing also when several builds wait at once; before, a
+      second waiting build held them all back.
+    - A gathering job left for a more important build no longer fails on its return because its waiting time ran out
+      meanwhile.
+    - A companion takes over a more important waiting build also while the other companion fights or is called home.
+    - The power plant's repair and a take-down whose turn is due no longer wait for each other: the repair goes first.
+    - A companion attacking a nest with several worms no longer stops in the middle of the fight because of an error in the
+      mod; before, she stood among the enemies until they killed her.
+    - If a companion's fight ever fails by an error of the mod, the attack ends for all companions and she flees at once;
+      the error is told in the log, and the other companion fights on undisturbed.
+    - A companion among worms leaves the reach of all of them by the one way that keeps her in their range the shortest,
+      round a tree on it, instead of stepping to and fro between them; a shore on that way no longer holds her there,
+      and a wood behind her no longer sends her through the nest.
+    - A companion who runs out of ammunition behind a worm walks round the nest to her gun turrets, and takes the magazines
+      from a loaded turret before an empty one.
+    - A walk that fails by an error of the mod is dropped and asked for anew; the other companions' walks go on.
+    - The command /fac_building_info answers for chests, belts and other buildings without a recipe too; before, it failed
+      on them.
+    - A research that has begun is no longer dropped when its packs stop being made for a minute, as long as the labs still
+      have some to burn.
+    - The wooden chest that closes the end of a plate belt is no longer put back while the green science block is being
+      connected there; before, the connection failed and the first green packs came late.
+    - A splitter set into a line's belt is no longer taken for a missing belt, so the helpers no longer try again and again
+      to build a belt on it.
+    - The power poles and the belt-end chests of the science lines are no longer taken down and built again in turn.
+    - When a belt at the end of a science line's pack belt is missing, it is put back at once and the packs are connected as
+      soon as it stands.
+    - A building finished in several stages keeps the ground of its belts while it waits for the next stage.
+    - The power plant is no longer enlarged for more furnaces of a plate nobody takes before the machines that use that
+      plate are connected.
+    - The steel furnaces at the end of an iron belt are sized by the iron that really reaches them.
+    - A new mining line of a plate that already piles up no longer pushes aside more important builds.
+    - Wood riding the coal belts to the boilers and furnaces is no longer reported as a fault.
+    - A power pole lost at the edge of the base no longer calls the companions back from clearing a nest; only a damaged
+      power plant does.
+    - A burner drill that cannot be picked up right now no longer holds up the removal of the others.
+    - Working drills are no longer taken down for a mining line that was given up.
+    - A companion low on health in a worm's range flees at once; before, she could go on resting or waiting for the other
+      companion there until the worm killed her.
+    - A companion fleeing past something that blocks her steps aside only for a moment and then goes on along her way;
+      before, she could keep running in that one direction.
+    - The first lab and the power plant's coal line, once they have waited too long, hold back a companion's routine chores
+      also while a more important build is open; before, a stream of coal rounds could keep her from both.
+    - A waiting build of a companion who fights is taken over by the other one also when it is her only task.
+    - The companion researches the electric mining drill its first ore lines wait for before the grenade and what leads to
+      it, also while all science packs are still made by hand.
+    - When a belt is continued past the chest that closes its end, the chest now stays until all the new belts are in hand,
+      and it comes back if the new belt cannot be finished.
+    - The inserters that take plates out of a smelting line's furnaces are filtered to that plate, so a missing furnace no
+      longer lets ore onto the plate belt.
+    - A belt that carries an item it is not meant to is cleaned along its whole length, its splitters included, and a belt
+      end that kept putting the item there is turned away.
+    - A step refused for a camp's sight says whether the camp sees the place itself or only her way there, so a build whose
+      place no camp sees no longer loses its site.
+    - A piece the game refuses with nothing but her own body on its footprint no longer fails the build: she steps off and
+      it is placed again (at most twice a build), and a refusal that stays names her body as the cause.
+    - A step off a footprint ends half a tile clear of it, not at its rim.
+    - Science packs she crafts by hand go into the lab as one load: the walk waits while her crafting queue still makes more
+      of that pack, at most 1800 ticks, and not when she stands beside the lab.
+    - The judge of a fight at worms and the companions in it use one reckoning of what the worms' spit and acid cost, so
+      they no longer accept a worm and flee from it at once.
+    - Three medium worms are no longer attacked with guns alone by two or three companions; one medium worm is fought in
+      goes, with a heal of all between them.
+    - The damage of acid puddles is read as the game deals it, with the enemy's own damage modifier; gun turrets take none
+      of it.
+    - A companion who circles a worm holds her fire while she stands in acid and runs out of it.
+    - Grenades for a worm are counted with what the worm regrows between the throws.
+    - A nest's clearing in which only units are killed for a whole window ends as a lost fight.
+    - Every load of science packs a companion crafts by hand now goes into the lab as one load; before, only the first load
+      of a batch did and the later packs were carried one or two at a time.
+    - A piece the game refuses only for her own body is now placed after she steps off on an ore field too; before, the ore
+      under the piece counted as something else in the way.
+    - A companion who rests near a worm with no safe way out heals or waits there, out of the worm's range; before, she fled
+      again and again, or the whole attack ended.
+    - A companion with no armour makes light armour right after her gun's magazines, before the first turrets of the base;
+      before, it came after the submachine gun and the heavy armour and waited until four turrets stood.
+    - Magazines, grenades and repair packs a companion has for a nest stay hers until it is cleared; only the turrets of a
+      base under attack may take them, and a turret that stands empty or was just placed gets its magazines from them at any
+      time.
+    - Arms or a turret's magazines that lack a few plates are tried again after seconds instead of a minute, and no build
+      takes the plates of a companion's first arms meanwhile.
+    - A gun turret counts as guarding the base only once it has had its first magazines; one emptied in a fight still
+      counts.
+    - The command /fac_threats tells for each side how many turrets had their first load (loaded), and for each attack
+      whether it is over with all its units dead (spent).
+    - Two companions who meet a group of enemies decide once for both whether they fight it, on all the enemies either of
+      them sees and on the way each has to the fight; when one of them does not come, neither goes on alone.
+    - How much a fight costs two companions side by side is reckoned as measured in test fights: nearly all of a pack goes
+      for one of them, who takes about a quarter of what was reckoned before for small biters.
+    - Where the enemies are faster than the companions and running would cost more than fighting, two companions fight a
+      group they both live through instead of being bitten to death as they run.
+    - Two companions who flee from the same enemies can turn on them together, and run to the same place.
+    - A companion who flees from faster enemies runs to armed turrets near her, else to another companion with whom she can
+      kill them, else to the nearest armed turrets of the whole base that can save her, however far.
+    - A nest with worms is attacked only where the combat arena has measured such a fight as won: up to three small worms or
+      one medium worm by circling, with the arms that won it; other fights are refused with the reason, and better arms are
+      asked for where they are what is missing.
+    - Grenades are no longer thrown at worms while the nest's spawners stand, until the arena has measured that as won.
+    - A worm fought in several goes with a heal between them is fought so without turrets behind the companions too; the
+      first retreat no longer ends the attack.
+    - An attack that only scratches a nest ends as a lost fight: a window's gain must be enough to win at that pace.
+    - A companion alone attacks neither a nest nor a camp; the order waits for a second one.
+    - The magazines asked for a worm fight count what the worm regrows while the companions heal.
+    - The damage a worm does to a circling companion is reckoned by the worst measured, no longer by a milder share.
+    - A lab line grows step by step: the pairs the plates pay for now are built, closed and put to work, the others follow
+      on the ground held for them.
+    - A layout built in parts closes its own end behind each part and opens it again for the next one.
+    - Every green science block is laid unit by unit, the ones fed by the belt network too.
+    - The steel column at a belt's end is laid furnace by furnace (with handover 1).
+    - A growth laid in parts leaves its slot to an alarm only between two parts, with no belt end left open.
+    - Iron rows end their last stage and are booked although the start of their coal route is still to be joined, and that
+      start is joined even on ore.
+    - The coal join of a line's head is no longer refused by the build queue on ground its own search allowed; a refused
+      join tells the real reason.
+    - No store, block, radar or turret is sited on a place a standing mining line has not built on yet; a network store
+      standing there is taken down and sited elsewhere.
+    - A planned or queued line build that makes no progress for 72,000 ticks holds the other deposits of its ore no more,
+      also after the first pack line, and its fault names what it waits for.
+    - A line build that only waits for its turn keeps its place in the queue instead of being dropped and asked again.
+    - The first steel line's own iron line no longer waits for the base's growth rows.
+    - Plates that stand at a belt's end always get an answer: a join that really drains the end, a steel column there, or
+      the reason why neither comes.
+    - A join that finds no way, has no job or is not sent within 10 game minutes no longer keeps the plates at its end from
+      a steel column.
+    - An unfed steel column no longer hides the plates standing at other belt ends.
+    - A join starts only on belts that drain the end it was planned from.
+    - A join that brings standing plates to machines keeps the rank of a further line of that plate while it waits.
+    - Gear, cable and circuit lines are placed along their planned ground with the whole room for their growth, no longer
+      across it.
+    - The ground a gear, cable or circuit line will grow on is held: no belt, join or other build takes it, and no join
+      starts at the end of its input belt.
+    - A gear, cable or circuit line grows by as many machines as have room, instead of not at all when the whole growth does
+      not fit.
+    - A build in parts goes on with at least a third of its planned units a trip after the first one, where the plates
+      allow.
+    - The replacement of a red line's gear machines by a gear belt is no longer counted as failed while it waits in the
+      queue.
+    - A build in the mod keeps its slot until it is done; only an alarm (dead plate, plant repair, wave, first turret group)
+      takes one back. In runs 60 to 64 a higher rank took 57 to 82 slots a run after tick 200,000, and only 2 of all of them
+      were for an alarm.
+    - The covering of the nearest iron deposit and the other builds each have two slots of their own while both have work
+      ready; a slot one side cannot use goes to the other.
+    - A build that waited past its bound of 36,000 ticks gets the next free slot once.
+    - New order: struck side, covering of the iron deposit, carriers of iron plates, armed kit, first makers, mall, magazine
+      line, labs.
+    - Outlets of full iron furnaces and joins of iron to starving machines rank right behind the covering.
+    - A further line of gears or circuits ranks by its own shortage and no longer swings between the highest and a low rank.
+    - An empty gun turret gets its first magazines, and a companion's gun its own, also while no furnace makes iron plates:
+      only the plates that restart one furnace are kept back.
+    - The command /fac_threats also tells for each attack how many waves the nest it came from has sent, while that nest
+      threatens a side of the base (waves).
+    - The command /fac_craft_rule also takes a number for a plate: how many of it are kept for the restart of its
+      production.
+    - A companion who is hunted by enemies faster than she is gets help: another companion who can reach her in time leaves
+      her work, or her place in an attack on a nest, and fights them with her.
+    - Two companions who fight a group together now come together: each walks to the fight, however far, and the one under
+      attack moves toward the other instead of away from her.
+    - When a nest grows while the companions attack it, they now fight the new spawner or worm too; before, they kept
+      running from it and coming back until the attack ran out of time.
+    - When a nest grows during the attack, the companions first load their turrets with the magazines they carry for it and
+      then attack on; only when they cannot win it, or lack something, does the attack end at once and say why.
+    - Turrets left standing on one side of a nest no longer stop the next attack on it: the companions fetch as many
+      as they lack, walking round the nest, and set them in one line with the others.
+    - A line of turrets with no safe place behind it is now set elsewhere around the nest instead of the nest being given
+      up.
+    - The opening has no fixed order of builds any more: what is built next is always what holds the plates up most now --
+      iron, coal, stone, copper, chests or her hands. An iron unit's 9 plates come back in 2,160 ticks, so units go on being
+      built while they still pay, until electric mining is known.
+    - Several burner units are built at once, each on ground of its own; a unit is a drill and a furnace lit with wood until
+      a coal pair stands, its chests follow as soon as a furnace stands full.
+    - Every coal pair of the opening is built whole with its chests; the later upgrade and its restore are gone.
+    - Both companions build from the start: the wrecks are the first queued task instead of a wait, and the second companion
+      stays to build until the first electric mining makes iron, charting only what the opening must see and one turn round
+      the base after the first lab.
+    - Every run tells its iron curve beside the fastest one reckoned for its map, with the narrow place at each moment; the
+      batch digest shows it at 40, 80, 120 and 160 thousand ticks (scripts/opening_curve.py run by run).
+    - What is begun is finished: the next stage or part of a build goes to the mod at once, before every other build but an
+      alarm. Before, a next stage could wait behind a stream of higher builds.
+    - One build at a time that waited too long (36,000 ticks unsent, 13,500 in the mod for its turn) is served before the
+      ranks, and really gets its turn in the mod. A clearing kit goes first among them.
+    - During a clearing order its kits go even when held builds fill the slots.
+    - A dead plate's restart gets a place even when a higher alarm only waits for that same plate.
+    - No slot is taken from a part of a line that has the line's end open.
+    - Builds that wait for their turn are no longer cancelled as stuck when the build before them ends.
+    - The rank table has 49 heights, was 52.
+    - A growth of the lab line with all its plates in reach goes out first pair first: its labs work before the parts of the
+      others are made. Only a build that takes down something that works is still sent whole.
+    - The ground and the blue entry of a growing lab line stay reserved from before its first part until the growth ends or
+      the line is taken down; nothing is let go between two parts.
+    - An alarm no longer takes the slot of a part that has opened the end of its line: the part closes the end itself first.
+      While it gathers, and between two parts, the slot is given.
+    - A lost piece of the lab line is laid again while the line grows.
+    - Every error of the Python part is told at once with its cause and place, counted by its reason, and written into the
+      run's rows ("error", "errors"); an error that repeats is told again only at the 10th, 100th and 1000th time.
+    - A line of the run's log names its level from WARNING on: [tag][tick=N][WARNING] message; older logs are still read.
+    - Errors nobody caught, in the program, a thread or a clean-up, are written into the log with their traceback; the RCON
+      password is blanked in every line and row.
+    - Whatever the mod refuses is told once per command and reason with who asked, then as a count; a reply that is no JSON
+      object is an error.
+    - A lost RCON link raises instead of answering with an empty text, and the game's own error text is told with its
+      caller.
+    - A read that failed answers "not read" instead of 0, an empty list or the map's centre, and the work that needs it
+      waits or says so.
+    - A task cancelled because its wait ran out keeps that cause, and the cancel tells the mod its reason.
+    - The mod tells every error, code fault and fault in play in one place: a new one at once in the log, a repeated one as
+      a count after 1, 2, 4 ... minutes; the counts begin at zero with each run started on a save.
+    - A crash inside a command of the mod is a code fault with its traceback, and the caller gets the cause in the answer.
+    - What the game's engine refused (a placement, a recipe, a filling, a filter, a wire) stands with its own words in the
+      step's answer.
+    - A task that failed, or was done with failed optional steps or burners left unfed, is one line in the log with each
+      cause; an end without a reason is itself a fault.
+    - A cancelled task keeps the reason its submitter named.
+    - The mod's error counts are read every 3600 ticks into the run's rows, summed per arm in the batch digest, and faults
+      in play are named in the run's verdict without failing it.
+    - The batch digest, the smoke verdict and the end notice name the program's errors by reason and count; an error nobody
+      caught fails the run, and every context of the mod's error book is shown.
+    - A principle check that broke off is told as not judged; such a run no longer counts as clean.
+    - A read that failed is told as an error and answers 'not read', never no, zero or gone: map readers, yes/no reads and
+      dropped replies in all free modules and scripts.
+    - A damaged state file is kept as .bad and never written over; a file the disk does not give is not written back.
+    - A failed map creation, a server that dies while it is awaited, an unsent notice, and a pause or speed that did not
+      take are told.
+    - Two lint tests stop a new silent error: caught errors that are not told and answers nobody looks at, with a count per
+      file that may only shrink.
+    - A mining line keeps free only the ground its further rows and their belts are really built on.
+    - A store on a mining line's future row is taken down only once another place for it is found; a pole of its power chain
+      is no reason, and a store whose belt runs on into a steel column stays.
+    - A material's store is sited at another end of its belts when the last end has no place.
+    - Each further planned row of a mining line has its own time to make progress, and a row that stands still no longer
+      holds the other rows of its ore.
+    - A coal route left open at its start in an older save is joined again.
+    - Where every iron deposit already has a line, the base's line gives the outer rows of one side to the steel works,
+      whose own iron line is built there; the base keeps the rows nearer the axis.
+    - The nearest iron deposit is covered whole as one job: all its strips, units, coal joins and joins onto the trunk go at
+      one rank until no row is left, whatever the need of the moment and however full its furnaces stand
+    - Every row whose inner neighbour's strip is laid is open at once, on both sides of the axis; a refused row on one side
+      holds nothing on the other
+    - One growth offer in place of three; no second iron line opens while the nearest deposit is being covered, but the
+      steel works' own
+    - Beside the covering the science cell waits only while less iron is made than needed, the hand packs only until the
+      line's first side stands
+    - The coal way of every later row is kept free from the siting of a line's first strip on; network joins and the belt
+      auditor lay nothing over it
+    - A join that finds no way within 10 game minutes no longer keeps its ground from the steel column at its belt's end;
+      its planned route and its unsent request give way.
+    - The iron that stands at the end of a growing line's input belt goes into steel again, by a branch before the line, so
+      the line keeps its room to grow.
+    - A belt is no longer led from its end round into its own head, which left its surplus with no way out; the join
+      branches off before the end.
+    - An unfed steel column whose plates find no way no longer makes the belt network plan itself again every cycle.
+    - A steel column at a belt's end stands with its first furnace and grows by the others as their parts come.
+    - The joins of one network plan are worked out in 0.15 to 0.34 s instead of 0.53 to 1.42 s on the last kept contexts of
+      runs 60, 62, 63 and 64.
+    - A gear, cable or circuit line that once found only a small place is sited again with its whole planned room.
+    - A line that fits its reserved ground in a smaller size no longer counts as a sign that the ground is too small, so
+      later runs do not enlarge it for nothing.
+    - The blue pack line and the chemical lines look into their reserved ground in every turn of the base's layout.
+    - The replacement of an old green block's own machines is no longer counted as a failed try while it waits in the queue.
+    - In the opening the second companion can take the first builds on bare ground; before, a scout whose charting was held
+      took only builds at the base.
+    - /fac_companion_activity also tells how many ticks a companion was held by a fight, and how many ticks all standing
+      companions were fighting at once.
+    - A long line of turrets no longer reaches round to the other side of the nest, and the place the companions fall
+      back to always lies behind it.
+    - When a new worm can reach the place the companions fall back to, they use another one until that worm is dead.
+    - A companion far from a fight now comes to help also when the enemies she goes to stand on her way there.
+    - A build served past its bound keeps its rank and its place while she walks to it; a wait before is no stand
+      (build_queue_turn.own_since).
+    - All waits of a build behind others, unsent or in the mod for its turn, count as one wait of 36,000 ticks, however
+      often it is sent and taken back.
+    - Every clearing kit past its bound is served at once, past the cap and before the science cell (2.88); any other build
+      one at a time at 2.655.
+    - What an ended served build leaves behind ranks by its own rules; what a served build still waits for is served with
+      it.
+    - The mod's places are counted for the clearing's kits and for the rest apart: held builds no longer keep an open
+      order's kit out, and kits keep no alarm out.
+    - A task that never gets its turn is cancelled as stuck although lower-ranked tasks end meanwhile.
+    - Turrets alone for a target in the base's reach no longer wait for the plates kept for the covering (before: only a kit
+      with magazines).
+    - A run that crashed is an error of the run: in its rows, in its totals and in the digest; a run whose link was lost
+      still ends with a verdict that names the first cause.
+    - A smoke that never began (no save, no server, no companion) leaves an error line.
+    - The server's password is blanked before a text is cut or its reason is made: in every log line, row and verdict.
+    - A place whose read failed ends one cycle, not the run: the action that asked waits a minute, the others go on, and no
+      site is closed by it.
+    - The dashboard, the page, the API and the show supervisor tell a request that broke as an error; a browser that closed
+      its connection is none.
+    - A broken log call is told as an error instead of ending its caller.
+    - The batch digest counts every error of a run, not only its ten most frequent reasons.
+    - The task pool's diagnostic shows the run's last five errors and faults.
+    - A damaged state file is moved aside only by the one who writes it anew; a reader tells it and leaves it where it is.
+    - A build whose power could not be read stays standing and is asked again; only a real 'no' picks it up, blames its spot
+      or lays a second pole chain.
+    - A file of earlier experience that cannot be read, or has another shape, is no longer written over; a failed write of
+      it is an error of the run.
+    - Everything the mod hands to a burner, a chest or her goes through one hand-over: what went in is what she lost, and
+      what is spilled, left on the ground or not put back is told.
+    - A harvest that ends short of its target and a walk that stalls name their cause.
+    - A swap or a stuck helper's task that is withdrawn names why.
+    - The opening's growth rule names only jobs somebody can begin: a kind that is held, barred or without a found resource
+      is passed over, so the iron no longer stops at 8 to 16 units.
+    - Only coal pairs that make coal are counted; one more is built while they make none and a burner stands still for it.
+    - A coal pair just built that has made nothing yet no longer stops the iron units or asks for a needless pair.
+    - The opening builds a second lab at the place of the lab line's first row; the packs are shared evenly between labs
+      that hold alike.
+    - The start kit's first iron unit is queued before the first full look at the game.
+    - A companion finishes the unit she has begun before any fuel or fetch trip (at most 1,800 ticks); wood is shared among
+      the burners by what they burn, none of it to boilers.
+    - Every further companion builds until the first electric iron and charts after; her stay has a bound and is a fault
+      past it; a task that only crafts no longer stops her spiral.
+    - The reckoned iron curve pays the plant's power and coal, knows maps without enemies and 2 to 4 builders.
+    - Every production of the base is now planned to make twice what is used of its product (before 1.4 times); once it
+      falls below what is used, it is extended to twice again.
+    - The spare counts once per product, so a gear line no longer asks the iron for a spare of a spare.
+    - A plan that turns out too low starves no machine: what the machines really use counts, and more while one of them
+      waits.
+    - The electric smelting works of iron and copper are no longer limited to the ground reserved for them: each further row
+      is built beside the nearest free ore.
+    - An electric smelting row whose drills bring too little ore counts only for what it really makes, so another row is
+      added.
+    - Stone, landfill, coal and steel lines grow by the same rule; stone also while all its drills stand full.
+    - An attack on a nest or a camp no longer ends by a clock: it goes on while the companions have rounds and health; a
+      flight, a heal or a way back for magazines is a pause.
+    - An attack in which nothing happens for 3,600 ticks is told as a fault with what each companion did, and planned anew
+      at once from where they stand; it is never booked as a defeat.
+    - The companions go to an attack with twice the rounds, turret magazines, grenades and repair packs the fight is
+      reckoned to take, and ask for all of it before they start.
+    - Companions who came apart in an attack both go back to their turrets and in again together, round any other nest; the
+      one who waits fills and repairs the turrets.
+    - A companion on her way to an attack is no longer held at the base for a few magazines while the other waits alone.
+    - While no furnace makes a plate any more, two companions that make magazines at the same time now leave the plates the
+      first new furnace and drill need; before, each counted the same plates and together they used them up.
+    - While no furnace makes iron any more, an empty turret is loaded with the magazines that can really be had; before, it
+      could wait without end for piercing rounds whose magazines were not allowed to be crafted.
+    - The present sentence 'Two companions who meet a group of enemies decide once for both whether they fight it, on all
+      the enemies either of them sees and on the way each has to the fight; when one of them does not come, neither goes on
+      alone.' may stay as it is: the part held back earlier is now true for the joint decision (a companion who wins alone,
+      or whom a flight would not save, still fights).
+    - New: Two companions in a fight no longer change between fighting and fleeing because only one of them sees a standing
+      camp nearby.
+    - New: A companion on her way to the other's fight shoots the enemies that are in her range.
+    - New: In a fight a companion turns aside from a worm's range, also when the other companion stands behind the worm.
+    - New: A companion who flees and is called by the other one goes to her when the two of them win that fight.
+    - New: A companion caught by faster enemies fights on instead of running for a moment at every second look.
+    - The nearest iron line leaves ground to the steel works only while the works asks for its iron line, and only that
+      line's own ground; it takes the ground back when the ask ends, when no line can stand there or when its own rows reach
+      it.
+    - A scrap of ore for one or two units no longer counts as the place of the steel works' iron line when better ground can
+      be left to it.
+    - A store in the wrong place is taken down only when the belt plan has another place for it; otherwise it stays and the
+      reason is shown.
+    - A planned mining row that falls back and stands again no longer counts as progress; a failed read of a deposit no
+      longer opens the ground of the rows to come.
+    - Two lines on one iron deposit no longer cut each other's rows: the later one grows only on what the earlier one
+      leaves.
+    - The covering of the nearest iron deposit: the trunk joins of its rows get a queue slot at its rank, a struck-out row
+      no longer keeps it open, and the first line of an ore its rows wait for goes before it.
+    - The first side of a line barred for want of power is judged again even while another ore is waited for.
+    - Machines that lack iron get the plates at the end of a growing line's input belt before a steel column does; the join
+      runs straight on through the line's room, on the very belts its next units will use.
+    - A machine that lacks iron gets its belt also after a steel column was built across the end of the belt that has it:
+      what the column takes counts as spare, and the join branches off before the column.
+    - A steel column no plates can reach no longer keeps every further steel column from being built.
+    - A queued join the plan names anew keeps the mark that it found no way, so its ground no longer bars the steel column.
+    - The belt network plan no longer switches between two joins to the same steel column plan after plan.
+    - Every machine group left short of an item without a join has its reason told, also when other joins of that item are
+      planned.
+    - A green block whose pack belt to the labs was cut is joined again; before, the same step was offered every cycle and
+      never carried out.
+    - An old green block cut off the labs gets its pack belt back before its own machines are replaced.
+    - Once gears and circuits arrive on a new feed belt, the block's or red line's own machines come down at once instead of
+      after a wait of up to ten minutes of game time.
+    - Arena: new first tier 'together' (36 fights): a wide nest with 2 to 4 companions, as they come and with one set 55
+      tiles aside
+    - Arena: rows and report tell how long companions were parted and alone, and the health lost to units alone and beside
+      another
+    - Arena: every grenade throw at a worm and every go broken off is logged with its distance, result or cause
+    - Arena: a judged fight at medium worms may take 55,000 ticks; a job's name limits it to one tier or one mode; the speed
+      is the orchestrator's
+    - Arena: a nest's group carries the kit of two fights (P28)
+    - Tests: the stand-in game plays 2 to 4 companions; the bounds for keeping together stand as expected failures until
+      nest_together.lua lands
+    - A place whose ore could not be read no longer ends the run; the furnace is built and the read told.
+    - An error raised in a clean-up while another error is being told can no longer hang the run.
+    - A cleared radius or a score that could not be read at the end of a run is counted among its errors and warnings.
+    - A save the server did not take, or whose file never appeared, is an error of the run and of the orchestrator.
+    - A browser page closed while it connects to the feed is no error of the run.
+    - A coal belt that was not read is asked again: no connection dropped, no second route, source or replacement drill
+      ordered, no deposit called free.
+    - Mod: the plant's faults (a dark base, no water, a boiler its belt does not feed) are faults in play, counted and named
+      in the run's verdict.
+    - Mod: a top-up that keeps failing is a fault in play; a recipe the upkeep could not read is an error with the engine's
+      words.
+    - Mod: the end of the controller's walk goes out with its reason, and the scout's line names it.
+    - A read that failed no longer decides anything about a build: a line's side, a plate row, a dark block and the lab's
+      anchor are asked again instead of being picked up or built.
+    - Every failed read, unreadable reply and raised hook of the build queue is told once as an error with its type and
+      place; before, many were only warnings.
+    - A task withdrawn from the mod always names why, and an answer that it was not withdrawn is told.
+    - The checks for silent errors now allow none in the whole program; the list of counted exceptions is gone.
+    - An attack on a nest or a camp ends by spent rounds or low health, never by a time limit, and starts with twice the
+      ammunition, grenades and repair packs its fight is reckoned to take.
+    - Loading the backline's turrets, or a heal broken off by flights again and again, no longer holds an attack open for
+      ever: with nothing gained it is told and planned anew.
+    - A backline that ran out of magazines is a fight lost for want of rounds, no longer one lost to stronger enemies; the
+      next attack asks for a whole kit of ammunition and no extra turrets.
+    - An attack planned anew without enough rounds names the whole kit the next one starts with.
+    - When every companion is away on one attack for more than five minutes, the log says once what the base lacks
+      meanwhile: plates nothing makes, power, fuel. The attack goes on.
+    - A step waits for a camp's fight only where the companions would really be sent to it.
+    - Units killed by the base's own turrets no longer count as progress of an attack.
+    - When a nest grows during an attack and needs more gun turrets than the companions have set up, they now add the
+      turrets they carry and attack on; before, the attack ended.
+    - A gun turret that has shot itself empty no longer ends an attack when the nest grows: the companions fill it again
+      from the magazines they carry.
+    - A companion no longer runs again and again to a turret she cannot reach without entering a worm's range; she fills it
+      once the worm is dead.
+    - A companion with no turret of her own to set up now waits behind the line of turrets instead of walking round the
+      nest.
+    - A spawner or worm built just as the last one of a nest falls is now destroyed in the same attack.
+    - A belt route that stands is no longer taken down because its check could not be read: it is asked again and the read
+      told as an error.
+    - A finished upgrade is no longer counted as failed because the read after it failed.
+    - The plastic plant keeps its coal connection when its coal belt could not be read.
+    - No belt is ordered to a burner while it is not known whether a coal belt already passes beside it.
+    - A plan of a mining line that is not whole is told as an error with the place it broke.
+    - Mod: a fault of the power plant is counted once for the base, however many companions find it.
+    - Ground the iron line left to the steel works stays left once a line stands or is planned on it: the iron line no
+      longer counts the rows under that line as its own.
+    - Only the first steel works is left ground of the nearest iron deposit; a further one takes a free deposit.
+    - Of two lines on one deposit the longer one owns the ground both reach, whichever was built first.
+    - A belt end that no join can leave no longer hides the open ends of the same belts; the machine that lacks iron gets
+      its belt from another end or by a branch, before any steel column.
+    - A queued belt join that never got under way no longer keeps further steel columns from being built past its 10 game
+      minutes.
+    - A belt that branches off before a standing steel column is planned for the half it is sure of, and what the machine
+      still lacks is told.
+    - A steel column whose plates found no way is taken down before its belt end gets another one, so its furnaces serve the
+      new one.
+    - Once the own gear, cable or circuit machines of a science line are being taken down because belts feed it, the step is
+      finished even if the belts look empty for a moment; before, the machines could be built again and taken down a second
+      time.
+    - Picking up the old labs no longer counts as a failed try while it waits its turn, which could hold back the green
+      science block for ten minutes of game time or more.
+    - A further green science block that already stands is connected to the labs even while the first block waits or its own
+      connection keeps failing.
+    - The second companion walks one early round of the ground about the base as soon as the first iron drills and furnaces
+      stand, so a nest close to the base is known while it is still small.
+    - A burner drill or furnace that ran out of fuel no longer keeps the companions from clearing a nest close to the base.
+    - The base's first gun turrets are built as soon as the gun turret is researched; they no longer wait for the automation
+      research.
+    - The companion builds the first lab while the power plant is still being placed and makes the first science packs by
+      hand meanwhile, so the first research should start sooner.
+    - While furnaces stand full of iron and there is enough for the next goal, she builds what uses the plates instead of
+      more iron drills and chests.
+    - After an attack she counts only the drills and furnaces that still stand or are going to be rebuilt.
+    - Chests for drills and furnaces no longer wait until she has nothing else to do.
+    - The nearest iron deposit is covered without pauses: the next rows of drills on both sides are ordered as soon as they
+      can be built, whatever else is going on in the base.
+    - Taking down an old, exhausted pair of coal drills no longer holds up the building of new mining lines.
+    - Two companions are no longer sent for the same few items: what one is on her way to take from a chest or a belt counts
+      as taken for the others.
+    - A companion that made magazines for a turret now loads them into it; before, she could keep them all for a nest and
+      leave the turret empty.
+    - When every tile of an ore or stone patch she could mine lies in danger, gathering ends at once and names the danger
+      instead of searching again and again.
+    - A power pole route whose answer nobody read in time is no longer reported as an error.
+    - The log tells an obstacle on a companion's route by its name instead of guessing a cliff.
+    - Usual events -- a step held off by enemies, a burner that burns another fuel, a building gone before she came -- are
+      told as [WHY] lines and counted, no longer as errors.
+    - The magazines for a nest close to the base are made as soon as there are enough iron plates for them, at the latest
+      when the power plant is begun, before the first lab and before any gun turret, and the companions go and clear it.
+    - The second companion breaks off her early round and helps to build when she finds a nest close to the base.
+    - The power poles of the first lab are placed before further drills, furnaces and science packs, so the first research
+      starts sooner.
+    - A first lab destroyed in an attack is rebuilt on its old place instead of a new one being looked for.
+    - The first electric mining line starts to give plates much sooner: its first drill and furnace are built alone at once,
+      all the others the plates allow follow in one go.
+    - A build that lacks stone or ore because the whole patch lies in danger keeps its place and is tried again later;
+      before, its good building site was given up.
+    - A companion who runs out of magazines in an attack gets some from the one who holds the most: they meet at the home of
+      their turrets, and the magazines go through a gun turret there. The attack ends for want of rounds only when the whole
+      group has none left.
+    - A companion fills the empty turrets of a partner who has no magazine left, and loaded turrets inside a nest are taken
+      back when the turrets behind the group stand empty.
+    - When an enemy base grows on broken ground, the companions set the further turrets on any free place within reach
+      instead of giving the attack up.
+    - A spawner built while the companions already pick their turrets up is attacked with a newly set line of turrets.
+    - An attack on an enemy camp that ended because the rounds ran out asks for more magazines next time, not for more
+      turrets.
+    - An attack whose enemy base is destroyed counts as done even when a companion cannot reach her turrets; they are listed
+      in the log and picked up later.
+    - The watch of the companions also names what a fight has each of them do.
+    - Turrets that could not be picked up or repaired are counted among the mod's faults and told once instead of at every
+      look.
+    - In an attack on a nest or a camp the companions now stay one group: when two of them are farther apart than their guns
+      reach, all come together at one point first and only then attack on.
+    - When one companion flees, heals, loads, repairs a turret or hands magazines to another, the others go back to the
+      turrets with her and all go in again together.
+    - Enemies that stand beyond a companion's gun no longer draw her away from an attack on a nest: she goes on with the
+      attack instead of circling them.
+    - Companions who are apart at the same spawner or worm circle it toward each other.
+    - Companions who attack a worm with grenades no longer turn back from it because of biters resting beyond their guns'
+      range; they walk in, throw and get out again.
+    - Companions stop luring a nest's biters to their turrets once a round leaves as many of them as the one before, and go
+      on to the worm.
+    - Companions who get separated while throwing grenades at a worm come back together on their way out of its range.
+    - A companion who runs out of ammunition in an attack and is chased off is no longer left alone: one who still has
+      rounds comes and shoots the enemies that keep her away.
+    - An attack no longer ends for want of ammunition while a companion still carries plenty: magazines of another kind than
+      the turrets use are shared too, and turrets taken back for their magazines no longer end it.
+    - A companion without ammunition who meets enemies on the way to a nest, or while the turrets are being set up, no
+      longer calls the whole attack off when another one can give her magazines.
+    - Fixed an error when a nest grew while the first companion had no ammunition left.
+    - Companions who came apart in an attack no longer choose a meeting point in a lake, and no longer walk to and fro
+      between that point and the turrets they set inside the nest.
+    - Companions on opposite sides of a lone worm no longer wait for each other for ever; each goes on from her side.
+    - A companion who fights beside a turret she set down now ends the fight, takes the turret back and returns to work as
+      soon as nothing is attacking her. Before, a large group standing far away could keep her there for minutes, until it
+      came and killed her.
+    - A few enemies that stay out of a companion's reach are left alone, also when she stands at another companion's turret;
+      before, she could run away from a single biter that never moved.
+    - A companion fights the enemies that are upon her and those that join them; a camp standing apart no longer makes her
+      run from a few biters she can kill.
+    - The log line of a companion's death tells the gun, rounds and armour she had last; before, it always said she had no
+      gun.
+    - Science packs go into the first lab before its power is connected, so research starts the moment the power comes. Once
+      a lab has power, the packs go only into labs with power.
+    - No change of the mod in this part; for a player who watches: at the start of a game one companion builds the first
+      iron unit while the other clears the wreck pieces, instead of leaving for wood.
+    - Every companion now uses the drill and furnace she starts with for iron.
+    - The first power plant is built as soon as its plates are there; coal drills for later needs come after it.
+    - The first lab is now built together with its power poles in one task, while the power plant is still being placed;
+      before, the poles were a second job after the plant stood.
+    - A search for a power line can start at the places where the poles of a power plant still being built will stand, and a
+      second line goes on from the first one instead of running beside it.
+    - The second lab no longer waits until the first one has power.
+    - The scouting companion walks her first round about the base in one go: she no longer does the base's fuelling and
+      carrying in the middle of it, unless a dead plate production has to be restarted.
+    - When a nest calls the scouting companion home from that first round, she stays with the builds after the nest is
+      destroyed instead of walking the rest of the round.
+    - Science packs and the first science machines no longer wait until far more iron is made than needed: they begin as
+      soon as every ore has a mining line that gives plates.
+    - A new electric mining line counts as finished as soon as its drills dig, so what waits for it is built sooner.
+    - A coal belt that has no other way may now cross the ground kept for future laboratories; the laboratories later grow
+      on past the belt. Before, a paid iron line could stand for a long time without coal.
+    - The companion no longer fights biters beside a worm she cannot beat: the worm's acid counts in full when she decides
+      between fighting and running.
+    - Companions no longer ask for a research for a nest or camp that they would still not be able to clear after it.
+    - When no weapons or armour would win a fight at worms, the companions now say so at once, not only after grenades have
+      been researched.
+    - Ground seen long ago no longer counts as safe for ever: once the base's opening is over, the scouting companion goes
+      round it again, because the enemies may have founded a new nest there. It covers the cleared area and all polluted
+      ground, and leaves out lakes and the inside of the base.
+    - The cleared radius now also ends at ground that nobody has looked at for so long that the enemies have sent out
+      settlers since; /fac_cleared_radius tells this as "not seen lately".
+    - A radar that has already shown its whole range now scans the part seen longest ago again, as in the normal game, and
+      new nests found that way are noticed.
+    - The companion no longer removes a power pole that a planned power line is about to start from, so a new mining line is
+      not left without electricity and its poles are not picked up and laid again.
+    - When biters attack the base, all armed companions leave their work, meet out of the biters' sight and fight them
+      together, builders included.
+    - Before they go, the companions count the turrets they carry and the loaded turrets that already stand at the attacked
+      side. If all of them together would lose, nobody goes: they stay in the base off the danger and prepare the arms they
+      lack.
+    - Biters that stay behind inside the base after an attack are cleared by the companions on their own.
+    - A companion no longer walks alone into a wave while the others go on working.
+    - An attack on a part of the base nobody can see is now looked at from a safe distance.
+    - A nest is no longer refused because of worms that stand near it but cannot reach the place the companions shoot it
+      from.
+    - Companions attack two medium worms beside spawners with grenades and piercing rounds: any group in heavy armour, three
+      or more also in light armour.
+    - An attack on the base is now blamed on the nearest nest that has a spawner, never on a group of worms, so the nest
+      that sends the waves is attacked first.
+    - The log has one line for each wave: how many enemies came and from where, how many turrets stood there, were needed
+      and were loaded, and which companions were near.
+    - When biters are inside a small base, the companions now find a place to meet just outside their sight and attack
+      together, instead of standing by.
+    - While an attack is too strong for them, companions keep working in the parts of the base where no biter is in sight.
+    - After a fight the companions pick up their turrets one after the other and no longer run to and fro between them.
+    - Enemies standing close behind a companion are counted before she joins a fight elsewhere in the base.
+    - A worm that grows near the companions during an attack on a nest is now fought as part of that attack, also when one
+      of them has run out of ammunition.
+    - A group of worms beside a nest is counted whole before the companions decide to attack.
+    - Companions now attack groups of four to nine small worms with grenades: two companions up to four worms, three up to
+      six, four up to nine where no spawner stands beside them.
+    - Companions in heavy armour no longer circle six small worms with their guns; they use grenades there, which costs them
+      far less health.
+    - When companions refuse to attack worms because such a fight was never won in tests, the message now says how many
+      companions were counted.
+    - When one companion is nearly out of ammunition, the others now defend the base without waiting for her, if they can
+      win on their own.
+    - Companions follow biters that move on through the base instead of standing where the biters were a moment ago, and
+      turn back before they run into more than they can beat.
+    - Companions reach their meeting place faster during an attack on a small base.
+    - During an attack companions keep building and repairing wherever no biter is in sight of them or their way.
+    - Nests that stand in a row are attacked one after another; before, the whole row counted as one fight and was often
+      never attacked.
+    - A build of lower rank no longer sets aside the furnaces, pipes or plates that a more urgent build still needs for its
+      own parts.
+    - A companion no longer walks to refuel a burner or feed a furnace that another companion's task is about to fill.
+    - A new companion under a used number starts with clean books: no coal credit, held stock or waiting times of the one
+      who died.
+    - A chest beside the mall is filled from a store that has the whole load before a nearer one that has only a few.
+    - While a wave attacks one side of the base, the companions go on building on the other side; before, nearly every
+      waiting build in a small base stood still until the wave was over.
+    - The base counts as having its first turret group only when four loaded gun turrets guard the same place; two turrets
+      at each of two sides no longer count, so the missing ones are built before the companions' further equipment.
+    - /fac_threats also tells whether the base's first whole turret group stands (group_stands).
+    - /fac_keep_off <owner> list is removed; /fac_kept_ground tells the same.
+    - A new build is no longer given to a companion for parts that a more important build of hers still needs.
+    - Companions no longer step to and fro in a worm's acid: they leave a puddle by the shortest way and go round the
+      others.
+    - Companions throw their grenades at a worm, and fight biters, from ground where no acid burns.
+    - Companions now also count the biters standing round worms when no spawner stands there: too many of them, and the
+      attack is refused with the reason, as at a nest.
+    - Companions make fewer grenades for a group of worms, because one grenade hurts every worm in its blast: two companions
+      at six small worms now take 16 each instead of 48.
+    - Two companions now attack up to six small worms with grenades; where biters or spawners are beside them, only in heavy
+      armour with piercing rounds. (This replaces "two companions up to four worms" in the entry about groups of four to
+      nine small worms.)
+    - Companions no longer circle nine small worms with their guns, nor six beside spawners, even with better weapons: in
+      repeated tests that cost a companion.
+    - A companion who has healed joins the defence of the base at once instead of resting on after her flight.
+    - When a nest turns out stronger than expected, the companions wait together at a safe distance while one of them
+      fetches the missing magazines and turrets, and then attack, instead of all walking home.
+    - When biters walk onto the place where the companions are meeting to defend the base, those already there fight them if
+      they can win; otherwise the group meets somewhere else.
+    - Picking up a gun turret after a fight no longer reports a lost magazine when nothing was lost.
+    - Companions in a fight with worms walk round the acid on the ground on the side the fewest worms can reach; before, the
+      way round one puddle could lead a companion alone through the whole nest.
+    - A companion standing in acid runs out of it before she shoots, unless an enemy right beside her holds her there.
+    - An attack waiting for more turrets or magazines goes on once they are there, also when more enemies have gathered at
+      the nest meanwhile; before, it could wait for good.
+    - Companions waiting for ammunition no longer pass the same magazines to each other again and again, and the one who
+      fetches brings enough for everybody in one trip.
+    - When an attack cannot go on from where the companions stand, the log says why.
+    - A worm counts only once when a companion judges whether she can win a fight on her own.
+    - Worms guarded by many biters but no spawner are now attacked with gun turrets, as a nest with spawners is.
+    - The companions attack next the enemies whose ground begins nearest to the middle of the map: a long nest is measured
+      by its nearest building, no longer by its middle.
+    - A nest that has attacked the base keeps its place at the front of the order even after the spawner that sent the
+      attack has been destroyed.
+    - While the ammunition for a nearer nest is still being made, the companions attack a farther one only with what they
+      have to spare.
+    - A nest counts as begun only once something of it has been destroyed; an attack that ended before that no longer keeps
+      the companions from the nearest nest.
+    - As soon as a research ends, the companions look again at every nest that was waiting for better weapons.
+    - Turrets against a nest's attacks are now built as one connected wall at the place the nest struck last, instead of in
+      ones and twos at every place it hit.
+    - A turret gathered for the base's defence is placed even when the attack ends before she gets there.
+    - The scout looks first at the ground that ends the cleared circle round the middle of the map, before any other errand
+      of hers and before the companions attack a nest farther out.
+    - A nest seen only in part is looked at whole before the companions arm for it and attack it.
+    - A look of the scout's that a fight or a flight cut short is made again as soon as she is free, not ten minutes later.
+    - While the scout is on a look an attack waits for, no refuelling or fetching at the base calls her off; only the
+      restart of a production that stands still does.
+    - The scout waits at the base for her magazines before she leaves for a look, as she does before charting.
+    - /fac_scout_spiral <id> look first|next is new: her spiral stops for a look; the answer names the magazines she still
+      waits for.
+    - /fac_nests now tells for every nest each structure's own danger and the ground beside the nest nobody saw yet;
+      /fac_cleared_radius tells for ground not seen lately how far from the middle it lies and whether the circle ends
+      there.
+    - An attack on a farther nest no longer uses up the ammunition and arms made for the attack on a nearer one.
+    - A scouting companion no longer leaves the base's upkeep alone during the first turn of her walk round the base: she
+      stands in for it as on every later turn.
+    - A companion finishes the building she has begun before she starts another one of the same importance; while it waits
+      for its items she does the next one and then comes back.
+    - For a building made of several parts a companion now fetches and mines the plates, stone and wood of all the parts in
+      one go, instead of walking again for each part.
+    - Something urgent, such as ammunition for a turret under attack or fuel for a machine about to go out, now interrupts
+      her mining within a second; she takes the mining up again afterwards.
+    - While nothing attacks the base, a companion makes the magazines for a half-empty gun turret in her crafting queue and
+      goes on building meanwhile; during an attack the turrets still come first.
+    - A companion who makes science packs by hand now carries them into the labs herself as part of the same job, shared out
+      so that all labs work; before, the packs waited in her bag for a separate trip.
+    - Before the first coal drills stand, companions fell trees and burn the wood; they mine coal by hand only where no safe
+      tree is in sight.
+    - A power line laid while another one is still being built now goes on from the planned poles of that line instead of
+      starting again at the power plant.
+    - When the base has gone dark, the companion restarts its boilers and coal drills with the fuel that is quickest to
+      bring for its energy, wood or coal, a full load a trip; before, she fetched wood from anywhere in the base first, even
+      with a chest of coal beside the plant.
+    - With no attack going on, filling a gun turret counts as any other upkeep: her magazines are crafted while she builds.
+      The emptier a turret she has to fill, the sooner the fill comes, and one that has run empty goes before the builds.
+    - A base gone dark is still started with wood first and coal only without wood, but each trip to the stores now brings a
+      boiler a full load instead of a small portion.
+    - A build whose plates were not there on her first trip for them now gets the full waiting time when it needs them
+      later.
+    - The second companion goes to look at the unseen ground an attack came from when nobody has seen the nest that sent it:
+      one look after each such attack.
+    - While the base still grows, the second companion looks at unseen ground near the middle of the map whenever no
+      building work is in her hands, and then builds for at least as long as she was away.
+    - A look of the second companion no longer waits for a building task that is itself waiting for its parts; that task
+      goes on after the look.
+    - A look of the second companion no longer waits for a building task that is itself waiting for its parts; that task
+      goes on after the look. A task whose parts she is crafting herself is finished first.
+    - When something attacks the base while the companions are away at a nest, their attack is only paused: they go home,
+      defend the base and then return to the same nest with what they have left. Before, the attack was given up and a whole
+      new kit was made for it.
+    - The ammunition for an attack is now counted for all companions together: a companion who holds a few magazines fewer
+      than the others no longer keeps the whole group at home, as long as she has enough for her own part of the fight.
+    - When a nest turns out to be bigger than expected in the middle of the fight, the companions leave it together, wait at
+      their meeting place until one of them has fetched what is missing, and then attack again. Before, they gave the attack
+      up and all walked home.
+    - The gun turrets of an attack are loaded with the kind of magazines the companions really carry; before, they could
+      stand empty because the kind planned for them had run out.
+    - An attack no longer sends a companion for more magazines or turrets when the group already has enough of them.
+    - Companions on their way to defend the base now count every enemy one of them sees coming, not only those already at
+      the base; when more come than they can beat, they turn back together before they meet them.
+    - The defence of the base begins as soon as the companions who are already there can win it with the turrets beside
+      them; the others join them.
+    - Companions fleeing from a marching group of enemies now run aside across its path, and one who fled earlier joins the
+      other's way when it is as safe for her.
+    - The last enemies of a wave that stay out of the turrets' range are now hunted down instead of being waited for at the
+      turrets.
+    - Companions called home from an enemy nest because the base is attacked now leave the nest at once; before, they could
+      circle its resting units for a long time while the base was being destroyed.
+    - An idle companion no longer stands inside the reach of an enemy nest while its units rest near her; she steps out of
+      it at once.
+    - An attack on a nest that pauses to defend the base now asks for the turrets and magazines the defence lacks, and ends
+      with that reason when the base cannot make them; before, the attack and the defence could both stand still.
+    - An attack paused for the defence of the base now goes on when a companion has fired her last magazine: the others wait
+      until her gun is filled. Before, the attack was given up.
+    - An attack paused because enemies stay round a companion now ends with its reason after the usual limit instead of
+      waiting for the rest of the game.
+    - Gun turrets set up at a nest now take another kind of magazine when too few of their own kind are left; before, they
+      stood empty beside hundreds of others and the attack was lost.
+    - Turrets already standing at a nest are no longer counted several times while an attack is being planned again, so the
+      fight no longer begins with too few of them.
+    - Companions on their way to fight units in the base stop as soon as those units are seen to be gone.
+    - Companions walk round a group of enemies on the shorter side.
+    - /fac_clear status now tells `begun`: whether the fight of the open attack has begun, also while it pauses.
+    - A companion who crafts science packs by hand now carries the packs already made to a laboratory as soon as one with
+      power stands empty, and goes on crafting the rest; before, she carried them only once the whole batch was made. A
+      laboratory built in the meantime gets its packs the same way.
+    - A new mining unit is placed as soon as its parts are there: it starts with two pieces of coal or wood in each burner
+      instead of waiting for a whole load.
+    - A companion breaks off the gathering for a build only for ammunition, the power plant's fuel or a burner about to run
+      dry; other coal trips wait until between two builds.
+    - On a coal trip a companion also empties small coal chests that lie on her way, instead of making one trip for each.
+    - Before the first coal drill a companion fells wood only where that is quicker than mining the coal by hand.
+    - With several companions, a new build now goes to the one with the fewest builds waiting. Fuelling and tidying no
+      longer count as a load, and standing nearby only decides between equals.
+    - Builds that are asked for together, such as the first power plant and the first lab, are shared out between the
+      companions.
+    - A companion about to do a chore that can wait now takes over a partner's more important waiting build first. Burners
+      about to run dry and the power plant's fuel still come first.
+    - A build that has waited too long for its companion is handed to another one, once at most.
+    - When a companion has too little coal to fill every burner that needs it, she now shares it out by what each one burns,
+      so all of them keep burning equally long; before, the first burner was filled and the others waited for another trip.
+    - A companion now leaves a build for a fuel trip only when a burner has a minute of fuel or less left; before, it was
+      two minutes, and every new drill and furnace called her away at once.
+    - The companions count every living enemy they know of near a fight, not only those in sight: they no longer set out
+      against a few biters of a large horde, nor give and break off the same attack over and over.
+    - A place of the base that was attacked and has been seen empty since no longer calls the companions home until it is
+      attacked again.
+    - Companions who flee to your gun turrets together now set down the turrets they carry, load every turret there and
+      share their magazines.
+    - A group of companions surprised by a crowd on its way to an attack sets its turrets down there and takes them along
+      again afterwards.
+    - On the way to an attack the companions no longer turn aside for enemies far off that neither see them nor come at
+      them.
+    - A few stray biters no longer hold up work near them: a companion who can beat them alone shoots them on her way (only
+      once the wave_guard.lua handover is applied).
+    - The companions no longer give up an attack because time passed with nothing gained: the log names what holds them up,
+      and the attack goes on from another side.
+    - An attack now goes as soon as everything first asked for it was in hand and the fight is still won with it; a nest
+      that grew a little meanwhile no longer makes them ask for a few more magazines first.
+    - Against a camp or a crowd at the base the companions now work out how many gun turrets win and ask for that many, with
+      their magazines, instead of never more than two each.
+    - A nearer nest whose supplies are still being made no longer stops an attack on another one for the sake of a few spare
+      items.
+    - A wave that came out of ground nobody has seen is no longer blamed on a known nest farther away.
+    - /fac_clear status no longer gives a deadline for the attack.
+    - The companions set a gun turret down only with its magazines in hand and load it at once, so no new turret of a turret
+      group stands empty.
+    - A side of the base that was attacked is remembered until loaded turrets stand there, even when nobody has seen the
+      nest the attack came from.
+    - A turret of the base that stands without any magazine is reported in the log with its place.
+    - A horde running through the base is remembered whole when part of it is out of sight, so the companions are sent less
+      often against a few enemies that turn out to be many.
+    - An attack on a nest no longer waits for gun turrets nobody was told to make when the companions' guns win the fight
+      alone.
+    - A companion with four or five gun turrets now finds room for all of them when she makes a stand; before, she often set
+      none down.
+    - Before a fight with enemies camped in one place, a companion takes the gun turrets she set down along with her instead
+      of leaving them behind.
+    - A few stray enemies no longer stop building work: a companion who can beat them alone shoots them on her way.
+    - A gun turret is still built and loaded when no iron is being made, as long as enough plates lie in the chests to
+      restart the iron as well.
+    - An attack on a nest is no longer paused for a place in the base that was already seen free of enemies.
+    - A companion who has begun a building and carries all its parts finishes it before she goes for fuel, the lab's row of
+      power poles too.
+    - Burners are filled up again with all the coal they can take, instead of a few pieces at a time.
+    - A burner running low no longer pushes every building job aside; fuel and building are weighed by distance, age and
+      importance.
+    - A furnace just built, with a working drill or inserter feeding it, now counts as a source of plates, so jobs that need
+      them wait instead of failing.
+    - A companion whose half-built machine is held up by an attack, an enemy camp or a call home no longer stands idle: she
+      brings fuel to the other machines meanwhile.
+    - The pipes have an auditor of their own, as the electric network and the belts do: a break, a machine joined to no
+      source, two fluids that touch, a line holding the wrong fluid, a pump turned away from its consumers, a line longer
+      than the game carries, and pipes that serve nothing are found and mended through the one build queue, the power
+      plant's water and steam first.
+    - A pipe fault that has an owner already (a queued build, the defence's rebuild, the plant's repair, a line still being
+      built) is left to it; one that no repair mends is told once and counted.
+    - The pipe planner takes the drained pieces of the line being mended for its own, so a route may end beside them.
+    - The pipe lines have an auditor of their own, beside the electric network's and the belts': it finds breaks, cut-off
+      sources, mixed fluids, lines too long, turned pumps and left-over pipes, and hands one repair an audit to the build
+      queue.
+    - Pipes' auditor: a break is left to its owner on either side of an underground hop, and a line being taken down on
+      purpose is not mended.
+    - Pipes' auditor: a source cut off from consumers that another source feeds is joined again; a machine fed straight from
+      a pipe-to-ground can be joined again.
+    - Pipes' auditor: a repair still queued, lost at a restart, or one of several pumps is no longer told as failed; a fault
+      its owner does not mend is told and counted.
+    - The trains wait for Phase 5: rails, substations, solar panels and accumulators are no longer stored without a limit;
+      their stores are barred to 2 stacks unless Python sets a target.
+    - /fac_oil_reach takes the width of the strip beside the build area that only the pipe may cross as a 7th value; without
+      it no strip is kept.
+    - The scout's chest no longer keeps off the rail grid lines.
+    - - A dark base is started by hand with whatever burns: what the companion holds, else the fuel she can get soonest from
+      a store, a tree or the coal ground; before, wood always came first, however far it was.
+    - - A trip for a dark base's fuel no longer waits for a drill, a furnace or room in her inventory: it ends, and the next
+      scan chooses again.
+    - One auditor of builds: the second way of building, used only by the training and the checks on a saved game, is gone;
+      they now queue their builds as a run does and pump the same queue.
+    - Every companion API has a build queue from its making; a build queued where nothing would carry it on raises an error
+      instead of lying there unseen.
+    - The pole routes found for a build count into the experience of earlier runs again.
+    - STATUS sentence: The second build driver is deleted (P2); a lint keeps src free of branches on a missing queue, 13
+      files of other owners still hold a dead one (LEFT in tests/test_lint_one_build_driver.py). Offline-tested only; the
+      training and the changed live scripts need one live run.
+    - None now: nothing was changed. When the mod's part of answer 3 is built: "The kit for an attack is counted once and
+      stays the same until the group leaves with all of it; every item it takes is asked for at the first look."
+    - None: no file of the mod was changed. The mod change of the dark-plant part (upkeep_batch.lua) is handed over; its
+      sentence comes with it.
+    - A long belt with one missing tile gets that tile back instead of being picked up and laid again.
+    - A finished block that has lost its power stays standing: a lost pole is replaced, or the block is connected again.
+      Before, the whole block was picked up.
+    - A power pole that something has come to depend on is no longer taken away by an older order.
+    - The research queue is filled with the current technology and the next two, so the labs go on without a pause when one
+      is finished.
+    - A technology whose packs the companion makes by hand is researched only once those packs are made; until then the labs
+      research another one.
+    - Surplus plates and other materials with a place of their own are no longer carried into the central store, unless the
+      companion's inventory is nearly full.
+    - Switching the companion's upkeep off and on no longer resets how long a surplus has been waiting to be put away.
+    - A chest that is being removed stays marked for removal until it is gone.
+    - The power plant is extended earlier: as soon as a mining line's place is chosen, not only when its drills are due, and
+      several boilers may be on their way at once.
+    - The coal chest beside the first boiler, its inserter and its wire are built again after an attack.
+    - A building that stands without power is no longer torn down for a missing wire: the coal line, the electric drill
+      units, the radars, the advanced circuits, the oil block and the sulfur plant wait until their network is joined.
+    - A research begun earlier and left is counted only by the packs it still needs.
+    - The build queue gives its turns in three steps: first what sets standing machines going or carries their product away,
+      then what adds makers of what is short (the larger shortage first), then everything else.
+    - A build in the mod keeps the step it was sent at until its task ends, so a verdict that swings about its bound no
+      longer moves it back and forth.
+    - The covering of the iron deposit keeps its two places only while the iron furnaces do not stand full.
+    - The P25 check tells how many of the late builds belong to each step.
+    - The covering of the nearest iron deposit is built before every other growth again, just behind the first line of an
+      ore that has none.
+    - A further line of a part or pack whose makers already stand full is built last; one reader answers 'stands full' for
+      all who ask.
+    - A plant that gives all it can is extended before all growth.
+    - A cut belt of plates or ore is rebuilt on its own and among the first, not behind every other build.
+    - What a pack's first way to the labs waits for goes with the first step of the growth.
+    - The trunk and a row's join of full furnaces, the coal joins and the surplus chest ask for a queue slot at the rank
+      their build will have; a coal join held by a full queue says so.
+    - A nest that threatens the base is attacked as soon as the fight can be won, whether it has sent a wave or not; nests
+      are taken nearest first, with no exception for one that has sent waves.
+    - Any other nest waits until production stands on its own: every standing production at 100 % of its need, and
+      magazines, turrets, repair packs and all they are made of made by machines. The clearing's [WHY] says what still
+      lacks.
+    - A nest that waits for this takes no research, no steel and no kit ahead of the growth.
+    - The kit against a nest at a side with fewer loaded turrets than it needs goes first; one whose sides are guarded waits
+      its turn.
+    - Turrets and repair packs get a production of their own once the base keeps magazines.
+    - A group of turrets once begun is finished before another side gets its first turret.
+    - For STATUS: military plan 1 to 6 (the kit and clearing parts) and 14 are built and offline-tested, no live run yet;
+      open are the kit fixed once, the walls, the military research's wait and the owner's word on two questions.
+    - An attack's kit is counted once and stays that number while the nest breeds; the group goes when it holds all of it.
+      The kit is counted anew only when the fight would be lost with it, a companion fell or joined, their arms got better
+      or the attack was ordered, and the log then tells the old and the new number.
+    - What somebody took from a booked kit is named again as missing; a magazine already shot into counts as a magazine.
+    - The gun turrets of an attack's kit are oversized as well: twice those that win, at most five a companion to spare.
+    - Gun and armour an attack needs are booked as part of its kit, beside magazines, turrets and grenades.
+    - Against worms a companion throws her next grenade while her health covers it, instead of healing to 90 % after every
+      spit. That pause let two medium worms regrow for 55,000 ticks in the arena.
+    - With no coal in hand, a power plant about to go dark gets the wood kept for the poles.
+    - The magazines an attack asks for are counted in firearm magazines, the kind that is made, whatever is in the
+      companions' guns; before, companions with piercing rounds waited for ever for a kit that was already made.
+    - The magazines a companion lacks for a stand beside her turrets during an attack on the base are asked for in the same
+      way.
+    - At the gather point piercing rounds are handed on by what they are worth, and one who fetches brings just what is
+      short.
+    - A build or relocation with a piece on the ground is finished before any other, whatever the other's rank, age or
+      nearness; only the restart of an item nobody makes, the defence in an attack and the plant's repair go before it.
+    - Of two half built builds or relocations the one begun first is ended first; with neither begun since they were sent,
+      their ranks decide.
+    - A half built build that waits for an item keeps no other work waiting; while its plates or ore are still being made
+      it goes by its rank, so a few plates at a time turn her back from no higher build, and with them in her hands it
+      goes first again.
+    - A partner's higher build passes to the other helper while its own helper ends a half built one.
+    - /fac_cleared_radius also names the unseen ground beside the pollution while a nest nobody has seen absorbs it
+      ("clouded"); the companions look for that nest there before its attack comes.
+    - A gun turret with no magazine is filled before one that is only low, and a companion gives up a fill whose turret was
+      destroyed or already fed.
+    - Power poles can cross water: where no way over dry ground exists and landfill is researched, the companion fills the
+      tile under a pole and goes on.
+    - An attack interrupted by the defence of the base no longer keeps a companion standing at the nest while the other
+      fetches ammunition or turrets: both build at the base until their kit is ready.
+    - A build made in stages (a boiler and then its poles, for example) is now finished before a companion turns to another
+      build, even when its next stage has not placed anything yet.
+    - A companion in the middle of replacing something now leaves it when the base is attacked or the power plant needs
+      repair, and finishes it right after; before, she ended the replacement first.
+    - The base's threatened sides now include the one toward a nest nobody has seen yet, once that nest absorbs the base's
+      pollution: turrets are set up there before its first wave.
+    - A companion that makes arms by hand, for herself or for an attack on a nest, goes on building while they are crafted;
+      before, 24 grenades kept her standing for their whole crafting time.
+    - A companion whose scouting walk was cut short by a flight no longer stands at the place where the flight ended until
+      the walk's time runs out.
+    - An attack on a nest that pauses half won for a kit now asks only for what each companion still lacks, so a finished
+      kit is not made twice.
+    - A half-won attack that only a research can win now ends and lets other nests be attacked, instead of staying paused
+      for good.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.376
   Changes:
     - A companion on the run no longer shoots at what comes after her: her gun slows her while it fires, and in the same nest

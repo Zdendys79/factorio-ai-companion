@@ -3,6 +3,7 @@
 -- furnace takes iron plates for steel; game rule 110: every fuel). Used by queues_build.lua
 -- right after create_entity, before the inserter's first swing (a later tick).
 
+local faults = require("commands.faults")
 local give_back = require("commands.give_back")
 
 local M = {}
@@ -22,7 +23,7 @@ end
 -- inserter is taken back to `char` (give_back.take_back) and the reason is returned, prefixed
 -- "filter <item> not set: " (factorio-ai build_blame.failed_at_spot blames no site for it).
 function M.apply(placed, item, char)
-  local ok, err = pcall(function()
+  local ok, why = faults.try("inserter_filter", "filter " .. item .. " on " .. placed.name, function()
     local items = M.items(item)
     -- (no item named: an empty whitelist would move nothing -- a failure)
     if #items == 0 then
@@ -48,8 +49,7 @@ function M.apply(placed, item, char)
     return nil
   end
   -- an unfiltered inserter must not stay: it would feed plates into an empty furnace
-  local why = tostring(err)
-  give_back.take_back(placed, char, "filter " .. item .. " on " .. placed.name .. " failed: " .. why)
+  give_back.take_back(placed, char, "filter " .. item .. " on " .. placed.name .. " not set")
   return "filter " .. item .. " not set: " .. why
 end
 

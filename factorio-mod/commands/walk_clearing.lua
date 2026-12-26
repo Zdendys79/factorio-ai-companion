@@ -144,12 +144,22 @@ local function clear_blocker(cid, q, e, goal, blocker)
   )
 end
 
--- A flagged waypoint with no mineable blocker: the spot is marked for this walk (logged).
-local function mark_unclearable(cid, q, e, goal, spot)
-  -- Flagged but no mineable tree/rock found there -- most likely a cliff,
-  -- which needs cliff-explosives (a separate mechanic, not handled here).
-  -- Logged distinctly so this stays a visible, trackable case instead of
-  -- silently stalling with no diagnostic trail.
+-- The names of `list`, each once.
+local function names_of(list)
+  local names, seen = {}, {}
+  for _, e in ipairs(list) do
+    if not seen[e.name] then
+      seen[e.name] = true
+      names[#names + 1] = e.name
+    end
+  end
+  return table.concat(names, ", ")
+end
+
+-- A flagged waypoint with nothing to mine: the spot is marked for this walk and what blocks it (`standing`)
+-- told by name; when it is free again -- mined, picked up or walked off since the route was planned -- her
+-- walk goes on as usual.
+local function mark_unclearable(cid, q, e, goal, spot, standing)
   q.unclearable = q.unclearable or {}
   q.unclearable[spot] = true
   -- when and where she stood at the first such spot: the task pool's walk
@@ -158,17 +168,13 @@ local function mark_unclearable(cid, q, e, goal, spot)
     q.unclearable_since = game.tick
     q.unclearable_pos = { x = e.position.x, y = e.position.y }
   end
-  u.log_error(
-    string.format(
-      "walking path for companion %d needs_destroy_to_reach at (%.1f,%.1f) but "
-        .. "no mineable tree/rock found there -- likely a cliff (needs explosives, "
-        .. "not yet handled)",
-      cid,
-      goal.x,
-      goal.y
-    ),
-    "walk_path_unclearable"
-  )
+  if #standing == 0 then
+    u.log_error("nothing stands any more where her route was to be cut through", "walk_free_again")
+    return
+  end
+  local text = "the route of companion %d leads through (%.1f,%.1f), where nothing she mines on her way "
+    .. "stands but: %s"
+  u.log_error(string.format(text, cid, goal.x, goal.y, names_of(standing)), "walk_path_unclearable")
 end
 
 -- Proactively clear a FLAGGED waypoint's obstacle (task #49, 2026-07-09):
@@ -183,7 +189,8 @@ end
 -- a spot found without a mineable blocker (a cliff) is searched and logged once
 -- a walk: this runs every update while she heads for the waypoint, and a re-path
 -- flags the same spot again (nil-safe: q.unclearable is made on first use)
-function M.flagged_waypoint(cid, q, e, goal)
+-- (`blockers`: what blocks her round a point -- walk_waypoints.blockers)
+function M.flagged_waypoint(cid, q, e, goal, blockers)
   if q.no_clearing then
     return
   end
@@ -195,7 +202,7 @@ function M.flagged_waypoint(cid, q, e, goal)
     if blocker then
       clear_blocker(cid, q, e, goal, blocker)
     else
-      mark_unclearable(cid, q, e, goal, spot)
+      mark_unclearable(cid, q, e, goal, spot, blockers(e, goal, 1))
     end
   end
 end

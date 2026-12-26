@@ -4,13 +4,14 @@
 --
 -- The game charts only for a force with a connected player, and a headless run has none: the
 -- force's own chart stays empty. So the mod keeps the record a player's game would make
--- (storage.seen_chunks[surface index]["cx,cy"] = tick first seen), by the game's own rules:
+-- (storage.seen_chunks[surface index]["cx,cy"] = tick last seen by a companion or a radar -- what stands
+-- there is looked into then: nest_book), by the game's own rules:
 --   * a companion sees the 5x5 chunks centred on her chunk (as a player's character), and the
 --     chunks within GENERATE_RADIUS round her are generated (as round a player) so she can walk on;
 --   * a working radar sees its 7x7 chunks (max_distance_of_nearby_sector_revealed 3) and scans one
 --     further chunk out to 14 (max_distance_of_sector_revealed) every SECTOR_TICKS (10 MJ a sector
---     at 300 kW), nearest first; at low power at half that rate.
--- The map is shared (Zdendys: what Nyara, Serine and the radars have found is shown to every
+--     at 300 kW), nearest first, once all were seen the one seen longest ago; at low power at half that rate.
+-- The map is shared (Zdendys: what the companions and the radars have found is shown to every
 -- player, and what a player has found counts as seen for them): a chunk newly seen by a
 -- companion or a radar is also charted for the force "player" (a player's map shows it) -- the
 -- game keeps a chart only while a player is connected, so the record is charted in batches
@@ -49,20 +50,20 @@ local function note_seen(seen, si, k)
   storage.seen_new[#storage.seen_new + 1] = { si, k }
 end
 
--- the chunks round (cx, cy) booked seen -- only those generated (an empty chunk not yet made is
+-- the chunks round (cx, cy) booked seen now -- only those generated (an empty chunk not yet made is
 -- no "nothing here"); returns whether all of them were
 local function mark(surf, seen, cx, cy, r)
   local all = true
   for x = cx - r, cx + r do
     for y = cy - r, cy + r do
       local k = x .. "," .. y
-      if not seen[k] then
-        if surf.is_chunk_generated({ x, y }) then
-          note_seen(seen, surf.index, k)
-          storage.seen_chart_dirty = true
-        else
-          all = false
-        end
+      if seen[k] then
+        seen[k] = game.tick
+      elseif surf.is_chunk_generated({ x, y }) then
+        note_seen(seen, surf.index, k)
+        storage.seen_chart_dirty = true
+      else
+        all = false
       end
     end
   end
@@ -175,7 +176,7 @@ local function see_round_player(pl)
 end
 
 -- whether the chunk (cx, cy) holds ground of `surface` (a map may have an edge: its width and height)
-local function on_map(surface, cx, cy)
+function M.on_map(surface, cx, cy)
   local size = surface.map_gen_settings
   local function inside(c, extent)
     return extent == 0 or c * 32 < extent / 2 and (c + 1) * 32 > -extent / 2
@@ -193,15 +194,30 @@ local function sector_ticks(r)
   return M.SECTOR_TICKS * (r.status == defines.entity_status.low_power and 2 or 1)
 end
 
--- a radar's sector scan: the next far chunk not yet seen (a sector already seen costs no scan;
--- the next one is generated first, then booked: the scan moves on when it is)
+-- the far sector of a radar at the chunk (cx, cy) seen longest ago seen again, and queued for the readers:
+-- what stands there may be new
+local function scan_again(r, seen, cx, cy)
+  local oldest
+  for _, o in ipairs(offsets()) do
+    local k = (cx + o[1]) .. "," .. (cy + o[2])
+    if seen[k] and seen[k] < (oldest and seen[oldest] or math.huge) then
+      oldest = k
+    end
+  end
+  if oldest then
+    note_seen(seen, r.surface.index, oldest)
+  end
+end
+
+-- a radar's sector scan: the next far chunk not yet seen (the next one is generated first, then booked:
+-- the scan moves on when it is), with none left the one seen longest ago
 local function scan_sector(r, seen, cx, cy, st)
   local offs = offsets()
-  st.next = game.tick + sector_ticks(r) -- (every sector seen too: looked at again then)
+  st.next = game.tick + sector_ticks(r)
   for _ = 1, #offs do
     local o = offs[(st.i % #offs) + 1]
     local k = (cx + o[1]) .. "," .. (cy + o[2])
-    if not seen[k] and on_map(r.surface, cx + o[1], cy + o[2]) then
+    if not seen[k] and M.on_map(r.surface, cx + o[1], cy + o[2]) then
       if mark(r.surface, seen, cx + o[1], cy + o[2], 0) then
         st.i = (st.i % #offs) + 1
       else
@@ -212,6 +228,7 @@ local function scan_sector(r, seen, cx, cy, st)
     end
     st.i = (st.i % #offs) + 1
   end
+  scan_again(r, seen, cx, cy)
 end
 
 -- a scanning radar sees its near chunks and, every SECTOR_TICKS, one far sector
@@ -316,30 +333,79 @@ local function unread(si)
   return out
 end
 
--- How far round the point `p` surface `si` is wholly seen: the distance of the nearest chunk never seen
--- (or not looked into yet), at most `most` tiles (nil: no bound). The chunks are asked ring by ring from
--- p's own outwards, none past the nearest unseen one.
-function M.seen_radius(si, p, most)
-  local seen, waiting = (storage.seen_chunks or {})[si] or {}, unread(si)
-  local px, py, nearest = math.floor(p.x / 32), math.floor(p.y / 32), most or math.huge
-  local function ask(cx, cy)
-    local k = cx .. "," .. cy
-    if not seen[k] or waiting[k] then
-      local box = { x1 = cx * 32, y1 = cy * 32, x2 = cx * 32 + 32, y2 = cy * 32 + 32 }
-      nearest = math.min(nearest, geometry.box_gap(box, p))
+-- The chunks of surface `si` last seen before `tick`: {cx, cy, tick (of that sight)}.
+function M.seen_before(si, tick)
+  local out = {}
+  for k, last in pairs((storage.seen_chunks or {})[si] or {}) do
+    if last < tick then
+      local cx, cy = k:match("^(%-?%d+),(%-?%d+)$")
+      out[#out + 1] = { cx = tonumber(cx), cy = tonumber(cy), tick = last }
     end
   end
-  local ring = 0
-  while (ring - 1) * 32 < nearest do -- (no chunk of a ring lies nearer than that)
-    for i = -ring, ring do
+  return out
+end
+
+-- Whether of two chunks with their `gap` the first is listed before the second: the nearer one.
+function M.nearer(a, b)
+  if a.gap ~= b.gap then
+    return a.gap < b.gap
+  end
+  return a.cx < b.cx or a.cx == b.cx and a.cy < b.cy
+end
+
+-- The chunk (cx, cy) as {cx, cy, gap (its distance from the point `p`), unread (`waiting`: seen, but not
+-- looked into yet)}, or nil once it was `seen` and looked into.
+local function unseen_chunk(seen, waiting, p, cx, cy)
+  local k = cx .. "," .. cy
+  if seen[k] and not waiting[k] then
+    return nil
+  end
+  local box = { x1 = cx * 32, y1 = cy * 32, x2 = cx * 32 + 32, y2 = cy * 32 + 32 }
+  return { cx = cx, cy = cy, gap = geometry.box_gap(box, p), unread = waiting[k] }
+end
+
+-- The chunks of surface `si` nobody saw (unseen_chunk) round the chunk `chunk` ({cx, cy}).
+function M.unseen_beside(si, chunk, p)
+  local seen, waiting, found = (storage.seen_chunks or {})[si] or {}, unread(si), {}
+  for cx = chunk.cx - 1, chunk.cx + 1 do
+    for cy = chunk.cy - 1, chunk.cy + 1 do
+      found[#found + 1] = unseen_chunk(seen, waiting, p, cx, cy)
+    end
+  end
+  return found
+end
+
+-- The chunks of surface `si` nobody saw (unseen_chunk) nearer to the point `p` than `most` tiles (nil: no
+-- bound), the nearest first, at most `count` of them. The chunks are asked ring by ring from p's own
+-- outwards, none past the last one listed.
+function M.unseen_near(si, p, most, count)
+  local seen, waiting = (storage.seen_chunks or {})[si] or {}, unread(si)
+  local px, py, found = math.floor(p.x / 32), math.floor(p.y / 32), {}
+  local function ask(cx, cy)
+    local chunk = unseen_chunk(seen, waiting, p, cx, cy)
+    if chunk and (not most or chunk.gap < most) then
+      found[#found + 1] = chunk
+    end
+  end
+  local function bound() -- (how far away a chunk may be to be listed still)
+    return found[count] and found[count].gap or most or math.huge
+  end
+  ask(px, py)
+  local ring = 1
+  while (ring - 1) * 32 < bound() do -- (no chunk of a ring lies nearer than that)
+    for i = -ring, ring - 1 do
       ask(px + i, py - ring)
-      ask(px + i, py + ring)
-      ask(px - ring, py + i)
       ask(px + ring, py + i)
+      ask(px - i, py + ring)
+      ask(px - ring, py - i)
+    end
+    table.sort(found, M.nearer)
+    for last = #found, count + 1, -1 do
+      found[last] = nil
     end
     ring = ring + 1
   end
-  return nearest
+  return found
 end
 
 -- The end of the straight way from `from` to `to` on surface `si` cut at the edge of the seen map:
@@ -379,7 +445,7 @@ function M.radar_left(si, x, y)
   local cx, cy = math.floor(r.position.x / 32), math.floor(r.position.y / 32)
   for i = cx - M.RADAR_FAR_R, cx + M.RADAR_FAR_R do
     for j = cy - M.RADAR_FAR_R, cy + M.RADAR_FAR_R do
-      left = left + ((seen[i .. "," .. j] or not on_map(r.surface, i, j)) and 0 or 1)
+      left = left + ((seen[i .. "," .. j] or not M.on_map(r.surface, i, j)) and 0 or 1)
     end
   end
   local names = {}

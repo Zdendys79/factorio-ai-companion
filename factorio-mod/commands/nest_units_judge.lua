@@ -28,6 +28,8 @@
 --   (AT_NEST_MOST), at a nest whose units won no fight (`near.whole`: nest_strength.won);
 -- - spare_health(e, health): one body's HP above RESERVE_SHARE of its max health -- of `health`,
 --   its health now by default; below 0 under the reserve;
+-- - killable(e, group, kit, nums, health): whether she kills a read `group` alone above her reserve, and the
+--   seconds: her rounds cover it and its damage while they fall leaves her that;
 -- - above_reserve(group, health): the weakest member's HP above RESERVE_SHARE -- of her max
 --   health, or (`health`) of her health now (the units may all go for one member);
 -- - kinds_of(parts, evo, near): the names of the unit kinds the fight meets: those the spawners of `parts`
@@ -37,6 +39,9 @@
 -- - fought(parts, near): the units the fight meets -- the spawners' defenders (what they keep and
 --   send again) or the units seen there (`near`: nest_crowd.near), whichever is more, and the booked
 --   camps near -- at the strength they proved (`near.strength`; nil: as reckoned);
+-- - at_worms(group, parts, evo, near): how many of them meet the group at the worms of `parts`, as they were
+--   counted, no strength they proved in it: all of them (fought), but none where no spawner sends more and
+--   each member's gun alone kills every one on its way in to her -- she goes on as if nobody were there;
 -- - defenders_why(group, parts, evo, beside, near): why every unit the fight meets (fought) at
 --   once -- each kind its spawners spawn or seen near it -- takes the group below its reserve (of
 --   her max health; `near.now`: of her health now -- a fight met at once, no heal before it) or
@@ -47,17 +52,20 @@
 -- - hold_alone(turret, crowd, count): whether `count` gun turrets, with no companion beside them, lose
 --   none to the units `crowd` (name -> count) coming at once, each kind in its own number (the same
 --   pack_damage; a kind their ammo cannot hurt is held by none) --, and the rounds the fight takes: a
---   place an unarmed flight may end at (commands/combat_stand.lua saves_at);
+--   place an unarmed flight may end at (commands/combat_refuge.lua saves_at);
 -- - turrets_alone(turret, crowd, most): the fewest gun turrets that hold alone (hold_alone): what a side
 --   of the base needs (commands/guard_need.lua); `most` when fewer do not;
 -- - survives_beside(member, crowd, beside): whether `member` lives when the units `crowd` (name -> count)
 --   come at once at her and the turrets `beside` her -- her share of the pack's bites (the same
 --   pack_damage: those killed on their way in under the fire bite nothing) --, and the rounds the
---   fight takes: a place a flight may end at (commands/combat_stand.lua saves_at);
--- - on_turret(turret): a unit or worm kind's damage a second to the gun turret (its resistances);
+--   fight takes: a place a flight from faster units may end at (commands/combat_refuge.lua saves_at);
+-- - on_turret(turret): a unit or worm kind's damage a second to the gun turret (its resistances), without the
+--   burn of its splash: an acid puddle hurts what walks alone (data/base: trigger_target_mask "ground-unit");
 -- - cooldown(proto, evo), owned_of(proto), defenders(parts): a spawner's spawn cooldown at `evo`,
 --   the units it keeps (owned and owned defensive), the nest's sum of them.
+local faults = require("commands.faults")
 local numbers = require("commands.combat_numbers")
+local spawn_mix = require("commands.spawn_mix")
 local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 
@@ -70,32 +78,13 @@ local M = {}
 M.AT_NEST = { ["small-biter"] = 0.2 }
 local AT_NEST_MOST = 42
 
--- The weight of a spawn point list at evolution `evo` (linear between points, the end ones held).
-local function weight_at(points, evo)
-  local before
-  for _, point in ipairs(points or {}) do
-    if evo <= point.evolution_factor then
-      if not before then
-        return point.weight
-      end
-      local span = point.evolution_factor - before.evolution_factor
-      local t = span > 0 and (evo - before.evolution_factor) / span or 1
-      return before.weight + t * (point.weight - before.weight)
-    end
-    before = point
-  end
-  return before and before.weight or 0
-end
-
--- The unit kinds spawner `name` spawns at evolution `evo`.
+-- The unit kinds spawner `name` spawns at evolution `evo`, by name.
 function M.spawned(name, evo)
   local out = {}
-  local proto = prototypes.entity[name]
-  for _, def in ipairs(proto and proto.result_units or {}) do
-    if weight_at(def.spawn_points, evo) > 0 then
-      out[#out + 1] = def.unit
-    end
+  for unit in pairs(spawn_mix.of(name, evo)) do
+    out[#out + 1] = unit
   end
+  table.sort(out)
   return out
 end
 
@@ -110,7 +99,7 @@ function M.health_of(group, name, hp)
     return hp
   end
   local why = "numbers: no health known for " .. name
-  log("[ai-companion] [FAULT] clearing judge: " .. why)
+  faults.play_fault(why, "clearing judge")
   return nil, why
 end
 
@@ -167,6 +156,14 @@ function M.spare_health(e, health)
   return (health or e.health) - threat.RESERVE_SHARE * e.max_health
 end
 
+function M.killable(e, group, kit, nums, health)
+  if not (kit and nums) or group.immune or group.rounds > kit.rounds then
+    return false
+  end
+  local seconds = group.rounds / nums.rate
+  return M.group_damage(group, seconds) < M.spare_health(e, health), seconds
+end
+
 function M.above_reserve(group, health)
   local least = nil
   for _, m in ipairs(group) do
@@ -176,17 +173,17 @@ function M.above_reserve(group, health)
   return least or 0
 end
 
--- Of the pack's kind `kind` ({name, count, seconds}) those killed on their way in to the turrets
--- `beside`, from beyond their range (the prototypes': the unit's speed, its attack's range, the
--- turret's range), while the fire is shared by the whole pack, killed in `total` seconds.
-local function killed_on_way(beside, kind, total)
+-- Of the pack's kind `kind` ({name, count, seconds}) those killed on their way in to the guns that reach
+-- `range` tiles, from beyond them (the prototypes': the unit's speed, its attack's range), while the fire
+-- is shared by the whole pack, killed in `total` seconds.
+local function killed_on_way(range, kind, total)
   local proto = prototypes.entity[kind.name]
   local speed = proto and proto.speed or 0
   if speed <= 0 or total <= 0 then
     return kind.count
   end
   local reach = proto.attack_parameters and proto.attack_parameters.range or 0
-  local seconds = math.max(0, beside.turret.range - reach) / (speed * 60)
+  local seconds = math.max(0, range - reach) / (speed * 60)
   return math.min(kind.count, math.floor(seconds * kind.count / total))
 end
 
@@ -208,7 +205,7 @@ local function pack_damage(beside, pack)
   local total = seconds_of(pack)
   local left, dps, seconds, killed = 0, 0, 0, 0
   for _, kind in ipairs(pack) do
-    local before = killed_on_way(beside, kind, total)
+    local before = killed_on_way(beside.turret.range, kind, total)
     local biting = kind.count - before
     left, killed = left + biting, killed + before
     dps = dps + beside.on_turret({ name = kind.name }) * biting
@@ -347,6 +344,28 @@ function M.fought(parts, near)
   return M.at_strength(count, near and near.strength or 1)
 end
 
+-- Whether member `m` alone kills all `count` units of kind `name` before one of them reaches her.
+local function none_reaches(m, name, count)
+  local seconds = M.seconds_to_kill({ m }, name)
+  local kind = { name = name, count = count, seconds = seconds }
+  return seconds ~= nil and killed_on_way(m.nums.range, kind, count * seconds) == count
+end
+
+function M.at_worms(group, parts, evo, near)
+  local count = M.fought(parts, { live = near.live, booked = near.booked })
+  if M.defenders(parts) > 0 then
+    return count
+  end
+  for _, name in ipairs(M.kinds_of(parts, evo, near)) do
+    for _, m in ipairs(group) do
+      if not none_reaches(m, name, count) then
+        return count
+      end
+    end
+  end
+  return 0
+end
+
 function M.in_parts(parts, near)
   if near and (near.whole or (near.booked or 0) > 0) then
     return false
@@ -401,7 +420,8 @@ end
 function M.on_turret(turret)
   local shot = { round = {}, rate = 1, magazine = 1 }
   return function(other)
-    return numbers.kind(prototypes.entity[other.name], shot, turret.resistances).dps or 0
+    local row = numbers.kind(prototypes.entity[other.name], shot, turret.resistances)
+    return (row.dps or 0) - (row.burn or 0)
   end
 end
 

@@ -17,10 +17,10 @@
 local u = require("commands.init")
 local Sources = require("commands.item_sources")
 
--- Every machine and chest that may hold a material, nearest to her first.
-local function places_by_distance(c)
+-- Every machine and chest that holds any of `item`, nearest to her first.
+local function places_by_distance(c, item)
   local found = {}
-  for _, e in pairs(Sources.all_places(c)) do
+  for _, e in ipairs(Sources.holders(c, item)) do
     found[#found + 1] = { entity = e, distance = u.distance(c.entity.position, e.position) }
   end
   table.sort(found, function(a, b)
@@ -58,17 +58,21 @@ commands.add_command("fac_item_places", nil, function(cmd)
     local words = u.words(cmd.parameter)
     local _, c = u.find_companion(words[1])
     local items = { table.unpack(words, 2) }
-    if not c or #items == 0 then
-      u.json_response({ error = c and USAGE or "no companion " .. tostring(words[1]) })
+    if not c then
+      u.not_found(words[1])
       return
     end
-    local places, rows = places_by_distance(c), {}
+    if #items == 0 then
+      u.error_response(USAGE)
+      return
+    end
+    local rows = {}
     for _, item in ipairs(items) do
       if not prototypes.item[item] then
-        u.json_response({ error = "unknown item " .. item })
+        u.error_response("unknown item " .. item, "fac_item_places")
         return
       end
-      rows[item] = rows_of(places, item)
+      rows[item] = rows_of(places_by_distance(c, item), item)
     end
     u.json_response({ items = rows })
   end)

@@ -76,6 +76,7 @@
 local u = require("commands.init")
 local step_cause = require("commands.step_cause")
 local task_book = require("commands.task_book")
+local Books = require("commands.upkeep_books")
 local Claims = require("commands.task_pool_claims")
 local Fetch = require("commands.upkeep_fetch")
 local Part = require("commands.upkeep_part")
@@ -93,6 +94,7 @@ local Regs = require("commands.upkeep_feed_regs")
 local Logs = require("commands.upkeep_logs")
 local Hand = require("commands.upkeep_hand")
 local ScanBurners = require("commands.upkeep_scan_burners")
+local DarkFuel = require("commands.upkeep_dark_fuel")
 local ScanTasks = require("commands.upkeep_scan_tasks")
 local StandIn = require("commands.upkeep_stand_in")
 local ScoutSurplus = require("commands.scout_surplus")
@@ -227,22 +229,10 @@ for _, part in ipairs(PARTS) do
   add_log_books(part[2])
 end
 
--- the errors of a task that failed because her walk did not reach its burner, or its step stood too far
--- off (task_pool_act.too_far)
-local UNREACHABLE = { "could not reach", "Too far" }
-
--- Whether task `t` failed because she could not get to its burner: UNREACHABLE, or a fight or a danger
--- refused its step (step_cause.lua).
+-- Whether task `t` failed because she could not get to its burner: never within its reach, or a fight or a
+-- danger refused its step.
 local function unreachable(t)
-  if step_cause.fight_held(t.cause) then
-    return true
-  end
-  for _, words in ipairs(UNREACHABLE) do
-    if tostring(t.error):find(words, 1, true) then
-      return true
-    end
-  end
-  return false
+  return step_cause.is_unreached(t.cause) or step_cause.fight_held(t.cause)
 end
 
 -- A task that failed because she could not reach its burner: the burner held off
@@ -281,7 +271,12 @@ local function prune(cid, mine)
   local serves = serving(cid)
   storage.upkeep.backoff = storage.upkeep.backoff or {}
   local off = Part.per(storage.upkeep.backoff, cid)
+  local c = u.get_companion(cid)
+  local si = c and c.entity and c.entity.valid and c.entity.surface.index
   Part.ended_all(mine, function(key, t)
+    if si then
+      DarkFuel.note_end(si, t)
+    end
     if t.status == "failed" and unreachable(t) then
       hold_off(cid, off, key, t)
     elseif t.status == "done" then
@@ -487,12 +482,11 @@ function M.tick()
       scan_due(cid, now, scan)
     end
   end
-  -- (an arms-only mode of a companion gone is dropped: a new one under the id starts without)
+  -- (an arms-only companion gone: a new one under the id starts without)
   local arms_only = storage.upkeep.arms_only
   for cid in pairs(arms_only) do
     if not scan_due(cid, now, scan_kept) then
-      arms_only[cid] = nil
-      StandIn.forget(cid)
+      Books.forget(cid)
     end
   end
 end

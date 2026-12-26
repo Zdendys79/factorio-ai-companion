@@ -12,8 +12,9 @@
 --   turret's health: a placed one's live, a carried one's max), the first #`stand.loads` of them
 --   standing already with those rounds in each --
 --   true and {seconds, rounds, magazines, tops} (magazines: each new turret's load; tops: the
---   magazines each placed turret is topped up with), else false and why ("gun: ...", "ammo: ...",
---   "strong: ..."). The fight: the units killed one by one, each by every gun at once (her gun's
+--   magazines each placed turret is topped up with), else false and why ("gun: ...", "strong: ...",
+--   "ammo: ..."; the last only when her rounds alone keep her from a fight her strength wins, with
+--   the rounds it takes third). The fight: the units killed one by one, each by every gun at once (her gun's
 --   and the turrets' damage a round against its resistances, at their rates) from its live health,
 --   each of the other guns spending up to one round more on it as it dies; the rounds it takes --
 --   her share, the new turrets' whole magazines and the top-up of a placed turret below its share
@@ -78,10 +79,10 @@ local function sums(group, nums, turret, guns)
   return out
 end
 
--- Why the fight's rounds are short, or nil; each new turret's magazines and each placed one's
--- top-up (magazines). Her rounds feed her gun, the new turrets' whole magazines and the top-up of
--- every placed turret whose load is below its share.
-local function short_of_rounds(fight, kit, turret, stand)
+-- The rounds of hers the fight takes, one magazine to spare among them (the judge's margin); each new
+-- turret's magazines and each placed one's top-up (magazines). Her rounds feed her gun, the new turrets'
+-- whole magazines and the top-up of every placed turret whose load is below its share.
+local function rounds_of(fight, turret, stand)
   local share = fight.rounds * turret.rate / fight.rate -- (one turret's rounds)
   local per_turret = math.ceil(share / turret.magazine)
   local hers = math.ceil(fight.rounds * (fight.rate - #stand.healths * turret.rate) / fight.rate)
@@ -91,12 +92,7 @@ local function short_of_rounds(fight, kit, turret, stand)
     tops[i] = math.max(0, math.ceil((share - load) / turret.magazine - 1e-9))
     needed = needed + tops[i] * turret.magazine
   end
-  if needed + turret.magazine > kit.rounds then -- (one magazine to spare: the judge's margin)
-    local text = "ammo: the fight takes %d of her rounds and one magazine (%d) to spare, she holds %d"
-    local why = string.format(text, needed, turret.magazine, kit.rounds)
-    return why, per_turret, tops
-  end
-  return nil, per_turret, tops
+  return needed + turret.magazine, per_turret, tops
 end
 
 function M.judge(e, group, kit, nums, turret, stand)
@@ -104,10 +100,6 @@ function M.judge(e, group, kit, nums, turret, stand)
   local fight, why = sums(group, nums, turret, guns)
   if not fight then
     return false, why
-  end
-  local short, magazines, tops = short_of_rounds(fight, kit, turret, stand)
-  if short then
-    return false, short
   end
   local share = 1 / (1 + guns)
   local on_her = safety.swarm_damage(fight.on_her, fight.seconds, count) * share
@@ -132,6 +124,11 @@ function M.judge(e, group, kit, nums, turret, stand)
       return false,
         string.format("strong: %d units destroy a turret (%.0f damage, %.0f HP)", count, on_each, health)
     end
+  end
+  local needed, magazines, tops = rounds_of(fight, turret, stand)
+  if needed > kit.rounds then
+    local text = "ammo: the fight takes %d of her rounds and one magazine (%d) to spare, she holds %d"
+    return false, string.format(text, needed - turret.magazine, turret.magazine, kit.rounds), needed
   end
   return true, { seconds = fight.seconds, rounds = fight.rounds, magazines = magazines, tops = tops }
 end

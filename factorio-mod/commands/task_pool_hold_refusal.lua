@@ -13,9 +13,9 @@
 -- - fights held it HOLD_LIMIT times (counted per task and step, with the places she stood at:
 --   t.fight_holds[cursor]) -- named by the danger those places lay in, judged on the way she
 --   really walked: a seen nest's, a camp's or a group's she fled from (the point test of
---   site_dangers). One fight of the base's defence (a wave, over how many chunks ever:
---   attack_book.wave_of: errand_fight) counts once, however often she sets
---   out for it anew. A hold by the group's clearing order (`ordered`: commands/nest_clear.lua) is
+--   site_dangers). One danger in the base (a wave, over how many chunks ever:
+--   attack_book.wave_of, or a camp: errand_fight) counts once, however often it calls her
+--   home. A hold by the group's clearing order (`ordered`: commands/nest_clear.lua) is
 --   not counted: the order holds every step she has, none of them met a danger on its way.
 --   why(e, t, place, ordered, cause, source, cleared) -- the cause in words and as its record
 --                                 (step_cause.lua), the hold counted when none
@@ -46,6 +46,7 @@
 --                                 point = point_danger's answer of a point, none = no danger of
 --                                 the books touches the box}
 local u = require("commands.init")
+local faults = require("commands.faults")
 local attack_book = require("commands.attack_book")
 local geometry = require("commands.geometry")
 local nest_book = require("commands.nest_book")
@@ -168,13 +169,14 @@ function M.site_dangers(si, points, margin)
   return out, dangers
 end
 
--- The fight of the base's defence companion `cid` walks to (her loop's errand: an attack's wave --
--- combat_defend.goal), as a key, or nil: a walk home, a companion's call (one id for each of its
--- caller's fights), a flight or an engagement.
+-- The danger in the base that calls companion `cid` home now (her loop's errand: base_threats.danger's id, a
+-- wave's by its first attack), as a key, or nil: any other call home, a companion's call (one id for each of
+-- its caller's fights), a flight or an engagement.
 local function errand_fight(cid)
   local rec = cid and storage.combat_loop and storage.combat_loop[cid]
-  local goal = rec and rec.state == "defend" and rec.wave
-  return type(goal) == "number" and "attack:" .. attack_book.wave_of(goal) or nil
+  local danger = rec and rec.state == "defend" and tostring(rec.wave) or ""
+  local attack = tonumber(danger:match("^wave:(%d+)$"))
+  return attack and "attack:" .. attack_book.wave_of(attack) or danger:match("^camp:%d+$")
 end
 
 -- The camp `camp` (nil: none) that task `t`'s step at `place` is refused for marked (module header).
@@ -232,7 +234,7 @@ function M.why(e, t, place, ordered, cause, source, cleared)
   if again then
     local why = string.format("a fight held it again at (%.0f,%.0f), where one held it before, "
       .. "fleeing the same %s", again.x, again.y, cause)
-    log("[ai-companion] [FAULT] a step's walk met its flight twice: " .. why)
+    faults.play_fault("a step's walk met its flight twice: " .. why, "step hold")
     return why, step_cause.danger(step_cause.ON_WAY, place, step_cause.source(source, step_cause.NEST))
   end
   if holds.count < M.HOLD_LIMIT then

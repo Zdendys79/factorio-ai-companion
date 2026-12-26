@@ -166,7 +166,7 @@ end
 -- The ways tried (module header: pick), each {dx, dy}, in their order.
 local function directions(e, group)
   local hx, hy = geometry.unit(group.run.x, group.run.y)
-  local nx, ny = wave_way.across(e, group, hx, hy)
+  local nx, ny = wave_way.across(e.position, group, hx, hy)
   local best, out = math.acos(math.min(1, threat.run_speed(e) / group.speed)), {}
   for _, side in ipairs({ 1, -1 }) do
     for _, turn in ipairs(TURNS) do

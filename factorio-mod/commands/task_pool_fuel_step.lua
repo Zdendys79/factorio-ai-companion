@@ -3,9 +3,12 @@
 -- out when the step asks).
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
+local machine_fill = require("commands.machine_fill")
 local Free = require("commands.free_stock")
 local targeting = require("commands.task_pool_targeting")
 local steps = require("commands.task_pool_steps")
+local step_cause = require("commands.step_cause")
+local faults = require("commands.faults")
 
 local M = {}
 
@@ -53,6 +56,15 @@ local function burners_at(c, pos)
   return es
 end
 
+-- The places of the burners es[from..], in words.
+local function places_of(es, from)
+  local out = {}
+  for i = from, #es do
+    out[#out + 1] = string.format("(%.1f,%.1f)", es[i].position.x, es[i].position.y)
+  end
+  return table.concat(out, " ")
+end
+
 -- `have` of the step's item handed to the burners `es` in order, at most the step's count;
 -- the amount delivered, and why burners were left unfed (nil: none was).
 local function deliver(c, step, es, have)
@@ -63,20 +75,12 @@ local function deliver(c, step, es, have)
       break
     end
     if have <= 0 then -- (an insert of none is refused by the game: the rest is told, not fed)
-      local text = "%d burner(s) left unfed: her free %s was all given, %d of the step's %d short"
-      return delivered, string.format(text, #es - i + 1, step.item, remaining, step.count or 1)
+      local text = "fuel: %d burner(s) left unfed at %s: her free %s was all given, %d of %d short"
+      local left = #es - i + 1
+      return delivered, string.format(text, left, places_of(es, i), step.item, remaining, step.count or 1)
     end
-    local fi = e.get_fuel_inventory()
-    if fi then
-      local n = math.min(remaining, have)
-      local inserted = fi.insert({ name = step.item, count = n })
-      if inserted > 0 then
-        c.entity.remove_item({ name = step.item, count = inserted })
-        remaining = remaining - inserted
-        have = have - inserted
-        delivered = delivered + inserted
-      end
-    end
+    local given = machine_fill.put_fuel(c, e, step.item, math.min(remaining, have))
+    remaining, have, delivered = remaining - given, have - given, delivered + given
   end
   return delivered
 end
@@ -89,6 +93,17 @@ local function full_of(burner, item)
     return false
   end
   return fi.get_item_count(item) > 0 and not fi.can_insert({ name = item, count = 1 })
+end
+
+-- Why the burner the step is for, `burner`, takes none of `item`, or nil: its fuel slots hold others. Asked
+-- before the hand-over, whose items then go to its neighbours alone.
+local function refuses(burner, item)
+  local fi = burner.get_fuel_inventory()
+  if not fi or fi.can_insert({ name = item, count = 1 }) or full_of(burner, item) then
+    return nil
+  end
+  local text = "fuel: the %s at (%.1f,%.1f) took no %s: its slots hold other fuel"
+  return string.format(text, burner.name, burner.position.x, burner.position.y, item)
 end
 
 -- the [COALPUT] trace of a fuel step's coal (the early coal wait's trace: where her coal goes)
@@ -139,7 +154,7 @@ function M.run(c, t, step)
   end
   local es = burners_at(c, pos)
   if #es == 0 then
-    return false, "no burner near target"
+    return false, "no burner near target", step_cause.gone()
   end
   -- swap: the target's other fuel (wood) into her inventory first, so the
   -- item fits it (task_pool_steps.swap_at_target) -- only at her own burner AT
@@ -149,9 +164,10 @@ function M.run(c, t, step)
   if swap_err then
     return false, swap_err
   end
+  local refused = refuses(es[1], step.item)
   local delivered, unfed = deliver(c, step, es, have)
   if unfed then
-    u.log_error("fuel: " .. unfed, "task_pool")
+    ledger.note_step(t, unfed)
   end
   -- FALSE-SUCCESS BUG (2026-07-28, same live incident): `ok` was never
   -- set in this branch once `es` was non-empty, so a cycle where every
@@ -165,14 +181,18 @@ function M.run(c, t, step)
     return true, nil, { inserted = 0, item = step.item, full = true }
   end
   if delivered == 0 then
-    return false, "no burner nearby had room for " .. step.item
+    local why = "no burner nearby had room for " .. step.item .. ": " .. places_of(es, 1)
+    return false, refused or why, refused and step_cause.fuelled()
+  end
+  if refused then -- (its neighbours got it: the burner itself burns what it holds)
+    faults.usual(refused, "burner_fuelled")
   end
   ledger.consume(t, step.item, delivered) -- used up: out of the reservations
   if step.item == "coal" then
     log_coal(t, pos, delivered)
   end
   -- (reported in step_results)
-  return true, nil, { inserted = delivered, item = step.item, unfed = unfed }
+  return true, nil, { inserted = delivered, item = step.item }
 end
 
 return M

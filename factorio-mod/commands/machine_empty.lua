@@ -97,7 +97,7 @@ function M.empty(c, pos, item, count, from)
   from = from or {}
   local target = nearest.hand_target(c, pos, from.entity)
   if from.entity and not target then
-    return { error = "take_out: no " .. from.entity .. " at the target" }
+    return { error = "take_out: no " .. from.entity .. " at the target", cause = step_cause.gone() }
   end
   if target and from.store then
     local share, why = M.share(target, item, from.task)

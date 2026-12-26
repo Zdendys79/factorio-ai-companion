@@ -26,8 +26,8 @@
 --                               its flights --: past it a [HOLD FAULT] and "fight", her
 --                               engagement there) or "land" (no unit sees her, escaped); off it,
 --                               held by adjacent units: "break" (combat_breakout); else nil
---   arcs(cid, e, rec, flight, group, circling, bound) -- armed, units faster than her that she
---                               outlives, no refuge: she circles (no goal), every look, at
+--   arcs(cid, e, rec, flight, group, circling, bound) -- armed, units faster than her that see her
+--                               and she outlives, no refuge: she circles (no goal), every look, at
 --                               most `bound` ticks a fight (past it a [HOLD FAULT]: she
 --                               disengages, a flight out of their sight)
 --   way_off(e) -- with no flight goal (the seen map cut it), standing in a seen structure's
@@ -238,13 +238,14 @@ function M.outlives(cid, yes)
 end
 
 -- Whether her flight turns on arcs (P28), looked at every look of it: armed, units in her watch
--- faster than her that she outlives, no refuge of ours in reach, the arcs' bound not spent
+-- faster than her that see her (round those that do not, a nest's at home, she would never come away)
+-- and that she outlives, no refuge of ours in reach, the arcs' bound not spent
 -- (arcs_spent; else she disengages) -- a run
 -- off them cannot succeed and a far goal only adds their bites; her walk stopped, her step
 -- circles the nearest unit out of its reach (`circling`: combat_engage_rule's) while she shoots,
 -- until they are gone.
 function M.arcs(cid, e, rec, flight, group, circling, bound)
-  if flight.refuge or flight.unarmed or not flight_way.faster(e, group) then
+  if flight.refuge or flight.unarmed or not still.sees_her(group) or not flight_way.faster(e, group) then
     return false
   end
   if arcs_spent(cid, e, rec, group, bound) then

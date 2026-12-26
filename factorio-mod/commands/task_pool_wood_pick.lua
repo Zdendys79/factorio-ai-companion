@@ -1,6 +1,5 @@
 -- The tree a wood need of an ensure_item step chops (commands/task_pool_ensure_item.lua ensure_wood).
 --   nearest_tree(c, t) -- the nearest seen, untried tree out of every danger, or nil and why
---   tree_within(surface, pos, radius) -- whether such a tree stands within `radius` of `pos`
 --   tree_wood(tree)    -- the wood one tree of its kind gives (its prototype's products), at least 1
 local hold_refusal = require("commands.task_pool_hold_refusal")
 local nearest = require("commands.nearest")
@@ -39,15 +38,6 @@ function M.nearest_tree(c, t)
     return tree
   end
   return nil, NO_TREE .. (met and (": the trees left lie in " .. met) or "")
-end
-
--- Why: wood counts as to be had near a place only where nearest_tree takes a tree. What: whether a
--- seen tree out of every danger stands within `radius` of `pos`.
-function M.tree_within(surface, pos, radius)
-  local danger_of = danger_reader(surface, pos, radius)
-  return nearest.within(surface, pos, { type = "tree" }, radius, function(tree)
-    return danger_of(tree) == nil
-  end) ~= nil
 end
 
 -- The wood one tree of `tree`'s kind gives (its prototype's mineable products; an amount

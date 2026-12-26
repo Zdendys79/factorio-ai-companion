@@ -15,7 +15,7 @@
 --   there; false, nothing kept, where it ended farther than BESIDE off it: the others would gather
 --   without her, so the order gathers at her place instead (nest_clear);
 -- - gathered(order): whether every member is there, none of them in flight, none gone;
--- - ungathered(order): why not, at the gather's deadline: "not gathered (companion C N tiles off; ...)"
+-- - ungathered(order): why not: "not gathered (companion C N tiles off; ...)"
 --   -- each member's distance from the gather point, "fleeing" for one in flight, and her walk's state
 --   for one not there (combat_still_line.walk_of): what held a walk too slow;
 -- - each(order, tell): `tell(cid, e)` of every member in cid order: "companion C <text>; ...", "gone" for
@@ -23,20 +23,27 @@
 local u = require("commands.init")
 local still_line = require("commands.combat_still_line")
 
--- tiles: a walk's end this near the gather point is beside it -- another's body or a building's side
--- (the walker's goal moved by some 3) and her arrival
+-- tiles: a walk's end this near the gather point is beside it, and a body this near its walk's end has not
+-- left it -- another's body or a building's side (the walker's goal moved by some 3) and her arrival
 local BESIDE = 6
 
 local M = {}
 
+-- Whether the walk `q` of `cid` arrived and she stands beside its end no more.
+local function has_left(cid, q)
+  local e = u.body(cid)
+  return q.ended == "arrived" and e ~= nil and u.distance(e.position, q.target) > BESIDE
+end
+
 -- How the walk her combat loop set last (storage.combat_loop[cid].walk) ended, when it led to
 -- `point` (q.ended: "arrived" at the spot the walker moved its target to, or a give-up's result);
--- nil while it goes on or led elsewhere -- so a waypoint on water is reached, and a walk given
--- up is not set again (commands/combat_errand.lua, combat_stranded.lua; q.ended: commands/walk_end.lua).
+-- nil while it goes on, led elsewhere, or once she left the spot it led her to (a fight, a flight: her
+-- walk there is a new one) -- so a waypoint on water is reached, and a walk given up is not set again
+-- (commands/combat_errand.lua, combat_stranded.lua; q.ended: commands/walk_end.lua).
 function M.ended_at(cid, point)
   local going = storage.combat_loop and storage.combat_loop[cid]
   local q = going and going.walk
-  if not (q and q.ended and point) then
+  if not (q and q.ended and point) or has_left(cid, q) then
     return nil
   end
   return u.distance(q.asked or q.target, point) < u.ARRIVE and q.ended or nil

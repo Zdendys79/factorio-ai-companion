@@ -219,20 +219,18 @@ local function type_set(types)
   return set
 end
 
--- Whether `entry` passes the filters of a find.
+-- Whether `entry` passes the filters of a find that the map's own record answers: no word of the engine's.
 local function matches(entry, q, types)
-  -- (the force read live: a force merge moves buildings to another force with no event per
-  -- building)
-  if entry.surface ~= q.surface or (q.force and entry.entity.force.index ~= q.force) then
-    return false
-  end
-  if types and not types[entry.type] then
-    return false
-  end
-  if q.name and entry.name ~= q.name then
-    return false
-  end
-  return not q.position or u.distance(q.position, entry) <= q.radius
+  return entry.surface == q.surface
+    and (types == nil or types[entry.type] ~= nil)
+    and (q.name == nil or entry.name == q.name)
+    and (q.position == nil or u.distance(q.position, entry) <= q.radius)
+end
+
+-- Whether the building of `entry` is of the force with the index `force` (nil: any); read live: a force
+-- merge moves buildings to another force with no event per building.
+local function is_of(entry, force)
+  return force == nil or entry.entity.force.index == force
 end
 
 -- The units within `radius` of `position` on a surface, by their cells.
@@ -322,8 +320,9 @@ function M.find(opts)
   local units = q.position and units_near(b, q.surface, q.position, q.radius) or units_of(b, types)
   local out = {}
   for _, unit in ipairs(units) do
-    local entry = live(b, unit)
-    if entry and matches(entry, q, types) then
+    -- (the engine is asked of the few that match: a base has thousands, and every scan searches here)
+    local entry = b.entries[unit]
+    if entry and matches(entry, q, types) and live(b, unit) and is_of(entry, q.force) then
       out[#out + 1] = entry.entity
     end
   end
@@ -351,9 +350,10 @@ function M.chest_at(surface, spot)
   return M.nearest(surface, spot, CHEST_RADIUS, kinds.CHESTS)
 end
 
--- How far from a tile the centre of a building covering it may lie: a rocket silo's (9x9)
--- corner reaches a tile 4.5 x sqrt(2) + 0.5 tiles from its centre.
-local COVER_REACH = 7
+-- How far from a tile the centre of a building covering it may lie: the crashed ship (its box
+-- 8.7 tiles to the west of its centre, 4.5 to the south) covers tiles up to 10 from it, a rocket
+-- silo (9x9) up to 7.
+local COVER_REACH = 10
 -- half the side of the square of a tile a building must overlap to cover the tile
 local TILE_HALF = 0.45
 
@@ -389,6 +389,12 @@ function M.covers_tile(surface, position)
     end
   end
   return false
+end
+
+-- Whether a building the map keeps stands in the chunk (cx, cy) of surface `si` (a cell is a chunk).
+function M.in_chunk(si, cx, cy)
+  local cells = ((storage.base_map or {}).cells or {})[si]
+  return cells ~= nil and cells[cell_key(cx, cy)] ~= nil
 end
 
 -- Whether a place is our base: a building of ours that is no turret, wall, gate or chest stands within

@@ -7,6 +7,7 @@
 -- onto the ground); a spill stays only for what still does not fit (logged).
 -- Fluids are not returned.
 local u = require("commands.init")
+local faults = require("commands.faults")
 local give_back = require("commands.give_back")
 local nearest = require("commands.nearest")
 
@@ -113,17 +114,19 @@ function M.set(c, pos, recipe_name, entity_name, tag)
   if why then
     return false, why
   end
-  local ok, removed = pcall(machine.set_recipe, recipe_name)
+  local what = machine.name .. ".set_recipe " .. recipe_name
+  local ok, removed = faults.try(tag, what, machine.set_recipe, recipe_name)
   if not ok then
-    u.log_error("set_recipe: " .. machine.name .. ".set_recipe failed: " .. tostring(removed), tag)
-    return false, "set_recipe: the " .. machine.name .. " refused " .. recipe_name
+    return false, "set_recipe: the " .. machine.name .. " refused " .. recipe_name .. ": " .. removed
   end
   for _, stack in pairs(removed or {}) do
     give_back.give(c.entity, stack, machine.position, tag)
   end
   local now = machine.get_recipe()
   if not now or now.name ~= recipe_name then
-    return false, "set_recipe: the " .. machine.name .. " did not take " .. recipe_name
+    return false,
+      "set_recipe: the " .. machine.name .. " did not take " .. recipe_name .. ", it has "
+        .. (now and now.name or "none")
   end
   return true, nil
 end

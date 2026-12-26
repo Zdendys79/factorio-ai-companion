@@ -4,6 +4,8 @@
 -- the fights for the hold registry (B2), the deaths to end the run with their cause.
 --   change(cid, e, state, about, why) -- "[combat] #cid STATE tick=T at (x,y) ABOUT why=WHY"; where a
 --                                        fight begins or ends (ARMED), ABOUT tells her arms too
+--                                        (at her death those of her last look, the loop's rec.kit: her body
+--                                        is emptied by then)
 --   about(group)                      -- the target, or the count of the threats
 --   progress(cid, e, word, detail, moved, group) -- a fight's progress line (module body)
 --   on_died(ev)                       -- on_entity_died (events.lua): a companion's death booked;
@@ -12,9 +14,10 @@
 --   on_hit(ev)                        -- on_entity_damaged of a character (events.lua): a worm's
 --                                        spit that hit a companion, one "[combat] #cid hit" line
 --                                        (by, distance, damage, health) -- the live measure of the
---                                        circling judge's hit share (combat_dodge.hit_share) --
+--                                        judge's shares (worm_toll) --
 --                                        and booked for her next look (combat_worm_hit)
---   watch()                           -- {fights = {[cid] = {state, why, until}} and every
+--   watch()                           -- {fights = {[cid] = {state, why, doing (what her clearing has
+--                                        her do: nest_clear.doing), until}} and every
 --                                        bounded wait of hers (bounded_hold.all: "arms:<cid>",
 --                                        "camp:<cid>", "wave:<surface>") and every camp that
 --                                        refuses a step (camp_hold.refusals: "refusal:<camp>"),
@@ -30,12 +33,11 @@ local arms = require("commands.combat_arms")
 
 local M = {}
 
--- the states whose line tells what she fights with: a fight is judged by it, and it is gone with her body
-local ARMED = { engage = true, flee = true, death = true }
+-- the states whose line tells what she fights with: a fight is judged by it
+local ARMED = { engage = true, flee = true }
 
--- Her gun, its rounds and her armour, of her body `e`.
-local function arms_of(e)
-  local kit = arms.loadout(e)
+-- The gun, its rounds and the armour of `kit` (combat_arms.loadout).
+local function arms_of(kit)
   if not kit then
     return " gun=none"
   end
@@ -53,7 +55,7 @@ function M.change(cid, e, state, about, why)
       game.tick,
       p.x,
       p.y,
-      (about or "") .. (ARMED[state] and arms_of(e) or ""),
+      (about or "") .. (ARMED[state] and arms_of(arms.loadout(e)) or ""),
       why or ""
     )
   )
@@ -187,9 +189,9 @@ local function nest_part_died(ev)
   return true
 end
 
--- Her death booked and logged: who killed her, where, her fight's state, her last fight move and
--- her task pool's step (not a move: "none" is no task step under way); a nest
--- structure's death told (nest_part_died).
+-- Her death booked and logged: who killed her, where, the arms of her last look (none read out of a fight),
+-- her fight's state, her last fight move and her task pool's step (not a move: "none" is no task step under
+-- way); a nest structure's death told (nest_part_died).
 function M.on_died(ev)
   if nest_part_died(ev) then
     return
@@ -202,7 +204,9 @@ function M.on_died(ev)
   local death = death_of(cid, ev)
   storage.dead_companions = storage.dead_companions or {}
   storage.dead_companions[cid] = death
-  local by = "killed by " .. death.cause .. " (" .. death.force .. ")"
+  local fight = storage.combat_loop and storage.combat_loop[cid]
+  local held = fight and arms_of(fight.kit) or " gun=unread"
+  local by = "killed by " .. death.cause .. " (" .. death.force .. ")" .. held
   M.change(cid, entity, "death", by, death.state .. ", move " .. death.move .. ", task step " .. death.step)
 end
 
@@ -215,7 +219,8 @@ function M.watch()
     fights[key] = row
   end
   for cid, rec in pairs(storage.combat_loop or {}) do
-    fights[tostring(cid)] = { state = rec.state, why = rec.why, ["until"] = rec.deadline }
+    fights[tostring(cid)] = { state = rec.state, why = rec.why, doing = rec.doing,
+      ["until"] = rec.deadline }
   end
   for cid, death in pairs(storage.dead_companions or {}) do
     deaths[tostring(cid)] = death

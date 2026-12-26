@@ -1,27 +1,33 @@
 -- AI Companion - Help
 local u = require("commands.init")
+local faults = require("commands.faults")
 
 -- Version command
 commands.add_command("fac_version", nil, function()
-  local version = script.active_mods["ai-companion"] or "unknown"
-  u.json_response({ version = version, factorio = script.active_mods["base"] or "unknown" })
-  game.print("[AI Companion] v" .. version, u.print_color(u.COLORS.system))
+  u.safe_command(function()
+    local version = script.active_mods["ai-companion"] or "unknown"
+    u.json_response({ version = version, factorio = script.active_mods["base"] or "unknown" })
+    game.print("[AI Companion] v" .. version, u.print_color(u.COLORS.system))
+  end)
 end)
 
--- Surfaces the storage.errors ring buffer (populated by u.error_response on every
--- pcall-caught command failure, capped at 50 entries) so a Python caller can inspect
--- what silently failed instead of it just accumulating unread ([[feedback_log_every_silent_failure]]).
+-- /fac_get_errors: what commands/faults.lua counted since the run began, by context -- the errors
+-- (counts), the code faults (faults), the faults in play (play_faults), the usual events (info_counts),
+-- the last messages of each context (samples) and the same in one list by tick (errors).
 commands.add_command("fac_get_errors", nil, function()
-  u.json_response({
-    errors = storage.errors or {},
-    counts = storage.error_counts or {},
-    samples = storage.error_samples or {},
-    info_counts = storage.info_counts or {},
-    faults = storage.fault_counts or {},
-  })
+  u.safe_command(function()
+    u.json_response({
+      errors = faults.recent(),
+      counts = storage.error_counts or {},
+      samples = storage.error_samples or {},
+      info_counts = storage.info_counts or {},
+      faults = storage.fault_counts or {},
+      play_faults = storage.play_fault_counts or {},
+    })
+  end)
 end)
 
-commands.add_command("fac_help", nil, function()
+local function help_reply()
   local version = script.active_mods["ai-companion"] or "unknown"
   u.json_response({
     version = version,
@@ -69,4 +75,8 @@ commands.add_command("fac_help", nil, function()
       "/fac name",
     },
   })
+end
+
+commands.add_command("fac_help", nil, function()
+  u.safe_command(help_reply)
 end)

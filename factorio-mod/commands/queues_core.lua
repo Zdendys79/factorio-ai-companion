@@ -1,9 +1,11 @@
 -- The shared core of the queue jobs: the one pass over a queue's entries and its no-progress backstop.
 --
 -- Why: a harvest, a gather and a build end the same ways (no body, a fight, no progress at all);
--- each judging it by its own rule would leave a stuck job standing.
+-- each judging it by its own rule would leave a stuck job standing, and what one state of a job
+-- started and another ended without stopping -- a walk, a mining -- would hold her for ever.
 -- What: process_queue() drives the harvest, gather and build queues (queues_<name>.lua hold what is
--- their own; queues.lua is the facade over them). Her hand crafts are no job of this pass: they run
+-- their own; queues.lua is the facade over them) and stops all a job of theirs has her do once it
+-- ends or a fight takes her from it (release). Her hand crafts are no job of this pass: they run
 -- beside any job of hers, watched by queues_craft.lua and told as over past their deadline. Also here:
 -- valid_companion(), the no-progress clock of a job (advance_stale, its limit
 -- UNIVERSAL_STALE_TICKS), and the constants more than one queue file reads (TICK_INTERVAL,
@@ -11,9 +13,8 @@
 
 local u = require("commands.init")
 local activity = require("commands.activity")
-local hand_mining = require("commands.hand_mining")
 local events = require("commands.events")
-local walks = require("commands.walk")
+local job_release = require("commands.job_release")
 
 local M = {}
 
@@ -50,7 +51,7 @@ end
 
 -- Generic queue processor - eliminates repetition across all tick functions
 -- the queues whose job ends are job-end events (commands/events.lua), by their event
--- kind -- id: the companion's
+-- kind -- id: the companion's --, the name of the job their walks are (commands/walk.lua JOB_OF) too
 local EVENT_KINDS = { gather_queues = "gather", build_queues = "build" }
 
 -- A queue job's end as its job-end event, once (q.event_sent); `why` when the
@@ -68,6 +69,11 @@ function M.emit_end(queue_name, cid, q, why)
     status = q.state,
     error = why or (q.failed and tostring(q.failed)) or nil,
   })
+end
+
+-- Her mining and the walks of her job in the queue `queue_name` stop, a clearing's of it too.
+local function release(queue_name, cid, c)
+  job_release.release(cid, c.entity, EVENT_KINDS[queue_name])
 end
 
 -- The no-progress clock of the record `rec` (rec._stale_*) starts again from `total` and `pos`.
@@ -156,20 +162,19 @@ local function clearing_what(q, pos)
   return what
 end
 
--- A build stopped by the backstop: failed with the reason, its end event sent.
-local function stop_build(cid, q, pos)
+-- A build stopped by the backstop: failed with the reason.
+local function stop_build(q, pos)
   -- a build ends FAILED with the reason, its status poll reads it (factorio-ai
   -- live_verify_place_walks_2026_11_08 B: a chest inside a ring of walls --
   -- she stood at the wall, this backstop deleted the queue, the status read a
   -- bare {active=false}, "no result", and the place was tried again). Stuck on
-  -- its approach (her walk to it stops with it), the reason starts as the
-  -- approach deadline's, so the caller reads it as unreachable and does not
-  -- retry; stuck in another state (stepping_away holds this clock at 0 above),
-  -- a plain "no progress" (review: a build wait is no unreachable target).
+  -- its approach, the reason starts as the approach deadline's, so the caller
+  -- reads it as unreachable and does not retry; stuck in another state
+  -- (stepping_away holds this clock at 0 above), a plain "no progress" (review:
+  -- a build wait is no unreachable target).
   local tp = q.position or {}
   local head = "build at (%s,%s) made no progress"
   if q.state == "approaching" then
-    walks.stop(cid)
     head = "cannot reach build target (%s,%s)"
   end
   local what = clearing_what(q, pos)
@@ -185,14 +190,12 @@ local function stop_build(cid, q, pos)
   )
   u.log_error(q.failed .. " (the queues' backstop)", "build_queue")
   q.state = "failed"
-  M.emit_end("build_queues", cid, q)
 end
 
--- The backstop stops a queue that made no progress: her mining and walking end; a gather is frozen
--- as done, a route or build fails, any other is removed.
+-- The backstop stops a queue that made no progress: her mining and its walks end; a gather is frozen
+-- as done, a build fails, a harvest is removed.
 local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
-  c.entity.mining_state = { mining = false }
-  walks.still(c.entity)
+  release(queue_name, cid, c)
   -- run_end_tick (2026-07-28, action-timing instrumentation, batch 2): this
   -- generic backstop force-stops a queue WITHOUT ever calling its domain's own
   -- tick_*_queues processor (so none of THOSE functions' own run_end_tick=
@@ -203,29 +206,27 @@ local function stop_stalled(queue_name, cid, c, q, pos, to_remove)
   -- (a gather waits as "done" for its status poll, get_gather_status, which reads the blacklist
   -- its own answer (`stalled`) filled; the queues with no such reader are removed at once)
   if queue_name == "gather_queues" then
-    -- (a gather's own walk stops with it -- only its own: queues_gather q.walk)
-    walks.drop(cid, q.walk)
     q.state = "done"
     M.emit_end(queue_name, cid, q, "the queues' no-progress backstop")
   elseif queue_name == "build_queues" then
-    stop_build(cid, q, pos)
+    stop_build(q, pos)
+    M.emit_end(queue_name, cid, q)
   else
-    M.emit_end(queue_name, cid, { state = "failed" }, "the queues' no-progress backstop")
     to_remove[#to_remove + 1] = cid
   end
 end
 
 -- Whether the running job `q` rests this pass: a fight holds her, so her walk and her hands are the
--- fight's -- the job, going on, would pull her off it, or end as stalled for the time it took. It
--- stops her mining, its no-progress clock stands, and once the fight is over it starts its way
+-- fight's -- the job, going on, would pull her off it, or end as stalled for the time it took. Its
+-- walks and her mining stop, its no-progress clock stands, and once the fight is over it starts its way
 -- `afresh` from where she then stands. A job without `afresh` (a harvest) never rests.
-local function rests(cid, q, c, afresh)
+local function rests(queue_name, cid, q, c, afresh)
   if not afresh or not activity.running(q) then
     return false
   end
   local fighting = activity.fighting(cid)
   if fighting and not q.rests then
-    hand_mining.stop(cid, c.entity)
+    release(queue_name, cid, c)
   elseif q.rests and not fighting then
     q._stale_total, q._stale_pos, q._stale_ticks = nil, nil, 0
     afresh(cid, q, c)
@@ -241,7 +242,7 @@ end
 -- processor (`own`: process_queue's processor, afresh and stalled).
 local function process_one(queue_name, own, cid, q, c, to_remove)
   local stalled = own.stalled
-  if rests(cid, q, c, own.afresh) then
+  if rests(queue_name, cid, q, c, own.afresh) then
     return
   end
   local total = c.entity.get_inventory(defines.inventory.character_main).get_item_count()
@@ -282,8 +283,13 @@ local function process_one(queue_name, own, cid, q, c, to_remove)
     end
     return
   end
+  local ran = activity.running(q)
   local should_remove = own.processor(cid, q, c)
-  if q.state == "done" or q.state == "failed" then
+  local ended = not activity.running(q)
+  if should_remove or (ran and ended) then
+    release(queue_name, cid, c)
+  end
+  if ended then
     M.emit_end(queue_name, cid, q)
   end
   if should_remove then

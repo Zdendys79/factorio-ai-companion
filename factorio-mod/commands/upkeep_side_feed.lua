@@ -17,7 +17,7 @@
 -- - scan(cid, c, acting, log_once): at most once per JUDGE_TICKS, the marked chests of
 --   her surface holding under LOW, the nearest to her first: the first whose item a store gives
 --   (chest_roles' chests she may walk to and take from: item_sources) gets one task -- a
---   take_out from the store of it nearest the chest and an insert into the chest (never
+--   take_out from the store of it item_sources.pick names and an insert into the chest (never
 --   crafted, never mined: P3) -- of at most FILL less what it holds, what that store gives and
 --   what fits the chest and her inventory. The small pole cell's wood chest is no store's
 --   (Zdendys's answer B, P8): the wood she clears while building comes into it by her put-away
@@ -74,23 +74,16 @@ local function low_mark(item)
   return item == M.WOOD and prototypes.item[M.WOOD].stack_size or M.LOW
 end
 
--- The store of `item` nearest to `near` that gives some (chest_roles' chests of it by what she may
--- take: a consumer's surplus chest -- a side feed itself -- gives nothing) and its share; or nil,
--- 0 and why one that gives some is closed to her (nil: none is).
-local function nearest_store(c, item, near)
-  local best, best_share, best_d, closed = nil, 0, math.huge, nil
-  for _, chest in ipairs(roles.chests_of(c.entity.surface, c.entity.force, item)) do
-    local share = Sources.share_of(chest, item)
-    local d = share > 0 and u.distance(near, chest.position) or math.huge
-    if d < best_d then
-      local open, why = Sources.open_place(chest)
-      if open then
-        best, best_share, best_d = chest, share, d
-      end
-      closed = closed or why
-    end
-  end
-  return best, best_share, closed
+-- The store the low chest `low` is topped up from ({entity, count}: item_sources.pick, of chest_roles'
+-- chests of its item -- a consumer's surplus chest, a side feed itself, gives nothing), or nil and why
+-- one that gives enough is closed to her (nil: none is).
+local function store_for(c, low)
+  local chests = roles.chests_of(c.entity.surface, c.entity.force, low.item)
+  local store, _, closed = Sources.pick(chests, low.item, M.FILL - low.count, low.entity.position,
+    function(chest)
+      return Sources.share_of(chest, low.item)
+    end)
+  return store, closed
 end
 
 -- The chest `unit` held off after a failure told as `why` (`cause`: the task's), logged.
@@ -242,21 +235,22 @@ local function plan_for(cid, c, low)
   if low.item == M.WOOD then
     return fell_plan(cid, c, low)
   end
-  local store, share, store_closed = nearest_store(c, low.item, low.entity.position)
+  local store, store_closed = store_for(c, low)
   if not store and store_closed then
     return "its store is closed to her: " .. store_closed
   end
   if not store then
-    return "no store holds any -- it waits for its production (never crafted by hand)"
+    return "no store gives " .. Sources.MIN_TAKE .. " of it -- it waits for its production (never "
+      .. "crafted by hand)"
   end
-  local count, her_room = amount_for(c, low, share)
+  local count, her_room = amount_for(c, low, store.count)
   if her_room <= 0 then
     return "her inventory has no room for it -- the fill skipped"
   end
   if count <= 0 then
     return "its chest takes no more"
   end
-  return nil, store_steps(low, store, count)
+  return nil, store_steps(low, store.entity, count)
 end
 
 -- One judgement: the nearest low chest with a store gets its task; the reason every other low

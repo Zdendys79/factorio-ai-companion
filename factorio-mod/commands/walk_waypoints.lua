@@ -113,7 +113,7 @@ function M.goal(cid, q, e)
     advance(q, e)
     if q.path[q.path_idx] then
       goal = q.path[q.path_idx].position
-      walk_clearing.flagged_waypoint(cid, q, e, goal)
+      walk_clearing.flagged_waypoint(cid, q, e, goal, M.blockers)
     else
       q.path = nil -- consumed all waypoints; head straight to final target
     end
@@ -121,14 +121,15 @@ function M.goal(cid, q, e)
   return goal
 end
 
--- Her direction toward `goal` (nil inside get_direction's dead zone).
+-- Her direction toward `goal` (nil inside get_direction's dead zone, next to none on her last steps onto
+-- the walk's goal: q.onto_centre, stand_spot.walk_on).
 function M.direction(q, e, goal)
   -- onto the shifted start: no 0.5 dead zone (it can lie closer than that)
   local onto_start = q.start_shifted and q.path and q.path_idx == 1
   -- onto a tight waypoint: squared up across her way (no 22.5-degree snap past it)
   local tight = q.path and q.path_idx and q.path[q.path_idx] and q.path[q.path_idx].tight
   local lateral = tight and WAYPOINT_TIGHT_LATERAL or nil
-  return u.get_direction(e.position, goal, onto_start and 0.05 or nil, lateral)
+  return u.get_direction(e.position, goal, (onto_start or q.onto_centre) and 0.05 or nil, lateral)
 end
 
 return M

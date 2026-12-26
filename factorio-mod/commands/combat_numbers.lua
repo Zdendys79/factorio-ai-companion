@@ -5,7 +5,8 @@
 --   per_round -- the damage one of her rounds does to it (rounds for another health: health / it);
 --   dps     -- the damage a second it does to her (its attack against her armour's resistances,
 --              plus `burn`: the damage a second of the fire its hit leaves, an acid splash, while
---              she stands in it -- data-final-fixes.lua copies a fire's damage into FIRES).
+--              she stands in it, raised as its hit is by the enemy's damage modifier --
+--              data-final-fixes.lua copies a fire's damage into FIRES).
 -- A worm's rate is set by its start- and end-attack animations, which the run-time API does not
 -- expose: data-final-fixes.lua copies their cycle into the mod-data CYCLES.
 --
@@ -17,7 +18,7 @@
 local M = {}
 
 M.CYCLES = "ai-companion-turret-attack-cycles"
-M.FIRES = "ai-companion-fire-damage" -- a fire's damage a tick (data-final-fixes.lua)
+M.FIRES = "ai-companion-fire-damage" -- a fire's hit and the ticks between two (data-final-fixes.lua)
 M.ENEMY_TYPES = { "unit", "unit-spawner", "turret" }
 local MAX_DEPTH = 4 -- nested triggers followed (a stream's own action is one level)
 
@@ -115,15 +116,21 @@ local function attack_interval(proto, attack)
   return math.max(attack.cooldown, cycle)
 end
 
--- The damage a second of the fires `fires` leaves where it hits, to her (`resistances`): she
--- stands in a fresh splash while it attacks her (it outlasts the attack's cooldown in the base
--- game), one fire of each kind at a time.
-local function burn(fires, resistances)
+-- The damage a second of the fires `fires` an attack of damage modifier `modifier` leaves where it hits, to
+-- her (`resistances`): she stands in a fresh splash while it attacks her (it outlasts the attack's cooldown
+-- in the base game), one fire of each kind at a time.
+local function burn(fires, modifier, resistances)
   local table_of = prototypes.mod_data[M.FIRES]
   local total = 0
   for name in pairs(fires) do
-    local per_tick = table_of and table_of.data[name]
-    total = total + (per_tick and M.hit_against(per_tick, resistances) * 60 or 0)
+    local fire = table_of and table_of.data[name]
+    if fire then
+      local hit = {}
+      for kind, amount in pairs(fire.damage) do
+        hit[kind] = amount * modifier
+      end
+      total = total + M.hit_against(hit, resistances) * 60 / fire.ticks
+    end
   end
   return total
 end
@@ -176,7 +183,7 @@ function M.kind(proto, shot, resistances)
     local hit = M.shot_damage(attack.ammo_type, attack.damage_modifier)
     row.hit = M.hit_against(hit.damage, resistances)
     row.per_second = 60 / attack_interval(proto, attack)
-    row.burn = burn(hit.fires, resistances)
+    row.burn = burn(hit.fires, attack.damage_modifier, resistances)
     row.dps = row.hit * row.per_second + row.burn
     row.range = attack.range
     row.unread = hit.unread

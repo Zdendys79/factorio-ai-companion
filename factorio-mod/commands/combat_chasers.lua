@@ -1,10 +1,14 @@
--- The units after a companion on her flight to her turrets (factorio-ai docs/combat.md 3.7; asked by
--- combat_flight and combat_loop's heal).
+-- The units after a companion on her flight (factorio-ai docs/combat.md 3.7; asked by combat_flight,
+-- combat_engage_rule and combat_loop's heal).
 -- Why: units that overtook her on her way stand before her like units she runs into, and only the
 -- first kind is no reason to turn from her turrets; both look the same in one read, so what each
 -- did before in the fight is kept here.
 --   toward(p, q, group) -- whether `q` lies on the side of her (at `p`) the group's units are on: its way
 --              toward their centre (a group with no units has no side)
+--   round(p, place, group) -- the directions ({dx, dy} each) her way from `p` to `place` may take, the better
+--              first: straight there, or -- where that leads toward the units -- at a right angle off their
+--              side, to the nearer hand and to the other: with the units behind her at every look, she comes
+--              round to a companion they stand before
 --   home(e, rec, group, backed) -- her backline's home (`backed`) while its way leads off the units of
 --              `group`, else nil: the one judge of taking it as a flight's refuge and of keeping it; the
 --              units that stand toward it now and were behind her before in her fight (`rec`, her loop's
@@ -14,6 +18,7 @@
 --              only while one of them came nearer since her last look, or was not looked at yet
 --              (rec.fled.far = {unit_number = its distance then}, written here only)
 local u = require("commands.init")
+local geometry = require("commands.geometry")
 
 -- the cosine a way at right angles to the group's side counts as (no float noise)
 local SIDE_EPSILON = 1e-6
@@ -26,6 +31,16 @@ function M.toward(p, q, group)
   end
   local dot = (q.x - p.x) * (group.x - p.x) + (q.y - p.y) * (group.y - p.y)
   return dot > SIDE_EPSILON * u.distance(p, q) * u.distance(p, group)
+end
+
+function M.round(p, place, group)
+  local dx, dy = geometry.unit(place.x - p.x, place.y - p.y)
+  if not M.toward(p, place, group) then
+    return { { dx, dy } }
+  end
+  local ux, uy = geometry.unit(group.x - p.x, group.y - p.y)
+  local side = (ux * dy - uy * dx) >= 0 and 1 or -1
+  return { { -uy * side, ux * side }, { uy * side, -ux * side } }
 end
 
 function M.home(e, rec, group, backed)

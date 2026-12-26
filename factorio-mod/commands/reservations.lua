@@ -1,5 +1,5 @@
 -- The reservation ledger of the task pool, PER COMPANION (the helpers are interchangeable and
--- each has its own inventory -- docs second_helper_serine S1): what open tasks of a helper hold
+-- each has its own inventory -- docs second_helper S1): what open tasks of a helper hold
 -- of an item is taken out of THAT helper's free count and of no other's. Before, one global
 -- number per item (storage.reserved[item]) -- a second helper's reservations would have been
 -- taken from the first's stock.

@@ -141,11 +141,17 @@ function M.start_mining_next(cid)
   return false
 end
 
--- The harvest ends: she stops mining.
-local function finish(cid, q, c)
-  hand_mining.stop(cid, c.entity)
+-- The harvest ends (her mining stops with it: queues_core).
+local function finish(q)
   q.run_end_tick = game.tick
   return true
+end
+
+-- The harvest ends short of its target, told with its cause `why`.
+local function ended_short(cid, q, why)
+  local text = "harvest queue for companion %d ended short (%d/%d %s): %s"
+  u.log_error(string.format(text, cid, q.harvested, q.target, q.resource_name or "?", why), "harvest_queue")
+  return finish(q)
 end
 
 -- Her mining of the current tile goes on. One she does not mine -- it refused the selection, or
@@ -195,26 +201,15 @@ local function skip_out_of_reach(cid, q, c)
   end
   q.current = nil
   if not M.start_mining_next(cid) then
-    u.log_error(
-      string.format(
-        "harvest queue for companion %d ended short (%d/%d %s): no candidate entity was ever "
-          .. "within true mining adjacency (%d tiles) -- caller likely approached with too loose a "
-          .. "tolerance",
-        cid,
-        q.harvested,
-        q.target,
-        q.resource_name or "?",
-        MINE_ADJACENT_RANGE
-      ),
-      "harvest_queue"
-    )
     -- RARE-MINE-01 (2026-07-19/20, save-for-later-review scheme -- see
     -- u.rare_symptom_save's own comment): this specific ending (adjacency
     -- exhausted, not the depleted/inventory-full endings elsewhere in this
     -- same function that share the "harvest_queue" tag) is the stone-harvest
     -- adjacency-exhaustion stall.
     u.rare_symptom_save("RARE-MINE-01")
-    return finish(cid, q, c)
+    local text = "no candidate entity was ever within true mining adjacency (%d tiles) -- caller likely "
+      .. "approached with too loose a tolerance"
+    return ended_short(cid, q, string.format(text, MINE_ADJACENT_RANGE))
   end
   return false -- fresh candidate selected -- re-check adjacency/progress next tick
 end
@@ -225,25 +220,14 @@ end
 -- passing every check above, terminate rather than hang indefinitely on some future/
 -- unknown stall this adjacency fix doesn't cover.
 -- True when the queue ended on it.
-local function stale_ended(cid, q, c)
+local function stale_ended(cid, q)
   q.stale_ticks = (q.last_harvested == q.harvested) and (q.stale_ticks or 0) + TICK_INTERVAL or 0
   q.last_harvested = q.harvested
   if q.stale_ticks <= 600 then
     return false
   end
-  u.log_error(
-    string.format(
-      "harvest queue for companion %d ended short (%d/%d %s): no progress for %d ticks despite "
-        .. "passing all reachability checks -- unknown stall",
-      cid,
-      q.harvested,
-      q.target,
-      q.resource_name or "?",
-      q.stale_ticks
-    ),
-    "harvest_queue"
-  )
-  return finish(cid, q, c)
+  local text = "no progress for %d ticks despite passing all reachability checks -- unknown stall"
+  return ended_short(cid, q, string.format(text, q.stale_ticks))
 end
 
 -- The engine mines (commands/hand_mining.lua); what it brought is read from her inventory.
@@ -280,7 +264,7 @@ end
 
 -- Current target depleted (engine removed it) or never set -> advance to the next tile.
 -- True when no tile is left and the queue ended (logged when short of its target).
-local function next_tile_or_end(cid, q, c)
+local function next_tile_or_end(cid, q)
   local cur = q.current and q.current.entity
   if cur and cur.valid then
     return false
@@ -292,61 +276,41 @@ local function next_tile_or_end(cid, q, c)
     return false
   end
   if q.harvested < q.target then
-    u.log_error(
-      string.format(
-        "harvest queue for companion %d ended short (%d/%d %s): every tile in reach is mined out",
-        cid,
-        q.harvested,
-        q.target,
-        q.resource_name or "?"
-      ),
-      "harvest_queue"
-    )
+    return ended_short(cid, q, "every tile in reach is mined out")
   end
-  return finish(cid, q, c)
+  return finish(q)
 end
 
 -- Her inventory takes nothing of the tile she mines: the harvest ends with that cause, as a gather
 -- does (the put-away that frees a slot starts only once it ended). True when it did.
 local function full_ended(cid, q, c)
   local why = no_room(c, q.current and q.current.entity, q.product)
-  if not why then
-    return false
-  end
-  u.log_error(
-    string.format(
-      "harvest queue for companion %d ended short (%d/%d %s): %s",
-      cid,
-      q.harvested,
-      q.target,
-      q.resource_name or "?",
-      why
-    ),
-    "harvest_queue"
-  )
-  return finish(cid, q, c)
+  return why ~= nil and ended_short(cid, q, why)
 end
 
 -- One harvest queue's turn: true when the queue is finished (process_queue drops it).
 local function harvest_step(cid, q, c)
-  -- Target reached, or too far from the mining area
-  if q.harvested >= q.target or u.distance(c.entity.position, q.position) > MINING_RANGE then
-    return finish(cid, q, c)
+  if q.harvested >= q.target then
+    return finish(q)
+  end
+  local off = u.distance(c.entity.position, q.position)
+  if off > MINING_RANGE then
+    return ended_short(cid, q, string.format("she stands %.1f tiles off its place", off))
   end
   local out = skip_out_of_reach(cid, q, c)
   if out ~= nil then
     return out
   end
-  if stale_ended(cid, q, c) then
+  if stale_ended(cid, q) then
     return true
   end
   hold_tile(cid, q, c)
   count_gain(q, c)
-  if next_tile_or_end(cid, q, c) then
+  if next_tile_or_end(cid, q) then
     return true
   end
   if q.harvested >= q.target then
-    return finish(cid, q, c)
+    return finish(q)
   end
   return full_ended(cid, q, c)
 end

@@ -15,8 +15,9 @@
 -- own by its ensure step (own); what a craft of the step uses up leaves the booking with it (spend:
 -- task_pool_ensure_item). When the step ends (done: task_pool_ensure_step; an optional one
 -- failed: task_pool_ledger.step_failed) it is handed to what the task's steps ahead still need of
--- it, the rest given back; a step a fight only holds keeps it (its bound: the step's own); when
--- the task ends (release_reservations) all of it is given back.
+-- it, the rest given back -- kept booked where the next step gathers on (`goes_on`: the raw items of
+-- all the parts of a build are got at once, task_pool_ensure_ahead); a step a fight only holds keeps it
+-- (its bound: the step's own); when the task ends (release_reservations) all of it is given back.
 local R = require("commands.reservations")
 
 local M = {}
@@ -122,27 +123,33 @@ function M.give_back(t, item, n)
 end
 
 -- The booking of `item` (`n`) handed to what task `t`'s steps ahead still need of it (as much as
--- she still holds), the rest given back; true when some was given back.
-local function hand_one(t, item, n, inv)
+-- she still holds), of the rest that much more given back as `goes_on` does not keep booked. Returns what
+-- stays booked and whether some was given back.
+local function hand_one(t, item, n, inv, goes_on)
+  local holds = inv and inv.get_item_count(item) or 0
   local need = (t.needs or {})[item] or 0
-  local keep = math.min(n, need, inv and inv.get_item_count(item) or 0)
+  local keep = math.min(n, need, holds)
   if keep > 0 then
     t.reserved[item] = (t.reserved[item] or 0) + keep
     t.needs[item] = need > keep and need - keep or nil
   end
-  R.add(t.cid, item, keep - n)
-  return keep < n
+  local booked = goes_on and math.min(n, holds) - keep or 0
+  R.add(t.cid, item, keep + booked - n)
+  return booked, keep + booked < n
 end
 
 -- The step ended: what it gathered handed to the task's steps ahead, the rest given back (the
--- reservation epoch moved on: the needy tasks look again, task_pool_needs.refresh).
-function M.hand_over(t)
+-- reservation epoch moved on: the needy tasks look again, task_pool_needs.refresh), or left booked for the
+-- gathers that follow (`goes_on`).
+function M.hand_over(t, goes_on)
   local inv = t.gathered and inventory_of(t.cid)
-  local freed = false
+  local freed, booked = false, {}
   for item, n in pairs(t.gathered or {}) do
-    freed = hand_one(t, item, n, inv) or freed
+    local left, back = hand_one(t, item, n, inv, goes_on)
+    booked[item] = left > 0 and left or nil
+    freed = back or freed
   end
-  t.gathered = nil
+  t.gathered = next(booked) and booked or nil
   if freed then
     R.look_again()
   end

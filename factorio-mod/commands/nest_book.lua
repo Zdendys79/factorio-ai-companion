@@ -5,24 +5,19 @@
 -- built unseen on ground seen before and in sight again (what the companions and the radars see
 -- now, looked into again and again: seen_map.sights), a structure dropped when it is destroyed
 -- in any way (on_object_destroyed). Kept per surface and chunk, with an index by unit:
---   storage.nest_book[surface index]["cx,cy"][unit_number] = {unit, name, type, x, y, seen}
---   storage.nest_units[unit_number] = {surface index, "cx,cy"}
+--   storage.nest_book[surface index]["cx,cy"][unit_number] = {unit, name, type, x, y, seen,
+--     arms_judged = the arms its lost fight takes, on a nest's first structure (nest_arms.lua)}
+--   storage.nest_units[unit_number] = {surface index, "cx,cy"}; storage.nest_entered (entered)
 -- Read grouped into nests (structures within NEST_GAP tiles of one another), and by the keep-off
 -- reads (combat_flight.in_danger: the one keep-off of combat_threat.structure_reach).
 --
--- /fac_nests [surface_index]  -> {structures, nests = {{x, y, x1, y1, x2, y2 (its structures'
---                                box), spawners, worms, kinds = {[name] = count}, danger
---                                (largest combat_numbers.danger: the siting rule's), seen (first
---                                tick), pollution, units (its structures'
---                                unit numbers, ascending: the nest's identity while any stands)}},
---                                camps = the groups camped on one place (roam_book.camps: {id,
---                                x, y, radius, units, names, looks}; in_base: its danger
---                                holds a building of the base, base_map.ours_at), camps_gone = the ids of the
---                                camps destroyed lately (roam_book.gone), stranded = the members
---                                stranded out of the base (combat_stranded.lua: {cid, since,
---                                bound, x, y, name of the structure barring her way home,
---                                walking: past its bound the hold is over, her least exposed way
---                                home taken})}
+-- nests(si)                    -> the nests of surface si, {{x, y, x1, y1, x2, y2 (its structures' box), gap
+--                                (its nearest structure's distance from the map's centre: cleared_tally.gap),
+--                                spawners, worms, kinds = {[name] = count}, danger (largest
+--                                combat_numbers.danger: the siting rule's), seen (first tick), pollution,
+--                                units (its structures' unit numbers, ascending: the nest's identity while
+--                                any stands)}}; how many structures are booked; each nest's -> their records
+--                                (told by commands/nests_told.lua: /fac_nests)
 -- dangers_near(si, box)        -> the seen structures whose danger (combat_numbers.danger: the siting
 --                                rule's) may cover a point of the box {x1, y1, x2, y2}: its points are
 --                                tested against these alone (danger_among)
@@ -33,16 +28,20 @@
 -- members(si, p)               -> the structure records of the nest at point p (nest_clear.lua)
 -- to_clear(target)             -> whether a clearing's target is still booked: a nest by any of its
 --                                structures ({units = {[unit] = true}}), a camp by its id ({camp = id})
--- closest(si, p)               -> the booked structure of surface si nearest to p, however far, or nil
+-- closest(si, p, kind)         -> the booked structure of surface si nearest to p, however far, or nil;
+--                                `kind`: of that type alone (M.SPAWNER: what sends a wave)
 -- extent(parts)                -> the box {x1, y1, x2, y2} of a nest's structure records (at least
 --                                one), its middle -- the nest's centre in a clearing -- and half its
 --                                diagonal
 -- spread(parts, centre)        -> the distance of the farthest of those records from `centre`
+-- units_of(parts)              -> the unit numbers of those records, as a set ({[unit] = true})
+-- worms_of(parts)              -> the worms among those records
+-- entered()                    -> how many structures were ever booked: more than at the last look, a nest
+--                                may have grown (nest_reckoning)
 -- entity_of(unit)              -> the booked structure `unit` as it stands in the game now (a fresh
 --                                read at its place: the run-time API finds no worm or spawner by
 --                                its unit number), or nil -- one not found there leaves the book
 local u = require("commands.init")
-local base_map = require("commands.base_map")
 local geometry = require("commands.geometry")
 local seen_map = require("commands.seen_map")
 local cleared_tally = require("commands.cleared_tally")
@@ -57,8 +56,9 @@ M.NEAR = 64 -- tiles round a point looked into when the caller gives no radius
 M.SCAN_CHUNKS = 64 -- newly seen chunks looked into a look
 M.EVERY = 15 -- ticks between two looks
 M.SIGHT_EVERY = seen_map.EVERY -- ticks between two looks into the ground round the companions
-local STRUCTURES = { "unit-spawner", "turret" }
-local IS_STRUCTURE = { ["unit-spawner"] = true, turret = true }
+M.SPAWNER = "unit-spawner"
+local STRUCTURES = { M.SPAWNER, "turret" }
+local IS_STRUCTURE = { [M.SPAWNER] = true, turret = true }
 local ENEMY = "enemy"
 
 -- The book of a new game made.
@@ -80,6 +80,10 @@ local function is_nest_part(e)
   return e ~= nil and e.valid and e.unit_number ~= nil and IS_STRUCTURE[e.type] and e.force.name == ENEMY
 end
 
+function M.entered()
+  return storage.nest_entered or 0
+end
+
 -- Structure `e` booked (seen first at `tick`; a structure booked already keeps its first sight),
 -- registered so its destruction of any kind takes it out.
 local function enter(e, tick)
@@ -98,6 +102,7 @@ local function enter(e, tick)
     seen = tick,
   }
   storage.nest_units[e.unit_number] = { e.surface.index, key }
+  storage.nest_entered = M.entered() + 1
   script.register_on_object_destroyed(e)
 end
 
@@ -292,21 +297,32 @@ local function gather(si, first, taken)
   return members
 end
 
--- The structures a fight with the nest `members` on surface `si` meets: the members and every
--- other seen structure whose `reach(rec)` covers ground within a member's danger (where she stands
--- to fight it); `widest` bounds every reach(rec) (combat_threat.widest_reach).
-function M.fight_parts(si, members, reach, widest)
+-- The structures a fight with the nest `members` on surface `si` meets: the members, every other seen
+-- structure whose `reach(rec)` covers ground within `stand` tiles of one of them, where she stands to fight
+-- it, and every worm that reaches one that joined, for that is attacked in its turn -- no more of what lies
+-- round those: nests in a row would join one another without end, one fight nobody wins; `widest` bounds
+-- every reach(rec) (combat_threat.widest_reach).
+function M.fight_parts(si, members, reach, widest, stand)
   local out, taken = {}, {}
-  for _, rec in ipairs(members) do
+  local function add(rec)
     out[#out + 1], taken[rec.unit] = rec, true
   end
-  for _, m in ipairs(members) do
-    local cover = numbers.danger(m.name)
-    each_near(si, m.x, m.y, widest + cover, function(rec)
-      if not taken[rec.unit] and u.distance(rec, m) <= reach(rec) + cover then
-        out[#out + 1], taken[rec.unit] = rec, true
+  local function join(part, off, kind)
+    each_near(si, part.x, part.y, widest + off, function(rec)
+      local asked = not taken[rec.unit] and (not kind or rec.type == kind)
+      if asked and u.distance(rec, part) <= reach(rec) + off then
+        add(rec)
       end
     end)
+  end
+  for _, rec in ipairs(members) do
+    add(rec)
+  end
+  for _, rec in ipairs(members) do
+    join(rec, stand)
+  end
+  for _, part in ipairs(out) do -- (`out` grows: a worm that joins is asked about too)
+    join(part, 0, "turret")
   end
   return out
 end
@@ -338,17 +354,33 @@ function M.to_clear(target)
   return false
 end
 
-function M.closest(si, p)
+function M.closest(si, p, kind)
   local best, best_distance = nil, math.huge
   for _, chunk in pairs((storage.nest_book or {})[si] or {}) do
     for _, rec in pairs(chunk) do
       local distance = u.distance(p, rec)
-      if distance < best_distance then
+      if distance < best_distance and (not kind or rec.type == kind) then
         best, best_distance = rec, distance
       end
     end
   end
   return best
+end
+
+function M.units_of(parts)
+  local units = {}
+  for _, rec in ipairs(parts) do
+    units[rec.unit] = true
+  end
+  return units
+end
+
+function M.worms_of(parts)
+  local worms = {}
+  for _, rec in ipairs(parts) do
+    worms[#worms + 1] = rec.type == "turret" and rec or nil
+  end
+  return worms
 end
 
 function M.extent(parts)
@@ -367,14 +399,15 @@ end
 
 -- One nest's summary: its place (x, y), by which Python names the nest, the mean of its structures.
 local function summary(surface, members)
-  local out =
-    { x = 0, y = 0, spawners = 0, worms = 0, kinds = {}, danger = 0, seen = math.huge, units = {} }
+  local out = { x = 0, y = 0, gap = math.huge, spawners = 0, worms = 0, kinds = {}, danger = 0,
+    seen = math.huge, units = {} }
   local box = M.extent(members)
   out.x1, out.y1, out.x2, out.y2 = box.x1, box.y1, box.x2, box.y2
   for _, rec in ipairs(members) do
     out.x, out.y = out.x + rec.x / #members, out.y + rec.y / #members
+    out.gap = math.min(out.gap, cleared_tally.gap(rec))
     out.danger = math.max(out.danger, numbers.danger(rec.name))
-    if rec.type == "unit-spawner" then
+    if rec.type == M.SPAWNER then
       out.spawners = out.spawners + 1
     else
       out.worms = out.worms + 1
@@ -388,66 +421,23 @@ local function summary(surface, members)
   return out
 end
 
--- The nests of surface `si` and the number of structures booked.
 function M.nests(si)
-  local nests, taken, count = {}, {}, 0
+  local nests, taken, count, parts = {}, {}, 0, {}
   local surface = game.surfaces[si]
   for _, chunk in pairs(M.book(si)) do
     for _, rec in pairs(chunk) do
       count = count + 1
       if not taken[rec.unit] then
-        nests[#nests + 1] = summary(surface, gather(si, rec, taken))
+        local members = gather(si, rec, taken)
+        local nest = summary(surface, members)
+        nests[#nests + 1], parts[nest] = nest, members
       end
     end
   end
   table.sort(nests, function(a, b)
     return a.x < b.x or (a.x == b.x and a.y < b.y)
   end)
-  return nests, count
+  return nests, count, parts
 end
-
--- The members stranded out of the base (storage.combat_stranded, owned by
--- commands/combat_stranded.lua), each living one's record without her way points ("walking": the
--- hold over -- past its bound she walks her least exposed way home, a flight or an attack she
--- answers on the way included).
-local function stranded()
-  local list = {}
-  for cid, rec in pairs(storage.combat_stranded or {}) do
-    if u.body(cid) then
-      local at = { cid = cid, since = rec.since, bound = rec.bound, walking = rec.over == true }
-      at.x, at.y, at.name = rec.x, rec.y, rec.name
-      list[#list + 1] = at
-    end
-  end
-  table.sort(list, function(a, b)
-    return a.cid < b.cid
-  end)
-  return list
-end
-
--- The camps of surface `si` as /fac_nests replies them, each told whether it sits in the base --
--- asked here alone: roam_book.camps is read at every look, where only a home call needs it.
-local function camps_told(si)
-  local camps, surface = roam_book.camps(si), game.surfaces[si]
-  for _, camp in ipairs(camps) do
-    camp.in_base = surface ~= nil and base_map.ours_at(surface, camp, camp.radius)
-  end
-  return camps
-end
-
-commands.add_command("fac_nests", nil, function(cmd)
-  u.safe_command(function()
-    local si = tonumber(u.words(cmd.parameter)[1]) or 1
-    local nests, count = M.nests(si)
-    u.json_response({
-      surface = si,
-      structures = count,
-      nests = nests,
-      camps = camps_told(si),
-      camps_gone = roam_book.gone(si),
-      stranded = stranded(),
-    })
-  end)
-end)
 
 return M

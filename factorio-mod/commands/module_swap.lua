@@ -81,20 +81,17 @@ end
 
 -- One slot's exchange (the header): her `item` of `quality` out of `inv` first, then into the
 -- slot, then the old module into her inventory (spilled beside her if it does not fit).
--- @return string|nil the old module's name when exchanged
+-- @return string|nil the old module's name when exchanged, string|nil why not
 local function swap_slot(c, inv, stack, item, quality)
   local old = { name = stack.name, count = 1, quality = stack.quality.name }
   local piece = { name = item, count = 1, quality = quality.name }
   local removed = inv.remove(piece)
   if removed ~= 1 then
-    local text = string.format("module_swap: %d %s taken out of her inventory, 1 wanted", removed, item)
-    u.log_error(text, "module_swap")
-    return nil
+    return nil, string.format("%d %s taken out of her inventory, 1 wanted", removed, item)
   end
   if not stack.set_stack(piece) then
-    inv.insert(piece)
-    u.log_error("module_swap: the slot took no " .. item .. " -- its module kept", "module_swap")
-    return nil
+    give_back.give(c.entity, piece, c.entity.position, "module_swap", true)
+    return nil, "the slot took no " .. item .. ", its " .. old.name .. " kept"
   end
   give_back.give(c.entity, old, c.entity.position, "module_swap", true)
   return old.name
@@ -102,7 +99,7 @@ end
 
 -- Up to `most` replaceable slots of `modules` (replaceable) exchanged (swap_slot), the slots in
 -- their order; stops at the first exchange that fails.
--- @return number swapped, table out (the modules taken out, by name)
+-- @return number swapped, table out (the modules taken out, by name), string|nil why it stopped
 local function swap_lower(c, inv, modules, want, most)
   local swapped, out = 0, {}
   for i = 1, #modules do
@@ -111,15 +108,16 @@ local function swap_lower(c, inv, modules, want, most)
     end
     local stack = modules[i]
     if replaceable(stack, want.lower, want.item, want.quality) then
-      local name = swap_slot(c, inv, stack, want.item, want.quality)
+      local name, why = swap_slot(c, inv, stack, want.item, want.quality)
       if not name then
-        break
+        u.log_error("module_swap: " .. why, "module_swap")
+        return swapped, out, why
       end
       out[name] = (out[name] or 0) + 1
       swapped = swapped + 1
     end
   end
-  return swapped, out
+  return swapped, out, nil
 end
 
 -- The step's run (the header): ok, err, result.
@@ -147,10 +145,10 @@ function M.run(c, t, step)
   local free = math.min(held, (Free.givable(t, c, item, inv.get_item_count(item))))
   local most = math.min(math.floor(tonumber(step.count) or 1), free)
   local want = { lower = lower, item = item, quality = quality }
-  local swapped, out = swap_lower(c, inv, modules, want, most)
+  local swapped, out, stopped = swap_lower(c, inv, modules, want, most)
   if swapped < 1 then
-    return false,
-      string.format("module_swap: no lower module exchanged in the %s (%d %s free)", target.name, free, item)
+    local text = "module_swap: no lower module exchanged in the %s (%d %s free): %s"
+    return false, string.format(text, target.name, free, item, stopped or "its slots hold no lower one")
   end
   return true, nil, { swapped = swapped, item = item, quality = quality.name, into = target.name, out = out }
 end

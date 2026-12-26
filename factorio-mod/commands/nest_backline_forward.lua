@@ -15,6 +15,7 @@
 --   her gun's rounds is none.
 local u = require("commands.init")
 local tools = require("commands.combat_tools")
+local nest_book = require("commands.nest_book")
 local spots = require("commands.nest_turret_spots")
 local threat = require("commands.combat_threat")
 local backline_rule = require("commands.nest_backline")
@@ -24,10 +25,7 @@ local M = {}
 -- Whether `spot` lies off every worm's keep-off of `parts` for her body `e`, on ground a turret
 -- stands on (nest_turret_spots.state: pick leaves the ground to a test it is given).
 local function off_worms(e, parts)
-  local worms = {}
-  for _, rec in ipairs(parts) do
-    worms[#worms + 1] = rec.type == "turret" and rec or nil
-  end
+  local worms = nest_book.worms_of(parts)
   return function(spot)
     return threat.off_worms(e, spot, worms) and spots.state(e.surface, e.force, spot) ~= nil
   end

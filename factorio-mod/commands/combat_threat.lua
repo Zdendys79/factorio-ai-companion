@@ -21,9 +21,17 @@
 --   units_fled(group, why) -- the centre {x, y}, count `units` and entities `members` of the
 --                        units a flight for `why` flees from (FLIGHT_FROM "units", with units in
 --                        the group), else nil (another cause, a renewal's own start)
+--   entities_of(units) -- the entities of the threat entries `units`
+--   key_of(entity)    -- what an enemy counts as in a set (two reads of one unit are no equal table keys)
+--   any_of(members, group) -- whether one of the entities `members` (units_fled's, a call's) stands among the
+--                        units of `group`
 --   sight_of(e, entity) -- how far the unit `entity` sees her body `e` before her next look (its
 --                        prototype's vision_distance plus look_run), or nil: no unit there
 --   sees(e, one)      -- whether the unit of threat entry `one` ({entity, distance}) sees her so
+--   group_from(e, entities, kinds) -- the enemies `entities` as a read's group, seen from her body `e`
+--                        with the numbers `kinds` (none: their speeds and places only)
+--   wave_of(entity)   -- the unit group (a wave, a group sent out: LuaEntity.commandable's parent_group) the
+--                        unit marches in, or nil
 --   joined(e, group, wide, kinds) -- both with the units that join their fight: those within
 --                        the call for help of a spawner whose call reaches a unit of her watch,
 --                        and every member of a unit group (a wave) a unit of her watch marches in
@@ -35,8 +43,6 @@
 --                        WORM_MARGIN, a spawner's danger (combat_numbers.danger), + look_run
 --   read_reach(guard, nums, fight) -- how far round her a look reads (combat_loop)
 --   sighted(group)    -- whether a unit of `group` (read's) stands within her SIGHT
---   structure_keep(name) -- that keep-off without her run (a worm arc's own margin is her turns'
---                        sway: commands/nest_worm_arc.lua)
 --   widest_reach(e, types) -- the largest structure_reach of any enemy structure of `types`
 --   ROLES, role(c)    -- what each role does in a fight; companion `c`'s row, nil for a role not
 --                        in it
@@ -204,15 +210,36 @@ function M.fled_from(group)
   return group.x and { x = group.x, y = group.y } or nil
 end
 
+function M.entities_of(units)
+  local out = {}
+  for i, one in ipairs(units) do
+    out[i] = one.entity
+  end
+  return out
+end
+
 function M.units_fled(group, why)
   if not (M.FLIGHT_FROM[why] == "units" and group.units and #group.units > 0) then
     return nil
   end
-  local members = {}
-  for i, one in ipairs(group.units) do
-    members[i] = one.entity
+  return { x = group.x, y = group.y, units = #group.units, members = M.entities_of(group.units) }
+end
+
+function M.key_of(entity)
+  return entity.valid and entity.unit_number or entity
+end
+
+function M.any_of(members, group)
+  local among = {}
+  for _, one in ipairs(group.units or {}) do
+    among[M.key_of(one.entity)] = true
   end
-  return { x = group.x, y = group.y, units = #group.units, members = members }
+  for _, unit in ipairs(members or {}) do
+    if unit.valid and among[M.key_of(unit)] then
+      return true
+    end
+  end
+  return false
 end
 
 -- Whether `p` lies within `call` tiles of one of `group`'s units.
@@ -225,14 +252,17 @@ local function in_call(group, p, call)
   return false
 end
 
--- The units marching with the units of `wide` in one unit group (a wave's attack, a group sent
--- out: LuaEntity.commandable's parent_group and its members), beyond her watch too -- a wave is
+function M.wave_of(entity)
+  local own = entity.commandable
+  return own and own.parent_group or nil
+end
+
+-- The units marching with the units of `wide` in one unit group (wave_of), beyond her watch too -- a wave is
 -- judged whole, never by its front in her watch -- added to `out` once (`taken`).
 local function marching(wide, out, taken)
   local grouped = {} -- (the units whose group was read: each group read once)
   for _, one in ipairs(wide.units) do
-    local own = not grouped[one.entity.unit_number] and one.entity.commandable
-    local wave = own and own.parent_group
+    local wave = not grouped[one.entity.unit_number] and M.wave_of(one.entity)
     for _, member in ipairs(wave and wave.members or {}) do
       local unit = member.valid and member.unit_number
       if unit and not taken[unit] then
@@ -310,6 +340,14 @@ function M.group_of(units, spawners)
     add(out, one.entity, one.row, one.distance)
   end
   out.spawners = spawners or 0
+  return close(out)
+end
+
+function M.group_from(e, entities, kinds)
+  local out = empty()
+  for _, enemy in ipairs(entities) do
+    add(out, enemy, kinds and kinds[enemy.name] or {}, u.distance(e.position, enemy.position))
+  end
   return close(out)
 end
 
@@ -400,7 +438,6 @@ local function structure_keep(name)
   local worm = proto and proto.type == "turret"
   return worm and numbers.reach(name) + M.WORM_MARGIN or numbers.danger(name)
 end
-M.structure_keep = structure_keep
 
 -- The one keep-off of an enemy structure `name` for her body `e` -- her look reads it, a flight
 -- goal, a scout's waypoint, a clearing's gather point and a worm fight's walk-in stay beyond it:

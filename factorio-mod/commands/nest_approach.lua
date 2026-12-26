@@ -29,6 +29,8 @@
 -- - note(order, cid, e, rests, why): the order ended for member `cid`'s way (`why` and what it rests
 --   on: nest_gather.move's refusal, or `true` for no way to a gather point moved back): the point it
 --   was given to kept as barred, with the way that failed;
+-- - unreached(order, e, why): the attack from the gather point stood still (`why`): kept as barred while
+--   every part of the fight stands, as the judge's refusal of a backline there is;
 -- - storage.clear_barred = {{si, x, y, turn, gather, base, walk, cid, why, route | from | units, skip}}:
 --   the gather points kept as barred, each by its target (x, y) and its turn round it -- an order's
 --   point moves back, and its place shifts with her speed --, with the test that failed: the way's
@@ -124,11 +126,7 @@ end
 -- structure that is none of its fight's (a camp's fight has none, its walk goes to the camp's centre:
 -- commands/nest_fight.lua), or nil.
 local function onward_barred(order, e)
-  local own = {}
-  for _, rec in ipairs(order.parts) do
-    own[rec.unit] = true
-  end
-  local rec = entered(e, { order.gather, { x = order.x, y = order.y } }, nil, own)
+  local rec = entered(e, { order.gather, { x = order.x, y = order.y } }, nil, nest_book.units_of(order.parts))
   local text = "way: the way on from (%.0f,%.0f) enters the reach of %s at (%.0f,%.0f)"
   return rec and string.format(text, order.gather.x, order.gather.y, rec.name, rec.x, rec.y) or nil
 end
@@ -198,6 +196,14 @@ local function rests_on_point(why)
   return false
 end
 
+function M.unreached(order, e, why)
+  local units = {}
+  for i, rec in ipairs(order.parts) do
+    units[i] = rec.unit
+  end
+  keep(order, { why = why, units = units }, e)
+end
+
 function M.refused(plan, why)
   if why:find("^barred: ") then
     drop(function(bar)
@@ -208,11 +214,7 @@ function M.refused(plan, why)
   if not rests_on_point(why) then
     return why
   end
-  local units = {}
-  for i, rec in ipairs(plan.parts) do
-    units[i] = rec.unit
-  end
-  keep(plan, { why = why, units = units }, plan.group[1].e)
+  M.unreached(plan, plan.group[1].e, why)
   return why:find("^place: ") and why or CARRIED .. why
 end
 

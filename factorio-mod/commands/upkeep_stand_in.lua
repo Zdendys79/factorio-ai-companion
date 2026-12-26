@@ -15,11 +15,13 @@
 --   arms_ready.at_base -- a clearing's backline is no base --, or dead), or the restart of an item
 --   nobody makes is open (dead_restart.items), or she builds or finishes a build
 --   (scout_builds.works); once begun it lasts KEEP_TICKS past the last scan that
---   found it due (no switching at each short fight); logged when it begins.
+--   found it due (no switching at each short fight); logged when it begins. A look an attack waits for is
+--   walked in one go (scout_builds.undisturbed): but for such a restart she stands in for nobody then, and a
+--   stand-in begun before ends with its start;
 -- - ended(cid): whether her stand-in ended at this scan (logged): her upkeep's tasks are then
 --   stopped as an arms-only companion's (upkeep.lua).
 -- - on(cid): whether she stands in now (the upkeep's stop of the parts of a companion whose upkeep
---   is off leaves hers); forget(cid): her record dropped (she is gone).
+--   is off leaves hers).
 -- storage.upkeep.stand_in = {[cid] = tick until which she stands in}
 local combat_loop = require("commands.combat_loop")
 local arms_ready = require("commands.arms_ready")
@@ -63,14 +65,17 @@ local function why_due(cid)
   if combat_loop.busy(cid) then
     return nil
   end
+  local dead = dead_restart.items()
+  if #dead > 0 then
+    return "nobody makes " .. table.concat(dead, ", ") .. ", its restart is open"
+  end
+  if scout_builds.undisturbed(cid) then
+    return nil
+  end
   if nobody_serves() then
     return "every companion with upkeep on is away or fighting"
   end
-  if scout_builds.works(cid) then
-    return "she builds for the base"
-  end
-  local dead = dead_restart.items()
-  return #dead > 0 and "nobody makes " .. table.concat(dead, ", ") .. ", its restart is open" or nil
+  return scout_builds.works(cid) and "she builds for the base" or nil
 end
 
 function M.due(cid)
@@ -83,6 +88,9 @@ function M.due(cid)
     stand[cid] = game.tick + M.KEEP_TICKS
     return true
   end
+  if stand[cid] and scout_builds.undisturbed(cid) then
+    stand[cid] = math.min(stand[cid], game.tick)
+  end
   return stand[cid] ~= nil and game.tick < stand[cid]
 end
 
@@ -92,13 +100,9 @@ function M.ended(cid)
     return false
   end
   stand[cid] = nil
-  log(string.format("[ai-companion] upkeep: #%d's stand-in ended -- the base's upkeep is served and "
-    .. "no restart is open", cid))
+  local why = scout_builds.undisturbed(cid) or "the base's upkeep is served and no restart is open"
+  log(string.format("[ai-companion] upkeep: #%d's stand-in ended -- %s", cid, why))
   return true
-end
-
-function M.forget(cid)
-  book()[cid] = nil
 end
 
 function M.on(cid)

@@ -2,7 +2,6 @@
 -- and the recursive gather / craft / chop resolution of one step's ctx.ensure_stack
 -- (start_ensure_item_action, called by task_pool_ensure_step.lua).
 
-local Free = require("commands.free_stock")
 local wood_pick = require("commands.task_pool_wood_pick")
 local queues = require("commands.queues")
 local fetch = require("commands.task_pool_fetch")
@@ -10,32 +9,20 @@ local Stores = require("commands.supply_stores")
 local Policy = require("commands.hand_craft_policy")
 local Waits = require("commands.task_pool_ensure_waits")
 local Surplus = require("commands.stock_surplus")
-local Claims = require("commands.task_pool_claims")
-local ArmsKept = require("commands.arms_kept")
 local Makers = require("commands.smelt_makers")
 local Fit = require("commands.recipe_fit")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local LeftCraft = require("commands.task_pool_left_craft")
 local step_cause = require("commands.step_cause")
+local AtHand = require("commands.arms_at_hand")
+local Held = require("commands.task_pool_ensure_held")
 
 local M = {}
 
--- ensure_item (2026-07-17, Zdendys's own architecture correction: procurement was
--- kept OUT of this module by the ORIGINAL v1 task-pool design, back when neither
--- recipe resolution nor a hand-craftable check existed anywhere in this repo --
--- both now do (resolve_recipe below, stock_surplus.hand_craftable, mirroring
--- companion.py's get_recipe_ingredients; queues.start_gather/start_craft), so
--- there is no longer a reason to keep this Python's job). Recursively resolves
--- missing INGREDIENTS first (bottom-up, exactly like ColdStartOpening.ensure_item,
--- spatial_demo.py) via an explicit stack in ctx.ensure_stack, ending with the recipe
--- tree (an item already on the stack below is a recipe loop and fails; no depth cap)
--- -- a raw/minable resource (no recipe) is gathered via the
--- existing gather_queues machinery, a non-hand-craftable recipe (smelting) fails
--- fast instead of wasting a doomed start_craft attempt, and wood (no
--- gather()-compatible resource-tile path -- trees are type="tree", not
--- type="resource") is chopped via its own small bounded walk+mine sub-state.
--- Should normally be the FIRST step of a task whose later place/fuel steps
--- consume the same item, so the whole task is self-sufficient once submitted.
+-- Why: a task whose first steps get what its later ones place, feed or load needs nobody to gather for it.
+-- What: the missing ingredients of an item first, down its recipe tree (ctx.ensure_stack: the needs still
+-- open, the deepest on top; an item already below it is a recipe loop and fails): a raw resource taken or
+-- gathered, a smelted item taken or awaited from a furnace, wood chopped, the rest crafted.
 -- the trees a step's chop may fell beyond those its wood need asks for (tree_wood: a tree's
 -- wood read from its prototype), a bound on a step that never gets enough
 local WOOD_CHOP_SPARE_TREES = 10
@@ -50,8 +37,10 @@ M.NO_MINE_REASON = NO_MINE_REASON
 -- the hand-craft policy or use an ingredient that is no surplus (the option `stock`:
 -- upkeep_carry's top-up of her own stock; stock_surplus)
 M.STOCK_REASON = "stock: none taken of "
--- an arms step's failure where it would wait (option `arms`: task_pool_ensure_step.act)
+-- a step's failure where it would wait and may not (task_pool_ensure_step.act): an arms step's (option
+-- `arms`), and that of the fuel of a dark base (option `at_once`: upkeep_dark_fuel then picks another)
 M.ARMS_REASON = "arms: no wait for "
+M.AT_ONCE_REASON = "wanted at once: no wait for "
 -- the start of a step's failure where it would wait for a smelt no machine of ours makes now
 -- (smelt_makers.working)
 M.NO_MAKER_REASON = "no maker of "
@@ -82,12 +71,25 @@ local function resolve_recipe(item)
   }
 end
 
+-- Why: what ends a fight's hold of a store -- the turrets and magazines against that very camp -- may not
+-- wait for that store. What: whether the shortfall of the need is made by hand, down its recipes, of what she
+-- carries.
+local function does_without(c, t, need, held)
+  local short, opts = need.count - held(need.item), { carried = true, keep = need.keep, task = t }
+  return AtHand.missing(t.cid, c, need.item, short, opts) == nil
+end
+
 -- The need's shortfall taken from the places holding it (task_pool_fetch): "fetch" (a
 -- walk set up), "satisfied" or "push" (something taken: judged again next pass), "far"
 -- (far_ok: so small and its place so far that she crafts it -- hand_craft_policy.is_far),
--- nil (no place gave any).
+-- nil (no place gave any, or a fight bars the walk to the only one and what she carries makes the item:
+-- does_without).
 local function from_places(c, t, need, held, far_ok)
   local fetched, got = fetch.start(c, t, need.item, need.count - held(need.item), far_ok)
+  if fetched == "fetch" and t.ctx.fetch.barred and does_without(c, t, need, held) then
+    t.ctx.fetch = nil
+    return nil
+  end
   if fetched == "fetch" or fetched == "far" then
     return fetched
   end
@@ -98,40 +100,6 @@ local function from_places(c, t, need, held, far_ok)
     return "push" -- (the rest from the next place: judged again next tick)
   end
   return nil
-end
-
--- held(item) for the need at the top of the stack: what she holds of it less what OTHER
--- tasks have reserved and what another build's fetched stock holds -- a build ranked at or above
--- this task's: a lower one's yields (free_stock.balance; the task's own build's stock --
--- t.stock_owners, named by its submit -- left out: a build
--- short of its stock keeps what it gathered for its next try, factorio-ai build_stock_ops)
--- and what the short tasks ranked above it claim (task_pool_claims: the plates of the top-ranked
--- build go to it first) -- theirs is not this task's (review: an upkeep task's reserved coal
--- made a build's "ensure coal" pass, and its fuel step then never got ready until the
--- 6000-tick give-up); used by every check of start_ensure_item_action (the raw gather's
--- deficit, the smelt pull, the craft's ingredients -- a second review: the first fix
--- covered only this first check). An until_queued need counts its item in her crafting queue.
-local function held_counter(c, inv, t, need)
-  local queued = need.until_queued and queues.queued_of(c, need.item) or 0
-  return function(item)
-    -- raw (the step's option -- the upkeep's getting material): the item counts as all
-    -- she holds of it (review: reservations made while she mined moved the target, and
-    -- she mined far more than asked)
-    if need.raw and item == need.item then
-      return inv.get_item_count(item)
-    end
-    local has = inv.get_item_count(item)
-    if item == need.item and need.own then -- (her arms' own item: worn, wielded and loaded too)
-      has = ArmsKept.for_step(c, item, need)
-    end
-    local balance = Free.balance(t.cid, item, has, { task = t, hold = "stock" })
-    local free = balance - Claims.above(t, item, inv)
-    if item == need.item then
-      free = free + queued
-    end
-    -- (her own arms are no build's: arms_kept.givable -- an arms step list's own count them)
-    return free > 0 and ArmsKept.givable(c, item, free, t.steps) or free
-  end
 end
 
 -- The wood need: from the stores first, else a tree chopped -- the nearest first, as many
@@ -183,15 +151,6 @@ local function raw_without_store(c, cid, t, need, deficit, barred, cause)
     return nil, barred or (M.STOCK_REASON .. need.item .. " (no store holds it)"), cause
   end
   if Stores.can_be_had(cid, c, need.item) then
-    -- (no_wait: a pick from what the stores hold now, never a wait for the drills -- the
-    -- controller's coal rescue: its upkeep burns the coal the drills bring meanwhile, and
-    -- the controller builds more drills instead)
-    if need.no_wait then
-      Waits.report_short(cid, t, need.item, deficit)
-      return nil,
-        Waits.DRILL_WAIT_REASON .. need.item .. " holds it now; no_wait: a pick only, the drills not awaited",
-        step_cause.waited(need.item, deficit)
-    end
     return Waits.raw_drill_wait(cid, t, need, deficit)
   end
   if barred then
@@ -226,6 +185,9 @@ local function raw_from_stores(c, cid, t, need, held, deficit)
   -- without it; where the step would fail or mine by hand instead, the refusal is its failure: a
   -- step a fight held)
   local barred = fetched == "barred" and got or nil
+  if not barred then
+    barred, cause = fetch.refusal(t, need.item)
+  end
   -- (only a take starts the wait anew -- here, or a fetch walk's, task_pool_fetch.poll:
   -- review, a walk to an unreachable chest that reset it kept the wait for ever)
   if fetched == "fetch" then
@@ -288,8 +250,8 @@ local function ensure_raw(c, cid, t, need, held)
       .. tostring(t.kind)
       .. " task (attempt "
       .. t.ctx.gather_attempts[need.item]
-      .. "): no "
-      .. "store holds it and no drill of it with a chest stands"
+      .. "): "
+      .. (need.no_pull and "asked for by hand" or "no store holds it and no drill of it with a chest stands")
   )
   local r = queues.start_gather(cid, need.item, deficit, nil, true)
   if r.error then
@@ -338,6 +300,10 @@ local function ensure_smelted(c, t, need, held)
   -- (arms: any wait of it fails at once with its shortfall named -- task_pool_ensure_step.act --,
   -- a message its controller reads)
   if not need.arms and not Makers.working(c.entity.force, c.entity.surface, need.item) then
+    local refused, cause = fetch.refusal(t, need.item) -- (a place holds it, and a fight bars that place)
+    if refused then
+      return nil, refused, cause
+    end
     return nil, M.NO_MAKER_REASON .. need.item .. ": no place holds it and no machine of ours makes it now",
       step_cause.no_maker(need.item, need.count - held(need.item))
   end
@@ -373,9 +339,9 @@ end
 
 -- A hand-craftable item from the places holding it (see ensure_crafted): the kind to
 -- return, or nil to craft it (need.far set when a far place's pieces are crafted on the
--- spot).
+-- spot). While a plate of it is dead ("waits") a far place is walked to: the last plates are the restart's.
 local function craft_from_places(c, t, need, held, recipe, why)
-  local kind = from_places(c, t, need, held, why ~= "free")
+  local kind = from_places(c, t, need, held, why ~= "free" and why ~= "waits")
   -- (far only when what she holds free makes it at once -- its direct ingredients less
   -- other tasks' reservations: no walk for them either)
   if kind == "far" and crafts_at_hand(need, held, recipe) then
@@ -438,6 +404,25 @@ local function quiet_of(why)
   return (why == "far" or why == "far-part") and "far-part" or nil
 end
 
+-- Why: ammo of a plate with no living maker takes none of what the restart of one needs, and what the look
+-- before the step found beyond that another may have taken since (factorio-ai P25, P28).
+-- What: the refusal of a craft of such a need, whose places gave too little, and its cause -- a wait of its
+-- item, told as one: the rule's reason passes, the step is at no fault --, or nil: `keep` (her gun's own
+-- magazines and an empty turret's first load) while all its crafts take lies there beyond the restart.
+local function waits_refusal(c, cid, t, need, held, recipe)
+  local lack = need.count - held(need.item)
+  if not need.keep then
+    return Policy.refusal(need.item), step_cause.waited(need.item, lack)
+  end
+  local opts = { task = t, carried = need.carried }
+  local item, short = AtHand.short_of_restart(cid, c, need.item, math.ceil(lack / recipe.yield), opts)
+  if not item then
+    return nil
+  end
+  local told = M.ARMS_REASON .. item .. " (its last plates restart their dead maker)"
+  return told, step_cause.waited(item, short)
+end
+
 -- The crafts of `need` started -- for the shortfall only and no more than her room takes (a
 -- craft whose result does not fit stands still in her queue) -- or a short ingredient pushed
 -- first (plan_craft), or the wait for the crafts of others (Waits.craft_wait); the craft booked by
@@ -459,7 +444,8 @@ local function start_crafts(c, cid, t, need, held, inv, recipe, why)
     t.ctx.ensure_stack[#t.ctx.ensure_stack + 1] = push
     return "push"
   end
-  local waits = LeftCraft.making(cid, need.item) and "wait" or Waits.craft_wait(c, need)
+  local yields = t.steps[t.cursor].yields
+  local waits = LeftCraft.making(cid, need.item) and "wait" or Waits.craft_wait(c, need, yields)
   if waits then
     return waits
   end
@@ -484,7 +470,7 @@ end
 -- production's shortfall is booked for Python (hand_craft_policy.note). need.quiet:
 -- "far-part" -- the ingredients of a far piece (booked nowhere).
 -- no_pull: the step takes nothing from places.
--- @return string|nil kind, string|nil err
+-- @return string|nil kind, string|nil err, table|nil cause
 local function ensure_crafted(c, cid, t, need, held, inv, recipe)
   -- (need.quiet holds only "far-part": the rule's verdicts are judged afresh -- Python may
   -- tell new ones during a long step)
@@ -495,10 +481,11 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
       return kind
     end
   end
-  -- (from the places only: no hand craft of it now -- but her arms' own keep, bounded by it,
-  -- need.keep: the carry upkeep's top-up, P28)
-  if why == "waits" and not need.keep then
-    return nil, Policy.refusal(need.item)
+  if why == "waits" then
+    local refused, cause = waits_refusal(c, cid, t, need, held, recipe)
+    if refused then
+      return nil, refused, cause
+    end
   end
   if stock_refused(need, why) then
     return nil, M.STOCK_REASON .. need.item .. " (no place holds it and hand crafting is limited)"
@@ -514,6 +501,18 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
     return nil, "ensure_item: the " .. need.item .. " recipe is not unlocked yet and no " .. "place holds it"
   end
   return start_crafts(c, cid, t, need, held, inv, recipe, why)
+end
+
+-- Whether the need on top of `stack` is asked for by its own recipe tree: an open need below it has its item.
+-- A raw item got ahead (task_pool_ensure_ahead) is no part of a tree.
+local function loops(stack)
+  local top = stack[#stack]
+  for i = 1, top.ahead and 0 or #stack - 1 do
+    if stack[i].item == top.item then
+      return true
+    end
+  end
+  return false
 end
 
 -- Starts exactly ONE concrete action toward satisfying the need at the TOP of
@@ -538,7 +537,7 @@ function M.start_ensure_item_action(c, cid, t)
     return nil, "ensure_item: step.item (string) and step.count (number) required"
   end
   local inv = c.entity.get_main_inventory()
-  local held = held_counter(c, inv, t, need)
+  local held = Held.counter(c, inv, t, need)
   if held(need.item) >= need.count then
     -- (a build shortage it reported is over -- review: it stayed listed KEEP_TICKS; its
     -- own wait first, so that it does not count as one still waiting)
@@ -551,10 +550,8 @@ function M.start_ensure_item_action(c, cid, t)
     Stores.clear(cid, need.item)
     return "satisfied"
   end
-  for i = 1, #stack - 1 do
-    if stack[i].item == need.item then
-      return nil, "ensure_item: a recipe loop through " .. need.item
-    end
+  if loops(stack) then
+    return nil, "ensure_item: a recipe loop through " .. need.item
   end
   -- (room first, whatever the way to the item: a full inventory is no supply shortage, no dead
   -- maker and no poor patch)
@@ -585,7 +582,7 @@ function M.wait_over(c, t)
   if not need then
     return false
   end
-  local held = held_counter(c, c.entity.get_main_inventory(), t, need)
+  local held = Held.counter(c, c.entity.get_main_inventory(), t, need)
   if LeftCraft.making(t.cid, need.item) then
     return held(need.item) >= need.count
   end

@@ -16,10 +16,9 @@
 -- - nest(x, y) -> what the judge of the order for the nest there reckoned, asked once the order is answered:
 --   {ordered, units (the fight meets), turrets (of the backline), damage (of the units), seconds (the
 --   whole fight's, the worm technique's too once ordered), rounds (the guns' and the turrets'), why (no
---   damage or no seconds could be reckoned)}, or {why};
+--   damage or no seconds could be reckoned), technique (its kind once ordered)}, or {why};
 -- - phase() -> the open order's phase, or nil.
 local allies = require("commands.combat_allies")
-local answer = require("commands.combat_answer")
 local backline_rule = require("commands.nest_backline")
 local crowds = require("commands.nest_crowd")
 local gathering = require("commands.nest_gather")
@@ -27,7 +26,9 @@ local guard_need = require("commands.guard_need")
 local nest_book = require("commands.nest_book")
 local rule = require("commands.combat_engage_rule")
 local safety = require("commands.nest_safety")
+local seen_map = require("commands.seen_map")
 local strengths = require("commands.nest_strength")
+local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local units = require("commands.nest_units_judge")
 
@@ -91,7 +92,8 @@ function M.reckon(x, y)
     if not m.kit then
       return { why = "unarmed: #" .. m.cid }
     end
-    local group = answer.attackers(m.e, { x = x, y = y, spread = 0 }, m.nums)
+    local seen = seen_map.seen_units(m.e.surface, { x = x, y = y }, threat.WATCH)
+    local group = threat.group_from(m.e, seen, m.nums.by_name)
     if #group.units == 0 then
       return { why = string.format("no unit in sight at (%.0f,%.0f)", x, y) }
     end
@@ -113,17 +115,19 @@ local function turrets_beside(group, count, ammo)
   return turret and { count = count, turret = turret, on_turret = units.on_turret(turret) } or nil
 end
 
--- What the judge of the open `order` read: {parts, evo, near, beside, extra (the technique's seconds)}.
+-- What the judge of the open `order` read: {parts, evo, near, beside, technique (nil: none), extra (its
+-- seconds)}.
 local function read_of(order, group)
   local backline = order.backline
   local near = { live = order.near.live, booked = order.near.booked, names = order.near.names }
   near.strength, near.whole = strengths.of_order(order, order.evo), not order.in_parts
-  return { parts = order.parts, evo = order.evo, near = near, extra = (order.technique or {}).seconds or 0,
+  return { parts = order.parts, evo = order.evo, near = near, technique = order.technique,
+    kind = (order.technique or {}).kind, extra = (order.technique or {}).seconds or 0,
     beside = backline and turrets_beside(group, backline.count, backline.ammo) }
 end
 
--- The same of a refused order for the nest at (x, y), or nil: no nest there. (The guns alone where they win,
--- else beside the turrets that do: nest_safety's own order of the two.)
+-- The same of a refused order for the nest at (x, y), or nil: no nest there. (Beside the turrets its judge
+-- sizes, held or not: nest_safety takes the guns alone only where they are not held.)
 local function read_at(group, x, y)
   local e, ammo = group[1].e, group[1].kit.ammo
   local members = nest_book.members(e.surface.index, { x = x, y = y })
@@ -135,8 +139,7 @@ local function read_at(group, x, y)
   local near = crowds.near(e.surface, area)
   near.strength, near.whole = strengths.of(parts, evo), strengths.won(evo, e.surface, area)
   local turret = backline_rule.usable(group) and units.defenders(parts) > 0 and tools.turret(e.force, ammo)
-  local lose = turret and units.defenders_why(group, parts, evo, nil, near)
-  local count = lose and backline_rule.sized(group, parts, evo, turret, near) or nil
+  local count = turret and backline_rule.sized(group, parts, evo, turret, near) or nil
   return { parts = parts, evo = evo, near = near, extra = 0, beside = turrets_beside(group, count, ammo) }
 end
 
@@ -155,9 +158,9 @@ function M.nest(x, y)
   near = beside and backline_rule.grown(parts, near) or near -- (as its judge sized the backline)
   local count = units.fought(parts, near)
   local pack = pack_on(group, parts, evo, near, count, beside)
-  local seconds, unwon = safety.fight_seconds(group, parts, evo, near.strength)
+  local seconds, unwon = safety.fight_seconds(group, parts, evo, near.strength, read.technique)
   local out = { ordered = order ~= nil, units = count, turrets = pack.turrets, damage = pack.damage,
-    why = pack.why or unwon }
+    why = pack.why or unwon, technique = read.kind }
   if seconds then
     local _, fired = units.defenders_why(group, parts, evo, beside, near)
     out.seconds, out.rounds = seconds + read.extra, fired or 0

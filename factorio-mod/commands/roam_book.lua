@@ -36,8 +36,9 @@
 --   way(points)       -- that record of the points {x, y} given; way_add(way, x, y): one more point
 --   marked()          -- the booked groups that hold or refused base work, on every surface:
 --                        {{rec, marks}...} (roam_marks.of)
---   camps(si)         -- the camps on surface si, each {id, x, y, radius, units, names, looks, holds_work}:
---                        holds_work: the first step it holds, else one it refused (roam_marks.of)
+--   camps(si)         -- the camps on surface si, each {id, x, y, gap, radius, units, names, looks,
+--                        holds_work}: gap: cleared_tally.gap; holds_work: the first step it holds, else one
+--                        it refused (roam_marks.of)
 --   camp_at(si, p)    -- the camp whose danger holds point `p`, the nearest centre of those, or nil
 --                        (camps_near(si, box), camp_among(near, p): as at's groups_near, group_among)
 --   fight(si, at, on) -- the camp `at` names (its `id`, an order's camp; else its place: camp_at)
@@ -50,10 +51,12 @@
 --   camp_with(unit)   -- the id of the camp that books the unit `unit`, or nil
 --   joined(id, group) -- the units of `group` that stand in the danger of the camp of that id are its
 --                        members: what a companion fled from there (nest_clear.fled)
---   met_on(si, from, camp) -- the unit counts by name and their total, each unit once, of every camp and
---                        every group on its way whose ground (centre and spread) comes within her watch
---                        of the leg from `from` to `camp`'s centre, `camp` among them: what her look
---                        will count on that walk and in that fight, whichever record holds it
+--   on_ways(at, froms, to) -- whether the ground of a group at `at` ({x, y, spread}) comes within a watch
+--                        of the place `to` ({x, y, spread}) or of a way there from one of `froms`
+--   met_by(si, froms, to, seen) -- the unit counts by name and their total, each living unit once, of every
+--                        camp and every group on its way so near (on_ways) and of the entities `seen` (nil:
+--                        none): whom those who go there meet, whichever record holds them;
+--                        met_on(si, from, to): whom one who goes there meets
 --   id_of(rec)        -- the record's id (given on first ask)
 --   camp_of(id)       -- the booked camp of that id, a row of `camps`, or nil: none, or no camp
 --   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
@@ -219,6 +222,11 @@ local function along(rec, at, way, reach)
   return false
 end
 
+-- Whether the record `rec` is `except`, a record or a test of one.
+local function passed(rec, except)
+  return type(except) == "function" and except(rec) or rec == except
+end
+
 M.leg_tests = 0 -- (the legs tested so far: the cost of the walk checks, read by the tests)
 
 function M.in_sight_along(si, way, margin, except)
@@ -226,10 +234,9 @@ function M.in_sight_along(si, way, margin, except)
     local rec = book()[i]
     local sight, at = (rec.sight or 0) + margin, centre(rec)
     local reach = (rec.spread or 0) + sight
-    local boxed = at.x >= way.x1 - reach and at.x <= way.x2 + reach and at.y >= way.y1 - reach
-      and at.y <= way.y2 + reach
-    local skip = type(except) == "function" and except(rec) or rec == except
-    if boxed and not skip and rec.si == si and live(rec) and along(rec, at, way, sight) then
+    local boxed = rec.si == si and at.x >= way.x1 - reach and at.x <= way.x2 + reach
+      and at.y >= way.y1 - reach and at.y <= way.y2 + reach
+    if boxed and live(rec) and not passed(rec, except) and along(rec, at, way, sight) then
       return rec
     end
   end
@@ -272,15 +279,29 @@ function M.camp_at(si, p)
   return M.camp_among(M.camps_near(si, point_box(p)), p)
 end
 
-function M.met_on(si, from, camp)
+function M.on_ways(at, froms, to)
+  local reach = threat.WATCH + (at.spread or 0)
+  for _, from in ipairs(froms) do
+    if near_leg(at.x, at.y, from.x, from.y, to.x, to.y, reach) then
+      return true
+    end
+  end
+  return u.distance(at, to) <= reach + (to.spread or 0)
+end
+
+function M.met_by(si, froms, to, seen)
   local met = {}
   for _, rec in ipairs(book()) do
-    local reach, at = threat.WATCH + (rec.spread or 0), centre(rec)
-    if rec.si == si and live(rec) and near_leg(at.x, at.y, from.x, from.y, camp.x, camp.y, reach) then
+    local at = centre(rec)
+    if rec.si == si and live(rec) and M.on_ways({ x = at.x, y = at.y, spread = rec.spread }, froms, to) then
       met[#met + 1] = rec
     end
   end
-  return members.met(met)
+  return members.met(met, seen)
+end
+
+function M.met_on(si, from, to)
+  return M.met_by(si, { from }, to)
 end
 
 -- The camp `at` names on surface si: by its record's id (an order's camp), else the camp whose
@@ -566,16 +587,10 @@ end
 -- The booked camp `rec` as `camps` and `camp_of` tell it.
 local function row_of(rec)
   local first = marks.of(rec)[1]
-  return {
-    id = M.id_of(rec),
-    x = rec.x,
-    y = rec.y,
-    radius = rec.radius,
-    units = rec.units or 0,
-    names = rec.names or {},
-    looks = rec.looks,
-    holds_work = first and first.text,
-  }
+  members.tally(rec)
+  return { id = M.id_of(rec), x = rec.x, y = rec.y, gap = cleared_tally.gap(rec, rec.spread),
+    radius = rec.radius, units = rec.units or 0, names = rec.names or {}, looks = rec.looks,
+    holds_work = first and first.text }
 end
 
 function M.camps(si)

@@ -2,7 +2,8 @@
 -- how full its output is, and the priority of a burner's or a fuel chest's need --
 -- p = log2(target / max(1, t)), lowered by the output's fill: p' = 1 + (p - 1) x
 -- (1 - 0.9 x fill) (Zdendys: a production's shortage in TIME left, by its reciprocal;
--- products piling up need the supply less, a full output still leaves a little) --, and the one table
+-- products piling up need the supply less, a full output still leaves a little), a fuel that presses
+-- above every build (fuel_rank) --, and the one table
 -- of her stock's numbers: when it is short, what it is filled up to, the stack of a material that stays
 -- hers, and the most she holds of an item while she supplies nothing (P8).
 local F = require("commands.upkeep_feeds")
@@ -69,7 +70,10 @@ M.PLANT_DARK_S = 30
 
 -- a need with no more than this many seconds of fuel is a burner about to go dry: it gets
 -- coal even while another task awaits coal (upkeep_scan_tasks, task_pool_claims.short_of)
-M.URGENT_FUEL_S = 120
+M.URGENT_FUEL_S = 60
+-- the least rank of a fuel need that presses: a relocation's, the next above every build's
+-- (priority.BUILD_MAX)
+local PRESSING_P = priority.BASE.relocate
 
 -- Why: one rule decides which fuel comes before everything else, for the upkeep tasks and the
 -- coal fetch alike (priority.chore_below orders them). What: FIRST_PLANT for the plant's own
@@ -117,7 +121,7 @@ function M.dry_tick(n)
   return game.tick + math.floor(t * 60)
 end
 
--- Why: a hand-fed boiler's full slot lasts less than URGENT_FUEL_S, so its task always comes first; a
+-- Why: a hand-fed boiler's full slot lasts under two minutes and its task always comes first (P15); a
 -- coal round that gave way to each would go back to the plant after every store.
 -- What: whether the open fuel task `t` cannot wait for the round's next store: a burner about to go
 -- dry, or the plant dark or about to be (PLANT_DARK_S).
@@ -126,6 +130,13 @@ function M.cannot_wait(t)
     return t.dry_tick ~= nil and t.dry_tick <= game.tick + M.PLANT_DARK_S * 60
   end
   return t.comes_first == priority.FIRST_DRY or t.comes_first == priority.FIRST_DRY_YIELDS
+end
+
+-- Why: what feeds many boilers lasts little longer than URGENT_FUEL_S when full: measured by that alone it
+-- would press from its first burnt coal on and make her its stoker. What: whether `t` seconds of fuel against
+-- the need's own `target` press: about to go dry, and less than half of the target left.
+function M.presses(t, target)
+  return t <= math.min(M.URGENT_FUEL_S, target / 2)
 end
 
 -- The comes_first of a fetch serving the needs `short` (upkeep_batch.short_entry): FIRST_DRY
@@ -223,6 +234,11 @@ function M.plant_first(need, plant)
   return need
 end
 
+-- The priority `p` lowered by an output's fill.
+local function lowered(p, fill)
+  return 1 + (p - 1) * (1 - 0.9 * fill)
+end
+
 -- The priority of a need from its time left and target, lowered by an output's fill
 -- (nil: not short).
 function M.priority_of(t, target, fill)
@@ -230,10 +246,15 @@ function M.priority_of(t, target, fill)
     return nil
   end
   local p = math.log(target / math.max(1, t), 2)
-  if p <= 1 then
-    return nil
-  end
-  return 1 + (p - 1) * (1 - 0.9 * fill)
+  return p > 1 and lowered(p, fill) or nil
+end
+
+-- Why: fuel is ranked by the time left alone (factorio-ai P25), never by how much is missing: many coal
+-- short with minutes left kept the builds waiting. What: the rank of a fuel need (the round for them
+-- all: upkeep_fetch): priority_of, above every build while it `presses`, at least MIN_P.
+function M.fuel_rank(t, target, fill, presses)
+  local p = math.max(M.priority_of(t, target, 0) or M.MIN_P, presses and PRESSING_P or M.MIN_P)
+  return math.max(M.MIN_P, lowered(p, fill))
 end
 
 -- The share of its fuel slots' stacks a burner holds, 0 .. 1 (each slot by the fuel it
@@ -269,8 +290,7 @@ end
 -- fuel is low (fuel_low), or while `filling` (a fill that brought less than full goes
 -- on): {p, t, target, usage, fill, full = true}, or nil (no task: not measurable,
 -- needing no fuel now, not low, or its slot taking fewer than MIN_ROOM items). p from
--- its seconds left against min(target_s, a full slot), lowered by its output's fill,
--- at least MIN_P.
+-- its seconds left against min(target_s, a full slot), lowered by its output's fill (fuel_rank).
 function M.burner_need(e, target_s, fuel, filling)
   if M.no_need(e) then
     return nil
@@ -288,7 +308,7 @@ function M.burner_need(e, target_s, fuel, filling)
   end
   local target = math.min(target_s, full)
   local fill = M.output_fill(e)
-  local p = math.max(M.MIN_P, M.priority_of(t, target, fill) or M.MIN_P)
+  local p = M.fuel_rank(t, target, fill, M.presses(t, target))
   return { p = p, t = t, target = target, usage = usage, fill = fill, full = true }
 end
 
@@ -302,7 +322,7 @@ end
 -- (a fill that brought less goes on), it is filled up to CHEST_STACKS (missing_j, the
 -- joules missing): {p, t, target, usage, fill, into = the chest, missing_j}, or nil
 -- (fewer than MIN_ROOM items short of CHEST_STACKS). p from t against target =
--- min(target_s, what a full chest and theirs last), at least MIN_P.
+-- min(target_s, what a full chest and theirs last) (fuel_rank).
 function M.chest_need(group, target_s, fuel, filling)
   local proto = prototypes.item[fuel]
   if not proto or (proto.fuel_value or 0) <= 0 then
@@ -325,9 +345,8 @@ function M.chest_need(group, target_s, fuel, filling)
   if missing_j < M.MIN_ROOM * proto.fuel_value then
     return nil
   end
-  local p = M.priority_of(t, target, group.fill) or M.MIN_P
   return {
-    p = p,
+    p = M.fuel_rank(t, target, group.fill, M.presses(t, target)),
     t = t,
     target = target,
     usage = group.usage,

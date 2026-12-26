@@ -3,13 +3,13 @@
 -- Why: a hungry boiler a belt has reached is never fed by hand -- its belt's cause is repaired
 -- (P4, P15). The one exception is a base gone dark: no engine gives power and no coal comes, so
 -- the electric coal drills and the inserters that would bring the coal back stand too, and nothing
--- repairs itself. Then its boilers are fed by hand, wood first (there is always too much of it),
--- coal only without wood, until coal comes again. Its burner coal drills likewise: a coal line of
+-- repairs itself. Then its boilers are fed by hand with whatever burns and is had soonest
+-- (upkeep_dark_fuel), until coal comes again. Its burner coal drills likewise: a coal line of
 -- burner drills fed from its own belt never starts again once that belt ran empty, and the
 -- electric line replacing it needs plates the furnaces make only with coal -- what matters is
 -- that no coal comes, not the missing steam (Zdendys: a base gone dark without coal may pass
 -- the ban on hand feeding).
--- What: judge(c, cid, boilers, belt_fed) -- the one question, at one place: the plant a belt has
+-- What: judge(c, boilers, belt_fed) -- the one question, at one place: the plant a belt has
 -- reached (belt_fed; before that its boilers are hand-fed by the ordinary rule) is dark once no
 -- engine connected to an electric network holds steam (one on none counts not), for
 -- DARK_TICKS -- what a boiler holds does not count: one without water or cut off from the engines
@@ -19,11 +19,9 @@
 -- down and the inserter puts the coal in (a boiler has one fuel slot, base entities.lua
 -- fuel_inventory_size = 1, and a slot holding wood takes no coal) -- and the plant is dark again
 -- only after DARK_TICKS without power. While dark, every boiler of it that has water and holds no
--- fuel gets a small portion (PORTION_J) of what is there now: wood in her bag, wood in a place she
--- may take from, coal in her bag, coal in such a place, else a seen tree near the boiler, in no danger,
--- felled -- what the scan and her open tasks promised to the boilers before subtracted (need(c, cid, e,
--- promised): the boiler's need, its fuel and the step that gets it; a boiler whose task is open
--- keeps the need of that task). starved_drills(c, cid, boilers, belt_fed): the burner drills on
+-- fuel gets what upkeep_dark_fuel picks for it (need(c, cid, e, promised): the boiler's need, its fuel and
+-- the step that gets it; a boiler whose task is open keeps the need of that task).
+-- starved_drills(c, boilers, belt_fed): the burner drills on
 -- coal, fed so too after the boilers (ranked DRILL_P), nearest to the plant first, once no
 -- burner coal drill has worked onto a belt, no electric one has run on a network with power and
 -- no coal lay at a boiler's pickup for DARK_TICKS (the plant a belt has reached), until coal lies
@@ -32,17 +30,16 @@
 -- scan; one held off after a failure or in a danger is the scan's (upkeep_scan_burners.is_off,
 -- add) and a fight holds the task as any upkeep task's.
 -- status(cid): {began} for /fac_upkeep.
-local Free = require("commands.free_stock")
 local base_map = require("commands.base_map")
 local belt_contents = require("commands.belt_contents")
 local links = require("commands.machine_links")
-local Fetch = require("commands.task_pool_fetch")
-local wood_pick = require("commands.task_pool_wood_pick")
 local Logs = require("commands.upkeep_logs")
 local pos_key = require("commands.map_keys").pos_key
 local u = require("commands.init")
+local faults = require("commands.faults")
 local N = require("commands.upkeep_need")
 local Book = require("commands.upkeep_dark_book")
+local DarkFuel = require("commands.upkeep_dark_fuel")
 local attack_book = require("commands.attack_book")
 local priority = require("commands.priority")
 local kinds = require("commands.entity_kinds")
@@ -51,17 +48,13 @@ local M = {}
 
 -- the ticks without power before the plant counts as dark
 M.DARK_TICKS = 1800
--- one portion's energy: about 11 s of a boiler at its 1.8 MW (10 wood, 5 coal)
-M.PORTION_J = 2e7
--- how near a boiler a tree counts as wood to be had
-M.TREE_NEAR = 32
 -- a starved coal drill's rank: below a dark boiler's (upkeep_need.PLANT_P), above every other need
 M.DRILL_P = N.PLANT_P - 1
 -- its rank in an attack on her surface: below the arms (upkeep_carry.ARMS_PRIORITY, the turrets'
 -- ammo: the defence in an attack first, P28), above every build
 M.DRILL_ATTACK_P = priority.BASE.dismantle - 1
 local WATER_LOG_TICKS = 3600
-local WOOD, COAL, WATER, STEAM = "wood", "coal", "water", "steam"
+local COAL, WATER, STEAM = "coal", "water", "steam"
 
 -- Whether the burner `e` holds fuel or burns.
 local function fuelled(e)
@@ -121,7 +114,7 @@ end
 
 -- Whether no connected engine gives power while a boiler has water. No boiler with
 -- water: the pump's fault (told), no dark base.
-local function cold(c, cid, boilers)
+local function cold(c, boilers)
   if powered(c) then
     return false
   end
@@ -130,14 +123,14 @@ local function cold(c, cid, boilers)
       return true
     end
   end
-  Logs.log_once("dark", cid, "water", WATER_LOG_TICKS, "[ai-companion] [PLANT FAULT] no engine "
-    .. "gives power and no boiler holds water: the pump's repair, no dark base")
+  Logs.plant_fault("dark", c.entity.surface.index, "water", WATER_LOG_TICKS, "no engine gives power "
+    .. "and no boiler holds water: the pump's repair, no dark base")
   return false
 end
 
 -- The dark state of companion `c`'s plant (`boilers`: its surface's boilers), nil while it is
 -- not dark (module header); its begin and end logged.
-function M.judge(c, cid, boilers, belt_fed)
+function M.judge(c, boilers, belt_fed)
   local si = c.entity.surface.index
   local st = Book.of("dark", si)
   if st.on then
@@ -150,7 +143,7 @@ function M.judge(c, cid, boilers, belt_fed)
     Book.clear("dark", si)
     return nil
   end
-  if #boilers == 0 or not belt_reached(belt_fed, si) or not cold(c, cid, boilers) then
+  if #boilers == 0 or not belt_reached(belt_fed, si) or not cold(c, boilers) then
     st.since = nil
     return nil
   end
@@ -159,68 +152,20 @@ function M.judge(c, cid, boilers, belt_fed)
     return nil
   end
   st.on, st.began = true, game.tick
-  log("[ai-companion] [PLANT FAULT] the base is dark: no engine gives power -- its boilers fed "
-    .. "by hand, wood first, until coal comes on their belts")
+  faults.play_fault("the base is dark: no engine gives power -- its boilers fed by hand with whatever "
+    .. "burns, until coal comes on their belts", "plant")
   return st
-end
-
--- A portion of `item`: its count.
-local function portion(item)
-  return math.ceil(M.PORTION_J / prototypes.item[item].fuel_value)
-end
-
--- The fuel her open tasks `mine` still fetch from places for boilers (a first step that gets it
--- without mining), booked in `promised` once a scan: what of it is the task's own lies in her bag
--- already (free_stock.own_of).
-local function book_open(mine, promised)
-  promised.open_booked = true
-  for _, task_id in pairs(mine) do
-    local t = storage.tasks[task_id]
-    if t and t.status == "active" and #t.steps > 1 and t.steps[1].no_mine == "never" then
-      local fuel = t.steps[#t.steps]
-      local key = fuel.item .. "@place"
-      promised[key] = (promised[key] or 0) + fuel.count - Free.own_of(t, fuel.item)
-    end
-  end
-end
-
--- What a portion for the boiler `e` is now: item, count and the ensure_item step that gets it
--- (nil: she holds it), or nil (nothing to be had); `promised` (item -> count, from her bag, and
--- "item@place" -> count, from the places): what this scan gave the boilers before, booked (the
--- places' promises against all they hold together).
-local function fuel_now(c, cid, e, promised)
-  for _, item in ipairs({ WOOD, COAL }) do
-    local free = Free.free(cid, c, item) - (promised[item] or 0)
-    if free > 0 then
-      local count = math.min(free, portion(item))
-      promised[item] = (promised[item] or 0) + count
-      return item, count, nil
-    end
-    local from_places = (promised[item .. "@place"] or 0) + portion(item)
-    if from_places <= Fetch.held_in_places(c, item) then
-      promised[item .. "@place"] = from_places
-      local step = { type = "ensure_item", item = item, count = portion(item), no_mine = "never" }
-      return item, portion(item), step
-    end
-  end
-  if wood_pick.tree_within(e.surface, e.position, M.TREE_NEAR) then
-    return WOOD, portion(WOOD), { type = "ensure_item", item = WOOD, count = portion(WOOD) }
-  end
-  return nil
 end
 
 -- The need of a dark plant's boiler `e` that has water and holds no fuel, or of a coal drill of
 -- starved_drills holding none: its fuel (dark_fuel, portion) and the step that gets it (get; a
 -- boiler's ranked first by upkeep_need.plant_first); nil when it holds fuel, a boiler has no water
--- or no fuel is to be had (fuel_now's `promised`); the need of its open task kept as it is.
+-- or no fuel is to be had (upkeep_dark_fuel's `promised`); the need of its open task kept as it is.
 function M.need(c, cid, e, promised)
   if fuelled(e) or (e.type == "boiler" and e.get_fluid_count(WATER) <= 0) then
     return nil
   end
   local mine = (storage.upkeep.tasks or {})[cid] or {}
-  if not promised.open_booked then
-    book_open(mine, promised)
-  end
   local p = 0 -- (a boiler's: upkeep_need.plant_first)
   if e.type ~= "boiler" then
     p = attack_book.hot(e.surface.index) and M.DRILL_ATTACK_P or M.DRILL_P
@@ -230,11 +175,10 @@ function M.need(c, cid, e, promised)
     local fuel = open.steps[#open.steps]
     return { p = p, t = 0, fill = 0, dark_fuel = fuel.item, portion = fuel.count }
   end
-  local item, count, get = fuel_now(c, cid, e, promised)
+  local item, count, get = DarkFuel.pick(c, cid, promised)
   if not item then
-    Logs.log_once("dark", cid, "none", WATER_LOG_TICKS, "[ai-companion] [PLANT FAULT] the base is "
-      .. "dark and no wood or coal is to be had for a boiler or coal drill more: it is not started "
-      .. "by hand")
+    Logs.plant_fault("dark", e.surface.index, "none", WATER_LOG_TICKS, "the base is dark and nothing "
+      .. "that burns is to be had for a boiler or coal drill more: it is not started by hand")
     return nil
   end
   return { p = p, t = 0, fill = 0, dark_fuel = item, portion = count, get = get }
@@ -285,7 +229,7 @@ end
 
 -- The burner coal drills to be fed by hand (starved_drills in the module's head), nearest to the
 -- plant first; {} at every other time.
-function M.starved_drills(c, cid, boilers, belt_fed)
+function M.starved_drills(c, boilers, belt_fed)
   local si = c.entity.surface.index
   local st = Book.of("coal_gone", si)
   local drills, electric, working = coal_drills(c, boilers)
@@ -309,9 +253,8 @@ function M.starved_drills(c, cid, boilers, belt_fed)
     return {}
   end
   st.on, st.began = true, game.tick
-  Logs.log_once("dark", cid, "drills", WATER_LOG_TICKS, "[ai-companion] [PLANT FAULT] no coal "
-    .. "drill works and no coal comes: the burner coal drills fed by hand, wood first, until coal "
-    .. "comes on the boilers' belts")
+  Logs.plant_fault("dark", si, "drills", WATER_LOG_TICKS, "no coal drill works and no coal comes: the "
+    .. "burner coal drills fed by hand with whatever burns, until coal comes on the boilers' belts")
   return drills
 end
 

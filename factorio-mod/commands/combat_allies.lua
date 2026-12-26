@@ -1,51 +1,109 @@
--- The companions who fight a group together (factorio-ai docs/combat.md 3.4; P28, his words: the
+-- The companions who fight a group together (factorio-ai docs/combat.md 3.4, 7.5; P28, his words: the
 -- helpers are the predators -- neither fights nor flees alone while the other can help in time).
 --
 -- Why: a group one companion cannot kill above her reserve may fall to two; her flight from units
 -- that outrun her cannot succeed, while the other companion, armed and near, would have turned
--- the fight. The reckoning is the engage rule's (combat_engage_rule.killable: the group's rounds
--- at her gun's rate against the damage it does while they fall, nest_units_judge.group_damage),
--- with every helper's rate added.
+-- the fight. One verdict is given for both: two on one pack, each by her own health, armour and view,
+-- leave one of them alone in the fight the other called her to.
 -- What:
--- - wins(cid, e, group, kit, nums): the companions with whom she kills `group` and the seconds it
---   takes, or nil -- judged alone, nobody called (a guard asks it before she walks to a wave:
---   combat_errand);
--- - together(cid, e, group, kit, nums): whether she and the companions who reach the fight in time
---   kill `group` together (wins), and the seconds it takes -- a helper is another companion of the clearing
---   members' roles (nest_safety.members), armed (her rounds and rate: combat_arms.armed), in this
---   fight with her already or held by no fight, heal or clearing of her own (a call brings her from
---   any other work: combat_errand), whose run to her gun's range of the group's centre -- or of where it
---   fights the caller, its attack's reach beyond her: it comes to her, so the two side by side are both in
---   that fight from its first bite on -- ends before the caller alone falls to her reserve (the group's
---   damage a second against her health above it);
---   together: the helpers' rounds and hers cover the group's, the group's rounds at their rates
---   added, she alone takes its whole damage a second until the last helper arrives -- never more
---   than the fight's in all -- and a share (one of them all) of what is left after, each helper a
---   share of what is left at her own arrival, each staying above her reserve; when they
---   do, each helper is called to the fight (call) and true and the seconds are returned, else false;
--- - beside(e, group, kit, nums): the judge of a companion as the refuge of her flight from `group`: a
---   function of that companion's id, whether the two kill it once she is there -- from its first shot on,
---   each above her reserve; unarmed (no `kit`): whether the other kills it alone --, so a flight never
+-- - wins(cid, e, group, kit, nums): the fight (combat_pair_judge.winner) in which she kills `group` with the
+--   companions who come, or nil -- judged alone, nobody called. One who comes: another companion of the
+--   clearing members' roles (nest_safety.members), armed (her rounds and rate: combat_arms.armed), in this
+--   fight with her already, in flight from the same units with no armed turret of ours in that flight's reach
+--   (combat_haven.flees_from), on the same nest clearing (its own units aside before its fight), or held by
+--   no fight, heal or clearing of her own (a call brings her from any other work: combat_errand). None with
+--   whom this fight was given up, until fewer units are left of it;
+-- - together(cid, e, group, kit, nums): whether she fights `group` with them, and the seconds it takes: on
+--   the verdict that stands for the two (verdict), else on a new one (wins) -- won, each of them is called to
+--   the fight (call); lost, the one that stood ends for both (give_up). Given, looked up, kept and given up
+--   by one read of the two, whoever asks (combat_pair_judge.seen), it stands while no more units are upon
+--   them than it was given for, both are above their reserve -- or a flight would cost the one it is at
+--   more --, and the other is armed and in that fight, on her way to it or called to it a look ago: one who
+--   is not with her by then gives the fight up for both;
+-- - helps(cid, e, group, kit, nums): the fight with `group` she goes into for the companion it is at,
+--   {seconds, units, goal} (units and goal as shared's), or nil: called to that one's flight, she kills it
+--   beside her -- she comes on, whatever sees her on the way, though the other cannot wait for her in a fight
+--   (no verdict: that one flees on), and fights on when the pack turns to her;
+-- - turns(cid, e, group, kit, nums, caught): whether her flight ends in a fight beside the other: a verdict
+--   stands, or -- her flight `caught` (combat_engage_rule.caught) and dearer than the fight -- they win now;
+-- - shared(cid, e, group, kit, nums): what of `group` another companion needs her against: {units, goal},
+--   or nil. The units: those that hunt one in her flight (they see her and outrun her: P28, she fights
+--   them or stays with her, on a clearing too), else those the verdict that stands for her is on; the
+--   goal: the way there as a goal of the defence, nil where the other is no farther than her gun reaches;
+-- - beside(cid, e, group, kit, nums): the judge of a companion as the refuge of her flight from `group`: a
+--   function of that companion's id, whether the two kill it once she is there -- from its first shot on --;
+--   unarmed (no `kit`): whether the other kills it alone --, so a flight never
 --   leads a crowd onto a companion who falls to it too. The look's group carries it (`group.beside`), as
 --   its judge of a turret's place (combat_engage_rule.saves);
--- - meet(cid, e, group, other): the companion `other` she flees to (nil: none) called to that fight;
--- - call_of(cid): the fight companion `cid` is called to ({id, x, y, spread, deadline, help}: a
---   defend goal of combat_defend.goal), while its caller still fights it -- or flees from it to her -- and
---   its deadline (its seconds and her run, WALK_SLACK x, set at the first call) has not passed; else
---   nil, the call dropped; release(cid): her call dropped (she reached it with nothing left there).
--- storage.combat_help[cid] = {by, x, y, spread, deadline}
+-- - meet(cid, e, group, flight): in her `flight` from units that outrun her, no turret of ours in its reach,
+--   every armed companion who is free, can be there before the flight ends and with whom she would kill them
+--   called to her (whether one is): no verdict on a fight yet, one is given once that one is near enough;
+-- - call_of(cid): the fight `cid` was called to or called another to ({id, x, y, spread, deadline, help}: a
+--   defend goal of combat_defend.goal), while the other is in it or the call is new -- called to a flight,
+--   the other's place while she flees or fights --; else nil, the call dropped;
+-- - mate(cid): where the other of her call that stands is (call_of), or nil: she fights and flees round the
+--   units toward her;
+-- - release(cid): her calls dropped (she reached the place with nothing left there).
+-- storage.combat_help[cid] = {by, x, y, spread, deadline, tick, units, members, rate, flight, lost}: the call
+--   to her, to a `flight`, or with the verdict of the two -- till its deadline (WALK_SLACK x the last one's
+--   run and the fight's seconds, set at the first call; tick: when it was given; units: how many it was given
+--   for, `members` those units: the call is to this fight while one of them is upon the two; rate: their
+--   rounds a second), or, given up, the number of units it was `lost` with
 local u = require("commands.init")
 local arms = require("commands.combat_arms")
 local threat = require("commands.combat_threat")
 local safety = require("commands.nest_safety")
 local nest_clear = require("commands.nest_clear")
+local units_judge = require("commands.nest_units_judge")
 local rest = require("commands.combat_rest")
+local still = require("commands.combat_still")
+local flight_way = require("commands.combat_flight")
+local havens = require("commands.combat_haven")
+local judge = require("commands.combat_pair_judge")
+local cost = require("commands.combat_pair_cost")
 
 local M = {}
 
+-- Companion `cid` (body `e`) as a member of a fight (combat_pair_judge).
+local function member(cid, e, kit, nums)
+  return { cid = cid, e = e, kit = kit, nums = nums }
+end
+
+-- The calls within their deadline.
 local function calls()
   storage.combat_help = storage.combat_help or {}
+  for called, help in pairs(storage.combat_help) do
+    if game.tick > help.deadline then
+      storage.combat_help[called] = nil
+    end
+  end
   return storage.combat_help
+end
+
+-- The combat loop's record of companion `cid` (nil: idle).
+local function record(cid)
+  return storage.combat_loop and storage.combat_loop[cid]
+end
+
+-- The other one of the call `help` to `called` when `cid` is one of the two, else nil.
+local function partner(cid, called, help)
+  return called == cid and help.by or (help.by == cid and called) or nil
+end
+
+-- The call between `cid` and `other`, whoever made it, or nil.
+local function call_between(cid, other)
+  for called, help in pairs(calls()) do
+    if partner(cid, called, help) == other then
+      return help
+    end
+  end
+  return nil
+end
+
+-- The defend goal that leads to the fight of the companion `other`.
+local function goal_to(other, place, deadline)
+  return { id = "help:" .. other, x = place.x, y = place.y, spread = place.spread or 0, deadline = deadline,
+    help = true }
 end
 
 -- Whether the combat loop's record `rec` is a flight whose refuge is the companion `other`.
@@ -63,173 +121,334 @@ local function fights(rec, group)
   return false
 end
 
--- Whether member `cid` fights `group` beside `by` now or comes when called: shooting at it, in the fight
--- one of them called the other to (a standing call between the two), or fleeing to her, else held by
--- nothing of her own -- none of her loop's states but her steps aside (out of no rest:
--- combat_rest.under_way) or a walk to the base's defence (a call outranks it: combat_defend.goal) and no
--- nest clearing owning her (its order is the group's: combat_errand).
-local function comes(cid, by, group)
-  local rec = storage.combat_loop and storage.combat_loop[cid]
-  local mine, theirs = calls()[cid], calls()[by]
-  local linked = (mine and mine.by == by) or (theirs and theirs.by == cid)
-  if fights(rec, group) or (linked and rec and (rec.state == "engage" or flees_to(rec, by))) then
+-- Whether companion `other`, called to one fight with `cid`, is in it: fighting, or on her way there.
+local function in_it(other, cid)
+  local rec = record(other)
+  return rec ~= nil and (rec.state == "engage" or (rec.state == "defend" and rec.wave == "help:" .. cid))
+end
+
+-- Whether the call `help` was given no longer than a look ago: the one called has not answered it yet.
+local function is_new(help)
+  return help.tick ~= nil and game.tick - help.tick <= threat.LOOK_TICKS
+end
+
+-- Whether the call `help` is to the fight with the units of `read` (the common read of its two): one of those
+-- it was made for is upon them still -- by the units, for a camp that comes into the read moves its centre.
+local function same_fight(help, read)
+  return threat.any_of(help.members, read)
+end
+
+-- Whether what companion `cid` does in the loop leaves her free for another's fight with `group`: nothing but
+-- a flight from the same units with no turret of ours in its reach, her steps aside (out of no rest:
+-- combat_rest.under_way), a rest that heals nothing more or a walk to the base's defence (a call outranks
+-- it: combat_defend.goal).
+local function free_for(cid, group)
+  local rec = record(cid)
+  if rec == nil or rec.state == "defend" or rest.only_waits(rec, u.body(cid)) then
     return true
   end
-  local free = rec == nil or rec.state == "defend" or rec.state == "aside"
-  return free and not rest.under_way(rec) and not nest_clear.owns(cid)
+  return (rec.state == "aside" and not rest.under_way(rec))
+    or (havens.flees_from(rec, group) and not flight_way.to_a_turret(u.body(cid), rec.flight))
 end
 
--- The longest attack range of `group`'s units: how far from her they stand when they fight her.
-local function attack_reach(group)
-  local reach = 0
-  for _, one in ipairs(group.units) do
-    reach = math.max(reach, one.row and one.row.range or 0)
+-- Whether companion `cid`, held by no fight with the units of `read` yet, may go into it beside `by`: on the
+-- clearing they are both on, else held by nothing of her own (free_for) and no nest clearing owning her (its
+-- order is the group's: combat_errand).
+local function may_come(cid, by, read)
+  local rec, owned = record(cid), nest_clear.owns(cid)
+  -- (the clearing's own units before its fight: a flight from them begins that fight for all -- nest_clear)
+  local before = owned and not nest_clear.fighting(cid, false) and nest_clear.expected(cid, read)
+  if owned and (before or owned ~= nest_clear.owns(by)) then
+    return false
   end
-  return reach
+  return (owned and rec and rec.state == "clear") or free_for(cid, read)
 end
 
--- The seconds member `m` takes to bring her gun's range to the fight of `cid` (body `e`) with `group`
--- (module header: together), or nil when she cannot help her: unarmed, held by a fight, a heal or a
--- clearing of her own (comes), or on another surface.
-local function arrival(cid, m, e, group)
-  if not (m.kit and m.nums) or m.e.surface ~= e.surface or not comes(m.cid, cid, group) then
-    return nil
+-- Whether companion `cid` fights the units of `read`, the common read of the two, beside `by` now or comes
+-- when called: shooting at one, in the fight one of them called the other to, or free to go (may_come) --
+-- never into a fight the two gave up until fewer units are left of it.
+local function comes(cid, by, read)
+  local rec, help = record(cid), call_between(cid, by)
+  local called = help ~= nil and same_fight(help, read)
+  if called and help.lost then
+    return #read.units < help.lost and may_come(cid, by, read)
   end
-  local p = m.e.position
-  local far = math.min(u.distance(p, group), u.distance(p, e.position) + attack_reach(group))
-  return math.max(0, far - m.nums.range) / threat.run_speed(m.e) / 60
+  return fights(rec, read) or flees_to(rec, by) or (called and in_it(cid, by)) or may_come(cid, by, read)
 end
 
--- Each helper called to `group`'s fight by `cid` (module header); a standing call of the same
--- caller keeps its deadline.
-local function call(cid, helpers, group, seconds)
-  for _, h in ipairs(helpers) do
-    local kept = calls()[h.m.cid]
-    if not (kept and kept.by == cid and game.tick <= kept.deadline) then
-      local ticks = math.ceil(threat.WALK_SLACK * (h.arrive + seconds) * 60)
-      local deadline = game.tick + ticks
-      calls()[h.m.cid] =
-        { by = cid, x = group.x, y = group.y, spread = group.spread or 0, deadline = deadline }
-    end
-  end
-end
-
--- The companions who reach `group`'s fight before she alone falls to her reserve ({m, arrive}),
--- in their order.
-local function helpers_of(cid, e, group)
-  local alone, helpers = safety.spare_health(e) / group.dps, {}
+-- The armed companions who come to the fight of `me` (a member) with `group`.
+local function helpers_of(me, group)
+  local out = {}
   for _, m in ipairs(safety.members()) do
-    local arrive = m.cid ~= cid and arrival(cid, m, e, group)
-    if arrive and arrive < alone then
-      helpers[#helpers + 1] = { m = m, arrive = arrive }
+    local other = m.cid ~= me.cid and m.kit and m.nums and m.e.surface == me.e.surface
+    if other and comes(m.cid, me.cid, (judge.seen({ me, m }, group))) then
+      out[#out + 1] = m
     end
   end
-  return helpers
-end
-
--- The seconds she and `helpers` take to kill `group`, each staying above her reserve (module header:
--- together), or nil.
-local function reckoned(e, group, kit, nums, helpers)
-  local rate, rounds, last = nums.rate, kit.rounds, 0
-  for _, h in ipairs(helpers) do
-    rate, rounds, last = rate + h.m.nums.rate, rounds + h.m.kit.rounds, math.max(last, h.arrive)
-  end
-  if #helpers == 0 or group.rounds > rounds then
-    return nil
-  end
-  local seconds, share = group.rounds / rate, 1 / (#helpers + 1)
-  local total = safety.group_damage(group, seconds)
-  local alone = math.min(group.dps * last, total)
-  if alone + share * (total - alone) >= safety.spare_health(e) then
-    return nil
-  end
-  for _, h in ipairs(helpers) do
-    if share * math.max(0, total - group.dps * h.arrive) >= safety.spare_health(h.m.e) then
-      return nil
-    end
-  end
-  return seconds
-end
-
--- Whether `group` can be reckoned against her arms: she is armed, it is somewhere, hurts and can be hurt.
-local function weighed(group, kit, nums)
-  return kit and nums and group.x and not group.immune and (group.dps or 0) > 0
+  return out
 end
 
 function M.wins(cid, e, group, kit, nums)
-  if not weighed(group, kit, nums) then
+  if not (kit and nums and group.x) then
     return nil
   end
-  local helpers = helpers_of(cid, e, group)
-  local seconds = reckoned(e, group, kit, nums, helpers)
-  return seconds and helpers, seconds
+  local me = member(cid, e, kit, nums)
+  return judge.winner(me, helpers_of(me, group), group)
 end
 
--- Whether member `m` alone kills the units of `group`, read by a companion with no gun, above her reserve.
-local function kills_alone(m, group)
-  local units = {}
-  for i, one in ipairs(group.units) do
-    units[i] = { entity = one.entity, row = m.nums.by_name[one.entity.name] or {}, distance = one.distance }
+-- Every other one of `fight`'s party (combat_pair_judge) called to it by `cid`, the last of them there in
+-- `run` seconds; a standing call between the two keeps its deadline. `flight`: to her flight, not to a fight
+-- taken.
+local function call(cid, fight, run, flight)
+  local group, ticks = fight.group, math.ceil(threat.WALK_SLACK * (run + fight.seconds) * 60)
+  for _, m in ipairs(fight.party) do
+    if m.cid ~= cid then
+      local kept = call_between(cid, m.cid)
+      if calls()[cid] == kept then
+        calls()[cid] = nil -- (one call for the two)
+      end
+      calls()[m.cid] = { by = cid, x = group.x, y = group.y, spread = group.spread or 0,
+        deadline = kept and not kept.lost and kept.deadline or game.tick + ticks,
+        tick = game.tick, units = #group.units, members = threat.entities_of(group.units),
+        rate = group.rounds / fight.seconds, flight = flight }
+    end
   end
-  local foes = threat.group_of(units, 0)
-  return not foes.immune and foes.rounds <= m.kit.rounds
-    and safety.group_damage(foes, foes.rounds / m.nums.rate) < safety.spare_health(m.e)
 end
 
--- The member `other` as her helper there from the first shot on, or nil: unarmed or gone.
-local function there(other)
+-- The armed member `other`, or nil: unarmed or gone.
+local function armed_member(other)
   for _, m in ipairs(safety.members()) do
     if m.cid == other and m.kit and m.nums then
-      return { m = m, arrive = 0 }
+      return m
     end
   end
   return nil
 end
 
-function M.beside(e, group, kit, nums)
+-- The units of `read` as the body `e` sees them, by the numbers `nums`.
+local function as_seen_by(e, read, nums)
+  return threat.group_from(e, threat.entities_of(read.units), nums.by_name)
+end
+
+-- The fight of member `m` alone with the units of `group`, read by a companion with no gun, when she kills
+-- them above her reserve; or nil.
+local function alone(m, group)
+  local read = as_seen_by(m.e, group, m.nums)
+  local kills, seconds = units_judge.killable(m.e, read, m.kit, m.nums)
+  return kills and { party = { m }, group = read, seconds = seconds } or nil
+end
+
+-- The fight with `group` of `cid` (unarmed with no `kit`) and the member `helper` beside her when it is won,
+-- or nil.
+local function fight_beside(cid, e, group, kit, nums, helper)
+  if not kit then
+    return alone(helper, group)
+  end
+  return judge.beside(member(cid, e, kit, nums), helper, group)
+end
+
+function M.beside(cid, e, group, kit, nums)
   return function(other)
-    local helper = there(other)
-    if not helper then
-      return false
-    elseif not kit then
-      return kills_alone(helper.m, group)
-    end
-    return weighed(group, kit, nums) and reckoned(e, group, kit, nums, { helper }) ~= nil
+    local helper = armed_member(other)
+    return helper ~= nil and fight_beside(cid, e, group, kit, nums, helper) ~= nil
   end
 end
 
-function M.meet(cid, e, group, other)
-  local kit, nums = arms.armed(e)
-  local helper = kit and other and there(other)
-  local seconds = helper and weighed(group, kit, nums) and reckoned(e, group, kit, nums, { helper })
-  if seconds then
-    helper.arrive = u.distance(e.position, helper.m.e.position) / threat.run_speed(e) / 60 -- (her run to her)
-    call(cid, { helper }, group, seconds)
+function M.meet(cid, e, group, flight)
+  if not flight_way.faster(e, group) or flight_way.to_a_turret(e, flight) then
+    return false
   end
+  local kit, nums = arms.armed(e)
+  local called = false
+  for _, helper in ipairs(helpers_of(member(cid, e, kit, nums), group)) do
+    local run = u.distance(e.position, helper.e.position) / threat.run_speed(helper.e) -- (ticks)
+    local fight = game.tick + run <= record(cid).deadline and fight_beside(cid, e, group, kit, nums, helper)
+    if fight and fight.group.x then
+      call(cid, fight, run / 60, true)
+      called = true
+    end
+  end
+  return called
+end
+
+-- The calls to a fight (none to a flight: no verdict was given) between `me` (a member) and another armed one
+-- that are to the fight with `group` now: {help, party, read, front} each -- `party` the two, `read` their
+-- common one, `front` the member it is at (combat_pair_judge.seen) --, to its place from now on, given up or
+-- not: it goes where the units go.
+local function shared_fights(me, group)
+  local out = {}
+  for called, help in pairs(calls()) do
+    local other = not help.flight and partner(me.cid, called, help)
+    local helper = other and armed_member(other)
+    local party = helper and { me, helper }
+    local read, front = nil, nil
+    if party then
+      read, front = judge.seen(party, group)
+    end
+    if read and same_fight(help, read) then
+      help.x, help.y, help.spread = read.x, read.y, read.spread
+      out[#out + 1] = { help = help, party = party, read = read, front = front }
+    end
+  end
+  return out
+end
+
+-- The fight of the call `help` given up for both its companions, `read` upon them now.
+local function give_up(help, read)
+  help.lost = math.min(help.lost or math.huge, help.units or math.huge, #read.units)
+end
+
+-- Whether the verdict of `fight` (shared_fights) still holds, the same for each of the two (module header:
+-- together).
+local function holds(fight)
+  local help, read, front = fight.help, fight.read, fight.front
+  if #read.units > (help.units or 0) then
+    return false
+  end
+  local spare = math.huge
+  for _, m in ipairs(fight.party) do
+    spare = math.min(spare, safety.spare_health(m.e))
+  end
+  return spare > 0 or judge.dearer(front, read, cost.damage(front, read, read.rounds / help.rate, 0))
+end
+
+-- The verdict that stands for `me` (a member) in the fight with `group` (one of shared_fights; module header:
+-- together), or nil; given up when the other is not in it with her.
+local function verdict(me, group)
+  for _, fight in ipairs(shared_fights(me, group)) do
+    local help, other, read = fight.help, fight.party[2].cid, fight.read
+    if not help.lost then
+      if not (in_it(other, me.cid) or (is_new(help) and comes(other, me.cid, read))) then
+        give_up(help, read)
+      elseif holds(fight) then
+        return fight
+      end
+    end
+  end
+  return nil
 end
 
 function M.together(cid, e, group, kit, nums)
-  local helpers, seconds = M.wins(cid, e, group, kit, nums)
-  if not helpers then
+  if not (kit and nums) then
     return false
   end
-  call(cid, helpers, group, seconds)
-  return true, seconds
+  local me = member(cid, e, kit, nums)
+  local stands = verdict(me, group)
+  if stands then
+    return true, stands.read.rounds / stands.help.rate
+  end
+  local fight = M.wins(cid, e, group, kit, nums)
+  if not fight then
+    for _, lost in ipairs(shared_fights(me, group)) do
+      give_up(lost.help, lost.read)
+    end
+    return false
+  end
+  call(cid, fight, fight.last)
+  return true, fight.seconds
+end
+
+-- The call between `cid` and another that stands (module header: call_of) and that other, or nil; one that
+-- does not is dropped.
+local function standing(cid)
+  for called, help in pairs(calls()) do
+    local other = partner(cid, called, help)
+    if other and not help.lost then
+      local rec = record(other)
+      local flees = help.flight and rec ~= nil and rec.state == "flee"
+      if flees or in_it(other, cid) or is_new(help) then
+        return help, other
+      end
+      calls()[called] = nil
+    end
+  end
+  return nil
+end
+
+function M.helps(cid, e, group, kit, nums)
+  local help, other = standing(cid)
+  local helper = help and help.flight and kit and nums and armed_member(other)
+  local fight = helper and fight_beside(cid, e, group, kit, nums, helper)
+  local rec = record(cid)
+  local goes_on = rec ~= nil and rec.state == "engage" and rec.why == "helps"
+  if not fight or (fight.front == cid and not goes_on) then
+    return nil
+  end
+  return { seconds = fight.seconds, units = as_seen_by(e, fight.group, nums), goal = M.call_of(cid) }
+end
+
+function M.turns(cid, e, group, kit, nums, caught)
+  if not (kit and nums) or #group.units == 0 then
+    return false
+  elseif verdict(member(cid, e, kit, nums), group) then
+    return true
+  end
+  local fight = caught and M.wins(cid, e, group, kit, nums)
+  return fight ~= nil and fight ~= false and fight.life
+end
+
+-- The units of `group` that see the body `prey` and outrun it, as `cid`'s own read (nil: none).
+local function after(prey, group)
+  local by_entity, hers = {}, {}
+  for _, one in ipairs(group.units) do
+    by_entity[one.entity] = one
+  end
+  local read = threat.group_from(prey, threat.entities_of(group.units))
+  if flight_way.escapes(prey, read) then
+    return nil
+  end
+  for i, one in ipairs(still.seen_by(prey, read.units)) do
+    hers[i] = by_entity[one.entity]
+  end
+  return #hers > 0 and threat.group_of(hers, 0) or nil
+end
+
+-- The units of `group` that hunt another companion in her flight, as one read, and that companion; or nil.
+local function hunters(cid, e, group)
+  for other, rec in pairs(storage.combat_loop or {}) do
+    local prey = other ~= cid and rec.state == "flee" and u.body(other)
+    local hers = prey and prey.surface == e.surface and after(prey, group)
+    if hers then
+      return hers, other
+    end
+  end
+  return nil
+end
+
+function M.shared(cid, e, group, kit, nums)
+  if not (kit and nums) or #group.units == 0 then
+    return nil
+  end
+  local units, other = hunters(cid, e, group)
+  if not units then
+    local fight = verdict(member(cid, e, kit, nums), group)
+    units, other = fight and as_seen_by(e, fight.read, nums), fight and fight.party[2].cid
+  end
+  if not units or u.distance(e.position, u.body(other).position) <= nums.range then
+    return units and { units = units }
+  end
+  local run = u.distance(e.position, units) / threat.run_speed(e)
+  return { units = units, goal = goal_to(other, units, game.tick + math.ceil(threat.WALK_SLACK * run)) }
 end
 
 function M.release(cid)
-  calls()[cid] = nil
+  for called, help in pairs(calls()) do
+    if partner(cid, called, help) then
+      calls()[called] = nil
+    end
+  end
 end
 
 function M.call_of(cid)
-  local help = calls()[cid]
-  local by = help and storage.combat_loop and storage.combat_loop[help.by]
-  if help and by and (by.state == "engage" or flees_to(by, cid)) and game.tick <= help.deadline then
-    return { id = "help:" .. help.by, x = help.x, y = help.y, spread = help.spread, deadline = help.deadline,
-      help = true }
-  end
-  calls()[cid] = nil
-  return nil
+  local help, other = standing(cid)
+  local body = help and help.flight and u.body(other)
+  return help and goal_to(other, body and body.position or help, help.deadline)
+end
+
+function M.mate(cid)
+  local _, other = standing(cid)
+  local body = other and u.body(other)
+  return body and body.position
 end
 
 return M

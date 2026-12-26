@@ -109,7 +109,7 @@ end
 
 -- What the task still lacks (what its step has got itself is its own already) reserved from what
 -- her inventory holds free.
-local function reserve(t, c)
+function M.reserve(t, c)
   for item, count in pairs((ledger.reserve_needs(t, c, Gathered.open_needs(t)))) do
     t.reserved[item] = (t.reserved[item] or 0) + count
     t.needs[item] = t.needs[item] > count and t.needs[item] - count or nil
@@ -133,7 +133,7 @@ local function reserve_all(ids, epoch_changed)
         storage.inv_count_cache[t.cid] = total
       end
       if changed[t.cid] or epoch_changed then
-        reserve(t, c)
+        M.reserve(t, c)
       end
     end
   end

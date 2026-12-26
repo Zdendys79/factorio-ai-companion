@@ -19,20 +19,29 @@
 --   her walk's arrival, so no waypoint is reached before it is walked to; then the sense it leads round
 --   the centre (1 or -1) and whether that is the long way: `side` asks for one sense, the shorter way
 --   taken once it leads in that sense too;
+-- - walked(backline, target): the circle a walk to `target` keeps off: the arc, or -- `target` behind it, as
+--   every stand is -- as much farther out as leaves `target` her arrival outside: her way to a stand comes no
+--   nearer the units' sight than she then stands; of a nest of several parts the circle off every one of them
+--   (backline.wide: nest_backline_line.site), left only for a last leg that keeps off them all;
 -- - route(backline, from, target, side): the places of that whole walk, `from` and `target` with them;
 -- - enters(e, route, skip): the first seen structure whose keep-off a leg of `route` enters for her body
 --   `e`, those of `skip` (unit -> true) aside, or nil; own_spawners(order): the order's own spawners as
 --   such a `skip` -- its backline stands inside their danger by design;
+-- - standing_worms(order): the records of the order's worms still standing;
+-- - crosses(order, e, goal): whether her straight walk to `goal` enters the keep-off of a danger in her sight
+--   but the order's own spawners': begun, her loop flees it at its next look;
+-- - safe_walk(order, e, goal): {walk = goal} where it enters none and she stands in no worm's reach now -- no
+--   work of hers but the worm's own fight goes on there --, else nil;
 -- - under_way(backline, leg, e, stand): whether her leg to leg.point, on her way to `stand`, goes on;
 -- - walk_to(order, cid, e, stand): her walk to `stand` by those waypoints, each kept until her walk to
 --   it ended or the leg to it would take her inside the arc (order.walking[cid]: one asked anew at every
 --   look drops its route each time). A waypoint or stand her walk to gave up, or ended short of, sends
 --   her the other way round, and no such waypoint is walked to again in the order; false and the walks'
---   own ends once both ways failed; third, as she turns, {points, lost}: the other way and the ticks the
---   failed walk took. A walk that has brought her no nearer along her way for STALL_TICKS of looks at it
---   without a break has failed too, told with its own state: to and fro at one place is no way;
--- - go(order, cid, e, stand): walk_to as the order's: the other way round refused where it enters a
---   danger, else the order's deadline moved on by it (it was reckoned by the shorter way);
+--   own ends once both ways failed; third, as she turns, the other way's points. A walk that has
+--   brought her no nearer along her way for STALL_TICKS of looks at it without a break has failed too, told
+--   with its own state: to and fro at one place is no way;
+-- - go(order, cid, e, stand): walk_to as the order's: the other way round refused where it enters
+--   a danger;
 -- - waits(order, cid, e, why): her stand while she waits for `why` (B1: every hold of the placing
 --   named), told once a cause (order.waits[cid], ended once she walks on);
 -- - held(order): what holds a member now, as nest_arrival.each's teller: for the order's end.
@@ -41,6 +50,7 @@ local command_args = require("commands.command_args")
 local flight_way = require("commands.combat_flight")
 local arrival = require("commands.nest_arrival")
 local geometry = require("commands.geometry")
+local nest_book = require("commands.nest_book")
 local still_line = require("commands.combat_still_line")
 local threat = require("commands.combat_threat")
 local walks = require("commands.walk")
@@ -60,6 +70,19 @@ end
 
 function M.place_stand(backline, e, spot)
   return M.stand(backline, e, spot, command_args.reach(e) - 0.5 - u.ARRIVE)
+end
+
+-- Whether the leg `from` -> `to` comes no nearer to any part of the nest than the units' sight asks (`wide`:
+-- nest_backline_line's), or than one of its ends stands; true with no parts told.
+local function off_parts(wide, from, to)
+  for _, part in ipairs(wide and wide.parts or {}) do
+    local keep = math.min(wide.clear, u.distance(part, from), u.distance(part, to))
+    local _, near2 = geometry.leg_share(part.x, part.y, from.x, from.y, to.x, to.y)
+    if math.sqrt(near2) < keep - ROUNDING then
+      return false
+    end
+  end
+  return true
 end
 
 -- The angle at `centre` between a place `distance` off it and where a line from there touches the
@@ -89,17 +112,24 @@ function M.toward(backline, from, target, side)
   local long = side ~= nil and side ~= sense
   if long then
     turn, sense = turn + side * 2 * math.pi, side
-  elseif nearest(centre, from, target) >= keep - ROUNDING then
+  elseif nearest(centre, from, target) >= keep - ROUNDING and off_parts(backline.wide, from, target) then
     return target, sense, false
   end
-  local most = tangent(keep, u.distance(centre, from)) + tangent(keep, out)
+  local rim = backline.wide and backline.radius or keep -- (between two places on the circle: all of it)
+  local most = tangent(rim, u.distance(centre, from)) + tangent(rim, out)
   return geometry.at_bearing(centre, out, mine + math.max(-most, math.min(most, turn))), sense, long
 end
 
+function M.walked(backline, target)
+  local centre, wide = backline.centre, backline.wide
+  local radius = math.max(backline.radius, u.distance(centre, target) - u.ARRIVE, wide and wide.radius or 0)
+  return { centre = centre, radius = radius, wide = wide }
+end
+
 function M.route(backline, from, target, side)
-  local route = { from }
+  local route, circle = { from }, M.walked(backline, target)
   repeat
-    local point, _, long = M.toward(backline, route[#route], target, side)
+    local point, _, long = M.toward(circle, route[#route], target, side)
     side = long and side or nil
     route[#route + 1] = point
   until point == target or #route > ROUTE_LEGS
@@ -122,6 +152,23 @@ function M.own_spawners(order)
     out[rec.unit] = rec.type ~= "turret" or nil
   end
   return out
+end
+
+function M.standing_worms(order)
+  local out = {}
+  for _, rec in ipairs(nest_book.worms_of(order.parts or {})) do
+    out[#out + 1] = order.units[rec.unit] and rec or nil
+  end
+  return out
+end
+
+function M.crosses(order, e, goal)
+  return flight_way.nest_on_leg(e, e.position, goal, M.own_spawners(order), true) ~= nil
+end
+
+function M.safe_walk(order, e, goal)
+  local stands_off = threat.off_worms(e, e.position, M.standing_worms(order))
+  return stands_off and not M.crosses(order, e, goal) and { walk = goal } or nil
 end
 
 -- Why the leg under way is over for good, `point` her next one: her walk to it was given up, or ended
@@ -200,7 +247,8 @@ end
 -- sense, last (it is the stand), since}; or nil and why both ways round failed.
 local function leg_to(backline, walking, cid, e)
   local stand, leg = walking.stand, walking.leg
-  local point, sense, long = M.toward(backline, e.position, stand, walking.side)
+  local circle = M.walked(backline, stand)
+  local point, sense, long = M.toward(circle, e.position, stand, walking.side)
   walking.side = long and walking.side or nil
   local why, failed_sense = barred(walking, cid, e, point, sense)
   if not why then
@@ -214,11 +262,10 @@ local function leg_to(backline, walking, cid, e)
     return leg_to(backline, walking, cid, e)
   end
   local last = point == stand
-  if not last and leg and not leg.last and M.under_way(backline, leg, e, stand) then
+  if not last and leg and not leg.last and M.under_way(circle, leg, e, stand) then
     return leg.point
   end
-  local goes_on = leg and u.distance(leg.point, point) < u.ARRIVE
-  walking.leg = { point = point, sense = sense, last = last, since = goes_on and leg.since or game.tick }
+  walking.leg = { point = point, sense = sense, last = last }
   return point
 end
 
@@ -246,7 +293,7 @@ function M.walk_to(order, cid, e, stand)
     order.waits[cid] = nil -- (she walks on)
   end
   begin(last, cid, e, { x = stand.x, y = stand.y })
-  local tried, leg = last.failed, last.leg
+  local tried = last.failed
   local point, why = leg_to(order.backline, last, cid, e)
   if not point then
     return false, why
@@ -254,28 +301,20 @@ function M.walk_to(order, cid, e, stand)
     return { walk = point }
   end
   local other = M.route(order.backline, e.position, last.stand, last.side)
-  return { walk = point }, nil, { points = other, lost = leg and game.tick - leg.since or 0 }
+  return { walk = point }, nil, other
 end
 
 function M.go(order, cid, e, stand)
-  local move, why, turned = M.walk_to(order, cid, e, stand)
-  if not turned then
+  local move, why, other = M.walk_to(order, cid, e, stand)
+  if not other then
     return move, why
   end
   local failed = order.walking[cid].failed
-  local rec = M.enters(e, turned.points, M.own_spawners(order))
+  local rec = M.enters(e, other, M.own_spawners(order))
   if rec then
     forget(order.walking[cid])
     local text = "%s; the other way round enters the reach of %s at (%.0f,%.0f)"
     return false, string.format(text, failed, rec.name, rec.x, rec.y)
-  end
-  local walking = order.walking[cid]
-  walking.longer = walking.longer or {}
-  local key = string.format("%.0f,%.0f", stand.x, stand.y)
-  if not walking.longer[key] then -- (once for a stand: a bound renewed at each try would be none)
-    walking.longer[key] = true
-    local run = walks.way_length(e.position, turned.points) / threat.run_speed(e)
-    order.deadline = order.deadline + turned.lost + math.ceil(threat.WALK_SLACK * run)
   end
   log(string.format("[ai-companion] backline: #%d goes the other way round: %s", cid, failed))
   return move

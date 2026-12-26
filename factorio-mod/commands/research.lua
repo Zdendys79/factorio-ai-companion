@@ -80,45 +80,57 @@ commands.add_command("fac_research_progress", nil, function(cmd)
   end)
 end)
 
+-- Why the technology `name` cannot stand in a research queue that holds the technologies `ahead`
+-- (name -> true) before it, or nil: it can.
+local function unqueueable(force, name, ahead)
+  local tech = force.technologies[name]
+  if not tech then
+    return "Not found"
+  end
+  if tech.researched then
+    return "Already done"
+  end
+  for _, p in pairs(tech.prerequisites) do
+    if not (p.researched or ahead[p.name]) then
+      return "Missing: " .. p.name
+    end
+  end
+  return nil
+end
+
+-- Why: research never stands still (factorio-ai P23), so the labs must have their next technology the tick
+-- one ends, not only once the controller's next cycle has set it. What: /fac_research_set <id> <technology>
+-- [<technology> ...] -- the first made the current research, the others the rest of the force's research
+-- queue in their order; nothing else stays in it (a technology left off keeps its progress).
+-- -> {researching, left = {name = why it is not in the queue}} or {error}: the first one cannot be
+-- researched.
 commands.add_command("fac_research_set", nil, function(cmd)
   u.safe_command(function()
     enemies.note_decision()
-    local args = u.parse_args("^(%S+)%s+(%S+)$", cmd.parameter)
-    local id, c = u.find_companion(args[1])
+    local words = u.words(cmd.parameter)
+    local id, c = u.find_companion(words[1] or "")
     if not id then
       u.not_found()
       return
     end
-    local force = c.entity.force
-    local tech = force.technologies[args[2]]
-    if not tech then
-      u.json_response({ id = id, error = "Not found" })
+    local force, first = c.entity.force, words[2] or ""
+    local refused = unqueueable(force, first, {})
+    if refused then
+      u.json_response({ id = id, error = refused })
       return
     end
-    if tech.researched then
-      u.json_response({ id = id, error = "Already done" })
-      return
-    end
-    for _, p in pairs(tech.prerequisites) do
-      if not p.researched then
-        u.json_response({ id = id, error = "Missing: " .. p.name })
-        return
-      end
-    end
-    -- (add_research appends to the BACK of the queue: behind a current research it only
-    -- queued, and a second call failed -- "still not the current research", smoke
-    -- smoke_full_1118p. The target goes to the queue's front; the rest keep their order
-    -- and a tech left off keeps its progress)
-    local queue = { args[2] }
-    for _, t in pairs(force.research_queue or {}) do
-      if t.name ~= args[2] then
-        queue[#queue + 1] = t.name
+    local queue, ahead, left = { first }, { [first] = true }, {}
+    for i = 3, #words do
+      local name = words[i]
+      left[name] = unqueueable(force, name, ahead)
+      if not (left[name] or ahead[name]) then
+        queue[#queue + 1], ahead[name] = name, true
       end
     end
     force.research_queue = queue
     local cur = force.current_research
-    if cur and cur.name == args[2] then
-      u.json_response({ id = id, researching = args[2] })
+    if cur and cur.name == first then
+      u.json_response({ id = id, researching = first, left = left })
     else
       u.json_response({ id = id, error = "Failed: current " .. (cur and cur.name or "none") })
     end
@@ -159,7 +171,7 @@ commands.add_command("fac_research_packs_used", nil, function(cmd)
     for i = 2, #words do
       local item = words[i]
       if not prototypes.item[item] then
-        u.json_response({ id = id, error = "Unknown item: " .. item })
+        u.error_response("Unknown item: " .. item, "research")
         return
       end
       packs[item] = quality_totals(stats, item)

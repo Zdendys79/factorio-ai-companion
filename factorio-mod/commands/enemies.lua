@@ -75,7 +75,7 @@ commands.add_command("fac_enemies", nil, function(cmd)
       return
     end
     if not MODES[mode] then
-      u.json_response({ error = "usage: /fac_enemies [normal|peaceful]" })
+      u.error_response("usage: /fac_enemies [normal|peaceful]")
       return
     end
     if storage.run_decided then

@@ -3,6 +3,7 @@
 -- filter splitter stays, parting one item from a mixed belt). A plan piece carries them
 -- (build_plan.lua: "splitter"); nothing sets a splitter that stands.
 
+local faults = require("commands.faults")
 local give_back = require("commands.give_back")
 
 local M = {}
@@ -53,7 +54,7 @@ end
 -- Set `s` on the splitter and read it back. nil when it holds, else the error (the splitter left
 -- as the game took it).
 local function set(splitter, s)
-  local ok, err = pcall(function()
+  local ok, err = faults.try("splitter_settings", "settings of " .. splitter.name, function()
     if s.filter then
       splitter.splitter_filter = { name = s.filter }
     end
@@ -67,10 +68,7 @@ local function set(splitter, s)
       )
     end
   end)
-  if ok then
-    return nil
-  end
-  return tostring(err)
+  return not ok and err or nil
 end
 
 -- Set `s` on the placed splitter and read it back. nil when it holds; else the splitter is
@@ -80,7 +78,7 @@ function M.apply(placed, s, char)
   if err == nil then
     return nil
   end
-  give_back.take_back(placed, char, "splitter settings on " .. placed.name .. " failed: " .. err)
+  give_back.take_back(placed, char, "splitter settings on " .. placed.name .. " not set")
   return "splitter not set: " .. err
 end
 

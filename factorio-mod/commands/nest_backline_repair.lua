@@ -1,6 +1,6 @@
 -- The backline's turrets repaired with repair packs (factorio-ai docs/combat.md 3.5; P28, his
 -- words: the backline's turrets, and any turrets of ours she relies on, are repaired before the
--- fight and after it -- a damaged turret is repaired before she picks it up).
+-- fight, continuously in it and after it -- a damaged turret is repaired before she picks it up).
 --
 -- Why: a turret the units damaged in one round falls sooner in the next, and one picked up damaged
 -- comes back into her inventory damaged. She repairs as a player does: the game's own repair by a
@@ -20,16 +20,23 @@
 -- - move(order, cid, e, turret): her move repairing `turret`, nil when none is due (no turret, one
 --   at its full health or given up, no pack on her: the kit asked for them): her walk to her
 --   reach of it, then the game's repair (her selection and repair_state) while she holds a pack;
---   a repair that restores nothing for STALL_LOOKS looks is a fault logged once and that turret
+--   a repair under which its health stands still for STALL_LOOKS looks is a fault logged once and that turret
 --   left as it is (order.unrepaired). Every pick-up of a turret asks it first: an order's
 --   (nest_backline_place.pickup) and the "remove" step's of one an order or a stand left
 --   (task_pool_remove: `order` its own table of the repair's two fields, repairing and unrepaired);
+-- - mend(order, e): in the fight: the game's repair of the nearest damaged turret of the order in her reach,
+--   beside whatever else she does (P28: repaired continuously) -- one under fire gains nothing for looks on
+--   end, so none is given up here; whether one was. Her selection has one owner a look: with a repair of
+--   her own move or a mining under way (a pick-up, a tree on a spot) it stays theirs;
 -- - pending(order): whether a backline turret below its full health waits for a repair (a member
 --   holds a pack): the backline phase ends only after it.
 local u = require("commands.init")
 local command_args = require("commands.command_args")
+local faults = require("commands.faults")
+local hand_mining = require("commands.hand_mining")
 local load = require("commands.nest_backline_load")
 local nearest = require("commands.nearest")
+local reservations = require("commands.reservations")
 local tools = require("commands.combat_tools")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
@@ -89,37 +96,30 @@ function M.damaged(order, e)
   end)
 end
 
--- Her repair of `turret` checked each time she is asked for her move: the health it gained since
--- then, a fault once it gained none for STALL_LOOKS looks; false when given up.
+-- Her repair of `turret` checked each time she is asked for her move: the turret's health
+-- since then, a fault once it stood unchanged for STALL_LOOKS looks; false when given up.
 local function progressing(order, cid, turret)
   order.repairing = order.repairing or {}
   local last = order.repairing[cid]
   -- (a repair a fight broke off, not asked for longer than a look: begun anew)
   local goes_on = last and last.turret == turret and game.tick - (last.asked or 0) <= threat.LOOK_TICKS
   if not goes_on then
-    last = { turret = turret, health = turret.health, gained = game.tick }
+    last = { turret = turret, health = turret.health, changed = game.tick }
     order.repairing[cid] = last
   end
   last.asked = game.tick
-  if turret.health > last.health then
-    last.health, last.gained = turret.health, game.tick
+    -- (one under fire may lose faster than she restores: her repair works on)
+  if turret.health ~= last.health then
+    last.health, last.changed = turret.health, game.tick
   end
-  if game.tick - last.gained < M.STALL_LOOKS * threat.LOOK_TICKS then
+  if game.tick - last.changed < M.STALL_LOOKS * threat.LOOK_TICKS then
     return true
   end
   order.unrepaired = order.unrepaired or {}
   order.unrepaired[turret.unit_number] = true
   order.repairing[cid] = nil
-  log(
-    string.format(
-      "[ai-companion] [FAULT] backline: #%d's repair of the turret at (%.1f,%.1f) restored nothing"
-        .. " in %d looks",
-      cid,
-      turret.position.x,
-      turret.position.y,
-      M.STALL_LOOKS
-    )
-  )
+  local text, p = "#%d's repair of the turret at (%.1f,%.1f) restored nothing in %d looks", turret.position
+  faults.play_fault(string.format(text, cid, p.x, p.y, M.STALL_LOOKS), "backline")
   return false
 end
 
@@ -130,6 +130,41 @@ function M.pending(order)
     end
   end
   return false
+end
+
+-- The game's own repair of `turret` by her body `e` begun, or gone on with.
+local function repairs(e, turret)
+  e.selected = turret
+  e.repair_state = { repairing = true, position = turret.position }
+end
+
+-- The nearest damaged turret of the order in the reach of her body `e`, or nil.
+local function worn_in_reach(order, e)
+  local due, reach = {}, command_args.reach(e) - 0.5
+  for _, rec in ipairs(order.placed) do
+    due[#due + 1] = worn(order, rec.turret) and rec.turret or nil
+  end
+  return nearest.closest_in(due, e.position, function(one)
+    return u.distance(e.position, one.position) <= reach
+  end)
+end
+
+function M.mend(order, e)
+  if not order.placed or tools.held(e, M.PACK) < 1 then
+    return false
+  end
+  local cid = reservations.cid_of(e)
+  local own = order.repairing and order.repairing[cid]
+  if own and own.asked == game.tick then
+    return true -- (her move's own repair, of this very look)
+  end
+  local turret = not hand_mining.mining(cid) and worn_in_reach(order, e) or nil
+  if turret then
+    repairs(e, turret)
+  elseif e.repair_state and e.repair_state.repairing then
+    e.repair_state = { repairing = false }
+  end
+  return turret ~= nil
 end
 
 function M.move(order, cid, e, turret)
@@ -143,8 +178,7 @@ function M.move(order, cid, e, turret)
   if not progressing(order, cid, turret) then
     return nil
   end
-  e.selected = turret
-  e.repair_state = { repairing = true, position = turret.position }
+  repairs(e, turret)
   return { stand = true }
 end
 

@@ -206,7 +206,7 @@ local function start_step(cid, c, task_id)
       step_start_walked = activity.walked(cid),
     }
   else
-    t.turn_due = nil -- (its turn taken: task_pool_pick.mark_turn_due)
+    task_book.end_turn(t)
     storage.active_step[cid] = {
       task_id = task_id,
       state = "acting",
@@ -270,6 +270,9 @@ local function dispatch(cid, c)
   while looks < WAVE_SKIPS do
     local task_id = pick.pick_next(cid, c, first, blocked)
     first = false
+    if looks == 0 and team.take_higher(cid, c, storage.tasks[task_id], ledger, pick.goes_before_own) then
+      task_id = pick.pick_next(cid, c, false, blocked)
+    end
     if task_id == pick.CONTROLLER then
       -- the controller's queued command starts now; its own queue holds the pool
       -- from here (busy_elsewhere / walking_queues)

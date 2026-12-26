@@ -12,6 +12,15 @@ local u = require("commands.init")
 
 local M = {}
 
+-- How many items the spilled entities `lying` hold.
+local function count_of(lying)
+  local count = 0
+  for _, item in pairs(lying) do
+    count = count + item.stack.count
+  end
+  return count
+end
+
 -- Hand `stack` to her. The returned number alone tells what she got: `stack` is not used up
 -- (all of it taken, its count stays as it was; only a spill lowers it to the rest), so a
 -- caller who passes a live slot empties the slot itself.
@@ -28,25 +37,23 @@ function M.give(entity, stack, position, tag, looted)
   if got >= count then
     return got
   end
-  stack.count = count - got
+  local rest, name = count - got, stack.name
+  stack.count = rest
   -- (no force: spilled items marked for deconstruction would call robots)
-  entity.surface.spill_item_stack {
+  local lying = entity.surface.spill_item_stack {
     position = position,
     stack = stack,
     enable_looted = looted,
     allow_belts = false,
     use_start_position_on_failure = true,
   }
-  u.log_error(
-    string.format(
-      "%d %s spilled at (%.1f,%.1f): her inventory is full",
-      count - got,
-      stack.name,
-      position.x,
-      position.y
-    ),
-    tag
-  )
+  local text = "%d %s spilled at (%.1f,%.1f): her inventory is full"
+  u.log_error(string.format(text, rest, name, position.x, position.y), tag)
+  local lost = rest - count_of(lying)
+  if lost > 0 then
+    text = "%d %s of the %d spilled at (%.1f,%.1f) lie nowhere: lost"
+    u.log_error(string.format(text, lost, name, rest, position.x, position.y), tag)
+  end
   return got
 end
 

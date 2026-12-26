@@ -61,12 +61,6 @@ M.BULK = {
   ["coal"] = true,
   ["landfill"] = true,
   ["transport-belt"] = true,
-  -- the reserves made ahead in thousands (P27, game rule 122): rails, substations, solar panels
-  -- and accumulators, the takers of the surplus steel
-  ["rail"] = true,
-  ["substation"] = true,
-  ["solar-panel"] = true,
-  ["accumulator"] = true,
 }
 -- where a surplus chest stands
 local SURPLUS_AT = { consumer = true, belt = true, central = true }

@@ -2,7 +2,8 @@
 -- look; the game takes a character's walking and shooting states afresh every tick).
 --   WALKS              -- the states whose walk is a walking queue (her flight, her walk aside, a
 --                         guard's errand, a clearing's walk), not a step
---   all()              -- every fighting companion's states renewed (on_tick)
+--   all()              -- every fighting companion's states renewed (on_tick), an error over one's told as a
+--                         fault, the others' renewed all the same
 --   renew(cid, e)      -- her shooting and stepping as the look decided
 local u = require("commands.init")
 local walks = require("commands.walk")
@@ -18,7 +19,7 @@ function M.all()
   for cid, rec in pairs(storage.combat_loop or {}) do
     local e = u.body(cid)
     if rec and e then
-      M.renew(cid, e)
+      u.guarded("combat_renew", M.renew, cid, e)
     end
   end
 end

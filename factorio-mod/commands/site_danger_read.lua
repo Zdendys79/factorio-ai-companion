@@ -32,12 +32,12 @@ commands.add_command("fac_site_danger", nil, function(cmd)
     local w = u.words(cmd.parameter)
     local margin = tonumber(w[1])
     if not (margin and margin >= 0) then
-      u.json_response({ error = "usage: /fac_site_danger <margin> <x,y> [<x,y> ...]" })
+      u.error_response("usage: /fac_site_danger <margin> <x,y> [<x,y> ...]")
       return
     end
     local tiles, points = tiles_of(w)
     if not tiles then
-      u.json_response({ error = "not a tile: " .. points })
+      u.error_response("not a tile: " .. points, "fac_site_danger")
       return
     end
     local whys, named = hold_refusal.site_dangers(game.surfaces[1].index, points, margin)

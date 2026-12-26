@@ -15,9 +15,9 @@
 --   caller's new one: from the first radius); `tested` counts this order's places; the nest's
 --   carried orders (`orders`) count on over a new key or centre, so a search its inputs restart
 --   again and again still ends;
--- - bound(search, count): the orders a whole search takes at most -- every place of every radius
---   from its first to its outer (nest_turret_spots.places_along) by BUDGET (B2: past it the search
---   ends as a refusal);
+-- - bound(search, count, passes): the orders a whole search takes at most -- every place of every
+--   radius from its first to its outer (nest_turret_spots.places_along), looked over `passes` times,
+--   by BUDGET (B2: past it the search ends as a refusal);
 -- - keep(search): the search carried on to the next order of its nest -- one per nest, so nests
 --   ordered in turn (the build's turn, a nest within reach off it) go on each with its own;
 --   forget(search): dropped (it found its arc or ran out); a search of a nest one of whose parts
@@ -69,10 +69,7 @@ end
 -- The kept search of the nest `parts`: the one sharing a part with them (a nest grown or moved
 -- keeps its search's orders under a new centre), every other such one dropped.
 local function shared(entries, parts)
-  local own = {}
-  for _, rec in ipairs(parts) do
-    own[rec.unit] = true
-  end
+  local own = nest_book.units_of(parts)
   local found
   for nest, search in pairs(entries) do
     for _, unit in ipairs(search.units) do
@@ -107,12 +104,12 @@ function M.resume(centre, parts, key, fresh)
   return fresh
 end
 
-function M.bound(search, count)
+function M.bound(search, count, passes)
   local places, radius = 0, search.first
   while true do
     places = places + spots.places_along(radius, count)
     if radius >= search.outer then
-      return math.ceil(places / M.BUDGET)
+      return math.ceil(passes * places / M.BUDGET)
     end
     radius = math.min(radius + spots.SPOT_GAP, search.outer)
   end

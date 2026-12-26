@@ -14,7 +14,11 @@
 --      up for it);
 --   3. every part ensured again, the whole count: what a removal did not give, and a
 --      part a later craft consumed (a burner drill's recipe takes a stone furnace);
---   4. the fill items ensured, optional (best effort, as the fills themselves: a fill
+--      -- and the magazines of the plan's gun turrets, as needed as the turrets: a turret with none kills
+--      nothing and falls to the first bite, so it is set down with them in her hand and loaded in the same
+--      act (the place step's `loads`: task_pool_place.lua); while their plate has no living maker they are
+--      made of what its restart leaves, as any empty turret's first load (`keep`: task_pool_ensure_item.lua);
+--   4. the other fill items ensured, optional (best effort, as the fills themselves: a fill
 --      item she cannot get leaves the build standing -- the inserts put in what she
 --      has; the task's step_errors say so);
 --   (before 5: the water under the pieces filled -- factorio-ai game rule 98 (e), as the
@@ -30,13 +34,12 @@
 --      task's step_errors say so) and the task goes on;
 --   (after 5: one rotate step per turn -- a standing building the new pieces join, turned toward
 --    them only once they all stand)
---   6. one insert step per fill, optional (a fill that fails leaves the build
+--   6. one insert step per fill but the turrets', optional (a fill that fails leaves the build
 --      standing; the task's step_errors say so) -- the fuel goes in only once the
 --      whole chain stands.
 -- A plan with "by_piece" (a turret group: the first turret shoots before the last is made)
 -- and no removals, turns, resource check or water under it is split piece by piece instead: for
--- each piece its part ensured, the piece placed, then its own fills ensured and inserted
--- (optional, as above).
+-- each piece its part and its magazines ensured, then the piece placed; the other fills at the end.
 -- The steps run one at a time, each competing in her queue by its priority; the next
 -- exists for her only once the one before it is done (task_pool.lua: the cursor).
 --
@@ -213,16 +216,12 @@ local function expand_refusal(plan, force, water, bad)
       .. plan.pieces[bad].entity
       .. ") on water the landfill cannot fill"
   end
-  local LANDFILL = landfill_tile.ITEM
-  if #water > 0 then
-    local recipe = force and force.recipes[LANDFILL]
-    if force and not (recipe and recipe.enabled) then
-      return "build plan: "
-        .. #water
-        .. " water tile(s) under the pieces and the "
-        .. LANDFILL
-        .. " recipe not unlocked yet"
-    end
+  if #water > 0 and force and not landfill_tile.open(force) then
+    return "build plan: "
+      .. #water
+      .. " water tile(s) under the pieces and the "
+      .. landfill_tile.ITEM
+      .. " recipe not unlocked yet"
   end
   return nil
 end
@@ -284,20 +283,38 @@ local function add_removals_and_parts(steps, plan, order, counts)
   end
 end
 
--- Stage 4: the fill items, optional.
-local function add_fill_items(steps, plan)
-  -- 4. the fill items
-  local fill_order, fill_counts = {}, {}
+-- The fills of `plan` in two lists: those of its gun turrets, each put in as its turret is set down, by the
+-- turret's piece ({[piece] = {{item, count}}}), and the others.
+local function fills_apart(plan)
+  local loads, others = {}, {}
   for _, f in ipairs(plan.fills or {}) do
-    if not fill_counts[f.item] then
-      fill_order[#fill_order + 1] = f.item
+    local loaded
+    for _, p in ipairs((prototypes.entity[f.entity] or {}).type == "ammo-turret" and plan.pieces or {}) do
+      loaded = loaded or p.entity == f.entity and p.x == f.x and p.y == f.y and p or nil
     end
-    fill_counts[f.item] = (fill_counts[f.item] or 0) + f.count
+    if loaded then
+      loads[loaded] = loads[loaded] or {}
+      table.insert(loads[loaded], { item = f.item, count = f.count })
+    else
+      others[#others + 1] = f
+    end
   end
-  -- (optional: a fill item that cannot be had must not fail the whole build before
-  -- anything is placed -- the fills are best effort)
-  for _, item in ipairs(fill_order) do
-    steps[#steps + 1] = { type = "ensure_item", item = item, count = fill_counts[item], optional = true }
+  return loads, others
+end
+
+-- The items of `fills` ({{item, count}}), each once in the whole count; `optional`: one that cannot be had
+-- must not fail the build before anything is placed; those not optional are its turrets' first loads.
+local function add_fill_items(steps, fills, optional)
+  local order, counts = {}, {}
+  for _, f in ipairs(fills) do
+    if not counts[f.item] then
+      order[#order + 1] = f.item
+    end
+    counts[f.item] = (counts[f.item] or 0) + f.count
+  end
+  for _, item in ipairs(order) do
+    steps[#steps + 1] = { type = "ensure_item", item = item, count = counts[item], optional = optional,
+      keep = not optional or nil }
   end
 end
 
@@ -320,8 +337,9 @@ local function add_recipe(steps, p)
   end
 end
 
--- Stage 5 for one group of belt_runs.group: a lay step, a replace step or a place step.
-local function add_group(steps, g)
+-- Stage 5 for one group of belt_runs.group: a lay step, a replace step or a place step; `loads`: what is put
+-- into the piece as it is set down (nil: nothing).
+local function add_group(steps, g, loads)
   if g.lay then
     local pieces = {}
     for i, p in ipairs(g.lay) do
@@ -352,6 +370,7 @@ local function add_group(steps, g)
     ug = p.ug,
     lanes = p.lanes,
     optional = p.optional or nil,
+    loads = loads,
     splitter = p.splitter,
     chest = p.chest_role and {
       role = p.chest_role,
@@ -364,18 +383,9 @@ local function add_group(steps, g)
   add_recipe(steps, p)
 end
 
--- Stage 5 and 6: the pieces in the plan's order, the turns, then the fills.
-local function add_pieces_and_fills(steps, plan)
-  -- (a run of two or more belt pieces, each following the last, is one lay step: laid
-  -- as she walks along, no build wait per piece -- belt_runs.lua, task_pool_lay.lua)
-  for _, g in ipairs(belt_runs.group(plan.pieces)) do
-    add_group(steps, g)
-  end
-  for _, turn in ipairs(plan.turns or {}) do
-    steps[#steps + 1] =
-      { type = "rotate", entity = turn.entity, x = turn.x, y = turn.y, dir = turn.dir, from = turn.from }
-  end
-  for _, f in ipairs(plan.fills or {}) do
+-- Stage 6: one insert step for each of `fills`.
+local function add_fills(steps, fills)
+  for _, f in ipairs(fills) do
     steps[#steps + 1] = {
       type = "insert",
       x = f.x,
@@ -388,22 +398,38 @@ local function add_pieces_and_fills(steps, plan)
   end
 end
 
--- The steps of a "by_piece" plan (this file's header): each piece's part, the piece, its fills.
-local function add_by_piece(steps, plan)
+-- Stage 5: the pieces in the plan's order, each with its `loads`, and the turns.
+local function add_pieces(steps, plan, loads)
+  -- (a run of two or more belt pieces, each following the last, is one lay step: laid
+  -- as she walks along, no build wait per piece -- belt_runs.lua, task_pool_lay.lua)
+  for _, g in ipairs(belt_runs.group(plan.pieces)) do
+    add_group(steps, g, g.piece and loads[g.piece])
+  end
+  for _, turn in ipairs(plan.turns or {}) do
+    steps[#steps + 1] =
+      { type = "rotate", entity = turn.entity, x = turn.x, y = turn.y, dir = turn.dir, from = turn.from }
+  end
+end
+
+-- The steps of a "by_piece" plan (this file's header): each piece's part, its `loads`, the piece.
+local function add_by_piece(steps, plan, loads)
   for _, p in ipairs(plan.pieces) do
     local item, n = placing_item(p.entity)
     steps[#steps + 1] = { type = "ensure_item", item = item, count = n }
-    add_group(steps, { piece = p })
-    for _, f in ipairs(plan.fills or {}) do
-      if f.x == p.x and f.y == p.y then
-        steps[#steps + 1] = { type = "ensure_item", item = f.item, count = f.count, optional = true }
-        steps[#steps + 1] = {
-          type = "insert", x = f.x, y = f.y, entity = f.entity, item = f.item, count = f.count,
-          optional = true,
-        }
-      end
+    add_fill_items(steps, loads[p] or {})
+    add_group(steps, { piece = p }, loads[p])
+  end
+end
+
+-- The `loads` of all the plan's pieces in one list.
+local function all_loads(plan, loads)
+  local all = {}
+  for _, p in ipairs(plan.pieces) do
+    for _, load in ipairs(loads[p] or {}) do
+      all[#all + 1] = load
     end
   end
+  return all
 end
 
 -- The task's steps of `plan` (this file's header), or nil plus the reason it is refused
@@ -427,17 +453,22 @@ function M.expand(plan, force, surface)
     return nil, refusal
   end
   local steps = {}
+  local loads, fills = fills_apart(plan)
   local whole = #(plan.removals or {}) > 0 or #(plan.turns or {}) > 0 or plan.resource or #water > 0
   if plan.by_piece and not whole then
-    add_by_piece(steps, plan)
+    add_by_piece(steps, plan, loads)
+    add_fill_items(steps, fills, true)
+    add_fills(steps, fills)
     return steps
   end
   local order, counts, given = part_counts(plan, water)
   add_short_parts(steps, plan, order, counts, given)
   add_removals_and_parts(steps, plan, order, counts)
-  add_fill_items(steps, plan)
+  add_fill_items(steps, all_loads(plan, loads))
+  add_fill_items(steps, fills, true)
   add_landfill(steps, water)
-  add_pieces_and_fills(steps, plan)
+  add_pieces(steps, plan, loads)
+  add_fills(steps, fills)
   return steps
 end
 

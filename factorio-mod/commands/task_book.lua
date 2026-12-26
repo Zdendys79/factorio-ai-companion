@@ -24,10 +24,16 @@
 -- A step that would walk her out of the base while she is called home is passed over
 -- (pass_over(task_id, t), told once a step, until it is taken_up): kept with its place, it may
 -- go to a partner meanwhile (passed_over: commands/team.lua, task_pool_ledger.movable).
+-- waits(t) -- whether `t` waits for one of these three: she can do no step of it now.
+-- waits_since(t) -- since when `t` waits for its turn: it was given, she acted on it last, or what it was
+-- parked for came; end_turn(t) -- its turn came: she acts on its step (the mark of its submitter is over:
+-- task_pool_pick.mark_turn_due); from the first such step on the task is begun (begun_tick(t): that step's
+-- tick, nil before it), and goes on before another of its rank (task_pool_pick.before_equal).
 -- storage.open_tasks = {[task_id] = true}; storage.ended_tasks = {first, last, ids = {[n] = task_id}},
 -- the ended submitted tasks still whole, in the order they ended. Both are made
 -- from storage.tasks at their first use.
 local priority = require("commands.priority")
+local R = require("commands.reservations")
 
 local M = {}
 
@@ -143,11 +149,19 @@ function M.forget_old()
   end
 end
 
+-- (what a held task claims of her stock is free for the tasks below it, and claimed again after:
+-- task_pool_claims -- they look at their needs anew)
 function M.hold(t, look, told)
+  if not t.wave_held then
+    R.look_again()
+  end
   t.wave_held, t.wave_look, t.wave_told = true, look, told
 end
 
 function M.release(t)
+  if t.wave_held then
+    R.look_again()
+  end
   t.wave_held, t.wave_look, t.wave_told = nil, nil, nil
 end
 
@@ -170,7 +184,22 @@ end
 function M.unpark(t)
   if t.parked then
     t.parked, t.wait_held_until = nil, nil
+    t.waits_from = game.tick
   end
+end
+
+function M.waits_since(t)
+  return t.waits_from or t.created_tick
+end
+
+function M.end_turn(t)
+  t.turn_due, t.turn_over_chores = nil, nil
+  t.waits_from = game.tick
+  t.begun_tick = t.begun_tick or game.tick
+end
+
+function M.begun_tick(t)
+  return t.begun_tick
 end
 
 function M.parked(t)
@@ -187,6 +216,12 @@ end
 
 function M.passed_over(t)
   return t.passed_over ~= nil and t.passed_over == t.cursor
+end
+
+-- Whether task `t` waits for something other than her hands: its items, or the end of what keeps her from
+-- its step (a wave, a camp, a call home).
+function M.waits(t)
+  return M.parked(t) or M.held(t) or M.passed_over(t)
 end
 
 -- Task `t` taken up, by a step's start or by another helper: neither parked nor passed over any more.

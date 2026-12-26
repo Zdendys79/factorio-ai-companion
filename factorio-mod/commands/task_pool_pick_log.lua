@@ -52,7 +52,7 @@ commands.add_command("fac_task_pool_pick_log", nil, function(cmd)
     elseif word == "off" then
       storage.task_pool_pick_log = nil
     elseif word ~= nil and word ~= "" then
-      u.json_response({ error = "usage: on|off" })
+      u.error_response("usage: on|off", "fac_task_pool_pick_log")
       return
     end
     u.json_response({ pick_log = M.enabled() })

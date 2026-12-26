@@ -135,7 +135,7 @@ local function submit(cfg, s, n, amount, item, swap)
     }
   -- (a dark base's portion she does not hold is got by the task itself: upkeep_dark_plant)
   -- (one that comes first is never ranked below a build whose turn is due:
-  -- task_pool_pick.below_due)
+  -- task_pool_pick.goes_after)
   local r = ledger.submit_task(s.cid, n.get and { n.get, step } or { step }, "upkeep", n.p, {
     comes_first = Need.comes_first(n),
     dry_tick = Need.dry_tick(n),
@@ -296,6 +296,25 @@ local function fetch(cfg, s)
   end
 end
 
+-- Why: before the first coal drill all the burners live on the wood she fells, and one filled full leaves the
+-- others out while it burns for an hour. What: while she has no batch of coal to give, each burner with no
+-- fuel task yet gets its part of her wood by what it burns (n.wood_part, upkeep_batch.choose): all last
+-- equally long.
+-- A boiler has none: it would take nearly all of it.
+local function share_wood(cfg, s)
+  if #s.needs == 0 or free_coal(cfg, s) >= cfg.MIN_BATCH then
+    return
+  end
+  local burnt = 0
+  for i = #s.needs, 1, -1 do
+    local n = s.needs[i]
+    if not s.mine[n.key] and not n.into and (n.usage or 0) > 0 and n.e.type ~= "boiler" then
+      burnt = burnt + n.usage
+      n.wood_part = n.usage / burnt -- (of what is left when its turn comes: the higher ones took theirs)
+    end
+  end
+end
+
 -- The scan's needs made into tasks. `s`: {cid, c, needs, fill (her filling book), mine
 -- (her open upkeep tasks by key), acting (task_id -> being acted on), claimed (the coal
 -- her other tasks claim, task_pool_claims.short_of), claimers (theirs, for lend), awaited
@@ -312,6 +331,7 @@ function M.run(cfg, s)
   -- waits
   -- the needs she has no free coal for (getting material, commands/upkeep_fetch.lua)
   s.short = {}
+  share_wood(cfg, s)
   for _, n in ipairs(s.needs) do
     if not s.mine[n.key] and not plant_capped(cfg, s, n) then
       if Part.open_count(s.mine) < cfg.MAX_TASKS then

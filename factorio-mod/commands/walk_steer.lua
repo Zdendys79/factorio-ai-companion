@@ -169,6 +169,17 @@ local function stalled(q, bound)
   return q.path ~= nil and (q.waypoint_stall_ticks or 0) >= bound
 end
 
+-- The normal movement toward her target: a step (none without a direction), counted when it is one of her
+-- last onto the goal's centre (their bound: stand_spot.walk_on).
+local function step_on(q, e, dir_to_target)
+  if dir_to_target then
+    walks.step(e, dir_to_target)
+  end
+  if q.onto_centre then
+    q.last_steps = (q.last_steps or 0) + 1
+  end
+end
+
 -- Her walking state this update, toward `dir_to_target` (nil: none).
 function M.steer(cid, q, e, dir_to_target)
   if walk_clearing.mining_in_reach(q, e) then
@@ -189,10 +200,7 @@ function M.steer(cid, q, e, dir_to_target)
     -- (each side twice, no more)
     start_bypass(q, e, dir_to_target)
   else
-    -- Normal movement toward target
-    if dir_to_target then
-      walks.step(e, dir_to_target)
-    end
+    step_on(q, e, dir_to_target)
   end
 end
 

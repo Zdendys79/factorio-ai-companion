@@ -3,7 +3,8 @@
 --
 -- Why: many jobs send her walking -- a fight, a task's step, a build, a gather, the controller --
 -- and only one walk runs at a time. Each asks for its walk here, named, so that every line about a
--- walk tells who set it, and a job that ends stops its own walk only.
+-- walk tells who set it, and a job that ends stops its own walks only. A walk whose job ended without
+-- stopping it is nobody's: it holds her from every other work for as long as she does not arrive.
 -- What:
 --   init()                    -- the walks' table made (a new game)
 --   get(cid)                  -- her walk now, nil when none runs
@@ -16,8 +17,10 @@
 --   last(walk)                -- the walk `walk` leads to in the end (itself, when it leads to none)
 --   stop(cid, e)              -- whatever walk runs ends
 --   drop(cid, walk, e)        -- the walk that runs ends only when it is `walk`
---   stop_of(cid, by, e)       -- the walk that runs ends only when the job `by` set it; whether none
---                                runs now
+--   stop_of(cid, job, e)      -- the walk that runs ends only when it is one of the job `job` (JOB_OF);
+--                                whether none runs now
+--   JOB_OF                    -- the job each setter's name belongs to: whatever ends that job stops
+--                                them all by it, so a new setter is named here
 --   step(e, direction)        -- her body steps that way until told otherwise
 --   still(e)                  -- her body stands; her walk is left as it is
 --   next_point(points, reached) -- the waypoint of the way `points` she walks to now: those before it
@@ -29,16 +32,38 @@
 --                                is noted anew at `position` when it holds no place yet or one more
 --                                than `tiles` from there; else since rec.since she has not moved. How
 --                                long that may last, and what follows, is her job's
--- stop, drop and stop_of stand her still when given her character `e`; without it her body is left to the
--- job that steers it next (a step of a fight, of a build), or she is gone.
+-- stop, drop and stop_of stand her still when given her character `e`, the felling of what stood in the
+-- walk's way (walk_clearing.lua) ended with it; without it her body is left to the job that steers it next
+-- (a step of a fight, of a build), or she is gone.
 -- storage.walking_queues[cid] = {target = {x, y} | follow_player = name, by = its setter, ...}: the
 -- options of a walk are its readers' (walk_*.lua, stand_spot.lua). Two of them say how it ends
 -- (walk_end.lua): `controller` -- the controller's own walk (move.lua alone sets it), its end told to
 -- the controller; `giveup_enabled` -- it is given up quickly once she covers no ground.
--- Every setter of a walk requires this module: it requires the mod's common helpers only.
+-- Every setter of a walk requires this module: it requires the mod's common helpers and the owner of her
+-- mining (which requires nothing) only.
+local hand_mining = require("commands.hand_mining")
 local u = require("commands.init")
 
 local M = {}
+
+M.JOB_OF = {
+  ["pool step"] = "step",
+  ["pool lay"] = "step",
+  ["pool fetch"] = "step",
+  ["build approach"] = "build",
+  ["build step-away"] = "build",
+  ["gather approach"] = "gather",
+  ["clearing"] = "clearing",
+  ["step off"] = "stand",
+  ["scout spiral"] = "charting",
+  ["guard post"] = "charting",
+  ["combat flight"] = "fight",
+  ["combat errand"] = "fight",
+  ["combat aside"] = "fight",
+  ["combat fault"] = "fight",
+  ["controller move"] = "controller",
+  ["controller follow"] = "controller",
+}
 
 function M.init()
   storage.walking_queues = storage.walking_queues or {}
@@ -80,8 +105,12 @@ function M.step(e, direction)
 end
 
 function M.stop(cid, e)
-  if storage.walking_queues then
+  local walk = M.get(cid)
+  if walk then
     storage.walking_queues[cid] = nil
+  end
+  if walk and walk.clearing_target and e then
+    hand_mining.stop(cid, e)
   end
   if e then
     M.still(e)
@@ -94,9 +123,9 @@ function M.drop(cid, walk, e)
   end
 end
 
-function M.stop_of(cid, by, e)
+function M.stop_of(cid, job, e)
   local walk = M.get(cid)
-  if walk and walk.by == by then
+  if walk and job and M.JOB_OF[walk.by or ""] == job then
     M.stop(cid, e)
   end
   return M.get(cid) == nil

@@ -7,12 +7,12 @@ local inserter_filter = require("commands.inserter_filter")
 local splitter_settings = require("commands.splitter_settings")
 local chest_roles = require("commands.chest_roles")
 local clearing = require("commands.clearing")
+local job_release = require("commands.job_release")
 local body_collision = require("commands.body_collision")
 local escape = require("commands.escape")
 local spots = require("commands.queues_build_spots")
 local piece_place = require("commands.piece_place")
 local piece_adopt = require("commands.piece_adopt")
-local walks = require("commands.walk")
 local step_cause = require("commands.step_cause")
 
 local M = {}
@@ -27,7 +27,6 @@ local function drifted_off(cid, c, q, reach)
   -- bounded, so something that keeps pushing her out of reach ends the build
   q.reapproach_count = (q.reapproach_count or 0) + 1
   if q.reapproach_count > spots.MAX_REAPPROACH then
-    walks.stop(cid)
     spots.fail(
       q,
       "cannot stay within reach of the build target (" .. q.position.x .. "," .. q.position.y .. ")",
@@ -37,7 +36,7 @@ local function drifted_off(cid, c, q, reach)
   end
   -- (a collision retry's clearing under way ends here: its walk, mining and target)
   if q.clear then
-    clearing.release(cid, c)
+    job_release.release(cid, c.entity, "build")
     q.clear = nil
   end
   spots.reapproach(cid, c, q, reach)
@@ -159,22 +158,32 @@ local function retry_clearing(cid, c, q, surf)
     end
     return
   end
-  clearing.release(cid, c) -- (its walk and mining end with it)
+  job_release.release(cid, c.entity, "build") -- (its walk and mining end with it)
   q.escape_checked = nil -- (she may stand elsewhere: the way out again)
   q.clear = nil
 end
 
--- The collision retries ran out: the build fails, what stands there logged with it and sent with
--- the failure, its cause naming a body on the footprint (Python: body_block.py).
-local function fail_collision(cid, c, q)
-  clearing.release(cid, c)
+-- The collision retries ran out: she steps off a footprint refused for her own body alone (the step-aways of
+-- own_body_blocks, one bound for both) and it is tried afresh; else the build fails, what stands there
+-- logged with it and sent with the failure, its cause naming a body on the footprint (Python:
+-- body_block.py).
+local function collision_stays(cid, c, q)
   local spot, cause = piece_place.refused_spot(c.entity, q.entity, q.position, q.direction)
+  local step_aways = q.self_collision_step_away_count or 0
+  if
+    cause.body == step_cause.HERS
+    and step_aways < spots.MAX_SELF_COLLISION_STEP_AWAY
+    and spots.step_off_footprint(cid, c, q, true)
+  then
+    log("[ai-companion] build queue: she steps off a refused footprint: " .. spot)
+    return
+  end
   u.log_error(
     string.format(
       "build queue: Cannot place %s -- after %d ticks of retries, step-aways made=%d",
       spot,
       game.tick - q.tick_start - spots.BUILD_TICKS,
-      q.self_collision_step_away_count or 0
+      step_aways
     ),
     "build_queue"
   )
@@ -182,7 +191,7 @@ local function fail_collision(cid, c, q)
 end
 
 -- Whether the piece cannot be placed now (a collision): retried in place with its footprint
--- cleared for 60 ticks, then failed. True when the tick ends. Asked before the placing's own
+-- cleared for 60 ticks, then collision_stays. True when the tick ends. Asked before the placing's own
 -- test (piece_place.put), because a passing thing on the footprint is no reason to fail a build.
 local function collides(cid, c, q, surf)
   if
@@ -200,7 +209,7 @@ local function collides(cid, c, q, surf)
   if game.tick < q.collision_retry_deadline then
     retry_clearing(cid, c, q, surf)
   else
-    fail_collision(cid, c, q)
+    collision_stays(cid, c, q)
   end
   return true
 end
@@ -235,7 +244,7 @@ end
 local function place(cid, c, q)
   -- (placeable now while the retry's clearing still works beside the box: it ends)
   if q.clear then
-    clearing.release(cid, c)
+    job_release.release(cid, c.entity, "build")
     q.clear = nil
   end
   local placed, err, cause = piece_place.put(c.entity, {

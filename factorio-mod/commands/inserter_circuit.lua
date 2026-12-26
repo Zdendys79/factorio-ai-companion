@@ -18,6 +18,7 @@
 -- inserter to inserter, only the limited ones with a condition (factorio-ai docs/sushi_mall.md).
 -- Every failure of either answers its own reason.
 local u = require("commands.init")
+local faults = require("commands.faults")
 local command_args = require("commands.command_args")
 local nearest = require("commands.nearest")
 
@@ -227,16 +228,11 @@ function M.wire(c, ix, iy, tx, ty, signal, comparator, constant, target_type)
     return { error = "Target " .. target.name .. " reads no contents" }
   end
   local belt = target.type == "transport-belt"
-  local ok, err = pcall(
-    wire_gate,
-    ins,
-    target,
-    belt,
-    { first_signal = sid, comparator = comparator, constant = constant }
-  )
+  local gate = { first_signal = sid, comparator = comparator, constant = constant }
+  local what = "inserter wire on " .. ins.name
+  local ok, err = faults.try("inserter_circuit", what, wire_gate, ins, target, belt, gate)
   if not ok then
-    u.log_error("inserter wire on " .. ins.name .. " raised: " .. tostring(err), "inserter_circuit")
-    return { error = "the wire raised: " .. tostring(err) }
+    return { error = "the wire raised: " .. err }
   end
   if err then
     return { error = err }
@@ -375,10 +371,9 @@ end
 -- own reason (each link read back after it is laid).
 function M.chain(c, links)
   for i, link in ipairs(links) do
-    local ok, why = pcall(lay_link, c, i, link)
+    local ok, why = faults.try("inserter_circuit", "inserter chain link " .. i, lay_link, c, i, link)
     if not ok then
-      u.log_error("inserter chain link " .. i .. " raised: " .. tostring(why), "inserter_circuit")
-      return { error = "link " .. i .. ": raised: " .. tostring(why) }
+      return { error = "link " .. i .. ": raised: " .. why }
     end
     if why then
       return { error = why }

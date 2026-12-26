@@ -1,29 +1,22 @@
 -- The one end and the one teardown of a task pool step (task_pool*.lua).
 --
--- Why: every state of a step ends the same way, and whoever drops a step halfway -- a cancel,
--- a task ended through the ledger, a fight's hold, an ensure step past its bound -- must stop
--- the same things it left running.
--- What:
---   fail_step   -- the step failed: the task's own failure handling, the active step released
+-- Why: every state of a step ends the same way, and whoever ends a step before it is done -- its
+-- failure, a cancel, a task ended through the ledger, a fight's hold, a better step, an ensure step
+-- past its bound -- must stop the same things it left running: a walk of its own nobody stops holds
+-- her from every other work.
+-- What (no other module empties storage.active_step):
+--   fail_step   -- the step failed: dropped, then the task's own failure handling
 --   finish_step -- the step is done: the cursor on, the task completed after its last step
 --   drop_step   -- the step given up halfway: her mining, its own walk, the hand gather or the
 --                  build it started stop
 --   release     -- what the step has her hands and feet do stops, the step itself goes on
 --   end_gather  -- her hand gather ended: its mining, its own walk
 local ledger = require("commands.task_pool_ledger")
-local clearing = require("commands.clearing")
+local job_release = require("commands.job_release")
 local queues = require("commands.queues")
-local walks = require("commands.walk")
+local u = require("commands.init")
 
 local M = {}
-
--- The step of `active` failed with `why`, in words, and its `cause` in fields (step_cause.lua; nil:
--- none known): the task's own failure handling (ledger.step_failed), the companion's active step
--- released.
-function M.fail_step(cid, active, why, cause)
-  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked, cause)
-  storage.active_step[cid] = nil
-end
 
 -- The step of `active` is done: its time recorded (step_ticks, keyed by the pre-increment
 -- cursor), what it moved (`result`, nil for a step that moves nothing: a fill's {inserted, item,
@@ -45,38 +38,10 @@ function M.finish_step(cid, active, t, step, result)
   end
 end
 
--- Whether the step of `active` has her mining (a build's clearing, a pick-up, a chop): dropped,
--- it must stop.
-local function holds_mining(active)
-  return active.state == "building"
-    or active.state == "removing"
-    or (active.state == "ensuring" and active.ensuring_kind == "chop")
-end
-
--- What a job of hers left running stops: her mining and the walk set as `by` (a clearing's of the job
--- too); `c` is nil when she is gone.
-local function end_job(cid, c, by)
-  if c then
-    clearing.release(cid, c, by)
-  else
-    walks.stop_of(cid, by)
-  end
-end
-
--- The setter's name of the step's own walk (commands/walk.lua), by its state; nil: it walks her not
--- itself.
-local STATE_WALKS = { walking = "pool step", laying = "pool lay" }
-local function own_walk(active)
-  if active.state == "ensuring" and active.ensuring_kind == "fetch_walk" then
-    return "pool fetch"
-  end
-  return STATE_WALKS[active.state]
-end
-
--- Her mining and the walk the step of `active` set stop; a walk of another job -- a fight that took
--- her -- goes on.
-function M.release(cid, c, active)
-  clearing.release(cid, c, own_walk(active))
+-- Her mining and the walks of her step stop, whatever its state; a walk of another job -- a fight that
+-- took her -- goes on. `c` is nil when she is gone.
+function M.release(cid, c)
+  job_release.release(cid, c and c.entity, "step")
 end
 
 -- Her hand gather ended (an ensuring step's with the step, any with a stop of all she does): the
@@ -89,12 +54,9 @@ function M.end_gather(cid, c)
     return false
   end
   g.state = "done"
-  end_job(cid, c, "gather approach")
+  job_release.release(cid, c and c.entity, "gather")
   return true
 end
-
--- the names a build sets its walks by (queues_build.lua, queues_build_spots.lua)
-local BUILD_WALKS = { "build approach", "build step-away" }
 
 -- The build a place step of task `t` started, ended: nothing is placed after it, and a piece it
 -- had already placed is recorded as the task's (t.placed: what to pick up again).
@@ -106,18 +68,14 @@ local function end_step_build(cid, c, t)
     ledger.record_piece(t, piece, st.adopted)
   end
   storage.build_queues[cid] = nil
-  for _, by in ipairs(BUILD_WALKS) do
-    walks.stop_of(cid, by, c and c.entity)
-  end
+  job_release.release(cid, c and c.entity, "build")
 end
 
 -- The active step dropped halfway: what it left running stops and the active step is released.
 -- `c` is nil when the companion is gone (only her queues are left to end), `t` when its task is.
 -- A craft queue a step started ends by itself.
 function M.drop_step(cid, c, active, t)
-  if holds_mining(active) or own_walk(active) then
-    end_job(cid, c, own_walk(active))
-  end
+  M.release(cid, c)
   if active.state == "ensuring" and active.ensuring_kind == "gather" then
     M.end_gather(cid, c)
   end
@@ -125,6 +83,13 @@ function M.drop_step(cid, c, active, t)
     end_step_build(cid, c, t)
   end
   storage.active_step[cid] = nil
+end
+
+-- The step of `active` failed with `why`, in words, and its `cause` in fields (step_cause.lua; nil:
+-- none known): dropped, then the task's own failure handling (ledger.step_failed).
+function M.fail_step(cid, active, why, cause)
+  M.drop_step(cid, { entity = u.body(cid) }, active, storage.tasks[active.task_id])
+  ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked, cause)
 end
 
 return M

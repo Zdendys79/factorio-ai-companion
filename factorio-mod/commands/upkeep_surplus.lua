@@ -11,8 +11,9 @@
 -- (controller_hold.lua, /fac_upkeep_hold: parts made ahead for a build of several steps, a build's
 -- fetched stock, owner "queue" the queued builds' claims) is none until its deadline.
 -- Where it goes, by chest role (chest_roles.lua): into the item's store while it has room; only with
--- every store of it full (or none) into a surplus chest of it at a consumer or a belt's start, else a
--- central one; the nearest within RADIUS in each rank; never a chest without a role, nor one marked the
+-- every store of it full (or none) into a surplus chest of it at a consumer or a belt's start, else --
+-- a material without a site of its own (P9: surplus_target.lua) -- a central one; the nearest within
+-- RADIUS in each rank; never a chest without a role, nor one marked the
 -- controller's own; with none of it with room within RADIUS, the best one anywhere on the
 -- surface (P8: a far chest is a valid target -- the put-away's growing priority decides
 -- when she walks there). With
@@ -34,7 +35,8 @@
 -- waits for one, logged, and its surplus chest is asked of Python -- P9: the ore's surplus
 -- chest with a furnace of its own at its plate's chain start (factorio-ai
 -- src/rl/ore_station_ops.py). Any surplus no target takes while her
--- inventory is at its floor (inventory_watch.FLOOR) goes into an emergency surplus chest the mod
+-- inventory is at its floor (inventory_watch.FLOOR) goes into a central chest of it that stands
+-- (surplus_target.central_for), else into an emergency surplus chest the mod
 -- places itself (upkeep_emergency.lua), its role set for the item, so the next put-away finds
 -- it. Nothing is discarded.
 -- A room request (upkeep_room.lua: an ensure_item step, a walk or the controller waiting
@@ -206,14 +208,17 @@ end
 
 -- Where her surplus of `item` goes: its store or surplus chest (store_for), else, for an
 -- ore she keeps none of, the nearest furnace smelting it (ore_furnace.lua, P16), else a chest
--- anywhere on the surface -- not held off; or nil, and why one with room is closed to her.
+-- anywhere on the surface, at her inventory's floor a central one too -- not held off; or nil, and why
+-- one with room is closed to her.
 local function target_for(k, item)
   local box = Target.store_for(k.c, item, k.off)
     or (M.KEEP_NONE[item] and Target.ore_furnace(k.c, item, nil, k.off))
   if box then
     return box
   end
-  return Target.store_anywhere(k.c, item, k.off)
+  local far, closed = Target.store_anywhere(k.c, item, k.off)
+  far = far or (InvWatch.tight(k.inv) and Target.central_for(k.c, item, k.off)) or nil
+  return far, closed
 end
 
 -- How many of `item` the target `box` takes now (a chest, or a furnace's input).
@@ -528,8 +533,8 @@ function M.has_tasks(cid)
 end
 
 -- Upkeep switched off: its open surplus tasks not being acted on cancelled; the record
--- of one being acted on is cleared by a later call once it ended; its back-offs and its
--- surplus-since ticks dropped (the put-away's time does not count the time it was off).
+-- of one being acted on is cleared by a later call once it ended; its back-offs dropped. Its
+-- surplus-since ticks stand: only a surplus fallen to the keep starts the time anew (P8).
 function M.stop(cid, acting)
   local s = M.init()
   local into = Part.per(s.into, cid)
@@ -538,16 +543,6 @@ function M.stop(cid, acting)
   end)
   s.backoff[cid] = nil
   s.search[cid] = nil
-  s.since[cid] = nil
-end
-
--- A gone companion's surplus dropped: no chest is asked for it any more (upkeep_surplus_ask.open), and
--- the next one of her id takes over none of its age, its waits or its failed deposits.
-function M.forget(cid)
-  local s = M.init()
-  for _, book in ipairs { "asked", "since", "into", "backoff", "search", "emergency" } do
-    s[book][cid] = nil
-  end
 end
 
 return M

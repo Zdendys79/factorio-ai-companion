@@ -2,7 +2,7 @@
 -- of a build, the step-away spot off its footprint, and her walk onto one very spot; with the
 -- bounds of those moves and the failure record.
 local u = require("commands.init")
-local clearing = require("commands.clearing")
+local job_release = require("commands.job_release")
 local stand_spot = require("commands.stand_spot")
 local walks = require("commands.walk")
 
@@ -146,7 +146,7 @@ function M.step_off_footprint(cid, c, q, counted)
   if counted then
     q.self_collision_step_away_count = (q.self_collision_step_away_count or 0) + 1
   end
-  clearing.release(cid, c) -- (a clearing's walk or mining ends here)
+  job_release.release(cid, c.entity, "build") -- (a clearing's walk or mining ends here)
   q.clear = nil
   M.step_to(cid, c, q, spot, "stepping_away")
   return true

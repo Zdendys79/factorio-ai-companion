@@ -13,7 +13,9 @@
 -- the seen nests: walk_nest_way -- a place no way so reaches is given up like one
 -- that gave nothing and the next taken; with none left a raw material's step is refused as one
 -- a fight held; a place whose way leads into a wave or a group's sight is passed over for the
--- next one, and with none left it holds the step: task_pool_walk_guard) and the place is judged
+-- next one, and with none left it holds the step, unless the step does without it -- its walk told
+-- `barred`: task_pool_ensure_item --; past the bound of that hold the place is given up, not the
+-- step: refuse, refusal) and the place is judged
 -- again on arrival. A place she could not reach or take from is not tried again by that step for
 -- that item for TRIED_TICKS, a belt's end no longer full for REFILL_TICKS (t.ctx.fetch_tried,
 -- cleared with the other fetch books when the step ends: task_pool_ledger.clear_ensure_ctx, done or a failed
@@ -39,6 +41,7 @@ local nest_way = require("commands.walk_nest_way")
 local wave_guard = require("commands.wave_guard")
 local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
+local step_cause = require("commands.step_cause")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local pos_key = require("commands.map_keys").pos_key
 
@@ -50,10 +53,10 @@ M.TRIED_TICKS = 3600 -- a place the step gave up on is tried again after this
 M.REFILL_TICKS = 600 -- a belt's end that gave nothing: its drills fill it up again meanwhile
 M.GIVE_UP_WALKS = 3 -- walks in a row that missed (note_miss): the step has no path (no_path)
 
--- Every place that may give `item`: the machines and chests of her force, and the ends of the belts
--- our drills and machines of it fill.
+-- Every place that may give `item`: the machines and chests of her force that hold any, and the ends of the
+-- belts our drills and machines of it fill.
 local function places_of(c, item)
-  local places = Sources.all_places(c)
+  local places = Sources.holders(c, item)
   for _, last in ipairs(Stores.belt_ends(c, item)) do
     places[#places + 1] = last
   end
@@ -72,11 +75,11 @@ local function given_up(tried, key)
   return tried[key] ~= nil and game.tick < tried[key]
 end
 
--- Whether a place holding at least `least` of `item` stands in the book of places no walk
+-- Whether a place that gives at least `least` of `item` stands in the book of places no walk
 -- reached: the step's walks are then walled in short of GIVE_UP_WALKS (no_path).
 local function holder_left_out(c, item, least)
   for _, e in pairs(places_of(c, item)) do
-    if e.valid and Sources.left_out(e) and Sources.held(e, item) >= least then
+    if e.valid and Sources.left_out(e) and Sources.share_there(e, item) >= least then
       return true
     end
   end
@@ -102,21 +105,36 @@ local function picker(c, item)
   end
 end
 
--- Whether a place she may take `item` from holds `want` of it, or MIN_TAKE (the upkeep asks no
--- step to fetch what no place holds: that step could only fail); `tried`: the places a step gave up on
--- (its ctx.fetch_tried), nil: none.
+-- The place she takes `want` of `item` from, {entity, count = what it gives, distance} (item_sources.pick),
+-- or nil: none gives that much nor MIN_TAKE; `tried`: the places a step gave up on (its ctx.fetch_tried),
+-- nil: none.
+function M.place_of(c, item, want, tried)
+  return (picker(c, item)(want, tried or {}))
+end
+
+-- Whether there is such a place (the upkeep asks no step to fetch what no place holds: that step could
+-- only fail).
 function M.held_by_place(c, item, want, tried)
-  return picker(c, item)(want, tried or {}) ~= nil
+  return M.place_of(c, item, want, tried) ~= nil
 end
 
 -- How much of `item` she may take from all places, counting each open place that gives at least
 -- the least worth a walk (several promises against the places add up against this, not against
 -- one place).
 function M.held_in_places(c, item)
-  local total = 0
-  for _, e in pairs(places_of(c, item)) do
-    local share = e.valid and Sources.open_place(e) and Sources.share_there(e, item) or 0
-    total = total + (share >= Sources.MIN_TAKE and share or 0)
+  local total = Sources.worth_there(c, item)
+  for _, last in ipairs(Stores.belt_ends(c, item)) do
+    total = total + Sources.worth(last, item)
+  end
+  return total
+end
+
+-- How much of `item` all those places hold, whether she may take it or not: never less than held_in_places,
+-- and no place is judged for it -- what this many does not cover, the places do not give.
+function M.held_at_most(c, item)
+  local total = Sources.count_held(c, item)
+  for _, last in ipairs(Stores.belt_ends(c, item)) do
+    total = total + Sources.held(last, item)
   end
   return total
 end
@@ -126,6 +144,7 @@ end
 -- put-away's, while she walks for the next ingredient).
 local function note_take(t, place, item, got)
   t.ctx.fetch_misses, t.ctx.fetch_missed, t.ctx.fetch_walled_in = nil, nil, nil
+  t.ctx.fetch_refused = nil
   Sources.note_take(place)
   Gathered.add(t, item, got)
 end
@@ -208,7 +227,7 @@ local function nearest_barred(c, t, item, passed, refused)
   for _, place in ipairs(passed) do
     local ways, why, cause = way_to(c, t, place.entity, item)
     if ways then
-      return place.entity, place.distance, ways
+      return place.entity, place.distance, ways, nil, true
     end
     refused = { why = why, cause = cause }
   end
@@ -220,7 +239,8 @@ end
 -- its distance and the waypoints of her walk there: a place beyond FETCH_REACH that no way
 -- reaches clear of the seen nests (walk_nest_way) given up by the step and the next picked; one whose
 -- way a wave or a group bars now (wave_guard.bars_walk) passed over, the nearest of them taken when
--- none is free: the walk to it is held (task_pool_walk_guard); with none left, nil and the last refusal.
+-- none is free (a fifth value then, true): the walk to it is held (task_pool_walk_guard); with none left,
+-- nil and the last refusal.
 local function reachable(c, t, item, want, far_deficit)
   local pick, refused = picker(c, item), nil
   local barred, passed = {}, {}
@@ -267,7 +287,7 @@ function M.start(c, t, item, want, far_ok)
   end
   local deficit = want -- (the far rule judges the whole shortfall, not what fits)
   want = math.min(want, c.entity.get_main_inventory().get_insertable_count(item))
-  local e, d, ways, refused = reachable(c, t, item, want, far_ok and deficit)
+  local e, d, ways, refused, barred = reachable(c, t, item, want, far_ok and deficit)
   if e == "far" then
     return "far"
   end
@@ -297,8 +317,31 @@ function M.start(c, t, item, want, far_ok)
     item = item,
     want = want,
     ways = ways, -- (her walk's waypoints round the seen nests: begin_walk)
+    barred = barred, -- (a wave or a group holds the walk now)
   }
   return "fetch"
+end
+
+-- Why: a step refused with its fetch's walk would lose all it can still get elsewhere, though the refusal is
+-- one store's. What: the walk of the step's fetch refused by a fight past its hold's bound (`why`, `cause`:
+-- step_cause.lua): that place is given up like one that gave nothing, the step goes on without it.
+function M.refuse(t, why, cause)
+  local f = t.ctx.fetch
+  t.ctx.fetch = nil
+  t.ctx.fetch_tried[f.key] = game.tick + M.TRIED_TICKS
+  t.ctx.fetch_refused = { item = f.item, why = why, cause = cause }
+  log(string.format("[ai-companion] ensure_item: %s not fetched from %s: %s -- not tried again for %d ticks",
+    f.item, f.place, why, M.TRIED_TICKS))
+end
+
+-- The last refusal of a fetch of `item` since the step took anything (refuse), and its cause, or nil: where
+-- nothing else gives the item, that is why the step fails.
+function M.refusal(t, item)
+  local refused = t.ctx.fetch_refused
+  if refused and refused.item == item then
+    return refused.why, refused.cause
+  end
+  return nil
 end
 
 -- What of `item` (up to `want`) she takes from the nearest place within her reach
@@ -400,7 +443,7 @@ end
 local function missed_why(cid, active)
   local no_route, fault = walk_path.no_route(walks.get(cid))
   if no_route then
-    return no_route, fault == "place"
+    return no_route, fault == step_cause.PLACE
   end
   local late = active.fetch_deadline and game.tick >= active.fetch_deadline + u.walk_grace(cid)
   return late and "not reached by its walk's deadline" or nil, true

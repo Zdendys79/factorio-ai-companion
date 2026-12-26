@@ -5,6 +5,7 @@ local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local nearest = require("commands.nearest")
 local machine_recipe = require("commands.machine_recipe")
+local kinds = require("commands.entity_kinds")
 local body_collision = require("commands.body_collision")
 local build_area = require("commands.build_area")
 local piece_place = require("commands.piece_place")
@@ -162,12 +163,8 @@ local function entity_info(t)
   if t.energy then
     info.energy = t.energy
   end
-  if t.get_recipe then
-    local r = t.get_recipe()
-    if r then
-      info.recipe = r.name
-    end
-  end
+  local recipe = kinds.IS_MAKER[t.type] and t.get_recipe() -- (raises on any other kind)
+  info.recipe = recipe and recipe.name or nil
   return info
 end
 

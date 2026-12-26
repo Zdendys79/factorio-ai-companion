@@ -18,13 +18,15 @@
 -- - all(): the waits that hold now or were found past their bound, for combat_log.watch: {[key] =
 --   {state, why, until, past}} (Python's src/rl/combat_holds.py). One within its bound holds only while
 --   it is asked for (ASKED_TICKS): what she waited for may have been dropped, with nobody to clear it;
--- - fault(kind, what, ticks, bound, after): the one wording of a hold past its bound: "[HOLD FAULT]
---   kind: what N ticks, past its bound (B): after";
+-- - fault(kind, what, ticks, bound, after): the one wording of a hold past its bound, told and counted
+--   as a fault in play (commands/faults.lua): "[HOLD FAULT] kind: what N ticks, past its bound (B): after";
 -- - fault_once(rec, ...): that line once for a record that keeps its own start (`rec.told`): a
 --   wait Python books by another way, so it is not in all().
 -- What a wait does past its bound is its owner's. Keys: "<state>:<whose>" -- a companion's id, or the
 -- surface's for a hold of the whole base ("wave:").
 -- storage.bounded_holds[key] = {since, kept_at, keep, state, why, bound, active, past, told}
+local faults = require("commands.faults")
+
 local M = {}
 
 -- the longest span between two asks of a wait that still holds: four looks of the slowest asker
@@ -51,8 +53,7 @@ local function holds(wait)
 end
 
 function M.fault(kind, what, ticks, bound, after)
-  local text = "[ai-companion] [HOLD FAULT] %s: %s %d ticks, past its bound (%d): %s"
-  log(string.format(text, kind, what, ticks, bound, after))
+  faults.hold_fault(string.format("%s %d ticks, past its bound (%d): %s", what, ticks, bound, after), kind)
 end
 
 function M.fault_once(rec, ...)

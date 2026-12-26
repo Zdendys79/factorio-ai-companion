@@ -14,8 +14,11 @@
 --                        rounds: every magazine she carries for the gun, those in her other ammo slots
 --                        too, one of a weaker kind than the one in it counted by its damage against that
 --                        one's (arm takes it next)
+--   magazine_rounds(kind, wielded) -- what one magazine of `kind` is worth in rounds of the kind `wielded`:
+--                        a weaker one by its damage against that one's
 --   armed(e)          -- her usable kit and its numbers (combat_numbers.for_her), or nil, nil: no gun,
 --                        no ammo, or ammo her gun has no numbers for -- the one test of "armed"
+--   is_spent(e)       -- whether nothing she carries fires in the gun she has; none with no gun
 --   armour_strength(name) -- an armour's strength: the sum of its resistances' percent (0 for any
 --                        other item, and for none)
 --   categories(gun)   -- the ammo categories the gun item `gun` fires, as a set
@@ -91,6 +94,13 @@ local function fires(name, inventories)
   return false
 end
 
+function M.is_spent(e)
+  local index, guns = e.selected_gun_index, e.get_inventory(defines.inventory.character_guns)
+  local gun = index and guns and guns[index]
+  local carried = { e.get_main_inventory(), e.get_inventory(defines.inventory.character_ammo) }
+  return gun ~= nil and gun.valid_for_read and not fires(gun.name, carried)
+end
+
 function M.arm(e)
   local worn = e.get_inventory(defines.inventory.character_armor)
   local main = e.get_main_inventory()
@@ -111,17 +121,21 @@ function M.arm(e)
   end
 end
 
+function M.magazine_rounds(kind, wielded)
+  local worth = kind == wielded and 1
+    or math.min(1, numbers.round_damage(kind) / numbers.round_damage(wielded))
+  return prototypes.item[kind].magazine_size * worth
+end
+
 -- The rounds of the magazines of `inv` (but its slot `skipped`) the gun `gun` fires, in rounds of the
 -- magazine kind `wielded`.
 local function rounds_in(inv, gun, wielded, skipped)
-  local categories, full = M.categories(gun), numbers.round_damage(wielded)
-  local rounds = 0
+  local categories, rounds = M.categories(gun), 0
   for i = 1, inv and #inv or 0 do
     local stack = inv[i]
     local item = i ~= skipped and stack.valid_for_read and prototypes.item[stack.name]
     if item and item.type == "ammo" and categories[item.ammo_category.name] then
-      local worth = stack.name == wielded and 1 or math.min(1, numbers.round_damage(stack.name) / full)
-      rounds = rounds + stack.count * item.magazine_size * worth
+      rounds = rounds + stack.count * M.magazine_rounds(stack.name, wielded)
     end
   end
   return math.floor(rounds)

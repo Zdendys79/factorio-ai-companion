@@ -12,16 +12,11 @@
 -- no tile or could not be submitted (logged); a failed task holds its tile off by the scan's back-off.
 -- Nothing is discarded.
 -- This file owns the search of such a place (spot): the scout asks it for her own chest
--- (scout_surplus.lua), Python for the emergency chest of a chest removal past its bound:
--- /fac_emergency_spot <x> <y> [<x1,y1,x2,y2> ...] -- read-only: the nearest such tile centre round
---   (x, y) that lies on none of the given rectangles (tile centres, inclusive: the rings of Python's
---   blocks, which only a chest keeps off -- a pole or a pipe may cross them, so they are in no
---   register of the mod) -> {x, y}, {} when there is none, or {error}
-local u = require("commands.init")
+-- (scout_surplus.lua). Not asked for a chest that is taken down: its contents go to the chests of its
+-- item or to the central store (P9; factorio-ai chest_removal_ops).
 local build_area = require("commands.build_area")
 local geometry = require("commands.geometry")
 local hold_refusal = require("commands.task_pool_hold_refusal")
-local keep_off = require("commands.keep_off")
 local kept_ground = require("commands.kept_ground")
 local lane_check = require("commands.lane_check")
 local ledger = require("commands.task_pool_ledger")
@@ -71,12 +66,11 @@ local function danger_round(surface, point)
 end
 
 -- The nearest tile centre round `point` where the chest may stand (module header), or nil.
--- `unbound`: outside the build area too; `refused(x, y)` (nil: nothing) leaves out more ground.
-function M.spot(surface, force, point, unbound, refused)
+-- `unbound`: outside the build area too.
+function M.spot(surface, force, point, unbound)
   local ground, danger = kept_ground.look(), danger_round(surface, point)
   for _, p in ipairs(geometry.tiles_round(point, M.SEARCH_RADIUS, M.MIN_DIST)) do
-    local barred = (refused and refused(p.x, p.y))
-      or kept_ground.owner_at(ground, p.x, p.y)
+    local barred = kept_ground.owner_at(ground, p.x, p.y)
       or (not unbound and build_area.outside(M.CHEST, p))
       or danger(p)
     if not barred and is_free(surface, force, p) and not way_out(surface, p) then
@@ -87,11 +81,11 @@ function M.spot(surface, force, point, unbound, refused)
 end
 
 -- The chest's place beside the companion `c` (spot): the scout's own may lie outside the build area
--- (build_area.scouts_chest); `refused` as spot's -- off the rail grid lines for hers.
-function M.spot_beside(c, refused)
+-- (build_area.scouts_chest).
+function M.spot_beside(c)
   local entity = c.entity
   local unbound = build_area.scouts_chest(c, M.CHEST)
-  return M.spot(entity.surface, entity.force, entity.position, unbound, refused)
+  return M.spot(entity.surface, entity.force, entity.position, unbound)
 end
 
 -- The task's steps: the chest (fetched or crafted when she holds none), placed with its role,
@@ -155,41 +149,5 @@ function M.submit(cid, c, item, count, book, priority)
   )
   return r.task_id, pos_key(at)
 end
-
--- The rectangles of the words from the third on ("x1,y1,x2,y2"), or nil and the word that is none.
-local function rects_of(words)
-  local rects = {}
-  for i = 3, #words do
-    local rect = {}
-    for corner in words[i]:gmatch("[^,]+") do
-      rect[#rect + 1] = tonumber(corner)
-    end
-    if #rect ~= 4 then
-      return nil, words[i]
-    end
-    rects[#rects + 1] = rect
-  end
-  return rects
-end
-
-commands.add_command("fac_emergency_spot", nil, function(cmd)
-  u.safe_command(function()
-    local words = u.words(cmd.parameter)
-    local x, y = tonumber(words[1]), tonumber(words[2])
-    if not (x and y) then
-      u.json_response({ error = "usage: /fac_emergency_spot <x> <y> [<x1,y1,x2,y2> ...]" })
-      return
-    end
-    local rings, wrong = rects_of(words)
-    if not rings then
-      u.json_response({ error = "not a rectangle: " .. wrong })
-      return
-    end
-    local at = M.spot(game.surfaces[1], game.forces.player, { x = x, y = y }, false, function(tile_x, tile_y)
-      return keep_off.covers(tile_x, tile_y, rings)
-    end)
-    u.json_response(at or {})
-  end)
-end)
 
 return M

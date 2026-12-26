@@ -4,6 +4,8 @@
 -- standable), and the walk to it started, planned round the seen nests and camps (walk_nest_way): a
 -- tile no such way leads to is skipped with its cause and the next one tried.
 local u = require("commands.init")
+local faults = require("commands.faults")
+local step_cause = require("commands.step_cause")
 local seen_map = require("commands.seen_map")
 local core = require("commands.queues_core")
 local base_map = require("commands.base_map")
@@ -77,27 +79,47 @@ local function usable(surf, e, blacklist, barred)
     and surf.find_non_colliding_position("character", e.position, 2.5, 0.5)
 end
 
--- The count of `ores` by the first reason each is unusable (seen_map aside).
+-- The first reason the resource entity `e` is unusable (usable's tests in its order), nil for none.
+local function rejection(surf, e, blacklist, barred)
+  if (e.amount or 0) <= 0 then
+    return "depleted"
+  elseif not seen_map.is_seen(surf.index, e.position.x, e.position.y) then
+    return "unseen"
+  elseif blacklist and blacklist[_tile_key(e.position)] then
+    return "blacklisted"
+  elseif is_barred(barred, e.position) then
+    return "no_way"
+  elseif M.building_covers_tile(surf, e.position) then
+    return "built_on"
+  elseif in_danger(surf.index, e.position) then
+    return "in_danger"
+  elseif not surf.find_non_colliding_position("character", e.position, 2.5, 0.5) then
+    return "no_stand_pos"
+  end
+  return nil
+end
+
+local REASONS = { "depleted", "unseen", "blacklisted", "no_way", "built_on", "in_danger", "no_stand_pos" }
+
+-- The count of `ores` (the nearest first) by the reason each is unusable, in words, and the cause in fields
+-- (step_cause.lua) when a danger keeps her off any: the nearest such tile's -- the one thing of them all that
+-- passes, so what she asked for can be had again. It bars her way to the item, never the place of the build
+-- that needs it: that site stays good.
 local function rejections(surf, ores, blacklist, barred)
-  local n = { depleted = 0, blacklisted = 0, no_way = 0, built_on = 0, in_danger = 0, no_stand_pos = 0 }
+  local n, cause = {}, nil
   for _, e in ipairs(ores) do
-    if e.valid then
-      if (e.amount or 0) <= 0 then
-        n.depleted = n.depleted + 1
-      elseif blacklist and blacklist[_tile_key(e.position)] then
-        n.blacklisted = n.blacklisted + 1
-      elseif is_barred(barred, e.position) then
-        n.no_way = n.no_way + 1
-      elseif M.building_covers_tile(surf, e.position) then
-        n.built_on = n.built_on + 1
-      elseif in_danger(surf.index, e.position) then
-        n.in_danger = n.in_danger + 1
-      elseif not surf.find_non_colliding_position("character", e.position, 2.5, 0.5) then
-        n.no_stand_pos = n.no_stand_pos + 1
-      end
+    local reason = e.valid and rejection(surf, e, blacklist, barred) or "gone"
+    n[reason] = (n[reason] or 0) + 1
+    if reason == "in_danger" and not cause then
+      local _, danger = hold_refusal.point_danger(surf.index, e.position)
+      cause = step_cause.danger(step_cause.ON_WAY, e.position, danger)
     end
   end
-  return n
+  local words = {}
+  for i, reason in ipairs(REASONS) do
+    words[i] = reason .. "=" .. (n[reason] or 0)
+  end
+  return table.concat(words, " "), cause
 end
 
 -- The tile keys of `ores` (the edge test's neighbours).
@@ -126,7 +148,8 @@ end
 
 -- The usable `resource` entity within SEARCH_RADIUS to take: the nearest edge tile, else
 -- the nearest usable one -- an edge tile is looked for no farther than EDGE_DETOUR beyond the
--- nearest usable tile -- or nil and why none is usable.
+-- nearest usable tile -- or nil, why none is usable (P1: told, never a silent zero) and the danger
+-- that keeps her off some (step_cause.lua), nil for none.
 local function find_reachable_resource(surf, from, resource, blacklist, barred)
   local ores = surf.find_entities_filtered { name = resource, position = from, radius = SEARCH_RADIUS }
   table.sort(ores, function(a, b)
@@ -151,35 +174,16 @@ local function find_reachable_resource(surf, from, resource, blacklist, barred)
   if nearest_usable then
     return nearest_usable
   end
-  -- Diagnostic (2026-07-08, live-caught: gather("coal",5) stalled ~42 real seconds with
-  -- 0 gathered on one live run, despite an isolated repro of the identical call
-  -- completing in ~2s -- no code difference found between the two paths, so the
-  -- CAUSE must be map/entity-state-specific to that one run. This logs exactly WHY
-  -- the search came up empty (zero candidates at all vs. every candidate rejected by
-  -- a specific filter), so the next occurrence shows the real reason instead of just
-  -- "gathered 0" with no further clue. Zdendys: "If something is 'unreachable' it is a
-  -- bug! NEVER the map's fault!" -- this is a diagnostic-only addition, no behavior change.
-  local n = rejections(surf, ores, blacklist, barred)
-  return nil,
-    string.format(
-      "find_reachable_resource: no usable %s within 400 tiles of (%.1f,%.1f) -- total=%d "
-        .. "depleted=%d blacklisted=%d no_way=%d built_on=%d in_danger=%d no_stand_pos=%d",
-      resource,
-      from.x,
-      from.y,
-      #ores,
-      n.depleted,
-      n.blacklisted,
-      n.no_way,
-      n.built_on,
-      n.in_danger,
-      n.no_stand_pos
-    )
+  local why, cause = rejections(surf, ores, blacklist, barred)
+  local text = "find_reachable_resource: no usable %s within %d tiles of (%.1f,%.1f) -- total=%d %s"
+  return nil, string.format(text, resource, SEARCH_RADIUS, from.x, from.y, #ores, why), cause
 end
 
 -- Nothing usable found (`why`, and its `cause` in fields: step_cause.lua, nil when none is known):
--- looked at again within the retry, then the gather is done.
-local function none_found(cid, q, why, cause)
+-- looked at again within the retry, then the gather is done -- at once for a danger, which no second look
+-- ends: a usual event, what stands there is the clearing's.
+local function none_found(q, why, cause)
+  local held = step_cause.fight_held(cause)
   -- Bounded retry (2026-07-08, live-caught: gather("coal") returned {gathered=0,
   -- done=true, blacklist=[]} on the VERY FIRST check on one fresh map -- 5
   -- follow-up trials with the same map-gen settings all found 400-600+ reachable
@@ -190,14 +194,17 @@ local function none_found(cid, q, why, cause)
   -- as the collision-retry above, just for "found nothing" instead of "found
   -- something blocked".
   q.find_retry_deadline = q.find_retry_deadline or (game.tick + 300)
-  if game.tick < q.find_retry_deadline then
+  if not held and game.tick < q.find_retry_deadline then
     q.find_next_tick = game.tick + FIND_RETRY_GAP
     return
   end
-  u.log_error(why, "gather_queue")
+  if held then
+    faults.usual(why, "gather_in_danger")
+  else
+    u.log_error(why, "gather_queue")
+  end
   q.none_why, q.none_cause = why, cause -- (the step that asked for it names them in its failure)
   q.run_end_tick = game.tick
-  walks.drop(cid, q.walk) -- (its own walk ends with it)
   q.state = "done" -- no reachable patch left after retrying -> done, return what we have
 end
 
@@ -235,9 +242,9 @@ function M.tick(cid, q, c, surf, inv)
     return
   end
   local from = c.entity.position
-  local e, why = find_reachable_resource(surf, from, q.resource, q.blacklist, q.barred)
+  local e, why, cause = find_reachable_resource(surf, from, q.resource, q.blacklist, q.barred)
   if not e then
-    none_found(cid, q, q.barred_why or why, q.barred_cause)
+    none_found(q, q.barred_why or why, q.barred_cause or cause)
     return
   end
   local mp = e.prototype.mineable_properties

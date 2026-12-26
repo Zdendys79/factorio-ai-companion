@@ -6,7 +6,6 @@
 local u = require("commands.init")
 local core = require("commands.queues_core")
 local obstruction = require("commands.gather_obstruction")
-local clearing_release = require("commands.clearing").release
 local respawn = require("commands.queues_gather_respawn")
 local find = require("commands.queues_gather_find")
 local Room = require("commands.upkeep_room")
@@ -173,15 +172,11 @@ function M.stalled(q)
   u.log_error("gather_queues: " .. q.none_why .. " -- blacklisted, the gather ends", "gather_queue")
 end
 
--- The gather is done: she stops mining (an obstacle's clearing ends too). `why`: the cause of an end
+-- The gather is done (what it has her do stops with it: queues_core). `why`: the cause of an end
 -- short of the target, `cause` its fields (step_cause.lua; nil: none known).
-local function finish(cid, c, q, why, cause)
-  hand_mining.stop(cid, c.entity)
+local function finish(q, why, cause)
   q.run_end_tick = game.tick
-  if q.obs_clear then
-    clearing_release(cid, c)
-    q.obs_clear = nil
-  end
+  q.obs_clear = nil
   q.none_why, q.none_cause = why, cause
   q.state = "done"
 end
@@ -190,13 +185,13 @@ end
 -- put-away that frees a slot starts only once this gather ended (a running gather holds the task
 -- pool: task_pool_dispatch.busy_elsewhere). The caller asks for the room (an ensure_item step:
 -- task_pool_ensure_waits.room_wait; the controller: /fac_make_room).
-local function no_room(cid, c, q, gathered)
+local function no_room(q, gathered)
   local why = Room.no_room_for(q.product)
   u.log_error(
     string.format("gather mine-state: %s -- the gather ends with %d of %d", why, gathered, q.target),
     "gather_queue"
   )
-  finish(cid, c, q, why, step_cause.no_room(q.product))
+  finish(q, why, step_cause.no_room(q.product))
 end
 
 -- (she is clearing an obstacle off the ore tile: nothing else of this state runs;
@@ -216,7 +211,7 @@ end
 function M.tick(cid, q, c, surf, inv)
   local gathered = inv.get_item_count(q.product) - (q.start_count or 0)
   if gathered >= q.target then
-    finish(cid, c, q)
+    finish(q)
     return
   end
   if q.obs_clear then
@@ -229,7 +224,7 @@ function M.tick(cid, q, c, surf, inv)
     return
   end
   if not Room.room_for(inv, res) then
-    no_room(cid, c, q, gathered)
+    no_room(q, gathered)
     return
   end
   local at = { res = res, d = best_d, key = note_resource(q, res, best_d) }

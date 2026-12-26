@@ -4,6 +4,7 @@ local queues = require("commands.queues")
 local dispatch = require("commands.task_pool_dispatch")
 local walks = require("commands.walk")
 local u = require("commands.init")
+local faults = require("commands.faults")
 local Gathered = require("commands.task_pool_ensure_gathered")
 
 local M = {}
@@ -68,19 +69,12 @@ local function task_part(active)
   }
 end
 
--- Last few entries of the errors ring buffer (task #46): surfaces recent silent
--- pcall failures (u.error_response/u.log_error, storage.errors, capped 50 total)
--- right alongside the queue/task state that was active when they happened, instead
--- of needing a separate /fac_get_errors call and manually correlating timestamps.
--- Capped at 5 here (not all 50) to keep this diagnostic response focused on what's
--- actionable RIGHT NOW rather than dumping the whole history every time.
+-- The newest errors and faults of the run beside the state they happened in: read apart, they would
+-- have to be matched by their ticks.
+local ERRORS_SHOWN = 5
 local function recent_errors()
-  local errs = storage.errors or {}
-  local recent = {}
-  for i = math.max(1, #errs - 4), #errs do
-    recent[#recent + 1] = errs[i]
-  end
-  return recent
+  local errors = faults.recent()
+  return { table.unpack(errors, math.max(1, #errors - ERRORS_SHOWN + 1)) }
 end
 
 -- Diagnostic (2026-07-09, task pool investigation): dumps everything relevant to WHY a

@@ -5,7 +5,9 @@
 -- Why: every flight goal, haven and way, the spiral's waypoints and a stranded member's way home
 -- are judged by these same reads -- one place for them.
 -- What (each documented in commands/combat_flight.lua's header where it is re-exported):
--- - nest_at(e, q): the enemy structure, booked or in her sight now, whose keep-off holds `q`;
+-- - nest_at(e, q, skip): the enemy structure, booked or in her sight now, whose keep-off holds `q`;
+-- - crosses_nest(e, q, skip): whether her straight way to `q`, that place too, enters such a keep-off: the
+--   leg test calls it no entry when she stands in that reach already;
 -- - nest_danger(e, p, skip), camp_danger(e, q), keep_off(e, q, skip), in_danger(e, p, wave_extra,
 --   skip): the seen nests', a camp's, either's, and a nest's or a wave's keep-off at a point;
 -- - known_margin(e), known(e, q): known ground;
@@ -16,16 +18,18 @@
 --   may lead across the front of what she flees from;
 -- - way_clear(e, q, from), exposure(e, q, from): a way's safety;
 -- - way_enters(e, points, walk): the seen structure or booked group a way enters -- the one exact
---   test every planner of a way asks, leg by leg: nest_on_leg, then group_on_leg;
+--   test every planner of a way asks, leg by leg: nest_on_leg (but the structures walk.skip: those of the
+--   nest she walks out of), then group_on_leg;
 -- - group_on_leg(e, from, to, walk, start): the booked group (a camp, or a group on its way where
 --   it is now) that bars the walk and whose sight a straight leg enters first -- never one whose
 --   sight the leg starts in when the leg is her way out of it: it brings her no nearer to the
 --   group's ground than the way's `start` (nil: the leg's), her arrival aside (a waypoint beside
 --   the group lies a little ahead of her) --, as a keep-off record {name, x, y, passing, on}
 --   (`passing`: a group on its way; `on`: its record), or nil;
--- - group_on_way(si, way): the booked group whose sight the way `way` (roam_book.way) of hers enters,
---   or nil -- the one test of her steps' walks and of their ways round: a group she stands in the
---   sight of is passed over only by a way that leads her out of it (leaves), never by one nearer to it;
+-- - group_on_way(si, way, except): the booked group whose sight the way `way` (roam_book.way) of hers
+--   enters, none `except`(group) lets her pass (nil: it lets none), or nil -- the one test of her steps'
+--   walks and of their ways round: a group she stands in the sight of is passed over only by a way that
+--   leads her out of it (leaves), never by one nearer to it;
 -- - group_at(e, q, walk): the booked group whose sight holds point `q` and that bars the walk, as
 --   that record, or nil;
 -- - beside(e, a, b, rec, offsets): the points a way round the danger `rec` on the leg a -> b is tried
@@ -41,7 +45,7 @@
 --   with a heading), a group on its way with no way round it waited for (commands/nest_gather.lua, its
 --   order's deadline the bound);
 -- - leg_enters(from, to, s, radius): whether a straight leg enters the circle round `s` (past its
---   start: leaving one she stands in is no entry);
+--   start: from inside it only where it leads deeper, not her way out);
 -- - nest_on_leg(e, from, to, skip, sight_only): the structure whose keep-off a straight leg enters
 --   -- the one test a walk is planned by (booked and in sight) and her flight looks ahead by (in
 --   sight only: a walk planned clear of more never meets it) -- exact, no sampling.
@@ -60,27 +64,26 @@ M.ROUTE_GRID = 2 -- tiles a route found strays off its line by the path grid alo
 M.SAMPLE_STEP = 16 -- tiles between two points of a way looked at for its threat (under the
 -- smallest reach of a structure: a small worm's 25 + 2)
 
--- The enemy structure -- booked on her surface, or in her sight now -- whose keep-off for her body
--- `e` (combat_threat.structure_reach) point `q` lies within, or nil.
-function M.nest_at(e, q)
-  local booked = nest_book.within(e.surface.index, q, function(rec)
-    return threat.structure_reach(rec.name, e)
-  end, threat.widest_reach(e))
-  if booked then
-    return booked
-  end
-  for _, s in pairs(threat.structures(e)) do
-    if s.valid and u.distance(s.position, q) <= threat.structure_reach(s.name, e) then
-      return { x = s.position.x, y = s.position.y, name = s.name }
-    end
-  end
-  return nil
-end
-
 function M.nest_danger(e, p, skip)
   return nest_book.within(e.surface.index, p, function(rec)
     return skip and skip[rec.unit] and -1 or threat.structure_reach(rec.name, e)
   end, threat.widest_reach(e))
+end
+
+-- The enemy structure -- booked on her surface, or in her sight now, but those `skip` holds by unit -- whose
+-- keep-off for her body `e` (combat_threat.structure_reach) point `q` lies within, or nil.
+function M.nest_at(e, q, skip)
+  local booked = M.nest_danger(e, q, skip)
+  if booked then
+    return booked
+  end
+  for _, s in pairs(threat.structures(e)) do
+    local own = s.valid and skip and skip[s.unit_number]
+    if s.valid and not own and u.distance(s.position, q) <= threat.structure_reach(s.name, e) then
+      return { x = s.position.x, y = s.position.y, name = s.name }
+    end
+  end
+  return nil
 end
 
 -- The camp (roam_book) whose danger holds `q`, as a keep-off record {name, x, y}, or nil.
@@ -234,10 +237,13 @@ function M.exposure(e, q, from)
 end
 
 -- Whether the leg `from` -> `to` enters the circle of `radius` round `s`: it comes within it past
--- its start (leaving one she stands in is no entry), at share t of the leg.
+-- its start, at share t of the leg -- from inside it only where it leads deeper than her arrival's
+-- tolerance: her way out may bend.
 function M.leg_enters(from, to, s, radius)
   local t, distance2 = geometry.leg_share(s.x, s.y, from.x, from.y, to.x, to.y)
-  return t > 0 and math.sqrt(distance2) <= radius, t
+  local start = u.distance(from, s)
+  local bar = start <= radius and start - u.ARRIVE or radius
+  return t > 0 and math.sqrt(distance2) <= bar, t
 end
 
 function M.nest_on_leg(e, from, to, skip, sight_only)
@@ -265,6 +271,10 @@ function M.nest_on_leg(e, from, to, skip, sight_only)
     end
   end
   return best
+end
+
+function M.crosses_nest(e, q, skip)
+  return M.nest_at(e, q, skip) ~= nil or M.nest_on_leg(e, e.position, q, skip) ~= nil
 end
 
 -- How far the leg `from` -> `to` keeps from the ground the units of the booked group `rec` may stand on.
@@ -306,9 +316,9 @@ local function way_leaves(rec, way)
   return true
 end
 
-function M.group_on_way(si, way)
+function M.group_on_way(si, way, except)
   return roam_book.in_sight_along(si, way, 0, function(rec)
-    return way_leaves(rec, way)
+    return way_leaves(rec, way) or (except ~= nil and except(rec))
   end)
 end
 
@@ -334,7 +344,7 @@ end
 function M.way_enters(e, points, walk)
   for i = 2, #points do
     local from, to = points[i - 1], points[i]
-    local rec = M.nest_on_leg(e, from, to) or M.group_on_leg(e, from, to, walk, points[1])
+    local rec = M.nest_on_leg(e, from, to, walk and walk.skip) or M.group_on_leg(e, from, to, walk, points[1])
     if rec then
       return rec
     end

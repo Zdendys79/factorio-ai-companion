@@ -13,22 +13,30 @@
 --   `fits(spot)` accepts -- its test includes the ground's (state); nil: any place whose state
 --   is one -- tried outward from the middle up to TRIES x `count` places;
 --   each {x, y}; nil when fewer stand;
--- - pick_along(surface, force, centre, toward, off, count, taken, fits): pick's window of places
---   slid along the arc by its own width, to either side in turn, while the window's middle stays
---   within SIDE_ANGLE of the point `toward` either way -- the half circle facing it (the backline
---   stays on the gather point's side of the nest, its turrets side by side); the nearest window
---   holding `count` spots, or nil;
+-- - pick_along(surface, force, centre, toward, off, count, taken, fits, stands): pick's window of
+--   places slid along the arc by its own width, to either side in turn, while the window's middle
+--   stays within SIDE_ANGLE of the point `toward` either way -- the half circle facing it (the
+--   backline stays on the gather point's side of the nest, its turrets side by side); the nearest
+--   window holding `count` spots `stands(spots)` accepts, or nil;
+-- - together(at, link): whether the places `at` are one line: from each a chain of the others leads to every
+--   one, no two links of it farther apart than `link` (a line in two parts covers neither the other part nor
+--   a home between them);
+-- - middle_of(at): the middle of the places `at`;
 -- - places_along(off, count): the most places pick_along tests there (every window's);
 -- - collect(count, taken, gap, place_at, fits): the search every set of turret spots runs by: the
 --   places `place_at(k)` (nil: none there) of the steps k = 0, -1, 1, -2, 2 ..., TRIES x `count`
 --   of them, each on a turret's grid (whole), `gap` off every spot of `taken` and of its own, and
 --   one `fits(spot)` accepts: the first `count`, or nil when fewer stand;
+-- - around(p, toward, reach): the places on a turret's grid within `reach` tiles of `p`, the nearest to the
+--   point `toward` first; first_of(places, count, taken, fits): up to `count` of `places`, the first of them,
+--   each a turret's side off every spot of `taken` and of its own and one `fits(spot)` accepts;
 -- - whole(p): the point on a gun turret's grid (its centre a whole tile);
 -- - blockers(surface, spot): the trees, rocks and lying items a turret on a spot collides with (hers
 --   to clear), {} when none -- or when no clearing makes it a spot (state nil);
--- - fell_ticks(e, spot, look): the ticks she fells them in -- each one's mining time (its
---   prototype's mineable_properties) at her mining speed (her prototype's, with the force's manual
---   and her own modifiers), rounded up to her looks (`look` ticks: one is mined at a time);
+-- - mine_ticks(e, target, look): the ticks she mines `target` in -- its mining time (its prototype's
+--   mineable_properties) at her mining speed (her prototype's, with the force's manual and her own
+--   modifiers), rounded up to her looks (`look` ticks: one is mined at a time);
+-- - fell_ticks(e, spot, look): the ticks she fells what stands on a spot in, one after the other;
 -- - state(surface, force, spot): "free", "fell" (only what she clears or a character on it) or nil:
 --   the mod's one test of a building's place (clearable.placeable).
 local u = require("commands.init")
@@ -47,13 +55,17 @@ function M.blockers(surface, spot)
   return clearable.in_way(surface, tools.TURRET, spot) or {}
 end
 
-function M.fell_ticks(e, spot, look)
+function M.mine_ticks(e, target, look)
   local speed = e.prototype.mining_speed
     * (1 + e.force.manual_mining_speed_modifier + (e.character_mining_speed_modifier or 0))
+  local mining = target.prototype.mineable_properties.mining_time * 60 / speed
+  return math.ceil(mining / look) * look
+end
+
+function M.fell_ticks(e, spot, look)
   local ticks = 0
   for _, blocker in ipairs(M.blockers(e.surface, spot)) do
-    local mining = blocker.prototype.mineable_properties.mining_time * 60 / speed
-    ticks = ticks + math.ceil(mining / look) * look
+    ticks = ticks + M.mine_ticks(e, blocker, look)
   end
   return ticks
 end
@@ -97,6 +109,36 @@ function M.collect(count, taken, gap, place_at, fits)
   return nil
 end
 
+function M.around(p, toward, reach)
+  local out, most = {}, math.ceil(reach)
+  for dx = -most, most do
+    for dy = -most, most do
+      local spot = M.whole({ x = p.x + dx, y = p.y + dy })
+      out[#out + 1] = u.distance(spot, p) <= reach and spot or nil
+    end
+  end
+  table.sort(out, function(a, b)
+    local near, other = u.distance(a, toward), u.distance(b, toward)
+    if near ~= other then
+      return near < other
+    end
+    return a.y < b.y or (a.y == b.y and a.x < b.x)
+  end)
+  return out
+end
+
+function M.first_of(places, count, taken, fits)
+  local out = {}
+  for _, spot in ipairs(places) do
+    if #out == count then
+      return out
+    elseif apart(spot, taken, 2 * HALF) and apart(spot, out, 2 * HALF) and fits(spot) then
+      out[#out + 1] = spot
+    end
+  end
+  return out
+end
+
 -- The test of a place by its ground alone (state): pick's test when it is given none.
 local function accepts_ground(surface, force)
   return function(spot)
@@ -123,14 +165,36 @@ function M.places_along(off, count)
   return (2 * math.floor(span / width) + 1) * width
 end
 
-function M.pick_along(surface, force, centre, toward, off, count, taken, fits)
+function M.together(at, link)
+  local reached, open = { [1] = true }, { at[1] }
+  local count = #open
+  while #open > 0 do
+    local from = table.remove(open)
+    for i, place in ipairs(at) do
+      if not reached[i] and u.distance(from, place) <= link then
+        reached[i], open[#open + 1], count = true, place, count + 1
+      end
+    end
+  end
+  return count == #at
+end
+
+function M.middle_of(at)
+  local x, y = 0, 0
+  for _, p in ipairs(at) do
+    x, y = x + p.x, y + p.y
+  end
+  return { x = x / #at, y = y / #at }
+end
+
+function M.pick_along(surface, force, centre, toward, off, count, taken, fits, stands)
   local dx, dy = geometry.heading(centre, toward)
   local width, span = window(off, count)
   for shift = 0, span, width do
     for _, side in ipairs(shift == 0 and { 1 } or { 1, -1 }) do
       local middle = arc_place(centre, dx, dy, off, side * shift)
       local at = M.pick(surface, force, centre, middle, off, count, taken, fits)
-      if at then
+      if at and stands(at) then
         return at
       end
     end

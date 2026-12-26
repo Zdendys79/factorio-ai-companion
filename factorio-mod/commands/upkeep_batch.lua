@@ -147,7 +147,8 @@ end
 
 -- A need she has no free coal for, as an entry of the fetch's short list
 -- (commands/upkeep_fetch.lua): {want = the coal it wants, t, target, plant = the plant's own
--- fuel, gives_way = it goes after an open restart (restart_fires)}, or nil -- only a
+-- fuel, gives_way = it goes after an open restart (restart_fires), takes_wood = it shares her wood
+-- (upkeep_scan_tasks.share_wood) and its slot has room for some}, or nil -- only a
 -- need whose fuel lasts under its target (min(TARGET_S, what its full slot / chest
 -- lasts)) sends her to get coal, ranked against that target (reviews of 0.16.177: a
 -- half slot of a stone furnace, ~1100 s, made a fetch that outranked every build; a
@@ -176,6 +177,7 @@ function M.short_entry(cfg, n)
     target = n.target,
     plant = n.plant,
     gives_way = n.gives_way,
+    takes_wood = n.wood_part ~= nil and (select(2, M.wanted(n.e, n, cfg.WOOD))) >= 1,
   }
 end
 
@@ -186,15 +188,32 @@ function M.free_fuel(cid, c, item, comes_first, fetched)
   return Free.free(cid, c, item, { task = { comes_first = comes_first }, hold = "builds", fetched = fetched })
 end
 
+-- What of her free `wood` need n may take while the burners share it (n.wood_part: upkeep_scan_tasks): its
+-- part, never less than a batch worth the walk.
+local function wood_part(cfg, n, wood)
+  local coal, fuel = prototypes.item[cfg.FUEL], prototypes.item[cfg.WOOD]
+  if not (coal and fuel) then
+    return 0
+  end
+  local least = math.ceil(cfg.MIN_BATCH * coal.fuel_value / fuel.fuel_value)
+  return math.min(wood, math.max(least, math.floor(wood * n.wood_part)))
+end
+
 -- What she (`c`) may give need n of a fuel other than coal: wood above
 -- her wood keep (upkeep_fuel_keep.wood_keep: none once a production makes the small poles;
--- `keep` false: the keep too), any other all she holds free; `extra` as in choose.
+-- `keep` false: the keep too; the burners that share it get the keep too: a burner that stands still
+-- comes before the poles to be), any other all she holds free; `extra` as in choose.
 local function free_other(cfg, n, item, extra, keep, cid, c)
   local free = M.free_fuel(cid, c, item, Need.comes_first(n)) + (extra[item] or 0)
   if item == cfg.WOOD and keep then
-    free = free - FuelKeep.wood_keep(c)
+    free = n.wood_part and wood_part(cfg, n, free) or free - FuelKeep.wood_keep(c)
   end
   return free
+end
+
+-- The wood of all she holds, her keep for the poles too, the burner of the need `n` takes.
+local function kept_wood(cfg, n, extra, c, cid)
+  return M.other(cfg, n, cfg.WOOD, free_other(cfg, n, cfg.WOOD, extra, false, cid, c), true)
 end
 
 -- The fuel an upkeep task for need n takes (`extra`: what a task about to be replaced
@@ -209,8 +228,9 @@ end
 -- wood stock). Else her wood surplus where it covers the need (Zdendys: wood is never
 -- kept in stock beyond what the builds need) -- also in part (review of 0.16.177: a
 -- slot's whole room of wood, 100, was more than her surplus mostly, so it was never
--- burned; the fill goes on); else coal, unless another task waits for it. A dark base's boiler
--- (upkeep_dark_plant): its portion of the fuel chosen for it (n.dark_fuel, n.portion).
+-- burned; the fill goes on); else coal, unless another task waits for it -- with no coal a plant about to go
+-- dark (n.dark: upkeep_need) all the wood she holds, the keep too: it comes before the poles to be (P4). A
+-- dark base's boiler (upkeep_dark_plant): its portion of the fuel chosen for it (n.dark_fuel, n.portion).
 -- (item, amount, whether free coal is what limits it, swap)
 function M.choose(cfg, n, extra, c, blocked, free_coal, cid)
   if n.dark_fuel then -- (a dark base's boiler: its portion -- upkeep_dark_plant)
@@ -239,6 +259,10 @@ function M.choose(cfg, n, extra, c, blocked, free_coal, cid)
     return cfg.WOOD, wood_n, false, false
   end
   local amount, coal_short = M.coal(cfg, n, free_coal, extra[cfg.FUEL])
+  local kept = amount < 1 and n.dark and kept_wood(cfg, n, extra, c, cid) or 0
+  if kept >= 1 then
+    return cfg.WOOD, kept, false, false
+  end
   return cfg.FUEL, amount, coal_short, false
 end
 

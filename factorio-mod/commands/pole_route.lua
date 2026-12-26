@@ -17,14 +17,19 @@
 -- excepted) and no endangered one (a seen nest's or a camp's danger:
 -- task_pool_hold_refusal.place_danger); a spot on ground nobody saw is unknown, not refused: the
 -- plan may cross it and is made again from what is seen when a pole does not stand there (P28);
--- a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Starts: every pole on a
+-- a resource tile costs RESOURCE_COST more (line mining sweeps the deposits). Water (P35: filled, and
+-- landfill is spared): once dry ground gives no route and landfill is researched, a pole may stand on
+-- water its plan fills first, at the landfill's price (FILL_COST), near ground she can fill it from
+-- (pole_ground.lua). Starts: every pole on a
 -- generator's network with room for a wire (fewer than the prototype's
 -- auto_connect_up_to_n_wires copper connections; a full one may still cover a supply
--- goal itself), or one named pole. Done when a pole spot is within `reach` of the goal
--- (a wire to the goal pole, or a supply reach).
+-- goal itself), or one named pole; while none of the plant's stands, the places its poles come to
+-- (pole_route_starts.lua). Done when a pole spot is within `reach` of the goal (a wire to the goal
+-- pole, or a supply reach).
 --
 -- /fac_pole_route_start <json> -- {goal = {pole = {x, y}} (its spot never taken) |
---   {supply = {x, y}, reach = r > 0}, from = {pole = {x, y}} | {plant = true} (the
+--   {supply = {x, y}, reach = r > 0}, from = {pole = {x, y}} | {plant = true,
+--   to_come = {{x, y}, ...} | nil (the places of the poles of a plant being built)} (the
 --   default: the plant's poles), avoid = {{x, y}, ...}, max_poles >= 1,
 --   pole = name (a 1x1 pole, or a 2x2 one on a STRIDE_BIG lattice for a pole goal;
 --   default small-electric-pole), goal.wire = the goal pole's wire reach (default a small
@@ -33,17 +38,19 @@
 --   shorter deadline, at most DEADLINE_UNITS)} -> {id} or {error}
 -- /fac_pole_route_status <id> -> {id, status = "running"|"done", worked (passes),
 --   units (budget units got: starts seeded, nodes expanded, dead labels popped), expanded,
---   route = {{x, y}, ...} (an empty route comes as the JSON {}), start = {x, y}, danger (the
+--   route = {{x, y}, ...} (an empty route comes as the JSON {}), filled = {{x, y}, ...} (its spots
+--   on water), start = {x, y}, danger (the
 --   spots a danger excluded), cause = the first of them and its danger (step_cause.lua),
 --   reason = "ok"|"no_route"|"node_cap"|
 --   "deadline"|"no_start" (the named pole missing or full, no plant pole with room)|
 --   "error" (the mod failed, logged)|"cancelled"} or {error = "unknown id"}
 -- /fac_pole_route_cancel <id>|all -- ends a search ("cancelled") or drops every one
 local u = require("commands.init")
-local base_map = require("commands.base_map")
-local clearable = require("commands.clearable")
+local faults = require("commands.faults")
+local pole_ground = require("commands.pole_ground")
 local reserved_tiles = require("commands.reserved_tiles")
 local State = require("commands.pole_route_state")
+local Starts = require("commands.pole_route_starts")
 local keep_off = require("commands.keep_off")
 local kept_ground = require("commands.kept_ground")
 local build_area = require("commands.build_area")
@@ -52,11 +59,12 @@ local seen_map = require("commands.seen_map")
 local M = {}
 
 local EXPAND_PER_PASS = 24 -- expansions a pass, shared in turn by the searches
-local NODE_CAP = 40000 -- expansions of one search at most ("node_cap")
+local NODE_CAP = 40000 -- expansions at most over dry ground, and as many over water ("node_cap")
+local FILL_COST = 50 -- added poles' worth for a tile filled: 50 stone, a small pole one raw item
+local ORE, WATER = pole_ground.ORE, pole_ground.WATER
 -- (STRIDE_BIG, DEADLINE_UNITS, MAX_POLES, HOP_MARGIN, RESOURCE_COST: pole_route_state.lua)
 local REPLY_TTL = 36000 -- ticks a search waits unasked / a reply after its last read
 local PROFILE_EVERY = 200 -- every Nth pass is timed and logged
-local SAME_SPOT = 0.6 -- how far from a named spot the centre of its pole may lie
 local key = State.key
 local finish = State.finish
 
@@ -135,51 +143,6 @@ local function dist(ax, ay, bx, by)
   return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2)
 end
 
--- Whether a pole has room for one more copper wire (the prototype's limit, read).
-local function room(p)
-  local c = p.get_wire_connector(defines.wire_connector_id.pole_copper, false)
-  return (c and c.connection_count or 0) < (p.prototype.auto_connect_up_to_n_wires or 5)
-end
-
-local function start_of(e)
-  return {
-    e.position.x,
-    e.position.y,
-    e.prototype.get_max_wire_distance(),
-    e.prototype.get_supply_area_distance() or 0,
-    room(e),
-    e.electric_network_id,
-  }
-end
-
--- The pole standing at the spot (x, y) -- the nearest within SAME_SPOT --, or nil.
-local function pole_at(surf, x, y)
-  return base_map.nearest(surf, { x = x, y = y }, SAME_SPOT, "electric-pole", game.forces.player)
-end
-
--- The poles a route may start from: one named pole (the nearest at that spot), or every
--- pole on a generator's network. [{x, y, wire, supply, room}] -- one without room for
--- a wire may still cover a supply goal itself, it starts no route.
-local function starts_of(surf, s)
-  if s.from then
-    local pole = pole_at(surf, s.from[1], s.from[2])
-    return pole and { start_of(pole) } or {}
-  end
-  local out, nets = {}, {}
-  local player = game.forces.player
-  for _, g in ipairs(base_map.find { surface = surf, type = "generator", force = player }) do
-    if g.electric_network_id then
-      nets[g.electric_network_id] = true
-    end
-  end
-  for _, p in ipairs(base_map.find { surface = surf, type = "electric-pole", force = player }) do
-    if p.electric_network_id and nets[p.electric_network_id] then
-      out[#out + 1] = start_of(p)
-    end
-  end
-  return out
-end
-
 -- Whether a tile of the pole's footprint at (tx, ty) is avoided, kept for a later build
 -- (ctx.kept: kept_ground.look) or in one of the search's own boxes.
 local function footprint_barred(s, tx, ty, ctx)
@@ -212,18 +175,10 @@ local function footprint_seen(surf, s, tx, ty)
   return true
 end
 
--- What the seen ground at the pole's `centre` says: false, 1 or 2 (placeable's answers).
-local function ground_answer(surf, s, centre, off)
-  if not clearable.placeable(surf, s.name, centre, nil, "player") then
-    return false
-  end
-  local ore = surf.count_entities_filtered { type = "resource", position = centre, radius = off }
-  return ore > 0 and 2 or 1
-end
-
--- Whether a new pole may stand on tile (tx, ty): false, 1 (free, or not seen yet), or 2 (a
--- resource tile, at an added cost). Cached for the search: a tile reserved, kept off or seen after
--- it was first asked is not noticed by this search (the lay's next search sees it).
+-- Whether a new pole may stand on tile (tx, ty): false, 1 (free, or not seen yet), ORE (a
+-- resource tile) or WATER (filled first), each at an added cost. Cached for the search: a tile
+-- reserved, kept off or seen after it was first asked is not noticed by this search (the lay's next
+-- search sees it).
 local function placeable(surf, s, tx, ty, ctx)
   local k = key(tx, ty)
   local v = s.free[k]
@@ -233,11 +188,11 @@ local function placeable(surf, s, tx, ty, ctx)
   local off = s.off or 0.5
   v = not footprint_barred(s, tx, ty, ctx)
   local cx, cy = tx + off, ty + off
-  -- (never outside the build area but in the oil reach, off its rail corridor: build_area)
+  -- (never outside the build area but in the oil reach, off its strip: build_area)
   v = v and not build_area.outside(s.name, { x = cx, y = cy }, nil)
   v = v and not State.in_danger(surf, s, { x = cx, y = cy })
   if v and footprint_seen(surf, s, tx, ty) then
-    v = ground_answer(surf, s, { x = cx, y = cy }, off)
+    v = pole_ground.answer(surf, s, tx, ty, { x = cx, y = cy }, off)
   elseif v then
     v = 1
   end
@@ -245,10 +200,18 @@ local function placeable(surf, s, tx, ty, ctx)
   return v
 end
 
+-- The cost of a hop to a pole on the ground `v` (placeable's answer).
+local function hop_cost(s, v)
+  if v == WATER then
+    return 1 + FILL_COST * (s.size or 1) ^ 2
+  end
+  return v == ORE and 1 + s.rcost or 1
+end
+
 -- A label (cost g, poles p) for tile (tx, ty) reached from `par` (a node index, or -i
 -- for start i), unless a label there is as good in both; the labels it beats are
--- dropped. Both are kept because a pole limit with a resource cost needs them: the
--- cheaper way to a tile may use more poles than a dearer one.
+-- dropped; one on water waits (s.wet) while dry ground is searched. Both are kept because a pole
+-- limit with a resource cost needs them: the cheaper way to a tile may use more poles than a dearer one.
 local function add_label(s, tx, ty, g, p, par)
   -- h: the whole poles still needed at least (every hop costs >= 1 and covers <= hop):
   -- admissible and consistent; whole, so every node within one pole of the best has
@@ -287,7 +250,11 @@ local function add_label(s, tx, ty, g, p, par)
   s.nodes[i] = n
   kept[#kept + 1] = i
   s.labels[k] = kept
-  heap_push(s.heap, n)
+  if s.wet and s.free[k] == WATER then
+    s.wet[#s.wet + 1] = n
+  else
+    heap_push(s.heap, n)
+  end
 end
 
 -- Start i's first hops: every spot within the wire of both poles.
@@ -302,7 +269,7 @@ local function seed(surf, s, i, ctx)
       if tx % stride == 0 and ty % stride == 0 and dist(tx + off, ty + off, st[1], st[2]) <= r then
         local v = placeable(surf, s, tx, ty, ctx)
         if v then
-          add_label(s, tx, ty, v == 2 and 1 + s.rcost or 1, 1, -i)
+          add_label(s, tx, ty, hop_cost(s, v), 1, -i)
         end
       end
     end
@@ -327,14 +294,14 @@ local function start_reaches(s, st, goal_net)
   return d <= math.min(s.reach, st[4])
 end
 
--- The network id of the pole standing on the goal spot of a {pole} goal (pole_at; -1 when it
+-- The network id of the pole standing on the goal spot of a {pole} goal (Starts.pole_at; -1 when it
 -- has none: no start is on it), false when none stands, nil for
 -- a supply goal.
 local function goal_network(surf, s)
   if s.kind ~= "pole" then
     return nil
   end
-  local pole = pole_at(surf, s.goal[1], s.goal[2])
+  local pole = Starts.pole_at(surf, s.goal[1], s.goal[2])
   if not pole then
     return false
   end
@@ -345,7 +312,7 @@ end
 -- nearest: an empty route); else its starts with room for a wire kept (none: ended).
 -- True when the search ended.
 local function resolve_starts(surf, s)
-  local all, best, bd = starts_of(surf, s), nil, math.huge
+  local all, best, bd = Starts.of(surf, s), nil, math.huge
   local net = goal_network(surf, s)
   if net == false then
     net = nil
@@ -375,12 +342,17 @@ end
 
 -- The search ended at node `n` (the goal reached): its route back to its start.
 local function finish_route(s, n)
-  local route, i = {}, n.i
+  local route, filled, i = {}, {}, n.i
   while i > 0 do
     local m = s.nodes[i]
-    table.insert(route, 1, { m.x + (s.off or 0.5), m.y + (s.off or 0.5) })
+    local spot = { m.x + (s.off or 0.5), m.y + (s.off or 0.5) }
+    table.insert(route, 1, spot)
+    if s.free[key(m.x, m.y)] == WATER then
+      filled[#filled + 1] = spot
+    end
     i = m.par
   end
+  s.filled = filled
   local st = s.starts[-i]
   finish(s, "ok", route, { st[1], st[2] })
 end
@@ -395,9 +367,25 @@ local function expand(surf, s, n, hops, ctx)
     local tx, ty = n.x + o[1], n.y + o[2]
     local v = placeable(surf, s, tx, ty, ctx)
     if v then
-      add_label(s, tx, ty, n.g + (v == 2 and 1 + s.rcost or 1), n.p + 1, n.i)
+      add_label(s, tx, ty, n.g + hop_cost(s, v), n.p + 1, n.i)
     end
   end
+end
+
+-- Dry ground gave no route (`reason`): the search goes on over the water spots it met, dry ground
+-- behind them included, as far again; none left: ended. True when the search ended.
+local function over_water(s, reason)
+  local wet = s.wet or {}
+  s.wet = nil
+  if #wet == 0 then
+    finish(s, reason)
+    return true
+  end
+  s.heap, s.cap = {}, s.expanded + NODE_CAP
+  for _, n in ipairs(wet) do
+    heap_push(s.heap, n)
+  end
+  return false
 end
 
 -- One budget unit: a start seeded, or the best node popped (the goal: ended; a dead
@@ -414,12 +402,10 @@ local function step(surf, s, hops, ctx)
     return false
   end
   if #s.heap == 0 then
-    finish(s, "no_route")
-    return true
+    return over_water(s, "no_route")
   end
-  if s.expanded >= NODE_CAP then
-    finish(s, "node_cap")
-    return true
+  if s.expanded >= (s.cap or NODE_CAP) then
+    return over_water(s, "node_cap")
   end
   local n = heap_pop(s.heap)
   if s.dead[n.i] then
@@ -475,9 +461,7 @@ end
 -- The search `id`'s share worked; one that fails is ended with "error" and logged.
 local function work_guarded(surf, book, id, share, ctx)
   local s = book[id]
-  local ok, err = xpcall(work, u.traced, surf, s, share, ctx)
-  if not ok then
-    u.fault("search " .. id .. ": " .. tostring(err), "pole_route")
+  if not faults.guarded("pole_route", work, surf, s, share, ctx) then
     finish(s, "error")
   end
 end
@@ -516,14 +500,13 @@ end
 
 commands.add_command("fac_pole_route_start", nil, function(cmd)
   u.safe_command(function()
-    local ok, p = pcall(helpers.json_to_table, cmd.parameter or "")
-    if not ok or type(p) ~= "table" then
-      u.json_response({ error = "bad json: " .. tostring(p) })
+    local p = u.json_param(cmd.parameter, "pole_route")
+    if not p then
       return
     end
     local s, err = State.new_search(p)
     if not s then
-      u.json_response({ error = err })
+      u.error_response(err, "pole_route")
       return
     end
     storage.pole_routes = storage.pole_routes or {}
@@ -538,8 +521,8 @@ commands.add_command("fac_pole_route_status", nil, function(cmd)
   u.safe_command(function()
     local id = tonumber(u.words(cmd.parameter)[1])
     local s = id and storage.pole_routes and storage.pole_routes[id]
-    if not s then
-      u.json_response({ error = "unknown id" })
+    if not s then -- (its build rested in the queue past REPLY_TTL: it asks for the route anew)
+      u.error_response("unknown id", "pole_route_forgotten")
       return
     end
     s.seen_tick = game.tick
@@ -550,6 +533,7 @@ commands.add_command("fac_pole_route_status", nil, function(cmd)
       units = s.units,
       expanded = s.expanded,
       route = s.route,
+      filled = s.filled,
       start = s.start,
       reason = s.reason,
       danger = s.danger,
@@ -573,7 +557,7 @@ commands.add_command("fac_pole_route_cancel", nil, function(cmd)
     end
     local s = tonumber(w) and storage.pole_routes[tonumber(w)]
     if not s then
-      u.json_response({ error = "unknown id" })
+      u.error_response("unknown id", "pole_route_forgotten")
       return
     end
     if s.status == "running" then

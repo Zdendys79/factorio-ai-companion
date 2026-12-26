@@ -9,7 +9,9 @@
 -- with fuel or power (a furnace's last ore already in its craft), or a furnace holds, so, an
 -- ingredient a recipe of its own crafting categories makes `item` from -- a recycling of the
 -- item itself none (fed by hand: the rebuild bootstrap's and the opening's first furnace, before
--- its first plate). No machine's feed is guessed.
+-- its first plate) --, or a drill of ours running on such an ingredient, or an inserter with one in
+-- hand, puts it in (a unit just built, before its first ore). No other feed is guessed: a belt may
+-- bring nothing.
 --
 --   working(force, surface, item) -> boolean
 --   loaded(furnace, item) -> whether it holds an ingredient it makes `item` from, fuel or none
@@ -18,6 +20,8 @@
 local base_map = require("commands.base_map")
 local Fit = require("commands.recipe_fit")
 local kinds = require("commands.entity_kinds")
+local links = require("commands.machine_links")
+local Feeds = require("commands.upkeep_feeds")
 
 local M = {}
 
@@ -97,6 +101,31 @@ function M.loaded(e, item)
   return input ~= nil and holds_ore(e, input, item)
 end
 
+-- Whether `server`, a drill or an inserter, runs and brings the item `name`: its ore, what it has in hand.
+local function brings(server, name)
+  local s = defines.entity_status
+  if server.status ~= s.working and server.status ~= s.low_power then
+    return false
+  end
+  if server.type == "mining-drill" then
+    return Feeds.mines_item(server, name)
+  end
+  local held = server.held_stack
+  return held.valid_for_read and held.name == name
+end
+
+-- Whether a running drill or inserter puts an ingredient furnace `e` makes `item` from into it.
+local function is_fed(e, item)
+  for _, server in ipairs(links.into(e)) do
+    for name in pairs(inputs_of(e, item)) do
+      if brings(server, name) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 function M.ores_of(force, surface, items)
   local ores = {}
   for _, furnace in ipairs(base_map.find { surface = surface, force = force, type = "furnace" }) do
@@ -109,12 +138,17 @@ function M.ores_of(force, surface, items)
   return ores
 end
 
+-- Whether furnace `e` has, or is getting, an ingredient it makes `item` from.
+local function smelts(e, item)
+  return e.type == "furnace" and (M.loaded(e, item) or is_fed(e, item))
+end
+
 -- Whether a crafting machine of `force` on `surface`, with fuel or power, crafts `item` now or
--- (a furnace) holds an ingredient it makes `item` from.
+-- (a furnace) has what it makes `item` from (smelts).
 local function machine_making(force, surface, item)
   local machines = { surface = surface, force = force, type = kinds.MAKERS }
   for _, e in ipairs(base_map.find(machines)) do
-    if powered(e) and (crafting(e, item) or (e.type == "furnace" and M.loaded(e, item))) then
+    if powered(e) and (crafting(e, item) or smelts(e, item)) then
       return true
     end
   end

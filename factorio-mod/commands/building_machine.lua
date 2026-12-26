@@ -58,9 +58,8 @@ commands.add_command("fac_building_fuel", nil, function(cmd)
     -- otherwise suppress "No burner nearby".
     local es = {}
     for _, e in ipairs(found) do
-      local fi = e.get_fuel_inventory()
-      if fi then
-        es[#es + 1] = { e = e, fi = fi }
+      if e.get_fuel_inventory() then
+        es[#es + 1] = e
       end
     end
     if #es == 0 then
@@ -73,27 +72,23 @@ commands.add_command("fac_building_fuel", nil, function(cmd)
     -- fuel step hit live on 2026-07-28 and fixed with a nearest-first sort).
     local pos = c.entity.position
     table.sort(es, function(a, b)
-      local ai, bi = a.e.type == "inserter", b.e.type == "inserter"
+      local ai, bi = a.type == "inserter", b.type == "inserter"
       if ai ~= bi then
         return bi
       end
-      return u.distance(a.e.position, pos) < u.distance(b.e.position, pos)
+      return u.distance(a.position, pos) < u.distance(b.position, pos)
     end)
     -- Fuel EVERY nearby burner (not just the first): in a tight furnace row, fueling only
     -- the first leaves the others starved -> they stop smelting and their input fills up
     -- (observed: copper furnace unfueled -> copper-ore stuck).
     local ins = 0
-    for _, b in ipairs(es) do
+    for _, burner in ipairs(es) do
       if have - ins <= 0 then
         break
       end
-      local r = b.fi.insert { name = fuel, count = math.min(amount, have - ins) }
-      if r > 0 then
-        ins = ins + r
-      end
+      ins = ins + machine_fill.put_fuel(c, burner, fuel, math.min(amount, have - ins))
     end
     if ins > 0 then
-      inv.remove { name = fuel, count = ins }
       u.json_response({ id = id, inserted = ins, fuel = fuel })
     else
       u.json_response({ id = id, error = "Full" })

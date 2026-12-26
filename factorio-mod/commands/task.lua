@@ -12,6 +12,7 @@ local room = require("commands.upkeep_room")
 local upkeep_status = require("commands.upkeep_status")
 local team = require("commands.team")
 local enemies = require("commands.enemies")
+local faults = require("commands.faults")
 local pick = require("commands.task_pool_pick")
 local task_resumes = require("commands.task_resumes")
 local dead_restart = require("commands.dead_restart")
@@ -249,27 +250,27 @@ local function counts_of(raw)
   return out
 end
 
--- The items a submit's build makes ("makes": the plates of a plate line, factorio-ai
--- BuildRequest.plates), kept on the task: no claim of a higher-ranked task on such an item holds
--- it (task_pool_claims -- it raises the supply the claim waits for) --, and those of them nobody
+-- What a submit tells of its build that decides its right to her stock (task_pool_ledger.submit_task,
+-- `claim`): the fetched stocks it takes over; the tick it ages from; the items it makes ("makes": the
+-- plates of a plate line, factorio-ai BuildRequest.plates): no claim of a higher-ranked task on such an
+-- item holds it (task_pool_claims -- it raises the supply the claim waits for) --, and those of them nobody
 -- makes now ("restarts": dead_restart); and the parts of the build that follows it ("later":
--- factorio-ai BuildRequest.follow_parts), claimed at its rank beside its own needs (task_pool_claims).
--- @param result table the submit_task reply
--- @param raw any the parsed JSON
-local function keep_claims(result, raw)
-  if not (result.task_id and type(raw) == "table") then
-    return
-  end
-  local t = storage.tasks[result.task_id]
-  if type(raw.makes) == "table" then
-    t.makes = strings_of(raw.makes)
-  end
-  if type(raw.later) == "table" then
-    t.later = counts_of(raw.later)
-  end
-  if type(raw.restarts) == "table" then
-    dead_restart.keep(t, strings_of(raw.restarts))
-  end
+-- factorio-ai BuildRequest.follow_parts), claimed at its rank beside its own needs (task_pool_claims); and
+-- whether an earlier stage of the build stands, no use without this one ("goes_on": half_built).
+-- With it the rank, by which the team's pick counts the parts a helper holds for it (parts_held.lua).
+-- @param raw table the parsed JSON
+-- @param rank number|nil the task's priority (nil: an unknown kind, refused at the submit)
+-- @return table
+local function claim_of(raw, rank)
+  return {
+    priority = rank,
+    stock_owners = stock_owners_of(raw),
+    given_tick = given_tick_of(raw),
+    makes = type(raw.makes) == "table" and strings_of(raw.makes) or nil,
+    later = type(raw.later) == "table" and counts_of(raw.later) or nil,
+    goes_on = raw.goes_on == true or nil,
+    restarts = type(raw.restarts) == "table" and strings_of(raw.restarts) or nil,
+  }
 end
 
 -- A task of the team's is marked so (scout_builds.works); one no body is named for (no primary, no stock
@@ -311,11 +312,12 @@ end
 -- finite number, clamped to [2, 2.9], commands/priority.lua build_request) raises a
 -- build above the plain build; anything else is refused. Echoed by fac_task_status. An optional
 -- "makes": [item, ...] names what the build makes and "restarts": [item, ...] what of it nobody makes
--- now, "later": {item: count} the parts of the build that follows it (keep_claims); an optional
+-- now, "later": {item: count} the parts of the build that follows it (claim_of); an optional
 -- "resumes": task_id the
 -- try it resumes, ended whatever its end -- cancelled, failed (task_resumes: only what is missing of
 -- the plan is gathered and built); an optional
--- "since": tick the build it goes on with ages from (given_tick_of).
+-- "since": tick the build it goes on with ages from (given_tick_of); an optional "goes_on": true -- the next
+-- stage of a build that stands in part (claim_of).
 -- json_step_list is a JSON array of step objects, e.g.
 --   [{"type":"set_position","x":10.5,"y":20.5},
 --    {"type":"verify_tile","resource":"iron-ore"},
@@ -332,16 +334,8 @@ commands.add_command("fac_task_submit", nil, function(cmd)
       return
     end
     enemies.note_decision()
-    local ok, steps = pcall(helpers.json_to_table, args[2])
-    if not ok or not steps then
-      -- 2026-07-12 (task #46): include the companion id this submit was FOR -- a bare
-      -- "Invalid step list JSON" gave no way to tell which companion's task_submit call
-      -- failed once several are in flight. Not a dump_context call (no position involved,
-      -- this is a JSON-parse failure) -- just the id, via error_response's existing ctx param.
-      u.error_response(
-        "Invalid step list JSON for companion #" .. id .. ": " .. tostring(steps),
-        "task_submit"
-      )
+    local steps = u.json_param(args[2], "task_submit")
+    if not steps then
       return
     end
     -- {"kind": "relocate", "steps": [...]} gives the task its kind (its base priority,
@@ -358,16 +352,6 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     end
     local whole
     steps, whole = task_resumes.missing(steps, raw, c)
-    if args[1] == team.WORD then
-      -- the helper by where the task works (the same area -> the same helper: they must not
-      -- get in each other's way); the anchor kept on the task for the next pick
-      anchor = team.anchor_of(steps)
-      id = team.find(args[1], steps, surface, primary)
-      if not id then
-        u.error_response("no helper" .. (surface and (" on " .. surface) or ""), "task_submit")
-        return
-      end
-    end
     if kind == priority.UPKEEP_KIND then
       u.error_response('kind "upkeep" is the mod\'s own (commands/upkeep.lua)', "task_submit")
       return
@@ -376,10 +360,19 @@ commands.add_command("fac_task_submit", nil, function(cmd)
     if not p_ok then
       return
     end
-    local claim = { stock_owners = stock_owners_of(raw), given_tick = given_tick_of(raw) }
+    local claim = claim_of(raw, build_p or priority.base(kind))
+    if args[1] == team.WORD then
+      -- the helper by where the task works (the same area -> the same helper: they must not
+      -- get in each other's way); the anchor kept on the task for the next pick
+      anchor = team.anchor_of(steps)
+      id = team.find(args[1], steps, surface, primary, claim)
+      if not id then
+        u.error_response("no helper" .. (surface and (" on " .. surface) or ""), "task_submit")
+        return
+      end
+    end
     local result = task_pool.submit_task(id, steps, kind, build_p, claim)
     keep_name_anchor(result, name, anchor)
-    keep_claims(result, raw)
     task_resumes.keep(result, raw, whole)
     if args[1] == team.WORD then
       keep_team_task(result, not primary and not raw.stock_owners, surface)
@@ -417,7 +410,7 @@ local function cancel_submitted()
   table.sort(ids)
   local cancelled = 0
   for _, task_id in ipairs(ids) do
-    if task_pool.cancel_task(task_id).cancelled then
+    if task_pool.cancel_task(task_id, "cancelled: a run starts on the loaded game").cancelled then
       cancelled = cancelled + 1
     end
   end
@@ -425,32 +418,44 @@ local function cancel_submitted()
   return cancelled
 end
 
--- Usage: /fac_task_cancel <task_id> -- withdraw a task (task_pool.cancel_task).
---        /fac_task_cancel all -- withdraw every submitted task (cancel_submitted).
+-- What a task withdrawn by /fac_task_cancel ends with: its submitter's own reason. One that names none
+-- still withdraws it -- left in the pool it would run on -- and is told as an error of its caller.
+local function submitters_reason(task_id, reason)
+  if reason ~= "" then
+    return "cancelled by its submitter: " .. reason
+  end
+  u.log_error("fac_task_cancel: task " .. task_id .. " cancelled without a reason", "command")
+  return "cancelled by its submitter, which named no reason"
+end
+
+-- Usage: /fac_task_cancel <task_id> <reason> -- withdraw a task (task_pool.cancel_task); the reason, in
+--          words, is its end's in the status, the event and the journal.
+--        /fac_task_cancel all -- a run starts: every submitted task withdrawn (cancel_submitted), the
+--          errors and faults counted from zero (commands/faults.lua).
 commands.add_command("fac_task_cancel", nil, function(cmd)
   u.safe_command(function()
     if cmd.parameter == "all" then
       enemies.note_run_start() -- (a run on a loaded save starts here)
+      faults.start_run()
       u.json_response({ all = true, cancelled = cancel_submitted() })
       return
     end
-    local args = u.parse_args("^(%d+)$", cmd.parameter)
+    local args = u.parse_args("^(%d+)%s*(.*)$", cmd.parameter)
     local task_id = tonumber(args[1])
     if not task_id then
-      u.error_response("Usage: fac_task_cancel <task_id>|all")
+      u.error_response("Usage: fac_task_cancel <task_id> <reason>|all")
       return
     end
-    u.json_response(task_pool.cancel_task(task_id))
+    u.json_response(task_pool.cancel_task(task_id, submitters_reason(task_id, args[2])))
   end)
 end)
 
--- Usage: /fac_task_turn <task_id> [over|early] -- the task waited for its turn past its submitter's
+-- Usage: /fac_task_turn <task_id> [over] -- the task waited for its turn past its submitter's
 -- bound, or is a turret group's in an attack: her upkeep chores below it in the one order
 -- (priority.chore_below; `over`: it goes over every chore but a burner about to go dry -- P23's power
--- and lab) and the builds of its rank or a lower one (`early`, before that bound: of a lower one alone;
--- task_pool_pick.below_due) go only when nothing else is
--- ready, until its step starts, and her running chore below it is ended -- a hand-mining one, or
--- any with `over` (what she carries she keeps; task_pool_pick.chore_to_end; factorio-ai
+-- and lab) and the builds of a lower rank, or of its own she has not begun (task_pool_pick.goes_after), go
+-- only when nothing else is ready, until its step starts, and her running chore below it is ended -- a
+-- hand-mining one, or any with `over` (what she carries she keeps; task_pool_pick.chore_to_end; factorio-ai
 -- build_queue_cancel). {turn_due = true, ended = the ended chore's id or nil, why = why the chore
 -- that holds her now ends its one trip first, or nil}, or {turn_due = false, why}, nothing marked:
 -- that chore does not go below it, or it is not active.
@@ -458,14 +463,14 @@ commands.add_command("fac_task_turn", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d+)%s*(%a*)$", cmd.parameter)
     local task_id = tonumber(args[1])
-    if not task_id or not ({ [""] = true, over = true, early = true })[args[2]] then
-      u.error_response("Usage: fac_task_turn <task_id> [over|early]")
+    if not task_id or not ({ [""] = true, over = true })[args[2]] then
+      u.error_response("Usage: fac_task_turn <task_id> [over]")
       return
     end
-    local due, why = pick.mark_turn_due(task_id, args[2] == "over", args[2] == "early")
+    local due, why = pick.mark_turn_due(task_id, args[2] == "over")
     local ended = due and pick.chore_to_end(task_id) or nil
     if ended then
-      task_pool.cancel_task(ended)
+      task_pool.cancel_task(ended, "cancelled: task " .. task_id .. " waited past its bound for its turn")
       log("[ai-companion] [WHY] task turn: upkeep chore " .. ended .. " ended for task " .. task_id)
     end
     u.json_response({ turn_due = due, ended = ended, why = why })
@@ -509,9 +514,12 @@ commands.add_command("fac_task_restarts", nil, function(cmd)
   u.safe_command(function()
     local args = u.parse_args("^(%d+)%s+(%[.*%])$", cmd.parameter)
     local task_id = tonumber(args[1])
-    local ok, items = pcall(helpers.json_to_table, args[2] or "")
-    if not task_id or not ok or type(items) ~= "table" then
+    if not task_id then
       u.error_response("Usage: fac_task_restarts <task_id> <json_item_list>")
+      return
+    end
+    local items = u.json_param(args[2], "fac_task_restarts")
+    if not items then
       return
     end
     local t = storage.tasks[task_id]

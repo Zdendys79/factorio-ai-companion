@@ -6,25 +6,30 @@
 -- What:
 -- - note(id, attack, surface, hit): the wave `id` of the attack book hits the base at `hit`, a hit of its
 --   record `attack`: booked with the first hit of each of its attacks, the most units seen at one look round
---   its hits (within the watch; a look every seen_map.EVERY) and its nest -- the seen structure nearest the
---   spawner an attacker of it came from (when the game tells one), else nearest its first hit; with no nest
---   seen yet it waits in the book for the first one that is, and with none seen where that spawner stands
---   the nearest one is its nest only until that one is seen;
+--   its hits (within the watch; a look every seen_map.EVERY) and its nest -- the seen spawner nearest its
+--   first hit: worms send nobody, and of a unit on an attack the game names no spawner (its commandable's
+--   is nil by then). None is its nest while ground nobody saw lies nearer on the side it came from: a nest
+--   may stand there, which a look has to find (commands/scout_wave.lua); so with no spawner seen: the wave
+--   waits in the book until its nest is known. Gives its record;
 -- - struck(si, p, reach): the waves that struck the base within `reach` of `p`, those whose nest stands or is
---   not seen yet;
--- - nest_of(wave): a structure of the nest the wave came from ({x, y}), or nil: none was seen, or it stands
---   no more;
+--   not known yet;
+-- - firsts(wave): where the waves of the record `wave` struck first ({{x, y, tick}});
+-- - nest_of(wave): a structure of the nest the wave came from ({x, y}), or nil: it is not known, or it
+--   stands no more;
 -- - sent(si, parts): how many waves the nest of the structure records `parts` sent and where they struck
---   first ({{x, y}}), at least one place for each chunk of the base they struck first in;
+--   first ({{x, y, tick}}, the latest struck first), at least one place for each chunk of the base they
+--   struck first in;
 -- - crowd(si, parts): name -> the most units of each kind one of them showed.
--- storage.nest_waves = {{id, surface, x, y (its nest), sure (the one its spawner stands in), from (that
--- spawner's place), sought (the tick its nest was looked for), hits = {{x, y}}, crowd = {name -> count},
--- units, looked, count, firsts}}: a wave leaves the book with its nest. Of a wave that is over nobody asks
+-- storage.nest_waves = {{id, surface, x, y (its nest's spawner), hits = {{x, y, tick (none: before it was
+-- booked)}}, crowd = {name -> count},
+-- units, looked, sought (the tick its nest was looked for last), count, firsts}}: a wave leaves the book with
+-- its nest. Of a wave that is over nobody asks
 -- more than the above: as a new one comes, the waves over are one record for each place they came from
 -- (absorb: `count` of them, struck first at hits[1] and `firsts`), so the book grows with the nests and the
 -- places struck, never with the time played.
 local u = require("commands.init")
 local attack_hot = require("commands.attack_hot")
+local CENTRE = require("commands.cleared_tally").CENTRE
 local chunk_key = require("commands.map_keys").chunk_key
 local nest_book = require("commands.nest_book")
 local seen_map = require("commands.seen_map")
@@ -32,25 +37,39 @@ local threat = require("commands.combat_threat")
 
 local M = {}
 
+local CHUNK_ACROSS = 32 * math.sqrt(2) -- tiles from a chunk's nearest corner to its farthest, at most
+
 local function book()
   storage.nest_waves = storage.nest_waves or {}
   return storage.nest_waves
 end
 
--- Whether the nest booked for `wave` stays its own: the one its spawner stands in, or no spawner is told.
-local function is_settled(wave)
-  return wave.x ~= nil and (wave.sure or not wave.from)
+-- Whether a chunk nobody saw lies whole within `distance` tiles of `hit`, on the side of the base a wave that
+-- struck there came from: nearer to the hit than to the base's centre.
+local function is_unseen_nearer(si, hit, distance)
+  for _, chunk in ipairs(seen_map.unseen_near(si, hit, distance - CHUNK_ACROSS, math.huge)) do
+    local middle = { x = chunk.cx * 32 + 16, y = chunk.cy * 32 + 16 }
+    if u.distance(middle, hit) < u.distance(middle, CENTRE)
+      and seen_map.on_map(game.surfaces[si], chunk.cx, chunk.cy)
+    then
+      return true
+    end
+  end
+  return false
 end
 
--- The nest of `wave` booked once one is seen, looked for again once a tick until it is settled (module
--- header).
+-- The nest of `wave` booked once it is known (module header), looked for once a tick: every turret's and
+-- every front's question of the same tick has the same answer.
 local function locate(wave)
-  if is_settled(wave) or (wave.x and wave.sought == game.tick) then
+  if wave.x or wave.sought == game.tick then
     return
   end
-  local own = wave.from and nest_book.part_at(wave.surface, wave.from)
-  local nest = own or nest_book.closest(wave.surface, wave.from or wave.hits[1]) or {}
-  wave.x, wave.y, wave.sure, wave.sought = nest.x, nest.y, own ~= nil, game.tick
+  wave.sought = game.tick
+  local hit = wave.hits[1]
+  local spawner = nest_book.closest(wave.surface, hit, nest_book.SPAWNER)
+  if spawner and not is_unseen_nearer(wave.surface, hit, u.distance(spawner, hit)) then
+    wave.x, wave.y = spawner.x, spawner.y
+  end
 end
 
 function M.nest_of(wave)
@@ -60,7 +79,7 @@ end
 
 -- Whether the nest `wave` came from stands no more.
 local function is_over(wave)
-  return M.nest_of(wave) == nil and is_settled(wave)
+  return M.nest_of(wave) == nil and wave.x ~= nil
 end
 
 -- Whether one of the wave's booked hits lies within `reach` of `p`.
@@ -79,20 +98,17 @@ local function is_past(wave)
   return game.tick - (wave.looked or 0) > attack_hot.GAP + seen_map.EVERY
 end
 
--- Whether `one` and `other` came from one place, whatever nest is seen later: booked to the same structure
--- for good, or sent by the same spawner, no seen nest's yet.
+-- Whether `one` and `other` came from one place: booked to the same spawner, or, their nest not known yet,
+-- struck first in the same chunk, so the first one known is both's.
 local function same_source(one, other)
-  if one.surface ~= other.surface or is_settled(one) ~= is_settled(other) then
+  if one.surface ~= other.surface or one.x ~= other.x or one.y ~= other.y then
     return false
   end
-  if is_settled(one) then
-    return one.x == other.x and one.y == other.y
-  end
-  return one.from ~= nil and other.from ~= nil and u.distance(one.from, other.from) == 0
+  local here, there = one.hits[1], other.hits[1]
+  return one.x ~= nil or chunk_key(here.x, here.y) == chunk_key(there.x, there.y)
 end
 
--- Where the waves of the record `wave` struck first.
-local function firsts_of(wave)
+function M.firsts(wave)
   local firsts = { wave.hits[1] }
   for _, hit in ipairs(wave.firsts or {}) do
     firsts[#firsts + 1] = hit
@@ -100,18 +116,21 @@ local function firsts_of(wave)
   return firsts
 end
 
--- The wave `other` told by the record `wave` from now on: every place struck, the first ones one a chunk, the
--- most units of each kind.
+-- The wave `other` told by the record `wave` from now on: every place struck, the first ones one a chunk with
+-- the tick it was struck last, the most units of each kind.
 local function absorb(wave, other)
-  local firsts, chunks = firsts_of(wave), {}
+  local firsts, chunks = M.firsts(wave), {}
   for _, hit in ipairs(firsts) do
-    chunks[chunk_key(hit.x, hit.y)] = true
+    chunks[chunk_key(hit.x, hit.y)] = hit
   end
   wave.firsts = wave.firsts or {}
-  for _, hit in ipairs(firsts_of(other)) do
+  for _, hit in ipairs(M.firsts(other)) do
     local chunk = chunk_key(hit.x, hit.y)
-    if not chunks[chunk] then
-      chunks[chunk] = true
+    local known = chunks[chunk]
+    if known then
+      known.tick = math.max(known.tick or 0, hit.tick or 0)
+    else
+      chunks[chunk] = hit
       wave.firsts[#wave.firsts + 1] = hit
     end
   end
@@ -184,13 +203,13 @@ end
 
 function M.note(id, attack, surface, hit)
   local wave = find(id) or enter(id, surface.index)
-  local first = { x = attack.hx, y = attack.hy }
+  local first = { x = attack.hx, y = attack.hy, tick = attack.first }
   if not struck_near(wave, first, 0) then
     wave.hits[#wave.hits + 1] = first
   end
-  wave.from = wave.from or (attack.sx and { x = attack.sx, y = attack.sy }) or nil
   locate(wave)
   look(wave, surface, hit)
+  return wave
 end
 
 function M.struck(si, p, reach)
@@ -226,14 +245,24 @@ local function waves_of(si, parts)
   return out
 end
 
+-- Whether the place `one` was struck after `other` (of one tick: by their places, so the order stays).
+local function struck_later(one, other)
+  local here, there = one.tick or 0, other.tick or 0
+  if here ~= there then
+    return here > there
+  end
+  return one.x < other.x or (one.x == other.x and one.y < other.y)
+end
+
 function M.sent(si, parts)
   local count, firsts = 0, {}
   for _, wave in ipairs(waves_of(si, parts)) do
     count = count + (wave.count or 1)
-    for _, hit in ipairs(firsts_of(wave)) do
+    for _, hit in ipairs(M.firsts(wave)) do
       firsts[#firsts + 1] = hit
     end
   end
+  table.sort(firsts, struck_later)
   return count, firsts
 end
 

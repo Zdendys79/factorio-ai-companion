@@ -3,7 +3,7 @@
 -- its input's seconds left and their priority, the reasons it stands out of the feed,
 -- the line that feeds it and whether that ended its hand feeding for good (P4: judge_line),
 -- a wrong item jamming its output.
-local u = require("commands.init")
+local faults = require("commands.faults")
 local R = require("commands.reservations")
 local Free = require("commands.free_stock")
 local lines = require("commands.upkeep_lines")
@@ -41,16 +41,10 @@ end
 -- The recipe a furnace smelts: the one it works or worked last (recipe_fit.of_machine), else the
 -- controller's registration; nil when unknown. (Also ore_furnace.lua: what a furnace smelts.)
 function M.recipe_of(e)
-  local ok, recipe = pcall(Fit.of_machine, e)
+  local what = "upkeep feed: reading the recipe of the " .. e.name .. " at " .. pos_key(e.position)
+  local ok, recipe = faults.try("upkeep", what, Fit.of_machine, e)
   if ok and recipe then
     return recipe
-  end
-  if not ok then
-    u.log_error(
-      string.format("upkeep feed: reading the recipe of the %s at %s failed: %s", e.name,
-        pos_key(e.position), tostring(recipe)),
-      "upkeep"
-    )
   end
   local registered = Regs.get(e)
   return registered and prototypes.recipe[registered] or nil

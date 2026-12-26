@@ -65,15 +65,14 @@ function M.companion_queue_status(cid)
     mark(job.name, storage[job.book])
   end
   mark("craft", storage.craft_queues) -- (she crafts beside any job: no job book)
-  -- walk_result: how the controller's own walk was given up ("approx_arrived" / "unreachable", or
-  -- "taken" by a walk of the mod's own: walk_end.lua; "moved": a queued walk's goal moved off a
-  -- danger when it started, move.lua), read once -- the poll that comes first takes
-  -- it, so no later poll reads the end of a walk already over.
+  -- walk_result, walk_why: how and why the controller's own walk was given up ("approx_arrived" /
+  -- "unreachable", or "taken" by a walk of the mod's own: walk_end.lua; "moved": a queued walk's goal
+  -- moved off a danger when it started, move.lua) and the danger's place where one took it (walk_flees),
+  -- in every reply until its next walk is asked for (walk_end.forget_outcome): whichever reader polls first.
   local outcome = storage.walk_last_outcome and storage.walk_last_outcome[cid]
   if outcome then
-    storage.walk_last_outcome[cid] = nil
     out = out or {}
-    out.walk_result = outcome.result
+    out.walk_result, out.walk_why, out.walk_flees = outcome.result, outcome.why, outcome.flees
   end
   return out
 end
@@ -152,21 +151,15 @@ function M.json_response(data, cid)
   if cid and data.activity == nil then
     data.activity = activity.counters(cid)
   end
-  local ok, result = pcall(helpers.table_to_json, data)
+  local ok, result = M.guarded("json_response", helpers.table_to_json, data)
   if not ok then
-    M.fault(result, "json_response")
-    rcon.print('{"error":"JSON failed"}')
+    rcon.print(helpers.table_to_json({ error = "JSON failed: " .. result, tick = data.tick }))
     return
   end
-  local ok2, cleaned = pcall(clean_json_numbers, result)
-  if not ok2 then
-    M.fault(cleaned, "json_numbers") -- (the reply sent as made, its numbers not cleaned)
-  end
-  rcon.print(ok2 and cleaned or result)
+  local clean, cleaned = M.guarded("json_numbers", clean_json_numbers, result)
+  rcon.print(clean and cleaned or result) -- (not cleaned: the reply sent as made)
 end
 
--- Tick-safe logging: appends to the storage.errors ring buffer WITHOUT rcon.print (which is
--- only valid inside an active RCON command context, not from a tick handler like queues.lua).
 -- Whether a character standing at p (box half-size `half`, default 0.3: her collision box
 -- 0.2 plus a margin) would overlap a tile that blocks characters (the "player" collision
 -- layer: water, out-of-map). Her own movement is transition-aware and lets her partly
@@ -234,9 +227,8 @@ function M.own_tile_taken(e)
   return M.char_spot_taken(e.surface, { x = math.floor(p.x) + 0.5, y = math.floor(p.y) + 0.5 }, e)
 end
 
--- The error ring, the fault lines and guards, the rare-symptom saves (commands/faults.lua).
-M.FAULT_EVERY, M.TRACE_FRAMES = faults.FAULT_EVERY, faults.TRACE_FRAMES
-M.log_error, M.fault, M.traced, M.guarded = faults.log_error, faults.fault, faults.traced, faults.guarded
+-- The errors and faults told and counted, the guards, the rare-symptom saves (commands/faults.lua).
+M.log_error, M.fault, M.guarded = faults.log_error, faults.fault, faults.guarded
 M.rare_symptom_save = faults.rare_symptom_save
 
 -- dump_context (2026-07-12, task #46): shared forensic snapshot for on-failure
@@ -264,19 +256,39 @@ function M.dump_context(surf, position, opts)
   }
 end
 
+-- The answer to a command that went wrong, told as an error too (`ctx`, default "command"): the caller of
+-- it may drop its reply. A lookup that found nothing is no error: json_response.
 function M.error_response(msg, ctx)
-  M.log_error(msg, ctx)
+  M.log_error(msg, ctx or "command")
   -- Routed through json_response (not a hand-built string) so error replies ALSO
   -- get tick=game.tick for free, AND so a quote/backslash inside msg gets properly
   -- JSON-escaped instead of producing invalid JSON that json.loads() would choke on.
   M.json_response({ error = tostring(msg) })
 end
 
+-- The body of every command: a crash of it is a code fault with its stack, answered as an error.
+-- @return boolean whether it ran to its end
 function M.safe_command(callback)
-  local ok, err = pcall(callback)
+  local ok, err = M.guarded("command", callback)
   if not ok then
-    M.error_response(err)
+    M.json_response({ error = err })
   end
+  return ok
+end
+
+-- The table a command's JSON `text` holds, or nil once the caller was answered what is wrong with it.
+-- @param ctx string whose command it is, for the error's line
+function M.json_param(text, ctx)
+  local ok, value = faults.try(ctx, "bad json: reading it", helpers.json_to_table, text or "")
+  if not ok then
+    M.json_response({ error = "bad json: " .. value })
+    return nil
+  end
+  if type(value) ~= "table" then
+    M.error_response("bad json: no table in " .. tostring(text):sub(1, 80), ctx)
+    return nil
+  end
+  return value
 end
 
 -- The living, valid entity of companion `cid`, nil else: a read that changes nothing (get_companion
@@ -316,7 +328,7 @@ function M.not_found(identifier)
     end
     M.error_response("companion " .. table.concat(ids, ",") .. " is dead", "dead")
   else
-    M.error_response("Companion not found")
+    M.error_response("Companion not found", "companion_not_found")
   end
 end
 

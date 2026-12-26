@@ -5,13 +5,18 @@
 -- path) enter the sight of a group of units a member fled from or saw stand still
 -- (combat_flight_ground.group_on_way) -- is not started, and one she walks to is held; that step alone
 -- waits (hold_task), off the wave until the area rests -- HOT_TICKS after its last hit -- while
--- the pool goes on with her next task whose place and way are free. The same question is asked of
+-- the pool goes on with her next task whose place and way are free. Of a wave whose units are seen
+-- (attack_book.units_at), none of them in sight of her way -- what her defence asks of a place of work
+-- (combat_defend.is_quiet) --, only the hits' own box holds a step: in a small base her watch round the
+-- hits covers every building, and nobody set down the turrets the fight lacks. The same question is asked of
 -- every walk of a running step (commands/task_pool_walk_guard.lua): of one to a place the step chose
 -- itself (a store, a tree, an ore tile, a piece's spot) only the hits' own box counts of the waves --
 -- held off the whole area no step of hers would gather anything while the base is hit, and what she
 -- meets of their units is a group booked. A data step (no reach limit)
 -- has no work area and no walk: nothing holds it, a wave neither. A walk from within a group's
--- sight is held for that group unless it leads her out of it. A group's hold is
+-- sight is held for that group unless it leads her out of it. A group whose fight she wins by her gun alone,
+-- all she would meet there counted (shot_on_way), holds nothing: a few stragglers are shot on her way, not
+-- worked around. Any other group's hold is
 -- camp_hold's (its own bound, the registry, its clearing, a way round; past it with no way round
 -- the step is refused, unless the group clears that camp or would win it now (nest_clear.goes_for):
 -- {refused = why, cause = its record: step_cause.lua}). The waves' hold is bounded
@@ -48,6 +53,9 @@ local attack_book = require("commands.attack_book")
 local roam_book = require("commands.roam_book")
 local threat = require("commands.combat_threat")
 local camp_hold = require("commands.camp_hold")
+local camp_judge = require("commands.nest_camp_judge")
+local combat_arms = require("commands.combat_arms")
+local strengths = require("commands.nest_strength")
 local bounded_hold = require("commands.bounded_hold")
 local nest_clear = require("commands.nest_clear")
 local task_book = require("commands.task_book")
@@ -119,12 +127,29 @@ local function walk_way(e, pos, walk)
   return way
 end
 
+-- Whether body `e` beats by its gun alone, its rounds enough, a booked group and whoever else it meets on
+-- the way there: the judge of any camp's fight, asked of her alone, for nobody else goes with her step.
+local function shot_on_way(e)
+  return function(rec)
+    local kit, nums = combat_arms.armed(e)
+    if not kit then
+      return false
+    end
+    local at = roam_book.centre(rec)
+    local place = { x = at.x, y = at.y, spread = rec.spread }
+    local names = roam_book.met_on(e.surface.index, e.position, place)
+    names = strengths.names({ id = roam_book.id_of(rec) }, names)
+    local lost, seconds = camp_judge.at({ { e = e, kit = kit, nums = nums } }, names, 0, false)
+    return not lost and seconds * nums.rate <= kit.rounds
+  end
+end
+
 -- The booked group whose sight her work within `reach` of `pos` or her way to it (walk_way)
--- enters, or nil (module header).
+-- enters, none she shoots on her way (shot_on_way), or nil (module header).
 local function seen_on_way(e, pos, reach, walk)
-  local si = e.surface.index
-  return roam_book.in_sight_along(si, roam_book.way({ pos }), reach or 0)
-    or ground.group_on_way(si, walk_way(e, pos, walk))
+  local si, shot = e.surface.index, shot_on_way(e)
+  return roam_book.in_sight_along(si, roam_book.way({ pos }), reach or 0, shot)
+    or ground.group_on_way(si, walk_way(e, pos, walk), shot)
 end
 
 -- A group as a wave record (blocks' log, the callers' test).
@@ -140,11 +165,26 @@ local function wave_entered(e, pos)
   return attack_book.wave_on_way(si, inside and pos or e.position, pos, 0)
 end
 
--- The hot wave within her watch of her straight way to `pos` (past the waves' bound only one entered).
+-- Whether units of the hot wave `wave` are seen, none of them in sight of her straight way to `pos`.
+local function goes_on_elsewhere(e, pos, wave)
+  local units, from = attack_book.units_at(e.surface, wave.wave) or {}, e.position
+  for _, unit in ipairs(units) do
+    local at = unit.valid and unit.position or nil -- (one may have died since they were read this tick)
+    if at and select(2, geometry.leg_share(at.x, at.y, from.x, from.y, pos.x, pos.y)) <= threat.SIGHT ^ 2 then
+      return false
+    end
+  end
+  return #units > 0
+end
+
+-- The hot wave within her watch of her straight way to `pos`; of one that goes on elsewhere, and past the
+-- waves' bound, only one entered.
 local function wave_near(e, pos)
   local si = e.surface.index
-  local wave = attack_book.wave_on_way(si, e.position, pos, threat.WATCH)
-  if wave and restless(si) then
+  local wave = attack_book.wave_on_way(si, e.position, pos, threat.WATCH, function(one)
+    return goes_on_elsewhere(e, pos, one)
+  end)
+  if not wave or restless(si) then
     return wave_entered(e, pos)
   end
   return wave

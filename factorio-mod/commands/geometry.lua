@@ -23,6 +23,7 @@
 --   nearest to the one before it.
 -- - tiles_round(p, radius, inner): the tile centres round the point p, nearest first, from `inner`
 --   tiles (nil: 0) to `radius` tiles away;
+-- - gathered(points, count, radius): whether `count` of the points lie within `radius` of one place;
 -- - box_gap(box, p): how far point p lies from the box (0 inside it): no point of the box is nearer.
 local M = {}
 
@@ -129,6 +130,36 @@ function M.tiles_round(p, radius, inner)
     tiles[i] = candidate.tile
   end
   return tiles
+end
+
+-- How many of `points` lie within `radius` of (x, y), its edge with them.
+local function within(points, x, y, radius)
+  local found = 0
+  for _, p in ipairs(points) do
+    found = found + ((p.x - x) ^ 2 + (p.y - y) ^ 2 <= radius ^ 2 + 1e-6 and 1 or 0)
+  end
+  return found
+end
+
+-- (a circle that holds the most of them has two of them on its edge, or one of them in its middle)
+function M.gathered(points, count, radius)
+  for i, p in ipairs(points) do
+    if within(points, p.x, p.y, radius) >= count then
+      return true
+    end
+    for j = i + 1, #points do
+      local ux, uy, apart = M.unit(points[j].x - p.x, points[j].y - p.y)
+      local off = radius ^ 2 - (apart / 2) ^ 2
+      if apart > 0 and off >= 0 then
+        local x, y, side = p.x + ux * apart / 2, p.y + uy * apart / 2, math.sqrt(off)
+        if within(points, x - uy * side, y + ux * side, radius) >= count
+          or within(points, x + uy * side, y - ux * side, radius) >= count then
+          return true
+        end
+      end
+    end
+  end
+  return false
 end
 
 function M.box_gap(box, p)
