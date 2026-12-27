@@ -16,8 +16,9 @@
 -- while none seen of that kind stands in any;
 -- unseen_crowd(surface) -> as crowd: the wave that nest sends, all its kinds absorb being its own;
 -- clouded(surface, centre) -> where that nest lies: the chunks nobody saw beside those seen ones the
--- pollution lies on (a player reads it on the seen map), as seen_map.unseen_near lists them, the nearest to
--- `centre` first; none while no such nest absorbs any.
+-- pollution lies on (a player reads it on the seen map), as seen_map.unseen_near lists them (`gap` from
+-- `centre`), beside the most pollution first: what the nest absorbs came over that edge, whereas the nearest
+-- to the centre lay on the far side of it from the base. None while no such nest absorbs any.
 local seen_map = require("commands.seen_map")
 local spawn_mix = require("commands.spawn_mix")
 
@@ -129,23 +130,36 @@ function M.unseen_crowd(surface)
   return whole(units)
 end
 
+-- Whether the unseen chunk `a` is listed before `b`: beside the more pollution, else the nearer one.
+local function more_clouded(a, b)
+  if a.beside ~= b.beside then
+    return a.beside > b.beside
+  end
+  return seen_map.nearer(a, b)
+end
+
 function M.clouded(surface, centre)
   if not M.unseen_nest(surface) then
     return {}
   end
   local listed, found = {}, {}
   for _, chunk in ipairs(seen_map.seen_before(surface.index, math.huge)) do
-    if surface.get_pollution({ chunk.cx * 32 + 16, chunk.cy * 32 + 16 }) > 0 then
+    local pollution = surface.get_pollution({ chunk.cx * 32 + 16, chunk.cy * 32 + 16 })
+    if pollution > 0 then
       for _, hole in ipairs(seen_map.unseen_beside(surface.index, chunk, centre)) do
         local key = hole.cx .. "," .. hole.cy
         -- (one seen and not read yet needs no look, one off the map holds nothing)
-        local open = not (listed[key] or hole.unread) and seen_map.on_map(surface, hole.cx, hole.cy)
-        found[#found + 1] = open and hole or nil
-        listed[key] = true
+        if not (listed[key] or hole.unread) and seen_map.on_map(surface, hole.cx, hole.cy) then
+          found[#found + 1], hole.beside = hole, 0
+          listed[key] = hole
+        end
+        if listed[key] then
+          listed[key].beside = math.max(listed[key].beside, pollution)
+        end
       end
     end
   end
-  table.sort(found, seen_map.nearer)
+  table.sort(found, more_clouded)
   return found
 end
 
