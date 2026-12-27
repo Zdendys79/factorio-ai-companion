@@ -39,7 +39,7 @@ local M = {}
 
 function M.reckon(order, group, parts, evo, area)
   local surface, backline, technique = group[1].e.surface, order.backline, order.technique
-  local near = crowds.near(surface, area)
+  local near = crowds.near(surface, area, parts)
   near.whole = strengths.won(evo, surface, area)
   order.near, order.evo = near, evo
   order.reckoned = math.max(order.reckoned or 0, units_judge.fought(parts, near))

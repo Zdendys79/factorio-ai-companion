@@ -7,12 +7,13 @@
 -- unit there either: it would give the order again that more units than it reckoned have just ended.
 -- What:
 -- - last_seen(surface, area): how many of each kind (name -> count) stand in `area` ({x, y, radius}) as far
---   as the force knows: each unit where it was last seen there, and the booked camps out of sight
---   (unseen_camps), whose units it knows by number alone -- of a kind the more of the two on
---   a camp's ground, never both;
--- - near(surface, area): the same crowd for the clearing's judge (nest_units_judge.fought): `live` units of
---   the nest, `booked` ones of those camps, `names`: name -> count of all. Also called when an order meets
---   more units than it reckoned (nest_clear_reads.beyond), so the next one is judged against them;
+--   as the force knows: each unit where it was last seen there, and the units the booked camps out of
+--   sight (unseen_camps) hold by their own book -- each unit once, by its number;
+-- - near(surface, area, parts): the same crowd for the clearing's judge of the nest `parts` (its structures'
+--   records; nest_units_judge.fought): `live` units of the nest, `booked` ones of those camps, which come on
+--   top, `names`: name -> count of all. A camp's unit last seen at rest by a spawner of `parts` (RESTS and
+--   STROLLS) is the nest's own, already among those the spawner keeps: `live`. Also called when an order
+--   meets more units than it reckoned (nest_clear_reads.beyond), so the next one is judged against them;
 -- - unseen_camps(surface, area): the booked camps in `area` whose place is out of sight now;
 -- - on_died(ev): a unit our side killed (on_entity_died; events.lua's died_hooks) is none of the crowd any
 --   more, wherever it was last seen -- one gone in any other way stays unknown until its ground is seen.
@@ -23,6 +24,12 @@ local seen_map = require("commands.seen_map")
 local roam_book = require("commands.roam_book")
 
 local M = {}
+
+-- How far from its spawner a unit of a nest rests (tiles; factorio-ai docs/combat.md 3.5: read in five games,
+-- 2998 of 3012 units within it; the prototype's spawning_radius, 2, is less).
+M.RESTS = 6
+-- How much farther from its spawner one of them strolls (tiles: units were read up to 11 off theirs).
+M.STROLLS = 5
 
 local function book(si)
   storage.nest_crowd = storage.nest_crowd or {}
@@ -82,30 +89,45 @@ function M.unseen_camps(surface, area)
   return camps
 end
 
--- The units known in `area` on no booked camp's ground (name -> count), and those of the camps (the same).
-local function crowd_of(surface, area)
+-- Whether `place` lies where the units of a spawner among the structures `parts` rest.
+local function at_rest(parts, place)
+  for _, part in ipairs(parts) do
+    if part.type == "unit-spawner" and u.distance(part, place) <= M.RESTS + M.STROLLS then
+      return true
+    end
+  end
+  return false
+end
+
+-- The living units the unseen `camps` book, each once where it was last seen: added to `own` (name -> count)
+-- when it rests at a spawner of `parts`, else to `camped`; which they are ({[unit number] = true}).
+local function camps_units(camps, parts, own, camped)
+  local counted = {}
+  for _, camp in ipairs(camps) do
+    for number, one in pairs(roam_book.members_of(camp.id)) do
+      if not counted[number] then
+        counted[number] = true
+        add(not one.away and at_rest(parts, one) and own or camped, one.name, 1)
+      end
+    end
+  end
+  return counted
+end
+
+-- The units known in `area` (name -> count): those of the nest `parts`, and those of the unseen camps -- a
+-- camp's by its own book, whatever an older sight of them says, any other by where it was last seen.
+local function crowd_of(surface, area, parts)
   local known = book(surface.index)
   look_again(surface, known)
   for _, unit in ipairs(seen_map.seen_units(surface, { x = area.x, y = area.y }, area.radius)) do
     note(known, unit)
   end
-  local camps, own, on_camp, camped = M.unseen_camps(surface, area), {}, {}, {}
-  for _, rec in pairs(known) do
-    if u.distance(area, rec) <= area.radius then
-      local camp = camp_of(camps, rec)
-      if camp then
-        on_camp[camp.id] = on_camp[camp.id] or {}
-      end
-      add(camp and on_camp[camp.id] or own, rec.name, 1)
-    end
-  end
-  for _, camp in ipairs(camps) do
-    local seen = on_camp[camp.id] or {}
-    for name, count in pairs(camp.names) do
-      seen[name] = math.max(seen[name] or 0, count)
-    end
-    for name, count in pairs(seen) do
-      add(camped, name, count)
+  local camps, own, camped = M.unseen_camps(surface, area), {}, {}
+  local counted = camps_units(camps, parts, own, camped)
+  for number, rec in pairs(known) do
+    if not counted[number] and u.distance(area, rec) <= area.radius then
+      local on_camp = not at_rest(parts, rec) and camp_of(camps, rec)
+      add(on_camp and camped or own, rec.name, 1)
     end
   end
   return own, camped
@@ -122,11 +144,11 @@ local function join(names, more)
 end
 
 function M.last_seen(surface, area)
-  return M.near(surface, area).names
+  return M.near(surface, area, {}).names
 end
 
-function M.near(surface, area)
-  local own, camped = crowd_of(surface, area)
+function M.near(surface, area, parts)
+  local own, camped = crowd_of(surface, area, parts)
   local names = {}
   local live = join(names, own)
   return { live = live, booked = join(names, camped), names = names }

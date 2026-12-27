@@ -136,7 +136,7 @@ local function read_at(group, x, y)
   end
   local parts, evo = gathering.parts_of(e, members), game.forces.enemy.get_evolution_factor(e.surface)
   local area = gathering.nest_area(parts, x, y)
-  local near = crowds.near(e.surface, area)
+  local near = crowds.near(e.surface, area, parts)
   near.strength, near.whole = strengths.of(parts, evo), strengths.won(evo, e.surface, area)
   local turret = backline_rule.usable(group) and units.defenders(parts) > 0 and tools.turret(e.force, ammo)
   local count = turret and backline_rule.sized(group, parts, evo, turret, near) or nil

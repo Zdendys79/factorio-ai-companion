@@ -427,7 +427,7 @@ end
 -- there (`whole`: they won a fight), and how many such fights the kit is for (`starts`: as judge's).
 local function met_of(group, parts, evo, area, starts)
   local surface = group[1].e.surface
-  local near = crowds.near(surface, area)
+  local near = crowds.near(surface, area, parts)
   near.strength, near.whole = strengths.of(parts, evo), strengths.won(evo, surface, area)
   near.kit = starts and fight_kit.over(near.strength) or 1
   return near

@@ -43,6 +43,7 @@ local geometry = require("commands.geometry")
 local nest_book = require("commands.nest_book")
 local seen_map = require("commands.seen_map")
 local spots = require("commands.nest_turret_spots")
+local crowds = require("commands.nest_crowd")
 local units = require("commands.nest_units_judge")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
@@ -50,11 +51,7 @@ local adopting = require("commands.nest_backline_adopt")
 local way = require("commands.nest_backline_way")
 local arc_search = require("commands.nest_arc_search")
 
--- How far from its spawner a unit of a nest rests (tiles; factorio-ai docs/combat.md 3.5: read in five games,
--- 2998 of 3012 units within it; the prototype's spawning_radius, 2, is less).
-local RESTS = 6
--- How much farther from its spawner one of them strolls (tiles: units were read up to 11 off theirs).
-local STROLLS = 5
+local RESTS, STROLLS = crowds.RESTS, crowds.STROLLS
 
 local M = {}
 

@@ -59,6 +59,8 @@
 --                        met_on(si, from, to): whom one who goes there meets
 --   id_of(rec)        -- the record's id (given on first ask)
 --   camp_of(id)       -- the booked camp of that id, a row of `camps`, or nil: none, or no camp
+--   members_of(id)    -- the living units that camp books ({[unit number] = roam_members' record: name, x, y:
+--                        where it was last seen, away}); empty: no such camp
 --   gone(si)          -- the ids of the camps on surface si destroyed lately (cleared, or a look
 --                        that saw its whole place empty -- never one the full ring dropped: its
 --                        units may still stand there), newest last (factorio-ai src/rl/nests_gone.py)
@@ -598,6 +600,18 @@ function M.camps(si)
   for _, rec in ipairs(book()) do
     if rec.si == si and is_camp(rec) and live(rec) then
       out[#out + 1] = row_of(rec)
+    end
+  end
+  return out
+end
+
+function M.members_of(id)
+  local out = {}
+  for _, rec in ipairs(book()) do
+    if rec.id == id and is_camp(rec) then
+      for number, one in pairs(rec.members or {}) do
+        out[number] = one.entity.valid and one or nil
+      end
     end
   end
   return out

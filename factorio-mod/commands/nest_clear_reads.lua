@@ -355,7 +355,8 @@ function M.beyond(order, seen, names)
   end
   order.judged, order.needs = order.judged or {}, order.needs or {}
   if order.judged[seen] == nil then
-    crowds.near(game.surfaces[order.si], gathering.nest_area(order.parts, order.x, order.y)) -- (kept in mind)
+    local area = gathering.nest_area(order.parts, order.x, order.y)
+    crowds.near(game.surfaces[order.si], area, order.parts) -- (kept in mind)
     local why, need = judged_anew(order, seen, names)
     order.judged[seen], order.needs[seen] = why or false, need
     order.reckoned = not why and seen or order.reckoned
