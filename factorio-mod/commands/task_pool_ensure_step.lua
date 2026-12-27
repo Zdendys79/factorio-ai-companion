@@ -17,6 +17,7 @@ local LeftCraft = require("commands.task_pool_left_craft")
 local task_book = require("commands.task_book")
 local Held = require("commands.task_pool_ensure_held")
 local Ahead = require("commands.task_pool_ensure_ahead")
+local CraftsAhead = require("commands.task_pool_crafts_ahead")
 local ArmsKept = require("commands.arms_kept")
 local Free = require("commands.free_stock")
 local LabChoice = require("commands.lab_choice")
@@ -29,6 +30,8 @@ local M = {}
 
 -- an ensure_item craft that is overdue waits at most this long for what of it is still queued
 local CRAFT_QUEUE_WAIT_TICKS = 1800
+-- how long a step stands by the short rest of her queue: twice what is short (task_pool_left_craft)
+local SHORT_REST_TICKS = 600
 -- An ensure_item step ends within this many ticks from its first pick (kept in its task's ctx:
 -- a wait it yields and takes up again counts on): each of its gathers, crafts, fetches and
 -- waits is bounded, a cycle of them is not (point 3 of the pre-commit checklist). Above its
@@ -338,11 +341,11 @@ local function leave_craft(cid, c, active, t)
   if keeps_her or game.tick < (t.next_wait_look or 0) then
     return
   end
-  if not LeftCraft.may_leave(active.task_id, c) or not on_wait(cid, c, active, t) then
+  if not LeftCraft.worth_leaving(c) or not on_wait(cid, c, active, t) then
     return
   end
   Gathered.finish(active, t, c.entity.get_main_inventory())
-  LeftCraft.leave(active.task_id, cid, c, need.item)
+  LeftCraft.leave(active.task_id, cid, c, need.item, queues.queued_of(c, need.item))
 end
 
 -- Why: a gather that gave her away goes on as soon as its items can be had, and from then on waits for
@@ -367,6 +370,18 @@ local function fails_waiting(cid, need)
   return need.at_once or need.arms and not need.craft_wait_until and not LeftCraft.making(cid, need.item)
 end
 
+-- Whether what the step of `t` waits for is its own craft left in her queue, and the queue is nearly done:
+-- no walk away and back pays for that. (A wait for room is none of it: her put-away makes the room.)
+local function rests_shortly(c, t)
+  local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+  local room = (t.ctx.room_wait_deadline or {})[need.item]
+  if room or not LeftCraft.of_task(t, need.item) or LeftCraft.worth_leaving(c) then
+    return false
+  end
+  t.ctx.rest_until = t.ctx.rest_until or game.tick + SHORT_REST_TICKS
+  return game.tick < t.ctx.rest_until -- (a craft ahead of it whose result finds no room stands still)
+end
+
 -- The next action of the step (task_pool_ensure_item), a raw item got ahead given up where it can be had no
 -- more now (task_pool_ensure_ahead).
 local function next_action(c, cid, t)
@@ -387,6 +402,7 @@ function M.act(cid, c, active, t, step)
     return
   end
   init_stack(c, t, step)
+  CraftsAhead.start(c, cid, active.task_id, t)
   local kind, err2, cause = next_action(c, cid, t)
   if kind == "push" then
     -- A deeper ingredient need was pushed -- reassess next tick against the
@@ -405,7 +421,9 @@ function M.act(cid, c, active, t, step)
     local why = string.format("%s (it would wait: %d short)", short.item, short.count)
     common.fail_step(cid, active, reason .. why, short)
   elseif kind == "wait" then
-    on_wait(cid, c, active, t)
+    if not rests_shortly(c, t) then
+      on_wait(cid, c, active, t)
+    end
   elseif kind == "gather" or kind == "craft" then
     active.state = "ensuring"
     active.ensuring_kind = kind

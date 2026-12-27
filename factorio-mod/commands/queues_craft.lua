@@ -9,7 +9,8 @@
 -- any more, for what was made of it. A run past its deadline is told as over (a craft whose result
 -- finds no room stands still) and stays recorded until it leaves her queue.
 -- A gun, ammo or armour the engine put into a free slot of hers as it was crafted is hers to give, wield or
--- load like any other: it is moved to her main inventory as its run is booked (arms_kept.to_hand).
+-- load like any other: it is moved to her main inventory as its run is booked (arms_kept.to_hand), of a run
+-- left to her queue for a build (task_pool_left_craft) as each comes.
 --   run = {recipe, target (crafts), crafted (made so far), deadline (tick), force, worn (what of the
 --   recipe's item her slots held as the run began)}
 local ArmsKept = require("commands.arms_kept")
@@ -123,6 +124,8 @@ local function advance(cid)
     if not c or run.crafted >= run.target then
       book(cid, run)
       runs[recipe] = nil
+    elseif run.worn and LeftCraft.making(cid, recipe) and ArmsKept.in_slots(c.entity, recipe) > run.worn then
+      book(cid, run) -- (a build waits for these, and more of them are made behind)
     end
   end
   if next(runs) == nil then
@@ -198,6 +201,43 @@ function M.stop_craft(cid)
   storage.craft_queues[cid] = nil
   LeftCraft.drop(cid) -- (what was cancelled is no craft a task left to her queue)
   return { stopped = true, crafted = crafted }
+end
+
+-- What cancelling the queue of body `e` brings back, item -> count: what each craft left in it took, less
+-- the intermediates not made yet.
+local function refund(e)
+  local back = {}
+  for _, entry in pairs(e.crafting_queue or {}) do
+    for _, part in ipairs(prototypes.recipe[entry.recipe].ingredients) do
+      back[part.name] = (back[part.name] or 0) + part.amount * entry.count
+    end
+    if entry.prerequisite then
+      back[entry.recipe] = (back[entry.recipe] or 0) - entry.count
+    end
+  end
+  return back
+end
+
+-- How many crafts of `recipe` body `e` can begin with her queue cancelled, from what she holds itself.
+function M.crafts_first(e, recipe)
+  local main, back, crafts = e.get_main_inventory(), refund(e), math.huge
+  for _, part in ipairs(prototypes.recipe[recipe].ingredients) do
+    local has = main.get_item_count(part.name) + (back[part.name] or 0)
+    crafts = math.min(crafts, math.floor(has / part.amount))
+  end
+  return crafts
+end
+
+-- Why: her crafting queue is first in, first out, and the parts of a build fill it for half a minute: arms
+-- needed in a fight are above every build (factorio-ai P28). What: her queue cancelled for a craft of
+-- `recipe`, unless one is next in it or what she holds makes none then; what comes back is free stock, so
+-- that the arms may take it. Returns whether it was.
+function M.make_way(cid, recipe)
+  local c = core.valid_companion(cid)
+  if not c or CraftingQueue.next_of(c) == nil or CraftingQueue.next_of(c) == recipe then
+    return false
+  end
+  return M.crafts_first(c.entity, recipe) >= 1 and M.stop_craft(cid).stopped
 end
 
 return M

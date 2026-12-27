@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.379
+  Changes:
+    - The parts of a build that are crafted by hand are queued one after another at once, so a companion's hands work on while
+      she walks and builds elsewhere; before, each part's craft began only when she was back at the build. A turret group
+      stood about a third sooner in ten test games.
+    - When her ammunition runs short in a fight, or an empty turret needs its magazines in an attack, the parts she crafts for
+      a build are cancelled first; the magazines used to wait behind them.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.378
   Changes:
     - A piece put back where it stood before is no longer refused because the ground was reserved for the power plant's growth

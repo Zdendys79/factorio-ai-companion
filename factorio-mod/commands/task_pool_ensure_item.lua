@@ -435,6 +435,9 @@ local function start_crafts(c, cid, t, need, held, inv, recipe, why)
   end
   local fits = math.floor(inv.get_insertable_count(need.item) / recipe.yield)
   craft_count = math.min(craft_count, math.max(1, fits))
+  if t.steps[t.cursor].yields == false then
+    queues.make_way(cid, need.item) -- (a turret's fill in an attack goes before the crafts of builds)
+  end
   local crafts, push, kind, err = plan_craft(c, cid, need, held, recipe, craft_count)
   if kind or err then
     return kind, err
