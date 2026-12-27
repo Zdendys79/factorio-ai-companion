@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.378
+  Changes:
+    - A piece put back where it stood before is no longer refused because the ground was reserved for the power plant's growth
+      in the meantime; before, a belt cut for a splitter there stayed cut.
+    - A fuel chest that is about to be picked up gets no more fuel.
+    - The task journal names the item and the count of a step that inserts, takes or gathers.
+    - When a companion's inventory is full and no chest takes her surplus, the log says which item and how many.
+    - The last part of a build that stands -- a line's supply chest, the join it waits for -- is built before any build not
+      begun; /fac_task_rank takes goes_on as its last word for it.
+    - Emptying a full furnace or output chest by hand never comes before a build, however long the output has
+      been full; plates she already carries are put away soon.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.377
   Changes:
     - A companion that stops at the very edge of a belt beside the tile she walks to takes the last half step onto that tile;

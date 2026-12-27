@@ -100,7 +100,8 @@ function M.run(cid, c, active, t, step)
     step.ug,
     step.chest,
     t.escape_bounds,
-    step.splitter
+    step.splitter,
+    step.restores
   )
   if r.error then
     common.fail_step(cid, active, r.error, r.cause)

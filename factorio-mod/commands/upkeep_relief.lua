@@ -20,13 +20,13 @@
 -- moves the stop to that unit. With no such chest with
 -- room anywhere Python is asked for a surplus chest (upkeep_surplus_ask: a state) and nothing is
 -- taken -- never plates she cannot put away.
--- One open task at a time, also while a build of hers is ready: the task's priority doubles as the
--- put-away's does (upkeep_surplus.DOUBLING_TICKS), counted from the tick the output was first seen
--- full and kept up to date on every scan, so between a build's steps every full output's turn comes.
--- Only the time she could have emptied it counts: it starts anew after a failed task's hold and while
--- no chest has room for its item (else the first trip possible again would outrank the arms and the
--- starving burners); and while a wave hits her surface (attack_book.hot) the priority stays at
--- PRIORITY: the base is defended first (P28). What the task is to take is no reservation of it before
+-- One open task at a time, also while a build of hers is ready, at the fixed PRIORITY, which never
+-- ages: below every build and every need of the upkeep, near or far, so it goes when none of them
+-- can. Once she carries what she took it ages as every other task: those plates are no build's
+-- while she holds them.
+-- What empties these outputs for good is the belt a build lays to the plates' consumers, so no
+-- trip of theirs holds a build up (P13, P2), and a build short of plates takes them from these very
+-- outputs (item_sources). What the task is to take is no reservation of it before
 -- she holds it (task_pool_ledger), so the plates a build's step fetches meanwhile are the build's.
 -- An output another companion's relief is about to empty is left to her; a failed task holds its
 -- output off (upkeep_part.hold_off), logged.
@@ -40,8 +40,6 @@ local base_map = require("commands.base_map")
 local Surplus = require("commands.upkeep_surplus")
 local Chests = require("commands.upkeep_relief_chests")
 local pos_key = require("commands.map_keys").pos_key
-local attack_book = require("commands.attack_book")
-local priority = require("commands.priority")
 local kinds = require("commands.entity_kinds")
 
 local M = {}
@@ -49,13 +47,12 @@ local M = {}
 M.RELIEF_SHARE = 0.8 -- an output at or above this share of a stack is full enough
 M.MIN_TAKE = 10 -- not worth a walk below this many plates (her room or the chest's)
 M.MAX_TRIES = 3 -- searches for a chest a scan
-M.PRIORITY = 0.6 -- when the output fills: above the surplus band (0.5), below every need of the upkeep
+M.PRIORITY = 0.6 -- counts as 1, the least of all, from everywhere (priority.effective)
 
 function M.init()
   -- storage.upkeep.relief = {tasks = {[cid] = task_id}, from = {[cid] = "x,y|item"},
-  --   backoff = {[cid] = {["x,y|item"] = its hold (upkeep_part.hold_off)}},
-  --   since = {[cid] = {["x,y|item"] = the tick that output's age counts from}}}
-  return Part.record("relief", { "tasks", "from", "backoff", "since" })
+  --   backoff = {[cid] = {["x,y|item"] = its hold (upkeep_part.hold_off)}}}
+  return Part.record("relief", { "tasks", "from", "backoff" })
 end
 
 local function key_of(e, item)
@@ -111,26 +108,15 @@ local function full_outputs(c, off)
   return out
 end
 
--- The tick each of the full outputs `fulls` was first seen full noted in `since`; one no longer full
--- or held off forgotten.
-local function note_since(since, fulls)
-  local full_now = {}
-  for _, full in ipairs(fulls) do
-    full_now[full.key] = true
-    since[full.key] = since[full.key] or game.tick
+-- The open task `t` at the relief's fixed priority until its take is done, aged from then on
+-- (module header).
+local function never_aged(t)
+  if t.cursor <= 1 then
+    local now = game.tick
+    t.aged_from, t.given_tick, t.priority = now, now, M.PRIORITY
+  else
+    t.aged_from = nil
   end
-  for key in pairs(since) do
-    if not full_now[key] then
-      since[key] = nil
-    end
-  end
-end
-
--- The open task `t` of companion `c` for an output full since tick `since` aged (module header).
-local function age(t, since, c)
-  t.aged_from = since
-  t.priority = attack_book.hot(c.entity.surface.index) and M.PRIORITY
-    or priority.doubled(M.PRIORITY, since, Surplus.DOUBLING_TICKS)
 end
 
 -- Her own task's end: a failure holds its output off (logged), a success ends the back-off; the
@@ -192,20 +178,11 @@ local function submit_relief(cid, c, s, full, box)
   }, "upkeep", M.PRIORITY)
   if r.task_id then
     s.tasks[cid], s.from[cid] = r.task_id, full.key
-    age(storage.tasks[r.task_id], s.since[cid][full.key], c)
+    never_aged(storage.tasks[r.task_id])
     return true
   end
   u.log_error("upkeep relief: submit for " .. item .. " failed: " .. tostring(r.error), "upkeep")
   return false
-end
-
--- The age of every one of `fulls` holding `item` started anew: no chest takes it now.
-local function restart_age(since, fulls, item)
-  for _, full in ipairs(fulls) do
-    if full.item == item then
-      since[full.key] = game.tick
-    end
-  end
 end
 
 -- The nearest of the full outputs `fulls` no other companion's relief is about to empty relieved into
@@ -215,7 +192,7 @@ local function relieve_nearest(cid, c, s, fulls)
   local others = Served.by_others(s.tasks, cid, function(other)
     return s.from[other]
   end)
-  local since, no_chest, tries = s.since[cid], {}, 0
+  local no_chest, tries = {}, 0
   for _, full in ipairs(fulls) do
     if tries >= M.MAX_TRIES then
       return
@@ -226,12 +203,7 @@ local function relieve_nearest(cid, c, s, fulls)
       if box and submit_relief(cid, c, s, full, box) then
         return
       end
-      if box then
-        since[full.key] = game.tick -- (no room worth a walk, hers or the chest's: as with no chest)
-      else
-        no_chest[full.item] = true
-        restart_age(since, fulls, full.item)
-      end
+      no_chest[full.item] = box == nil
     end
   end
 end
@@ -242,13 +214,11 @@ function M.scan(cid, c, _acting, _log_once)
   local s = M.init()
   local off = Part.per(s.backoff, cid)
   local open = prune(s, cid, c, off)
-  local fulls = full_outputs(c, off)
-  note_since(Part.per(s.since, cid), fulls)
   if open then
-    age(open, open.aged_from or game.tick, c)
+    never_aged(open)
     return
   end
-  relieve_nearest(cid, c, s, fulls)
+  relieve_nearest(cid, c, s, full_outputs(c, off))
 end
 
 -- Whether the companion has a relief task record left (upkeep.tick: cleaned up while off).
@@ -257,13 +227,13 @@ function M.has_tasks(cid)
 end
 
 -- Upkeep switched off: its open task not being acted on cancelled, its record cleared once
--- it ended, its back-offs and its outputs' ticks dropped.
+-- it ended, its back-offs dropped.
 function M.stop(cid, acting)
   local s = M.init()
   if Part.cancel_or_forget(s.tasks, cid, acting, Part.SWITCHED_OFF) then
     s.from[cid] = nil
   end
-  s.backoff[cid], s.since[cid] = nil, nil
+  s.backoff[cid] = nil
 end
 
 return M

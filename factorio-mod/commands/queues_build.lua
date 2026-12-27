@@ -35,7 +35,8 @@ local STEP_CLEAR = 0.5
 -- The keep-off owners whose ground no build takes but their own pieces (Python's
 -- keep_off.PLANT_GROWTH_KEEP_OFF: the steam plant's next columns -- smokes 1124u-y, a belt, two
 -- poles and a coal tap's inserter took a column's spot, one placer after another); the
--- entities each owner's own builds place there.
+-- entities each owner's own builds place there. A piece laid again where it stood (start_build's
+-- `restores`: a failed build's put-back) takes no new ground and is let in: else a belt cut there stays cut.
 M.STRICT_KEEP_OFF = { ["plant-growth"] = { boiler = true, ["steam-engine"] = true, pipe = true } }
 
 -- The strict keep-off owner whose ground (x, y) lies on and that `entity_name` is not one of
@@ -102,14 +103,26 @@ local function items_refusal(c, entity_name, item, item_count)
   return string.format("No %s in inventory (%d for %s)", item, item_count, entity_name), cause
 end
 
-function M.start_build(cid, entity_name, position, direction, mirror, filter, ug, chest, bounds, splitter)
+function M.start_build(
+  cid,
+  entity_name,
+  position,
+  direction,
+  mirror,
+  filter,
+  ug,
+  chest,
+  bounds,
+  splitter,
+  restores
+)
   local c = valid_companion(cid)
   if not c then
     return { error = "Invalid companion" }
   end
   local dir = direction or defines.direction.north
   local item, item_count = rail_parts.item_of(entity_name)
-  local refusal, cause = (position and kept_off_refusal(entity_name, position))
+  local refusal, cause = (position and not restores and kept_off_refusal(entity_name, position))
     or ug_refusal(entity_name, ug)
     or (position and ground_refusal(c, entity_name, position, dir)), nil
   if not refusal then

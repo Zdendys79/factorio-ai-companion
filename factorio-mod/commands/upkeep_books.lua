@@ -44,7 +44,7 @@ M.PARTS = {
     "unknown",
   },
   lab_fill = { "lab", "since" },
-  relief = { "backoff", "from", "since" },
+  relief = { "backoff", "from" },
   side_feed = { "felled_from", "into", "judged", "waits" },
   stock = { "backoff", "from" },
   surplus = { "asked", "backoff", "emergency", "hold", "into", "search", "since" },

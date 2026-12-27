@@ -537,7 +537,9 @@ function M.collect(cfg, cid, c, off)
     end
   end
   with_kept(s, slice, cur)
-  -- each fuel chest she supplies: one need for all the burners it feeds (commands/upkeep_chests.lua)
+  -- each fuel chest she supplies: one need for all the burners it feeds (commands/upkeep_chests.lua);
+  -- one a take-down is about to pick up gets no more, its burners are fed by hand once it is empty
+  local removals = open_fills.removals()
   Chests.judge(chests, {
     surface = c.entity.surface,
     recheck = cfg.FEEDS_RECHECK_TICKS,
@@ -546,7 +548,7 @@ function M.collect(cfg, cid, c, off)
     target_s = cfg.TARGET_S,
     fill = fill,
     is_off = function(e)
-      return is_off(s, e)
+      return is_off(s, e) or open_fills.goes(removals, e)
     end,
     add = function(need, e)
       add(s, need, e)

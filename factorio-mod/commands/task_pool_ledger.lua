@@ -340,9 +340,9 @@ end
 
 -- The step at t.cursor's record in t.step_ticks (the run's timeline, task_journal): its
 -- type, start and end tick, failed or not and why (`failed`: the reason; nil: done), where it acted
--- (the step's own x, y), where she stood at its end and the tiles she walked during it (activity.walked
--- since `walked_from`, nil: not known); earlier: the start, ticks and tiles of its stretches before a
--- wait gave her away (task_pool_ensure_step.note_stretch).
+-- (the step's own x, y) and with what (item, count), where she stood at its end and the tiles she
+-- walked during it (activity.walked since `walked_from`, nil: not known); earlier: the start, ticks
+-- and tiles of its stretches before a wait gave her away (task_pool_ensure_step.note_stretch).
 local function step_record(t, step, start_tick, walked_from, failed)
   t.step_ticks = t.step_ticks or {}
   local e = {
@@ -353,6 +353,8 @@ local function step_record(t, step, start_tick, walked_from, failed)
     error = failed,
     x = step.x,
     y = step.y,
+    item = step.item,
+    count = step.count,
     earlier = t.earlier,
   }
   t.earlier = nil

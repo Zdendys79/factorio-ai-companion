@@ -477,18 +477,19 @@ commands.add_command("fac_task_turn", nil, function(cmd)
   end)
 end)
 
--- Usage: /fac_task_rank <task_id> <priority> -- an active task's base priority set to its
+-- Usage: /fac_task_rank <task_id> <priority> [goes_on] -- an active task's base priority set to its
 -- submitter's new rank (a turret group whose rank rose in a wave): what it gathered, placed and
 -- reserved stays -- a cancel and a new submit would start it from nothing. Its claims are ranked
 -- anew at the next refresh (the reservation epoch). The rank is validated and clamped as a submit's
--- (priority.build_request: a build's alone). {ranked = true, priority}, {ranked = false} for a task
--- that is not active, or an error.
+-- (priority.build_request: a build's alone). "goes_on": the submit's (half_built) as it is by
+-- now -- the last part of a build that stands --, left out: no longer.
+-- {ranked = true, priority}, {ranked = false} for a task that is not active, or an error.
 commands.add_command("fac_task_rank", nil, function(cmd)
   u.safe_command(function()
-    local args = u.parse_args("^(%d+)%s+([%d%.]+)$", cmd.parameter)
-    local task_id, rank = tonumber(args[1]), tonumber(args[2])
-    if not task_id or not rank then
-      u.error_response("Usage: fac_task_rank <task_id> <priority>")
+    local args = u.parse_args("^(%d+)%s+([%d%.]+)%s*([%a_]*)$", cmd.parameter)
+    local task_id, rank, last = tonumber(args[1]), tonumber(args[2]), args[3] or ""
+    if not task_id or not rank or not (last == "" or last == "goes_on") then
+      u.error_response("Usage: fac_task_rank <task_id> <priority> [goes_on]")
       return
     end
     local t = storage.tasks[task_id]
@@ -502,6 +503,7 @@ commands.add_command("fac_task_rank", nil, function(cmd)
       return
     end
     t.priority = build_p
+    t.goes_on = last == "goes_on" or nil
     reservations.look_again()
     u.json_response({ ranked = true, priority = build_p })
   end)

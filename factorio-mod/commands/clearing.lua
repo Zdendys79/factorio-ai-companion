@@ -164,12 +164,9 @@ local function make_room(cid, c, st)
   st.room_since = st.room_since or game.tick
   local offer = offer_of(cid, c, st)
   if not st.room_walk_until and game.tick - st.room_since >= M.ROOM_TICKS then
-    u.log_error(
-      "clearing: her inventory is full and nothing took her surplus in "
-        .. M.ROOM_TICKS
-        .. " ticks -- the obstacle is left",
-      "clearing"
-    )
+    local what = offer and string.format("%d %s", offer.count or 0, offer.item) or "none"
+    local text = "clearing: her inventory is full and nothing took her surplus (%s) in %d ticks -- it is left"
+    u.log_error(string.format(text, what, M.ROOM_TICKS), "clearing")
     return "none"
   end
   if not offer then

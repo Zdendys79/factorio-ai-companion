@@ -58,7 +58,9 @@
 --               built again with the feed mark it had: chest_roles.lua),
 --               "replaces": OLD | nil, "lanes": {"left": [ITEM], "right": [ITEM],
 --               "accepts": [ITEM] | nil} | nil (a belt piece's planned lanes and what it takes
---               as its own, checked where it is placed: lane_check.lua)},
+--               as its own, checked where it is placed: lane_check.lua),
+--               "restores": true | nil (it goes where a piece of ours stood: no new ground taken,
+--               queues_build.lua)},
 --               ...],
 --   ("replaces": an upgrade in place -- the OLD building standing there is
 --    fast-replaced by the piece, a replace step instead of a place step:
@@ -370,6 +372,7 @@ local function add_group(steps, g, loads)
     ug = p.ug,
     lanes = p.lanes,
     optional = p.optional or nil,
+    restores = p.restores or nil,
     loads = loads,
     splitter = p.splitter,
     chest = p.chest_role and {
