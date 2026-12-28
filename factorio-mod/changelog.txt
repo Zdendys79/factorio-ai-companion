@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.384
+  Changes:
+    - A companion who refuels a machine now tops up the other furnaces and drills she can reach from the same spot, as long
+      as only her hands feed them. She keeps one stack of coal for the next machine that runs low.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.379
   Changes:
     - The parts of a build that are crafted by hand are queued one after another at once, so a companion's hands work on while

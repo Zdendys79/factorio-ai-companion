@@ -8,6 +8,7 @@ local Free = require("commands.free_stock")
 local targeting = require("commands.task_pool_targeting")
 local steps = require("commands.task_pool_steps")
 local step_cause = require("commands.step_cause")
+local Beside = require("commands.upkeep_fuel_beside")
 local faults = require("commands.faults")
 
 local M = {}
@@ -191,8 +192,9 @@ function M.run(c, t, step)
   if step.item == "coal" then
     log_coal(t, pos, delivered)
   end
+  local beside = t.kind == "upkeep" and Beside.give(c, t, step.item) or nil
   -- (reported in step_results)
-  return true, nil, { inserted = delivered, item = step.item }
+  return true, nil, { inserted = delivered, item = step.item, beside = beside }
 end
 
 return M
