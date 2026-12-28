@@ -430,6 +430,10 @@ local function gather_step(order, cid, c)
     return hands
   end
   local move, refused, rests = gathering.move(cid, c.entity, order)
+  -- (`rests` true: no way at all; else the pathfinder's route is refused, to the same point again)
+  if refused and rests == true and order.short and waits.elsewhere(order) then
+    move, refused, rests = gathering.move(cid, c.entity, order)
+  end
   if refused then
     approach.note(order, cid, c.entity, rests, refused)
     finish(order, "interrupted", refused)

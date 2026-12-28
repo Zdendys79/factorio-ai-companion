@@ -9,9 +9,13 @@
 --   point: what each of them is short of (`need`: step_cause.need) and the others have no spare of is fetched
 --   by one of them for all -- magazines and turrets, handed on there -- or, what cannot be handed on, by her
 --   who lacks it. Whether it does: not where a recipe of it is locked, nobody makes it, nobody would stay
---   there, or no way leads there. From inside the nest (phase "fight") all leave it together, its units on
---   their heels, and she goes once they are at the gather point. No `need`: it has what it waited for and its
---   judge is not done yet (nest_arc_search): nobody goes, it is judged anew at the next look;
+--   there, or no way leads there. Once one has left for it, the others wait for her at the base (elsewhere):
+--   fewer than the attack takes, they are caught in the open by the units they came for. From inside the nest
+--   (phase "fight") all leave it together, its units on their heels, and she goes once they are at the gather
+--   point. No `need`: it has what it waited for and its judge is not done yet (nest_arc_search): nobody goes,
+--   it is judged anew at the next look;
+-- - elsewhere(order): its wait goes to the gather point nearest to the base that every member has a way to;
+--   whether there is one: asked when one leaves to fetch and when the way of one is barred meanwhile;
 -- - look(order): asked at every look: true once all are back together with it -- the attack is judged
 --   anew --, false and why when nobody makes it (its asks were released: arms_release) or she has no way
 --   back; nil: it waits on, for as long as that takes;
@@ -37,6 +41,7 @@ local giving = require("commands.nest_order")
 local safety = require("commands.nest_safety")
 local step_cause = require("commands.step_cause")
 local supply = require("commands.nest_supply")
+local threat = require("commands.combat_threat")
 local tools = require("commands.combat_tools")
 local turrets_left = require("commands.nest_turret_left")
 
@@ -222,8 +227,35 @@ function M.is_asked(order)
   return asked
 end
 
+-- The gather point of `order` moved back toward the base, watch by watch, to the last one no farther off it
+-- than the one before that every member has a way to; whether there is one -- with none it stays.
+function M.elsewhere(order)
+  local gather, back = order.gather, order.back
+  local _, m = next(members_of(order))
+  local found, nearest, tried = false, math.huge, 0
+  while m do
+    tried = tried + threat.WATCH
+    order.back = tried
+    local point = gathering.order_point(order, m.e)
+    local gap = point and u.distance(point, order.base)
+    if not point or gap > nearest then
+      break
+    end
+    order.gather, nearest = point, gap
+    if not gathering.reroute(order, safety.members()) then
+      gather, back, found = point, tried, true
+    end
+  end
+  order.gather, order.back = gather, back
+  return found
+end
+
 -- Those of `members` who fetch for the wait of `order` (`out`: fetching) let go, told once.
 local function send(order, out)
+  if next(out) and M.elsewhere(order) then
+    -- (handed on there: a turret laid by the old point is of no use)
+    out = fetching(order, order.short.rows, members_of(order))
+  end
   local short, fetched = order.short, next(out) and Asks.in_words(out) or "nothing, handed on among them"
   if fetched ~= short.fetched then
     log(string.format("[ai-companion] clearing: tick=%d the attack on (%.0f,%.0f) waits at (%.0f,%.0f): "
@@ -271,8 +303,8 @@ local function holds_all(e, items)
   return true
 end
 
--- The members of `order` who have what they fetched bound to it again; why one of them has no way back, or
--- nil.
+-- The members of `order` who have what they fetched bound to it again -- a gather point one of them has no
+-- way to any more gives way to another --; why one of them has no way back, or nil.
 local function back_in(order)
   local back = false
   for cid, items in pairs(order.short.out) do
@@ -284,7 +316,8 @@ local function back_in(order)
     return nil
   end
   bind(order)
-  return (gathering.reroute(order, safety.members()))
+  local refused = gathering.reroute(order, safety.members())
+  return refused and not M.elsewhere(order) and refused or nil
 end
 
 -- The member who hands magazines on now -- who has the most to spare --, and what she lays for whom
