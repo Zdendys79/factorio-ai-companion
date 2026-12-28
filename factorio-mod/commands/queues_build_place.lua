@@ -14,8 +14,13 @@ local spots = require("commands.queues_build_spots")
 local piece_place = require("commands.piece_place")
 local piece_adopt = require("commands.piece_adopt")
 local step_cause = require("commands.step_cause")
+local make_room = require("commands.make_room")
 
 local M = {}
+
+-- How long a refused placement waits for the one who makes room (ticks): a few tiles' walk, its route
+-- asked for first.
+local ROOM_TICKS = 300
 
 -- Re-check reach (companion may have drifted): she walks back within it (true), or the
 -- build fails after MAX_REAPPROACH re-approaches.
@@ -150,7 +155,7 @@ local function retry_clearing(cid, c, q, surf)
     game.tick < q.collision_clear_until
     and clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy"
   then
-    q.collision_retry_deadline = game.tick + 60
+    q.collision_retry_deadline = math.max(q.collision_retry_deadline, game.tick + 60)
     -- (a wait for room in her inventory: bounded by the clearing, not a stall for
     -- the stale backstop -- as in the clearing state)
     if q.clear and q.clear.relief then
@@ -191,8 +196,9 @@ local function collision_stays(cid, c, q)
 end
 
 -- Whether the piece cannot be placed now (a collision): retried in place with its footprint
--- cleared for 60 ticks, then collision_stays. True when the tick ends. Asked before the placing's own
--- test (piece_place.put), because a passing thing on the footprint is no reason to fail a build.
+-- cleared for 60 ticks -- longer while another companion on it makes room (make_room.lua) --, then
+-- collision_stays. True when the tick ends. Asked before the placing's own test (piece_place.put),
+-- because a passing thing on the footprint is no reason to fail a build.
 local function collides(cid, c, q, surf)
   if
     surf.can_place_entity {
@@ -206,6 +212,12 @@ local function collides(cid, c, q, surf)
     return false
   end
   q.collision_retry_deadline = q.collision_retry_deadline or (game.tick + 60)
+  if q.room_asked == nil then -- (once a build: one who comes back on it for ever does not hold it)
+    q.room_asked = make_room.ask(cid, q)
+    if q.room_asked then
+      q.collision_retry_deadline = game.tick + ROOM_TICKS
+    end
+  end
   if game.tick < q.collision_retry_deadline then
     retry_clearing(cid, c, q, surf)
   else

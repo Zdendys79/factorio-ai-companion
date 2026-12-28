@@ -15,6 +15,7 @@
 --   fix_goal(), walk_on(), follow_goal()  -- the walker's goal and last steps (walk_tick.lua)
 --   no_stand_of(), note_no_stand()        -- why a walk of hers found no spot to stop on
 --   step_off(), tick()                    -- her stand while she works
+--   is_still(), work_of()                 -- whether she stands with no walk and no fight; her work now
 local u = require("commands.init")
 local faults = require("commands.faults")
 local no_stop = require("commands.no_stop")
@@ -470,7 +471,7 @@ end
 -- Her work now: the pool step's target and stand radius (and the step), the build's spot and her
 -- build distance, or her gather's ore tile and its reach -- (anchor, within, what, step); no
 -- work: nil, nil, "no work".
-local function work_of(cid, c)
+function M.work_of(cid, c)
   local active = storage.active_step and storage.active_step[cid]
   local t = active and storage.tasks and storage.tasks[active.task_id]
   local step = t and t.steps[t.cursor]
@@ -512,7 +513,14 @@ local function mines_in_passing(e)
   return M.free(e.surface, thing.position, hand_mining.REACH, nil, e) == nil
 end
 
--- Every companion standing still (no walk of hers, not walking, not fighting) -- or mining --
+-- Whether companion `cid` stands still: no walk of hers, not walking, not fighting.
+function M.is_still(cid, c)
+  return not walks.get(cid)
+    and not c.entity.walking_state.walking
+    and not (storage.combat_loop and storage.combat_loop[cid])
+end
+
+-- Every companion standing still (is_still) -- or mining --
 -- on a spot she may not stop on steps off it (step_off) within her work's reach, but for an act in
 -- passing (mines_in_passing); a step-off walk past its deadline ends (her next step off comes after its
 -- hold, not in the same tick). Reads game.tick itself (control.lua's guard_tick calls it with no argument).
@@ -524,12 +532,10 @@ function M.tick()
     local c = u.get_companion(cid)
     local still = c
       and not step_off_expired(cid, c)
-      and not walks.get(cid)
-      and not c.entity.walking_state.walking
-      and not (storage.combat_loop and storage.combat_loop[cid])
+      and M.is_still(cid, c)
       and not mines_in_passing(c.entity)
     if still then
-      local anchor, within, what, step = work_of(cid, c)
+      local anchor, within, what, step = M.work_of(cid, c)
       M.step_off(cid, c, anchor, within, what, step)
     end
   end

@@ -3,7 +3,7 @@
 --
 -- What is surplus: of every item she holds, less what open tasks reserved, what lies above its keep --
 -- what she holds at most while she supplies nothing (upkeep_need.idle_stacks: two stacks of every
--- material and intermediate; ore and modules none; coal and wood upkeep_fuel_keep's) -- raised by
+-- material and intermediate; ore ORE_STACKS; modules none; coal and wood upkeep_fuel_keep's) -- raised by
 -- what stays with her beyond it (upkeep_kept_back.lua): what a ready build / relocate / dismantle task
 -- of hers still places or crafts its parts from, coal and wood among them, and what a clearing asks her
 -- to carry. The rest goes, down to MARGIN of a stack below that keep -- also while a build is
@@ -30,7 +30,7 @@
 -- deposit, walked to or not, is capped every scan at what may go now, cancelled with none
 -- (upkeep_surplus_open.lua: a hold that came after it was planned). A failed task holds its chest
 -- off for that item (upkeep_part.hold_off).
--- An ore (KEEP_NONE) with no store or surplus chest within RADIUS goes into the nearest
+-- An ore (ORES) with no store or surplus chest within RADIUS goes into the nearest
 -- furnace smelting it (ore_furnace.lua; P16); with no such furnace, or every one full, it
 -- waits for one, logged, and its surplus chest is asked of Python -- P9: the ore's surplus
 -- chest with a furnace of its own at its plate's chain start (factorio-ai
@@ -67,12 +67,13 @@ local M = {}
 
 M.ITEMS = { "stone", "iron-ore", "copper-ore" }
 -- the fuels have keeps of their own (commands/upkeep_fuel_keep.lua: no coal is put away while she
--- feeds burners by hand; no wood is kept once a production makes the small poles)
+-- feeds burners by hand)
 local FUELS = { coal = true, wood = true }
--- items she keeps none of beyond what tasks reserved and the controller holds (game
--- rule 11: ore only for a feed she does by hand)
-M.KEEP_NONE = { ["iron-ore"] = true, ["copper-ore"] = true }
--- the item types she keeps none of either: a module is made for a machine's slot, never
+-- the ores, for a feed she does by hand: beyond what tasks reserved and the controller holds she
+-- carries ORE_STACKS of each before a walk to put them away (P8)
+M.ORE_STACKS = 1
+M.ORES = { ["iron-ore"] = true, ["copper-ore"] = true }
+-- the item types she keeps none of: a module is made for a machine's slot, never
 -- carried (factorio-ai P10, P8: one taken out of a drill for a higher level goes to a store
 -- from the first one; Python holds those it fetched for the drills: /fac_upkeep_hold)
 M.KEEP_NONE_TYPES = { module = true }
@@ -123,7 +124,7 @@ end
 -- from first; a better rank anywhere before a worse one near: relief_for).
 function M.relief_chest(cid, c, item, count, near)
   local chest, closed = Target.relief_for(c, item, near)
-  chest = chest or (M.KEEP_NONE[item] and Target.ore_furnace(c, item, near))
+  chest = chest or (M.ORES[item] and Target.ore_furnace(c, item, near))
   if chest then
     Ask.found(cid, item)
     return chest
@@ -161,10 +162,10 @@ local function keep_of(k, item, stack)
   if FUELS[item] then
     return fuel_keep_of(k, item, stack)
   end
-  if M.KEEP_NONE[item] or M.KEEP_NONE_TYPES[prototypes.item[item].type] then
+  if M.KEEP_NONE_TYPES[prototypes.item[item].type] then
     return 0, 0
   end
-  local keep = Need.idle_stacks(item)
+  local keep = M.ORES[item] and M.ORE_STACKS or Need.idle_stacks(item)
   return keep, math.floor((keep - M.MARGIN) * stack)
 end
 
@@ -207,12 +208,12 @@ local function book_task(k, item, task_id, at, kind)
 end
 
 -- Where her surplus of `item` goes: its store or surplus chest (store_for), else, for an
--- ore she keeps none of, the nearest furnace smelting it (ore_furnace.lua, P16), else a chest
+-- ore, the nearest furnace smelting it (ore_furnace.lua, P16), else a chest
 -- anywhere on the surface, at her inventory's floor a central one too -- not held off; or nil, and why
 -- one with room is closed to her.
 local function target_for(k, item)
   local box = Target.store_for(k.c, item, k.off)
-    or (M.KEEP_NONE[item] and Target.ore_furnace(k.c, item, nil, k.off))
+    or (M.ORES[item] and Target.ore_furnace(k.c, item, nil, k.off))
   if box then
     return box
   end
@@ -268,7 +269,7 @@ local function no_target(k, item, surplus, have, closed)
   if closed then
     Ask.hold_search(k, item)
     Ask.closed(k.cid, item, closed)
-  elseif M.KEEP_NONE[item] then
+  elseif M.ORES[item] then
     Ask.ore_wait(k, item, surplus, have, M.RADIUS)
   else
     Ask.no_store(k, item, surplus, have)

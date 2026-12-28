@@ -4,8 +4,8 @@
 --   brings (upkeep_fetch.CARRY_SHARE) and none of it is put away; once every burner is fed by
 --   belt she keeps as much as of any material (upkeep_need.MATERIAL_STACKS).
 -- - Neither while her base is started again by hand (upkeep_dark_book.restarting).
--- - Wood: WOOD_STOCK, her stock and the put-away's ceiling alike -- for the
---   small poles she crafts -- until the mall makes them -- an assembler of
+-- - Wood: one stack (WOOD_STOCK) is carried before a walk to put it away (`keep`). Her own stock of it
+--   (`wood_keep`) is the same, for the small poles she crafts, until the mall makes them -- an assembler of
 --   her force on her surface set to the small pole's recipe that has made one or stands on the
 --   electric network (a recipe set on an unpowered machine makes nothing) --, then none
 --   (Zdendys's answer B: the stock is for the poles; once the mall makes them, no stock): the
@@ -65,7 +65,7 @@ function M.keep(c, item)
     return nil
   end
   if item == "wood" then
-    return M.wood_keep(c)
+    return M.WOOD_STOCK
   end
   return M.coal_keep(c)
 end

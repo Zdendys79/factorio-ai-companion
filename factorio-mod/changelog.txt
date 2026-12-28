@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.385
+  Changes:
+    - A companion who stands still where another one is about to build steps aside to the nearest free spot; before, the
+      build was refused for as long as she stood there.
+    - Companions carry up to one stack of each ore and one of wood before they walk to put them away.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.384
   Changes:
     - A companion who refuels a machine now tops up the other furnaces and drills she can reach from the same spot, as long

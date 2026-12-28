@@ -1,6 +1,6 @@
 -- Where an ore she holds is smelted (factorio-ai docs/game_principles.md P16: "Ore a helper
 -- holds as surplus goes where that ore is smelted"). The surplus put-away
--- (upkeep_surplus.lua) puts an ore she keeps none of into its store or surplus chest; with
+-- (upkeep_surplus.lua) puts an ore beyond her one stack into its store or surplus chest; with
 -- neither within reach it goes into the nearest furnace that smelts that ore now -- its
 -- recipe (the one it runs, else the one it ran last) takes the ore, or its input already
 -- holds it -- and whose input takes some more (never a furnace that never ran: the other
