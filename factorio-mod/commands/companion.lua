@@ -1,5 +1,6 @@
 -- AI Companion v0.7.0 - Companion commands
 local u = require("commands.init")
+local bag_read = require("commands.bag_read")
 local queues = require("commands.queues")
 local requests = require("commands.controller_requests")
 local books = require("commands.companion_books")
@@ -247,15 +248,15 @@ commands.add_command("fac_debug_walk_state", nil, function(cmd)
 end)
 
 -- Her busy / idle tick counters (commands/activity.lua) and the tick -- the light read
--- for a cycle boundary (every reply naming her carries them too).
+-- for a cycle boundary (every reply naming her carries them too) --, and what fills her bag (bag_read).
 commands.add_command("fac_companion_activity", nil, function(cmd)
   u.safe_command(function()
-    local id = u.find_companion(cmd.parameter)
+    local id, c = u.find_companion(cmd.parameter)
     if not id then
       u.not_found()
       return
     end
-    u.json_response({ id = id }, id)
+    u.json_response({ id = id, bag = bag_read.read(c.entity.get_main_inventory()) }, id)
   end)
 end)
 

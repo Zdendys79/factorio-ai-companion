@@ -11,11 +11,18 @@
 -- A gun, ammo or armour the engine put into a free slot of hers as it was crafted is hers to give, wield or
 -- load like any other: it is moved to her main inventory as its run is booked (arms_kept.to_hand), of a run
 -- left to her queue for a build (task_pool_left_craft) as each comes.
+-- What gave way to another task's craft (packs_make_way) waits in storage.packs_waiting[cid] =
+-- {[recipe] = {labs, crafts}} and is begun again once her queue is empty.
+-- labs = {task (the id of the task that brings packs to the labs it is for), why (hand_craft_policy.note's)}
 --   run = {recipe, target (crafts), crafted (made so far), deadline (tick), force, worn (what of the
---   recipe's item her slots held as the run began)}
+--   recipe's item her slots held as the run began), labs (whose packs for the labs it is)}
 local ArmsKept = require("commands.arms_kept")
+local Gathered = require("commands.task_pool_ensure_gathered")
+local Fit = require("commands.recipe_fit")
+local Held = require("commands.task_pool_ensure_held")
 local HandCrafts = require("commands.hand_crafts")
 local LeftCraft = require("commands.task_pool_left_craft")
+local Policy = require("commands.hand_craft_policy")
 local CraftingQueue = require("commands.crafting_queue")
 local core = require("commands.queues_core")
 
@@ -83,8 +90,9 @@ local function queue_due(runs)
 end
 
 -- `count` crafts of `recipe` begun (at most what she holds the ingredients of): {started, recipe,
--- target = crafts begun by this call, ticks_per}, or {error}.
-function M.start_craft(cid, recipe, count)
+-- target = crafts begun by this call, ticks_per}, or {error}. `labs`: for
+-- whom they are crafted, when that task brings packs to the labs (module header).
+function M.start_craft(cid, recipe, count, labs)
   local c = core.valid_companion(cid)
   if not c then
     return { error = "Invalid companion" }
@@ -98,6 +106,9 @@ function M.start_craft(cid, recipe, count)
   local run = runs[recipe] or { recipe = recipe, target = 0, worn = ArmsKept.in_slots(c.entity, recipe) }
   see(c, run)
   book(cid, run) -- (what an earlier run of the recipe made; its rest is this run's too)
+  if labs and storage.packs_waiting and storage.packs_waiting[cid] then
+    storage.packs_waiting[cid][recipe] = nil -- (their task begins them itself)
+  end
   local crafts = math.min(count, c.entity.get_craftable_count(recipe))
   local queued = c.entity.begin_crafting { recipe = recipe, count = crafts }
   if queued < 1 then
@@ -106,6 +117,8 @@ function M.start_craft(cid, recipe, count)
 
   local ticks = math.max(MIN_ACTION_TICKS, (prototypes.recipe[recipe].energy or 0.5) * 60)
   run.target = run.target + queued
+  local same = run.target == queued or run.labs and labs and run.labs.task == labs.task
+  run.labs = same and labs or nil -- (one of two tasks makes no way)
   run.deadline = queue_due(runs) + 2 * queued * ticks + DEADLINE_MARGIN_TICKS
   runs[recipe] = run
   storage.craft_queues[cid] = runs
@@ -133,9 +146,95 @@ local function advance(cid)
   end
 end
 
+-- What main inventory `inv` holds, item -> count over all qualities.
+local function held_in(inv)
+  local held = {}
+  for _, it in pairs(inv.get_contents()) do
+    held[it.name] = (held[it.name] or 0) + it.count
+  end
+  return held
+end
+
+-- What changed in main inventory `inv` since it held `had` booked on task `t`: what came is its own, what
+-- went is booked no more. Returns what came, in words.
+local function book_change(t, inv, had)
+  local held, came = held_in(inv), {}
+  for item, count in pairs(held) do
+    local more = count - (had[item] or 0)
+    Gathered.add(t, item, more)
+    came[#came + 1] = more > 0 and more .. " " .. item or nil
+  end
+  for item, count in pairs(had) do
+    Gathered.give_back(t, item, math.max(0, count - (held[item] or 0)))
+  end
+  return table.concat(came, ", ")
+end
+
+-- The step of task `t` for the labs in hand, else its next one; nil with none left.
+local function labs_step(t)
+  for i = t.cursor, #t.steps do
+    if t.steps[i].to_labs then
+      return t.steps[i]
+    end
+  end
+  return nil
+end
+
+-- How many of `item` the step for the labs of task `t` of companion `c` still lacks: of a
+-- step not begun (`stack`: the needs of one in hand) what it asks for, nothing of what goes into it.
+local function lacks(t, c, item, step, stack)
+  if not stack then
+    return step.item == item and (step.more or step.count) or 0
+  end
+  for _, need in ipairs(stack) do
+    if need.item == item then
+      return need.count - Held.counter(c, c.entity.get_main_inventory(), t, need)(item)
+    end
+  end
+  return 0
+end
+
+-- How many of the `crafts` of `recipe` that gave way task `t` of companion `cid` still wants: none once its
+-- step for the labs is over, no more than that step lacks by now.
+local function still_wanted(t, cid, recipe, crafts)
+  local step = t and t.status == "active" and t.cid == cid and labs_step(t)
+  if not step then
+    return 0
+  end
+  local stack = step == t.steps[t.cursor] and t.ctx and t.ctx.ensure_stack or nil
+  local lack = lacks(t, core.valid_companion(cid), recipe, step, stack)
+  return math.min(crafts, math.max(0, math.ceil(lack / Fit.yield_of(prototypes.recipe[recipe], recipe))))
+end
+
+-- The packs of companion `cid` that gave way begun again: left to her queue for their task, as before.
+local function packs_go_on(cid)
+  local c = core.valid_companion(cid)
+  if c and c.entity.crafting_queue_size > 0 then
+    return
+  end
+  local waiting = storage.packs_waiting[cid]
+  storage.packs_waiting[cid] = nil
+  for recipe, packs in pairs(c and waiting or {}) do
+    local t = storage.tasks[packs.labs.task]
+    local crafts = still_wanted(t, cid, recipe, packs.crafts)
+    local inv = c.entity.get_main_inventory()
+    local had = held_in(inv)
+    local begun = crafts > 0 and M.start_craft(cid, recipe, crafts, packs.labs)
+    if begun and begun.target then -- (else the task's own step begins them)
+      book_change(t, inv, had)
+      LeftCraft.leave(packs.labs.task, cid, c, recipe, begun.target)
+      local pieces = begun.target * Fit.yield_of(prototypes.recipe[recipe], recipe)
+      Policy.note(recipe, pieces, packs.labs.why)
+    end
+  end
+end
+
 function M.tick_craft_queues()
   for cid in pairs(storage.craft_queues or {}) do
     advance(cid)
+  end
+  for cid in pairs(storage.packs_waiting or {}) do
+    packs_go_on(cid)
   end
 end
 
@@ -182,6 +281,9 @@ end
 
 -- Every run of hers ended: what was made booked, the rest cancelled. {stopped, crafted}.
 function M.stop_craft(cid)
+  if storage.packs_waiting then
+    storage.packs_waiting[cid] = nil
+  end
   local runs = storage.craft_queues[cid]
   if not runs then
     return { stopped = false }
@@ -238,6 +340,62 @@ function M.make_way(cid, recipe)
     return false
   end
   return M.crafts_first(c.entity, recipe) >= 1 and M.stop_craft(cid).stopped
+end
+
+-- The run `run` of the packs task `t` makes for the labs taken out of her queue: what is made is booked,
+-- what the rest took comes back and stays the task's, and the rest waits for her queue (packs_go_on).
+local function take_back(cid, c, run, t)
+  see(c, run)
+  LeftCraft.cut_short(c, t, run.recipe)
+  book(cid, run)
+  local inv = c.entity.get_main_inventory()
+  local had = held_in(inv)
+  cancel(c, { [run.recipe] = run })
+  local back = book_change(t, inv, had)
+  local text = "[ai-companion] [WHY] #%d: %d %s of task %d make way for another task's craft (back: %s)"
+  log(string.format(text, cid, run.target, run.recipe, t.id, back))
+  storage.packs_waiting = storage.packs_waiting or {}
+  storage.packs_waiting[cid] = storage.packs_waiting[cid] or {}
+  storage.packs_waiting[cid][run.recipe] = { labs = run.labs, crafts = run.target }
+  local pieces = run.target * Fit.yield_of(prototypes.recipe[run.recipe], run.recipe)
+  Policy.unnote(run.recipe, pieces, run.labs.why)
+end
+
+-- Whether more than the craft in hand is left of her `runs`: that one would be begun anew.
+local function more_than_one(c, runs)
+  local left = 0
+  for recipe in pairs(runs) do
+    left = left + M.queued_of(c, recipe)
+  end
+  return left > 1
+end
+
+-- Whether every one of the `runs` of companion `cid` is crafted for an open task of hers that brings packs to
+-- the labs.
+local function all_for_labs(cid, runs)
+  for _, run in pairs(runs) do
+    local t = run.labs and storage.tasks[run.labs.task]
+    if not t or t.status ~= "active" or t.cid ~= cid then
+      return false
+    end
+  end
+  return true
+end
+
+-- Why: packs made by hand are to be made while something else is built (factorio-ai P2, P23), and a lot of
+-- them fills her one queue for minutes, so each short craft of another task stood behind it. What: a queue
+-- that holds nothing but packs for the labs is emptied for such a craft; the rest is begun again
+-- behind it (packs_go_on). Returns whether it was.
+function M.packs_make_way(cid)
+  local c, runs = core.valid_companion(cid), storage.craft_queues[cid]
+  if not c or not runs or not more_than_one(c, runs) or not all_for_labs(cid, runs) then
+    return false
+  end
+  for _, run in pairs(runs) do
+    take_back(cid, c, run, storage.tasks[run.labs.task])
+  end
+  storage.craft_queues[cid] = nil
+  return true
 end
 
 return M

@@ -117,11 +117,22 @@ function M.note(item, pieces, why)
   local b = book()
   local shelf = (why == "far" and b.far) or b.short
   local e = shelf[item] or { pieces = 0 }
-  e.pieces = e.pieces + pieces
+  local again = math.min(pieces, e.cancelled or 0)
+  e.cancelled = (e.cancelled or 0) - again
+  e.pieces = e.pieces + pieces - again
   e.tick = game.tick
   shelf[item] = e
   if why == nil then
     log_short(item, e)
+  end
+end
+
+-- `pieces` of a craft of `item` noted with `why` cancelled before they were made: the next craft of it notes
+-- that many less (the count never falls: Python reads its rise).
+function M.unnote(item, pieces, why)
+  local e = (why == nil and book().short or why == "far" and book().far or {})[item]
+  if e then
+    e.cancelled = (e.cancelled or 0) + pieces
   end
 end
 

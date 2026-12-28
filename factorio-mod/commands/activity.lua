@@ -51,6 +51,7 @@ local MAX_STEP_TILES = 3
 function M.init()
   -- storage.activity[cid] = {busy = ticks, idle = ticks, craft_only = ticks (a part of
   -- busy), fight = ticks, together = ticks, last = tick of the last sample, walked = tiles,
+  -- walked_for = {[purpose] = tiles} (what_for),
   -- x, y = her last position}
   storage.activity = storage.activity or {}
 end
@@ -125,15 +126,31 @@ local function credit_time(rec, cid, entity, tick, all_fight)
   rec.last = tick
 end
 
--- Add the tiles she walked (her moves between samples up to MAX_STEP_TILES).
+-- What companion `cid` walks for now: a fight, the kind and step of the task in hand, or nothing of the
+-- pool's (her charting, a command's walk).
+local function what_for(cid)
+  if M.fighting(cid) then
+    return "fight"
+  end
+  local active = storage.active_step and storage.active_step[cid]
+  local t = active and storage.tasks and storage.tasks[active.task_id]
+  local step = t and t.steps[t.cursor]
+  return step and t.kind .. "/" .. step.type or "off the pool"
+end
+
+-- Add the tiles she walked (her moves between samples up to MAX_STEP_TILES), in all and by purpose.
 -- @param rec table her activity record (mutated)
+-- @param cid number the companion id
 -- @param entity LuaEntity her character
-local function credit_walk(rec, entity)
+local function credit_walk(rec, cid, entity)
   local pos = entity.position
   if rec.x then
     local d = math.sqrt((pos.x - rec.x) ^ 2 + (pos.y - rec.y) ^ 2)
     if d <= MAX_STEP_TILES then
       rec.walked = (rec.walked or 0) + d
+      rec.walked_for = rec.walked_for or {}
+      local purpose = what_for(cid)
+      rec.walked_for[purpose] = (rec.walked_for[purpose] or 0) + d
     end
   end
   rec.x, rec.y = pos.x, pos.y
@@ -172,7 +189,7 @@ local function sample(cid, c, tick, all_fight)
     storage.activity[cid] = rec
   end
   credit_time(rec, cid, c.entity, tick, all_fight)
-  credit_walk(rec, c.entity)
+  credit_walk(rec, cid, c.entity)
 end
 
 -- Credit the ticks since each companion's last sample to busy or idle. Reads game.tick
@@ -204,12 +221,16 @@ end
 
 -- The companion's counters for a reply.
 -- @param cid number
--- @return table|nil {busy, idle, craft_only, fight, together = ticks, walked = tiles}, nil
---   before her first sample
+-- @return table|nil {busy, idle, craft_only, fight, together = ticks, walked = tiles, walked_for = {purpose
+--   = tiles}}, nil before her first sample
 function M.counters(cid)
   local rec = storage.activity and storage.activity[cid]
   if not rec then
     return nil
+  end
+  local walked_for = {}
+  for purpose, tiles in pairs(rec.walked_for or {}) do
+    walked_for[purpose] = math.floor(tiles)
   end
   return {
     busy = rec.busy or 0,
@@ -218,6 +239,7 @@ function M.counters(cid)
     fight = rec.fight or 0,
     together = rec.together or 0,
     walked = math.floor(rec.walked or 0),
+    walked_for = walked_for,
   }
 end
 

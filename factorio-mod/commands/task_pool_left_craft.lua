@@ -106,6 +106,17 @@ local function book(c, t, craft)
   Gathered.add(t, craft.item, booked)
 end
 
+-- What is made of the craft of `item` that task `t` left (none, where a fight ended its step) booked on it,
+-- and the craft forgotten: the rest of it is cancelled by the caller next.
+function M.cut_short(c, t, item)
+  local key = key_of(t.id, item)
+  local craft = (storage.left_crafts or {})[key]
+  if craft then
+    book(c, t, craft)
+    storage.left_crafts[key] = nil
+  end
+end
+
 -- Every left craft one look on (task_pool.tick, before the refresh reads her inventory).
 function M.sweep()
   for key, craft in pairs(storage.left_crafts or {}) do
