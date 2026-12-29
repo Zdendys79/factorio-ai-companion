@@ -6,12 +6,12 @@
 -- What: RADIUS; store_for(c, item, off, near) the best chest of `item` by role within RADIUS
 -- (chest_roles.target_rank: its store, else a surplus chest of it at a consumer or a belt's
 -- start, else a central one -- none of a material with a site of its own (OWN_SITE) --; the nearest
--- within a rank; not held off in `off`, not closed to her
+-- within a rank; with room worth the walk (worth); not held off in `off`, not closed to her
 -- -- item_sources.open_place --, never a unit's output chest), or nil and why one with room is
 -- closed to her: that surplus waits, no further chest is wanted for it;
 -- store_anywhere the same on the whole surface; central_for the nearest central chest of any item,
 -- for an inventory at its floor alone (before an emergency chest is set up);
--- relief_for(c, item, near) the same for what her relief takes out of a full output, by
+-- relief_for(c, item, near, least) the same for what her relief takes out of a full output, by
 -- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near, off) the nearest
 -- furnace smelting the ore with room in its input, open to her and not held off. Her wood
 -- (Zdendys's answer B, P8) goes by wood_rank: the small pole cell's wood chest (a side feed: chest_roles)
@@ -37,6 +37,7 @@ local M = {}
 
 M.RADIUS = 300 -- the stores looked for first within this many tiles of her (then anywhere)
 local WOOD = "wood"
+local WALK_SHARE = 0.3 -- of a stack (worth)
 -- The materials whose surplus chests have a site of their own (P9: at their chain's start, an ore's at
 -- its station), so the central store, which is only for materials no production consumes, takes none of
 -- hers. The one answer is factorio-ai's central_store_ops.has_surplus_site; its tests hold this list to it.
@@ -151,11 +152,18 @@ function M.relief_rank(chest, item)
   return chest.get_item_count(item) < prototypes.item[item].stack_size and 1 or 2
 end
 
--- Whether `chest` has room for some of `item` and is not held off (`off`).
-local function takes(chest, item, off)
+-- The room that makes a chest worth her walk with `item`: WALK_SHARE of a stack, or all she holds of it where
+-- that is less -- a full chest a burner takes piece by piece from has room for one or two at every look.
+local function worth(c, item)
+  local held = c.entity.get_main_inventory().get_item_count(item)
+  return math.max(1, math.min(held, math.floor(WALK_SHARE * prototypes.item[item].stack_size)))
+end
+
+-- Whether `chest` has room for `least` of `item` and is not held off (`off`).
+local function takes(chest, item, off, least)
   local inv = chest.get_inventory(defines.inventory.chest)
   return inv
-    and inv.get_insertable_count(item) > 0
+    and inv.get_insertable_count(item) >= least
     and not BackOff.held(off, pos_key(chest.position) .. "|" .. item)
 end
 
@@ -179,15 +187,15 @@ function M.put_away_rank(chest, item)
 end
 
 -- The best of `chests` for `item`: a chest of it ranked by `rank_of(chest, item)` (nil: no
--- target) with room for some, not held off (`off`) and not left_out; the best rank, the nearest to
+-- target) with room for `least`, not held off (`off`) and not left_out; the best rank, the nearest to
 -- `pos` within it -- or nil, and why one that would have been is closed to her (nil: none is).
-local function best_chest(chests, item, off, pos, rank_of)
+local function best_chest(chests, item, off, pos, rank_of, least)
   -- (by role, docs/stores_and_buffers.md stage 2: the item's store, else a surplus chest
   -- of it at a consumer or a belt's start, else a central one -- a chest without a role is
   -- none of Zdendys's two kinds: no target)
   local best, best_d, best_rank, closed = nil, math.huge, math.huge, nil
   for _, e in pairs(chests) do
-    if takes(e, item, off) then
+    if takes(e, item, off, least) then
       local rank = rank_of(e, item)
       local d = rank and u.distance(pos, e.position)
       -- (left_out last, only for a chest that would win: it searches the area)
@@ -208,7 +216,7 @@ end
 -- the point the radius and the distances are taken from, default her.
 function M.store_for(c, item, off, near)
   local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos, own_rank)
+  return best_chest(role_chests(c, item, pos, M.RADIUS), item, off, pos, own_rank, worth(c, item))
 end
 
 -- The same on the whole surface: whether a chest has room does not depend on where she
@@ -216,7 +224,7 @@ end
 -- chest only when none anywhere has room.
 function M.store_anywhere(c, item, off, near)
   local pos = near or c.entity.position
-  return best_chest(role_chests(c, item, pos, nil), item, off, pos, own_rank)
+  return best_chest(role_chests(c, item, pos, nil), item, off, pos, own_rank, worth(c, item))
 end
 
 -- The nearest central chest of `item` with room, whatever the item: at her inventory's floor what stands
@@ -225,21 +233,21 @@ function M.central_for(c, item, off)
   local pos = c.entity.position
   return best_chest(role_chests(c, item, pos, nil), item, off, pos, function(chest)
     return is_central(chest) and 1 or nil
-  end)
+  end, 1)
 end
 
 -- The chest for what her relief takes out of a full output of `item` at `near`: best_chest by
 -- relief_rank within RADIUS; a chest of a better rank anywhere before a nearer one of a worse rank (a
--- store far off before a consumer's chest that is not short); else anywhere -- or nil, and why one with
--- room is closed to her.
-function M.relief_for(c, item, near)
+-- store far off before a consumer's chest that is not short); else anywhere; with room for
+-- `least` -- or nil, and why one with room is closed to her.
+function M.relief_for(c, item, near, least)
   local pos = near or c.entity.position
-  local close = best_chest(role_chests(c, item, pos, M.RADIUS), item, {}, pos, M.relief_rank)
+  local close = best_chest(role_chests(c, item, pos, M.RADIUS), item, {}, pos, M.relief_rank, least)
   local close_rank = close and M.relief_rank(close, item)
   if close_rank and close_rank <= 1 then
     return close
   end
-  local far, closed = best_chest(role_chests(c, item, pos, nil), item, {}, pos, M.relief_rank)
+  local far, closed = best_chest(role_chests(c, item, pos, nil), item, {}, pos, M.relief_rank, least)
   if far and (not close or M.relief_rank(far, item) < close_rank) then
     return far
   end

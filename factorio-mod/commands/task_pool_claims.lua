@@ -193,12 +193,12 @@ local function want_of(task_id, t, wants)
   return wants[task_id]
 end
 
--- The claimers of helper `cid` above `rank`, the highest rank first, the older on a tie; what each
--- claims in `wants` (want_of).
+-- The claimers of helper `cid` above `rank` (priority.turn_of), the highest rank first, the older on a
+-- tie; what each claims in `wants` (want_of).
 local function claimers(cid, rank, wants)
-  local out = {}
+  local out, turn = {}, priority.turn_of(rank)
   for task_id, t in task_book.open_of(cid) do
-    if Free.build_rank(t) ~= nil and priority.task_rank(t) > rank and want_of(task_id, t, wants) then
+    if Free.build_rank(t) ~= nil and priority.turn_rank(t) > turn and want_of(task_id, t, wants) then
       out[#out + 1] = task_id
     end
   end

@@ -109,6 +109,22 @@ function M.task_rank(t)
   return t.priority
 end
 
+-- the ranks of the base's supply and of its growth, bounds beside them (factorio-ai src/rl/request_ranks.py
+-- "supply", "iron_covering"): what grows and what feeds it, two ten-thousandths apart
+local GROWTH_LOW, GROWTH_HIGH = 2.65345, 2.65375
+
+-- Why: by the last ten-thousandths of a rank she crossed the base for each next build, and most of her time
+-- is walking (factorio-ai P25). What: the rank a build of `rank` is taken up by: its own, one and the same
+-- for the base's growth and its supply -- of those she ends what she began, then takes the nearest.
+function M.turn_of(rank)
+  return rank >= GROWTH_LOW and rank <= GROWTH_HIGH and GROWTH_LOW or rank
+end
+
+-- The rank the task `t` is taken up by (turn_of).
+function M.turn_rank(t)
+  return M.turn_of(M.task_rank(t))
+end
+
 -- Whether the burners the chore `chore` feeds run dry (chore.dry_tick: upkeep_need.dry_tick)
 -- within the steps the task `due` has left, at its own pace so far (its ticks since its submit a
 -- step done, its first step's time when none is done).

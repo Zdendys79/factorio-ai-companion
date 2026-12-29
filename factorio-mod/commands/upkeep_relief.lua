@@ -199,7 +199,8 @@ local function relieve_nearest(cid, c, s, fulls)
     end
     if not others[full.key] and not no_chest[full.item] then
       tries = tries + 1
-      local box = Surplus.relief_chest(cid, c, full.item, trip_of(full), full.e.position)
+      local trip = trip_of(full)
+      local box = Surplus.relief_chest(cid, c, full.item, trip, full.e.position, math.min(trip, M.MIN_TAKE))
       if box and submit_relief(cid, c, s, full, box) then
         return
       end

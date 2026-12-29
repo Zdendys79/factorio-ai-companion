@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.391
+  Changes:
+    - A companion who takes parts from a store for a build now also fills her own stock of belts, inserters, splitters,
+      poles and pipes there, so that the next builds need no walk to the stores. Half of what a store gives stays there.
+    - A companion no longer walks to a nearly full chest to put away one or two items; a chest with little room counts as
+      full, and another one is built.
+    - Of the builds that let the base grow and those that supply it, a companion first ends the one she began and then
+      takes the nearest, instead of crossing the base for each next one.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.390
   Changes:
     - A companion who runs from an attack no longer shoots on the run: shooting slowed her down to less than half her

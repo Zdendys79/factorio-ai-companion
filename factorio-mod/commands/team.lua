@@ -168,9 +168,10 @@ local function before_rank(builds, rank)
   if not rank then
     return #builds, 0
   end
+  rank = priority.turn_of(rank)
   local before, alike = 0, 0
   for _, t in ipairs(builds) do
-    local hers = priority.task_rank(t)
+    local hers = priority.turn_rank(t)
     if hers >= rank then
       before = before + 1
     end
@@ -335,7 +336,7 @@ local function behind_its_helper(t)
   local active = storage.active_step and storage.active_step[t.cid]
   local running = active and storage.tasks[active.task_id]
   return running ~= nil
-    and (priority.task_rank(running) >= priority.task_rank(t) or half_built.before(running, t))
+    and (priority.turn_rank(running) >= priority.turn_rank(t) or half_built.before(running, t))
 end
 
 -- The partners' waiting builds that go before the task `own` of companion `cid` (record `c`) and may pass to

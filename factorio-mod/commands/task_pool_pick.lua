@@ -154,9 +154,9 @@ end
 
 -- Whether the build `t` goes after the build `first` by their ranks: it ranks below it and that one is past
 -- its patience, counted once in its life -- an unfinished build never waits anew at each step --, or as high
--- by before_equal.
+-- (priority.turn_rank: the growth and its supply are one rank) by before_equal.
 local function rank_below(t, first)
-  local rank, first_rank = priority.task_rank(t), priority.task_rank(first)
+  local rank, first_rank = priority.turn_rank(t), priority.turn_rank(first)
   if rank == first_rank then
     return before_equal(first, t)
   end

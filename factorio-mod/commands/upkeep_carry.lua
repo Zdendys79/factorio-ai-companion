@@ -81,20 +81,15 @@ local ArmsKept = require("commands.arms_kept")
 local ArmsReady = require("commands.arms_ready")
 local FirstGroup = require("commands.first_group")
 local step_cause = require("commands.step_cause")
+local PartStock = require("commands.part_stock")
 
 local M = {}
 
 M.BUILDING_KEEP = 3
 M.MAGAZINE_KEEP = ArmsKeep.MAGAZINE_KEEP
--- item -> the count she keeps (module header); stack sizes of the game: circuits 200, gears,
--- pipes and belts 100, burner inserters 50
+-- item -> the count she keeps (module header), the parts of part_stock.PARTS among them
 M.KEEP = {
   wood = FuelKeep.WOOD_STOCK, -- (one owner of the number: upkeep_fuel_keep)
-  ["electronic-circuit"] = 200,
-  ["iron-gear-wheel"] = 100,
-  pipe = 100,
-  ["transport-belt"] = 100,
-  ["burner-inserter"] = 50,
   ["stone-furnace"] = M.BUILDING_KEEP,
   ["wooden-chest"] = M.BUILDING_KEEP,
   ["firearm-magazine"] = M.MAGAZINE_KEEP,
@@ -104,6 +99,9 @@ M.KEEP = {
   ["piercing-rounds-magazine"] = M.MAGAZINE_KEEP,
   ["gun-turret"] = 1, -- (her own: arms_keep.gear)
 }
+for part, count in pairs(PartStock.PARTS) do
+  M.KEEP[part] = count
+end
 
 M.ARMS = {
   ["firearm-magazine"] = true,

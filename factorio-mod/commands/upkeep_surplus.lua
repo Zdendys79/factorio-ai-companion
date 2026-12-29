@@ -119,11 +119,12 @@ end
 -- The chest that relieves a full output of `item` at `near` (default: where she is) now (no
 -- back-offs): the nearest role chest of it within RADIUS, else the nearest anywhere on the surface --
 -- she walks there --, else for an ore the nearest furnace smelting it (ore_furnace); nil with none that
--- has room (upkeep_surplus_ask.nowhere). For commands/upkeep_relief.lua (a full furnace's output or a
+-- has room for `least` (upkeep_surplus_ask.nowhere). For commands/upkeep_relief.lua (a full furnace's output
+-- or a
 -- unit's full output chest) -- the chests ranked by surplus_target.relief_rank (where the builds fetch
 -- from first; a better rank anywhere before a worse one near: relief_for).
-function M.relief_chest(cid, c, item, count, near)
-  local chest, closed = Target.relief_for(c, item, near)
+function M.relief_chest(cid, c, item, count, near, least)
+  local chest, closed = Target.relief_for(c, item, near, least)
   chest = chest or (M.ORES[item] and Target.ore_furnace(c, item, near))
   if chest then
     Ask.found(cid, item)

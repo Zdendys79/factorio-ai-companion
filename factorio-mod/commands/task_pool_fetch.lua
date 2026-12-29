@@ -29,7 +29,7 @@
 -- walked to every holder taking 0), never from a furnace output a stock task of the
 -- upkeep is about to take from (item_sources.share_there). While no place holds it, the
 -- places are searched again every RESCAN_TICKS only (the step's smelt wait calls this
--- every tick).
+-- every tick). A take for a build fills her stock of the parts she lays too (stock_along).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local Sources = require("commands.item_sources")
@@ -42,6 +42,7 @@ local wave_guard = require("commands.wave_guard")
 local walks = require("commands.walk")
 local walk_path = require("commands.walk_path")
 local step_cause = require("commands.step_cause")
+local StockAlong = require("commands.stock_along")
 local Gathered = require("commands.task_pool_ensure_gathered")
 local pos_key = require("commands.map_keys").pos_key
 
@@ -306,6 +307,7 @@ function M.start(c, t, item, want, far_ok)
       return nil
     end
     note_take(t, pos_key(e.position), item, got)
+    StockAlong.top_up(c, t, M.FETCH_REACH)
     return "taken", got
   end
   t.ctx.fetch = {
@@ -474,6 +476,7 @@ function M.poll(c, cid, active, t)
   local got = near and take_at(c, f) or 0
   if got > 0 then
     took(t, f, got)
+    StockAlong.top_up(c, t, M.FETCH_REACH)
     return false
   end
   t.ctx.fetch_tried = t.ctx.fetch_tried or {}
