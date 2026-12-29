@@ -20,6 +20,9 @@
 --   stalled(cid, e, flight) -- a walk that left her in place STALL_TICKS: a fault (on a route the
 --                               walker asks another: walk_steer.lua; without one it asks again at its
 --                               own pace: walk_path.lua)
+--   runs(cid, e, rec) -- whether her flight's walk carries her on: under way, and not two looks and more
+--                               in which it left her in place (`rec.stood`, kept over the flight's
+--                               renewals; asked at every look: combat_engage_rule.shoot)
 --   at_haven(cid, e, rec, flight, group, stand_tiles, bound) -- at her refuge from units that do
 --                               not catch her, or unarmed: "circle" (she runs round it, units in her watch,
 --                               at most `bound` ticks a fight -- rec.refuge_since, kept across
@@ -168,6 +171,13 @@ function M.stalled(cid, e, flight)
   combat_log.change(cid, e, "walk-stalled", string.format("goal=(%.1f,%.1f)", goal.x, goal.y),
     string.format(why, game.tick - stood.since))
   flight.still = nil
+end
+
+function M.runs(cid, e, rec)
+  rec.stood = rec.stood or {}
+  walks.moved_since(rec.stood, e.position, M.STALL_TILES)
+  local stands = game.tick - rec.stood.since >= 2 * threat.LOOK_TICKS
+  return not stands and rec.flight ~= nil and walks.is_mine(cid, rec.flight.queue)
 end
 
 -- At her flight's refuge (within `stand_tiles`) from units that do not catch her -- or from any,

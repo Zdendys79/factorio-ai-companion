@@ -24,7 +24,8 @@
 -- - follow(order): the same question of the open one, at every look in every phase, or why it is not won:
 --   more units than it was given against are judged anew before they are met. Its fight begins with those
 --   who are where the units are, once they win it with the turrets there, the others coming to them, and
---   goes after the units; while the group still meets, the place moves off units that come to it;
+--   goes after the units; while the group still meets, the place and the ways there move off units that walk
+--   onto them;
 -- - camp_order(x, y): the controller's order of the camp at (x, y): why it is not won and what is lacking,
 --   BUSY when it was given, or nil: no camp in the base.
 -- storage.base_defence_told = {[the danger's id and why] = true}: why no order was given at the last look
@@ -40,6 +41,7 @@ local ground = require("commands.combat_flight_ground")
 local guard_need = require("commands.guard_need")
 local lures = require("commands.nest_lure")
 local nearest = require("commands.nearest")
+local knots_of = require("commands.roam_knots")
 local roam_book = require("commands.roam_book")
 local camp_judge = require("commands.nest_camp_judge")
 local safety = require("commands.nest_safety")
@@ -238,13 +240,39 @@ local function members_of(order)
   return out
 end
 
--- The units of the camp of `order` seen round where it goes.
+-- The units of the camp of `order` in sight now, wherever they walked to: a camp of the base does not stay.
 local function own_units(surface, order)
   local own = {}
-  for _, unit in ipairs(seen_map.seen_units(surface, order.camp, order.camp.radius + threat.WATCH)) do
-    own[#own + 1] = roam_book.camp_with(unit) == order.camp.id and unit or nil
+  for _, one in pairs(roam_book.members_of(order.camp.id)) do
+    local at = one.entity.position
+    own[#own + 1] = seen_map.in_sight(surface, at.x, at.y) and one.entity or nil
   end
   return own
+end
+
+-- Those of the units `own` within `off` tiles of `at`.
+local function within(own, at, off)
+  local near = {}
+  for _, unit in ipairs(own) do
+    near[#near + 1] = u.distance(unit.position, at) <= off and unit or nil
+  end
+  return near
+end
+
+-- Of the units `own` of `order` those that make its horde: the ones round where it goes, or, most of them
+-- gone from there, the ones round the largest knot of them. One that ran far off, in a radar's sight, widens
+-- no place the group (`e`: the body of one of it) meets or fights at.
+local function horde_of(order, e, own)
+  local there = within(own, order.camp, order.camp.radius + threat.WATCH)
+  if 2 * #there >= #own then
+    return there
+  end
+  local most = {}
+  for _, part in ipairs(knots_of.knots(threat.group_from(e, own))) do
+    most = #part > #most and part or most
+  end
+  local round = within(own, threat.group_of(most, 0), threat.WATCH)
+  return #round > 0 and round or threat.entities_of(most) -- (none in the middle of a ring of them)
 end
 
 -- Where `order` goes from now on: to `at`.
@@ -324,20 +352,45 @@ local function begun_by_those_there(surface, order, group, own)
   return nil
 end
 
--- Where `group` still meets for `order` moved out of the watch of its units `own` once one of them is in
--- sight of it -- where they were to, with no such place. (Her walk keeps out of their sight: nest_gather.)
+-- Whether the units standing at `seen` ({x, y, spread}), well off where the ways of `group` for `order` were
+-- laid round them, have the rest of one of these ways in their sight now.
+local function on_a_way(order, group, seen)
+  if u.distance(seen, order) <= threat.SIGHT / 2 then
+    return false
+  end
+  local sight = watch_round(seen).sight
+  for _, m in ipairs(group) do
+    local from = m.e.position
+    for _, point in ipairs(order.ways and order.ways[m.cid] or {}) do
+      if ground.leg_enters(from, point, seen, sight) then
+        return true
+      end
+      from = point
+    end
+  end
+  return false
+end
+
+-- Where `group` still meets for `order`, and the ways there, laid anew out of the watch of its units `own`
+-- once one of them is in sight of that place or they walked onto a way there: a member alone would walk into
+-- them. Where they were to, with no such place. (Her walk keeps out of their sight: nest_gather.)
 local function meets_elsewhere(order, group, own)
   local near = nearest.closest_in(own, order.gather)
-  if not near or u.distance(near.position, order.gather) > threat.SIGHT then
+  if not near then
     return
   end
   local seen = threat.group_from(group[1].e, own)
+  local onto_a_way = on_a_way(order, group, seen)
+  if u.distance(near.position, order.gather) > threat.SIGHT and not onto_a_way then
+    return
+  end
   local point, ways = meets_off(order, group, watch_round({ x = seen.x, y = seen.y, spread = seen.spread }))
-  if point then
+  -- (the same place again, and no way there barred: there is no better one)
+  if point and (onto_a_way or u.distance(point, order.gather) > u.ARRIVE) then
     goes_to(order, seen)
     order.gather, order.ways = point, ways
-    log(string.format("[ai-companion] [defence] tick=%d %d of its units came to where they meet: now at "
-      .. "(%.0f,%.0f)", game.tick, #own, point.x, point.y))
+    log(string.format("[ai-companion] [defence] tick=%d %d of its units came to where they meet or a "
+      .. "way there: now at (%.0f,%.0f)", game.tick, #own, point.x, point.y))
   end
 end
 
@@ -350,15 +403,16 @@ function M.follow(order)
   end
   local why, need = outgrown(surface, order, group)
   local own = own_units(surface, order)
+  local horde = horde_of(order, group[1].e, own)
   if not why and order.phase == "gather" then
-    why, need = begun_by_those_there(surface, order, group, own)
+    why, need = begun_by_those_there(surface, order, group, horde)
   end
   if why then
     return why, need
   elseif order.phase == "fight" then
     fight_goes_on(order, own)
   else
-    meets_elsewhere(order, group, own)
+    meets_elsewhere(order, group, horde)
   end
   return nil
 end

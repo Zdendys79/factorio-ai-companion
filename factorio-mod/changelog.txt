@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.390
+  Changes:
+    - A companion who runs from an attack no longer shoots on the run: shooting slowed her down to less than half her
+      speed and the biters caught her. She shoots again as soon as she stands.
+    - A companion no longer blocks a build with her own body when her way leads across the place it is to stand on.
+    - When the companions gather to defend the base and the biters walk on, the place where they meet and their ways
+      there now move out of the biters' way; before, one of them could walk into the horde alone.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.389
   Changes:
     - A companion who holds out at a gun turret is now helped there: the others walk to her turret and fight round it

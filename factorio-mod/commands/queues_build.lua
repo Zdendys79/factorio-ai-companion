@@ -229,15 +229,19 @@ local function stepping_away(cid, q, c, _surf, reach)
 end
 
 -- In reach and on a spot she may stop on (commands/stand_spot.lua: never a belt -- it carried
--- her out of reach during the BUILD_TICKS wait -- nor a rail); else, her walk over (the walker
+-- her out of reach during the BUILD_TICKS wait -- nor a rail), and not where her walk crosses the build's
+-- own footprint (stopped there she blocks it herself, each time anew); else, her walk over (the walker
 -- stops up to 2 tiles short of its spot), she walks on toward a free spot within reach.
 local function ready_to_build(cid, q, c, reach)
   if u.distance(c.entity.position, q.position) > reach then
     return false
   end
-  local ready = stand_spot.may_stop(c.entity)
-  if not ready and walks.get(cid) == nil then
-    walks.set(cid, stand_spot.walk(q.position, reach), "build approach")
+  local walk = walks.get(cid)
+  local crosses = walk ~= nil and body_collision.blocks(c.entity, q.entity, q.position, q.direction)
+  local ready = not crosses and stand_spot.may_stop(c.entity)
+  if not ready and walk == nil then
+    local approach = spots.find_approach_pos(c.entity, q.position, reach)
+    walks.set(cid, stand_spot.walk(approach, reach, q.position), "build approach")
   end
   return ready
 end

@@ -101,6 +101,7 @@ local roam_book = require("commands.roam_book")
 local reckoning = require("commands.nest_units_judge")
 local course = require("commands.threat_course")
 local steps = require("commands.combat_engage_step")
+local check = require("commands.combat_flight_check")
 
 local M = {}
 
@@ -119,11 +120,18 @@ function M.aim(rec, group, gun_range)
   rec.target = nearest and gun_range and nearest.distance <= gun_range and nearest.entity or nil
 end
 
--- Her shot in a flight (`rec`, her loop's record) at the nearest unit in her gun's range -- none
--- once disengaged (her gun slows her while it fires, and a shot draws them on) -- and her spent ammo
--- made by hand (combat_rearm).
+-- How far her shot in a flight reaches, nil for none: none once disengaged (a shot draws them on), and
+-- none while she runs to its goal, whatever is upon her -- a submachine gun leaves her under half her
+-- speed while it fires, and running is what brings her to her turrets alive.
+local function flight_range(cid, e, rec, nums)
+  local runs = check.runs(cid, e, rec)
+  return not (rec.disengaged or runs) and nums and nums.range or nil
+end
+
+-- Her shot in a flight (`rec`, her loop's record) at the nearest unit in its reach (flight_range),
+-- and her spent ammo made by hand (combat_rearm).
 function M.shoot(cid, e, rec, group, nums)
-  M.aim(rec, group, not rec.disengaged and nums and nums.range or nil)
+  M.aim(rec, group, flight_range(cid, e, rec, nums))
   rearm.craft(cid, e, group.units)
 end
 

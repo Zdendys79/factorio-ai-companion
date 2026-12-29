@@ -51,13 +51,18 @@ function M.begin(cid, e, group, why, turn, kept)
 end
 
 -- Her walk to `target` as the flight's leg (moving at once), cut at the seen map's edge (unseen
--- may hold a nest); her step dropped (combat_renew: a step steers her over any walk).
+-- may hold a nest); her step dropped (combat_renew: a step steers her over any walk), her gun silent as she
+-- begins to run (combat_engage_rule.shoot).
 function M.leg(cid, e, flight, target)
-  book.all()[cid].step = nil
+  local rec = book.all()[cid]
+  rec.step = nil
   target = seen_map.seen_end(e.surface.index, e.position, target)
   local walk = { target = target, giveup_enabled = true, moves_at_once = true, no_clearing = true,
     flees = flight.source }
   flight.queue = walks.set(cid, walk, "combat flight")
+  if check.runs(cid, e, rec) then
+    rec.target = nil
+  end
 end
 
 -- Her flight's refuge chosen, or kept on her way to it (combat_flight.refuge_of) -- one beyond the flight's
