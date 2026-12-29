@@ -330,8 +330,8 @@ end
 -- - chests: the fuel chests (plain containers, empty or holding only fuels, filled by
 --   nothing) inserters feed it from -- hers to fill -- nearest first;
 -- - chest_ok: one of the inserters from them supplies it and its fuel slot holds at
---   least LINE_MIN_ITEMS, or one waits only for its slot to empty (waits_for_slot --
---   chest_waits, the slot's count not judged); chest_why: what does not supply;
+--   least LINE_MIN_ITEMS (beside a supply line: one), or one waits only for its slot to empty
+--   (waits_for_slot -- chest_waits, the slot's count not judged); chest_why: what does not supply;
 -- - partner: the drill of its pair (pair_partner), nil for any other burner.
 -- An iron drill's ore, an inserter from an ore belt, an ore chest, an ore buffer or a
 -- furnace making plates is no fuel feed: such a burner counts as having none.
@@ -350,7 +350,10 @@ function M.feeds(e)
   if f.other_ok and n < M.LINE_MIN_ITEMS then
     f.other_ok, f.why = false, "only " .. n .. " fuel items in it"
   end
-  if f.chest_ok and not f.chest_waits and n < M.LINE_MIN_ITEMS then
+  -- (beside a line the chest's fuel follows the line's: the slot changes over from one kind to the other and
+  -- fills anew piece by piece while the burner runs on -- only an empty one lacks)
+  local least = f.other and 1 or M.LINE_MIN_ITEMS
+  if f.chest_ok and not f.chest_waits and n < least then
     f.chest_ok, f.chest_why = false, "only " .. n .. " fuel items in it"
   end
   table.sort(f.chests, function(a, b)

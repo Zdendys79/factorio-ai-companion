@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.393
+  Changes:
+    - A turret whose magazines were shot in a fight before it was set down gets new ones, and its build goes on.
+    - A boiler that changes over to the wood of its chest is no longer reported as cut off from its fuel.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.392
   Changes:
     - The turrets, magazines and armour gathered for an attack on a nest are kept for that attack while a companion does
