@@ -42,7 +42,7 @@ M.tick_craft_queues = craft.tick_craft_queues
 M.get_craft_status = craft.get_craft_status
 M.stop_craft = craft.stop_craft
 M.make_way = craft.make_way
-M.packs_make_way = craft.packs_make_way
+M.give_way = craft.give_way
 M.queued_of = craft.queued_of
 
 function M.init()

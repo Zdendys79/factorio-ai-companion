@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.387
+  Changes:
+    - A long hand craft of one build now lets a much shorter one of another task go first, if that task ranks no lower;
+      the rest of the long one is made afterwards. Crafts of ammunition and turrets give way to nothing.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.386
   Changes:
     - The log now tells when a part a companion crafts for a build waited a long time behind another craft in her own

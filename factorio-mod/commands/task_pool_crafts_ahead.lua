@@ -76,16 +76,16 @@ local function book_spent(c, t, had)
 end
 
 -- Up to `crafts` crafts of `item` begun, as many as her queue takes until it is full: the first tells how
--- long one is with its intermediates. Returns how many, and why none.
-local function begin(c, cid, item, crafts)
+-- long one is with its intermediates; `owner`: queues_craft's. Returns how many, and why none.
+local function begin(c, cid, item, crafts, owner)
   local before = crafting_queue.ticks(c)
-  local first = queues.start_craft(cid, item, 1)
+  local first = queues.start_craft(cid, item, 1, owner)
   if first.error or crafts == 1 then
     return first.target or 0, first.error
   end
   local after = crafting_queue.ticks(c)
   local more = math.min(crafts - 1, math.floor((QUEUE_TICKS - after) / math.max(1, after - before)))
-  local rest = more > 0 and queues.start_craft(cid, item, more) or {}
+  local rest = more > 0 and queues.start_craft(cid, item, more, owner) or {}
   return first.target + (rest.target or 0)
 end
 
@@ -93,7 +93,7 @@ end
 local function queue_craft(c, cid, task_id, t, item, lack, had)
   local _, yield = Claims.hand_recipe(item)
   local crafts = math.ceil(lack / yield)
-  local begun, err = begin(c, cid, item, crafts)
+  local begun, err = begin(c, cid, item, crafts, { task = task_id, why = "free" })
   if err then
     log(string.format("[ai-companion] [WARNING] crafts ahead: #%d %s: %s", cid, item, err))
     return false

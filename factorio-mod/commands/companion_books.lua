@@ -67,7 +67,7 @@ M.BOOKS = {
   "no_route_since",
   "no_stand_why",
   "orbit_sense",
-  "packs_waiting",
+  "crafts_waiting",
   "refuge_wait",
   "reserved_by",
   "scout_spiral",

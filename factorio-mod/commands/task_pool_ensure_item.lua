@@ -448,15 +448,15 @@ local function start_crafts(c, cid, t, need, held, inv, recipe, why)
     return "push"
   end
   local yields = t.steps[t.cursor].yields
-  local labs = t.steps[t.cursor].to_labs and { task = t.id, why = why } or nil
-  if not labs then
-    queues.packs_make_way(cid)
+  local labs, stays = t.steps[t.cursor].to_labs, need.arms or yields == false
+  if not labs then -- (her own stock bars no build's crafts)
+    queues.give_way(cid, t.id, need.item, need.stock and math.huge or crafts)
   end
   local waits = LeftCraft.making(cid, need.item) and "wait" or Waits.craft_wait(c, need, yields)
   if waits then
     return waits
   end
-  local r = queues.start_craft(cid, need.item, crafts, labs)
+  local r = queues.start_craft(cid, need.item, crafts, { task = t.id, why = why, labs = labs, stays = stays })
   if r.error then
     return nil, r.error
   end
