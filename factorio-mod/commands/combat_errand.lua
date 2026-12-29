@@ -169,6 +169,18 @@ local function goes(cid, e, wave, loop)
   return true
 end
 
+-- At the turret of the call she shares with another (`wave`), the units still round it: she circles it,
+-- nothing of her own begun (P28: all fight together).
+local function hold_with(cid, e, wave, loop)
+  local rec = loop.enter(cid, e, "defend", wave.deadline, wave.id, "beside her companion")
+  if rec.walk then
+    loop.stop_walk(cid, e)
+  end
+  rec.wave, rec.walk, rec.target, rec.deadline = wave.id, nil, nil, wave.deadline
+  rec.step = dodge.round_refuge(cid, e, wave)
+  return true
+end
+
 -- What calls her (combat_defend.goal): she walks to the fight of the companion who needs her, or home, free
 -- for her tasks once there (combat_defend.at_home) and on a walk of theirs that ends there (heads_home) -- by
 -- a way a flight may take (way_to: known ground off every seen nest and camp, round one danger or by the
@@ -187,6 +199,9 @@ local function defend_errand(cid, e, nums, loop)
     return false -- (between two parts of the base: her work's own walk brings her home)
   end
   if not wave.home and u.distance(e.position, wave) <= wave.spread + u.ARRIVE then
+    if wave.holds then
+      return hold_with(cid, e, wave, loop)
+    end
     allies.release(cid) -- (at that fight with no unit in sight: nothing left to answer)
     return false
   end
@@ -300,11 +315,13 @@ end
 
 function M.joins(cid, e, rec, shared, nums, loop)
   local goal = shared.goal
-  if not goal or rule.in_reach(e, shared.units, nums, threat.LOOK_TICKS) or nest_clear.owns(cid) then
+  if not goal or nest_clear.owns(cid) then
     return false
+  elseif not goal.turret and rule.in_reach(e, shared.units, nums, threat.LOOK_TICKS) then
+    return false -- (to a turret she goes on, firing: in the open the fight is not the one reckoned)
   end
   local ahead = u.distance(e.position, goal) > goal.spread + u.ARRIVE
-  return ahead and (gives_way(rec) or rec.state == "flee") and goes(cid, e, goal, loop)
+  return ahead and (goal.turret or gives_way(rec) or rec.state == "flee") and goes(cid, e, goal, loop)
 end
 
 -- Whether her clearing goes on at once after a fight of hers (`rec`, her loop's record) none of whose

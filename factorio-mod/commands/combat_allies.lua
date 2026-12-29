@@ -35,12 +35,15 @@
 --   unarmed (no `kit`): whether the other kills it alone --, so a flight never
 --   leads a crowd onto a companion who falls to it too. The look's group carries it (`group.beside`), as
 --   its judge of a turret's place (combat_engage_rule.saves);
--- - meet(cid, e, group, flight): in her `flight` from units that outrun her, no turret of ours in its reach,
---   every armed companion who is free, can be there before the flight ends and with whom she would kill them
---   called to her (whether one is): no verdict on a fight yet, one is given once that one is near enough;
+-- - meet(cid, e, group, flight): in her `flight` from units that outrun her, every armed companion who is
+--   free, can be there before the flight ends and with whom she would kill them called to her (whether one
+--   is): no verdict on a fight yet, one is given once that one is near enough. To a turret of ours in its
+--   reach all of them who can be there by a way not past the units, when she does not win at it alone and
+--   they hold it together: that call stands while she waits there, its goal is the turret;
 -- - call_of(cid): the fight `cid` was called to or called another to ({id, x, y, spread, deadline, help}: a
 --   defend goal of combat_defend.goal), while the other is in it or the call is new -- called to a flight,
 --   the other's place while she flees or fights --; else nil, the call dropped;
+-- - holds(cid): whether she holds the turret of her call with the other (call_of's `holds`);
 -- - mate(cid): where the other of her call that stands is (call_of), or nil: she fights and flees round the
 --   units toward her;
 -- - release(cid): her calls dropped (she reached the place with nothing left there).
@@ -58,11 +61,14 @@ local units_judge = require("commands.nest_units_judge")
 local rest = require("commands.combat_rest")
 local still = require("commands.combat_still")
 local flight_way = require("commands.combat_flight")
+local refuge = require("commands.combat_refuge")
 local havens = require("commands.combat_haven")
 local judge = require("commands.combat_pair_judge")
 local cost = require("commands.combat_pair_cost")
 
 local M = {}
+
+M.HOLD = 3 -- tiles round the turret of a call within which the two circle it
 
 -- Companion `cid` (body `e`) as a member of a fight (combat_pair_judge).
 local function member(cid, e, kit, nums)
@@ -198,8 +204,8 @@ end
 
 -- Every other one of `fight`'s party (combat_pair_judge) called to it by `cid`, the last of them there in
 -- `run` seconds; a standing call between the two keeps its deadline. `flight`: to her flight, not to a fight
--- taken.
-local function call(cid, fight, run, flight)
+-- taken; `at`: to the turret of ours that flight goes to.
+local function call(cid, fight, run, flight, at)
   local group, ticks = fight.group, math.ceil(threat.WALK_SLACK * (run + fight.seconds) * 60)
   for _, m in ipairs(fight.party) do
     if m.cid ~= cid then
@@ -210,7 +216,7 @@ local function call(cid, fight, run, flight)
       calls()[m.cid] = { by = cid, x = group.x, y = group.y, spread = group.spread or 0,
         deadline = kept and not kept.lost and kept.deadline or game.tick + ticks,
         tick = game.tick, units = #group.units, members = threat.entities_of(group.units),
-        rate = group.rounds / fight.seconds, flight = flight }
+        rate = group.rounds / fight.seconds, flight = flight, at = at }
     end
   end
 end
@@ -254,15 +260,58 @@ function M.beside(cid, e, group, kit, nums)
   end
 end
 
+-- Whether the straight way from `from` to `place` leads into the sight of `group`, nearer to it than `place`.
+local function past_them(from, place, group)
+  local near = math.min(u.distance(place, group), threat.SIGHT + (group.spread or 0))
+  return flight_way.leg_enters(from, place, group, near - u.ARRIVE)
+end
+
+-- Those who can be at `place` before her flight ends, of the armed ones who come to the fight of `me` with
+-- `group`, and the ticks the last of them runs. `past`: none whose way there leads past the units.
+local function in_time(me, group, place, past)
+  local out, last = {}, 0
+  for _, helper in ipairs(helpers_of(me, group)) do
+    local run = u.distance(place, helper.e.position) / threat.run_speed(helper.e)
+    local late = game.tick + run > record(me.cid).deadline
+    if not (late or (past and past_them(helper.e.position, place, group))) then
+      out[#out + 1], last = helper, math.max(last, run)
+    end
+  end
+  return out, last
+end
+
+-- meet's call to the turret of ours at `at` her flight goes to (module header).
+local function meet_at(me, group, at)
+  if refuge.holds_at(me.cid, me.e, at, group, me.kit, me.nums) then
+    return false
+  end
+  local helpers, last = in_time(me, group, at, true)
+  local party = { me }
+  for i, helper in ipairs(helpers) do
+    party[i + 1] = helper
+  end
+  local fight = #helpers > 0 and refuge.stand_with(party, at, group)
+  if fight then
+    local taken = { party = party, group = group, seconds = fight.seconds }
+    call(me.cid, taken, last / 60, true, { x = at.x, y = at.y, spread = M.HOLD })
+  end
+  return fight and true or false
+end
+
 function M.meet(cid, e, group, flight)
-  if not flight_way.faster(e, group) or flight_way.to_a_turret(e, flight) then
+  if not flight_way.faster(e, group) then
     return false
   end
   local kit, nums = arms.armed(e)
+  local me = member(cid, e, kit, nums)
+  local turret = flight_way.to_a_turret(e, flight)
+  if turret then
+    return kit ~= nil and nums ~= nil and meet_at(me, group, turret)
+  end
   local called = false
-  for _, helper in ipairs(helpers_of(member(cid, e, kit, nums), group)) do
+  for _, helper in ipairs((in_time(me, group, e.position))) do
     local run = u.distance(e.position, helper.e.position) / threat.run_speed(helper.e) -- (ticks)
-    local fight = game.tick + run <= record(cid).deadline and fight_beside(cid, e, group, kit, nums, helper)
+    local fight = fight_beside(cid, e, group, kit, nums, helper)
     if fight and fight.group.x then
       call(cid, fight, run / 60, true)
       called = true
@@ -348,6 +397,27 @@ function M.together(cid, e, group, kit, nums)
   return true, fight.seconds
 end
 
+-- Whether a unit the call `help` was made for is still in the watch round its turret.
+local function threatened(help)
+  for _, unit in ipairs(help.members) do
+    if unit.valid and u.distance(unit.position, help.at) <= threat.WATCH then
+      return true
+    end
+  end
+  return false
+end
+
+-- Whether the call `help` is to a turret its caller stands at or flees to, from units it was made for still
+-- round it, within its deadline: both hold that place, seen or not (P28: all fight together).
+local function stand_holds(help)
+  local rec, body = record(help.by), u.body(help.by)
+  if not (help.at and rec and body) or game.tick > help.deadline then
+    return false
+  end
+  local goal = rec.flight and rec.flight.refuge or body.position
+  return u.distance(goal, help.at) <= flight_way.STAND and threatened(help)
+end
+
 -- The call between `cid` and another that stands (module header: call_of) and that other, or nil; one that
 -- does not is dropped.
 local function standing(cid)
@@ -356,7 +426,7 @@ local function standing(cid)
     if other and not help.lost then
       local rec = record(other)
       local flees = help.flight and rec ~= nil and rec.state == "flee"
-      if flees or in_it(other, cid) or is_new(help) then
+      if flees or stand_holds(help) or in_it(other, cid) or is_new(help) then
         return help, other
       end
       calls()[called] = nil
@@ -365,9 +435,20 @@ local function standing(cid)
   return nil
 end
 
+-- Her way (`me`) on to the turret of the call `help`, where `helper` waits, past the units of `group` that
+-- see her: while the two hold that place with it; or nil.
+local function on_to_turret(me, helper, help, group)
+  local fight = u.distance(me.e.position, help.at) > flight_way.STAND and same_fight(help, group)
+    and not past_them(me.e.position, help.at, group) and refuge.stand_with({ me, helper }, help.at, group)
+  return fight and { seconds = fight.seconds, units = group, goal = M.call_of(me.cid) } or nil
+end
+
 function M.helps(cid, e, group, kit, nums)
   local help, other = standing(cid)
   local helper = help and help.flight and kit and nums and armed_member(other)
+  if helper and help.at and help.by == other then
+    return on_to_turret(member(cid, e, kit, nums), helper, help, group)
+  end
   local fight = helper and fight_beside(cid, e, group, kit, nums, helper)
   local rec = record(cid)
   local goes_on = rec ~= nil and rec.state == "engage" and rec.why == "helps"
@@ -442,7 +523,16 @@ end
 function M.call_of(cid)
   local help, other = standing(cid)
   local body = help and help.flight and u.body(other)
-  return help and goal_to(other, body and body.position or help, help.deadline)
+  local goal = help and goal_to(other, help.at or (body and body.position) or help, help.deadline)
+  if goal then
+    goal.turret, goal.holds = help.at ~= nil, stand_holds(help)
+  end
+  return goal
+end
+
+function M.holds(cid)
+  local goal = M.call_of(cid)
+  return goal ~= nil and goal.holds
 end
 
 function M.mate(cid)

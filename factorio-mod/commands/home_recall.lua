@@ -10,7 +10,7 @@
 -- homeward flight), and every such call has one bound: kept in separate records, each caller's
 -- call began anew with every new text, a guard's and the controller's had none.
 -- What:
--- - book(cid, why, kind, at): caller `kind` ("recall" -- the default --, "guard", "charting" or
+-- - book(cid, why, kind, at): caller `kind` ("recall" -- the default --, "guard", "charting", "look" or
 --   "controller") calls `cid` home (`why` its cause; `at` where she stood, or nil): the one record
 --   made at the first call ({why, kind, x, y, since} of that call), each caller noted in it once;
 -- - stands(cid), kind(cid), why(cid), called_by(cid, kind): whether a call stands, the first

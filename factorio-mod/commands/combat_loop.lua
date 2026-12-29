@@ -31,6 +31,7 @@ local combat_log = require("commands.combat_log")
 local book = require("commands.combat_record")
 local nest_clear = require("commands.nest_clear")
 local errand = require("commands.combat_errand")
+local defend = require("commands.combat_defend")
 local stranded = require("commands.combat_stranded")
 local recall = require("commands.home_recall")
 local dodge = require("commands.combat_dodge")
@@ -329,12 +330,17 @@ local function pass_by(cid, e, rec, kit, nums, group)
 end
 
 -- Fight `group` for `why` beside the companion who needs her against `shared` of it: on her way there while
--- both are far off -- her gun at what is in its range meanwhile --, else engaged.
+-- both are far off -- her gun at what is in its range meanwhile --, else engaged; but on no way to the turret
+-- the fight was reckoned at. Whether she does.
 local function stand_by(cid, e, group, nums, seconds, why, shared)
   if errand.joins(cid, e, records()[cid], shared, nums, M.errand_loop) then
-    return aim(records()[cid], group, nums.range)
+    aim(records()[cid], group, nums.range)
+    return true
+  elseif shared.goal and shared.goal.turret then
+    return false
   end
   engage(cid, e, group, nums, seconds, why, shared)
+  return true
 end
 
 -- Whether she fights `group` with the companions who reach it in time (combat_allies.together).
@@ -359,11 +365,11 @@ local function shares(cid, e, group, kit, nums, can, seconds, why)
   end
   local helps = not alone and allies.helps(cid, e, group, kit, nums)
   if helps then
-    stand_by(cid, e, group, nums, helps.seconds, "helps", helps)
+    return stand_by(cid, e, group, nums, helps.seconds, "helps", helps)
   elseif shared and alone then
     stand_by(cid, e, group, nums, seconds, why, shared)
   end
-  return helps or (alone and shared ~= nil)
+  return alone and shared ~= nil
 end
 
 -- Whether she stays for `foes`, which she cannot kill alone, at her refuge or beside the turrets she carries
@@ -374,7 +380,7 @@ local function stays_there(cid, e, rec, foes, kit, nums)
   local passes = (rec == nil or PASSES[rec.state]) and not sees_her(foes)
   local refuge = kit and not passes
     and flight_way.at_refuge(cid, e, nest_clear.backed(cid), M.STAND, may_arm, foes)
-  local stays = rule.stays(cid, rec, e, foes, kit, nums, refuge)
+  local stays = rule.stays(cid, rec, e, foes, kit, nums, refuge, allies.holds(cid))
   if stays == "fight" then
     engage(cid, e, foes, nums, foes.rounds / nums.rate, "refuge")
   elseif stays == "wait" then
@@ -430,14 +436,19 @@ M.flight_loop = { records = records, count = count, flee = flee, leg = start.leg
 -- No threat round her: her errand (commands/combat_errand.lua), else calm -- within a seen nest's
 -- reach she gets off it before any errand (a wave is the errand's; so is her stranded way home,
 -- walked through that reach on purpose: combat_stranded.walking). `step_aside` (pass_by's): asked
--- before the calm; its answer.
+-- before the calm, and before a way home that no danger calls her for (combat_defend.may_wait); its answer.
 quiet = function(cid, c, e, rec, nums, group, step_aside)
   local danger = flight_way.in_danger(e, e.position, nil, rule.skipped(cid, rec))
   local off = danger and not danger.wave and not stranded.walking(cid)
+  local first = not off and step_aside and defend.may_wait(cid, e)
+  local moved = first and step_aside()
+  if moved and moved ~= "late" then
+    return moved
+  end
   if not off and errand.run(cid, c, e, rec, nums, M.errand_loop) then
     return true
   end
-  local moved = not off and step_aside and step_aside()
+  moved = moved or (not off and not first and step_aside and step_aside())
   if not moved then
     calm(cid, e, rec, group, off)
   end
@@ -543,8 +554,9 @@ local function turn(cid, c, looks)
     end
     nest_clear.mend(cid, e)
   elseif not fights then
-    recall.clear(cid, "recall") -- (no fight possible: the mod's and the guard's calls end)
-    recall.clear(cid, "guard")
+    for _, kind in ipairs({ "recall", "guard", "look" }) do -- (no fight possible: the mod's calls end)
+      recall.clear(cid, kind)
+    end
     stranded.clear(cid)
     if M.busy(cid) or nest_clear.owns(cid) then
       M.stop(cid, e) -- (dead, no fighting role, or a peaceful map)

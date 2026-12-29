@@ -1,28 +1,24 @@
 -- The scout's spiral, walked by the mod itself (factorio-ai docs/second_helper.md, "The
 -- scout"; Zdendys: "spirala je jasne definovany matematicky termin, to si muze resit mod sam.
--- Pathfinding ma sice obcas potize, ale to neznamena, ze nemuze pokracovat. Kdyz je na cilovem
--- miste voda, pak zkusi dalsi bod."; water and cliffs are gone round along the shore, on the side
--- away from the base).
+-- Pathfinding ma sice obcas potize, ale to neznamena, ze nemuze pokracovat. Kdyz je na cilovem miste voda,
+-- pak zkusi dalsi bod."; water and cliffs are gone round along the shore, on the side away from the base).
 --
 -- Why: a waypoint given by the controller came only at a look of its cycle, so the scout stood
--- at every reached waypoint. What: a companion with the role "scout", her spiral on and no task of the
--- pool open (commands/scout_builds.lua: which are hers), gets her next waypoint from this tick the
--- moment her walk ends -- an Archimedean spiral round the centre
--- (r = START + GAP * turns, a waypoint every STEP tiles of arc, never more than MAX_LEAD tiles
--- ahead of her). A waypoint on seen water, a seen cliff's tile, within a seen enemy structure's
--- keep-off (the nest book, commands/nest_book.lua; combat_flight.in_danger: the one keep-off of
--- combat_threat.structure_reach; P28: the unseen map is never read)
--- or whose straight way from her crosses one, or from which no way home (straight or round one
--- danger: nest_gather.way_back) keeps off every known one, is moved OUTWARD (away from the centre) to the
--- first free ground with a clear way; with none the spiral's next point is taken (counted:
--- water, nest, no_way_home). A fight holds the spiral at its waypoint; after a
--- flight that waypoint is skipped (counted: fled, logged) -- never the same flight twice in a
--- row from one waypoint. At the base she takes no new waypoint before her magazines are full
--- (arms_ready.waits: its top-up runs first).
--- A walk past its time goes on while she still covers ground. A walk given up (no path, stalled)
--- or late and standing is skipped, and the next waypoints are
--- pushed outward by OUT_STEP more each time until one is reached: she goes round the water or
--- the cliffs on their outer side. She never waits for the controller.
+-- at every reached waypoint. What: a companion with the role "scout", her spiral on and no task of the pool
+-- open (commands/scout_builds.lua: which are hers), gets her next waypoint from this tick the moment her
+-- walk ends -- an Archimedean spiral round the centre (r = START + GAP * turns, a waypoint every STEP tiles
+-- of arc, never more than MAX_LEAD tiles ahead of her). A waypoint on seen water, a seen cliff's tile,
+-- within a seen enemy structure's keep-off (the nest book, commands/nest_book.lua; combat_flight.in_danger:
+-- the one keep-off of combat_threat.structure_reach; P28: the unseen map is never read) or whose straight
+-- way from her crosses one, or from which no way home (straight or round one danger: nest_gather.way_back)
+-- keeps off every known one, is moved OUTWARD (away from the centre) to the first free ground with a clear
+-- way; with none the spiral's next point is taken (counted: water, nest, no_way_home). A fight holds the
+-- spiral at its waypoint; after a flight that waypoint is skipped (counted: fled, logged) -- never the same
+-- flight twice in a row from one waypoint. At the base she takes no new waypoint before her magazines are
+-- full (arms_ready.waits: its top-up runs first).
+-- A walk past its time goes on while she still covers ground. A walk given up (no path, stalled) or late and
+-- standing is skipped, and the next waypoints are pushed outward by OUT_STEP more each time until one is
+-- reached: she goes round the water or the cliffs on their outer side. She never waits for the controller.
 --
 -- The charting's bound (P28: the clearing is part of the charting, outward ring by ring; set by
 -- the controller, src/rl/chart_bound.py): "none" -- the spiral goes on; "home" -- a nest within the
@@ -42,7 +38,8 @@
 -- She stands while the chest for what she gathered is made (commands/scout_surplus.lua).
 -- Held with nothing to do she waits under the base's turrets that face the threat (combat_defend.post;
 -- P28), by a way clear of every danger and with a way home from there: a task or a fight ends that walk,
--- one given up is set again only once she was called away or another place is hers.
+-- one given up is set again only once she was called away or another place is hers. After a look of the
+-- controller's she goes home by herself (commands/scout_look.lua).
 --
 -- /fac_scout_spiral <cid> on [cx cy]  -> her spiral on (kept where it was; the centre once)
 -- /fac_scout_spiral <cid> bound <none|home|base> -> the charting's bound set
@@ -57,7 +54,8 @@
 --                                         camp_since: a base camp holds it since then, asked at each read,
 --                                         restart: a dead plate's restart keeps her at the base's work,
 --                                         builds: she takes the team's tasks, or has one to finish,
---                                         at_work (scout_builds.at_work), wave (scout_wave.ground)}
+--                                         at_work (scout_builds.at_work), wave (scout_wave.ground), looked:
+--                                         where her last look ended (scout_look.lua)}
 local u = require("commands.init")
 local command_args = require("commands.command_args")
 local seen_map = require("commands.seen_map")
@@ -73,6 +71,7 @@ local StandIn = require("commands.upkeep_stand_in")
 local dead_restart = require("commands.dead_restart")
 local ScoutSurplus = require("commands.scout_surplus")
 local scout_builds = require("commands.scout_builds")
+local scout_look = require("commands.scout_look")
 local scout_wave = require("commands.scout_wave")
 local nest_clear = require("commands.nest_clear")
 local recall = require("commands.home_recall")
@@ -462,30 +461,26 @@ function M.tick()
     local walker = c and combat_loop.guards(c)
     if s.on and walker and u.body(cid) then
       look(cid, c, s)
+    elseif walker and u.body(cid) then
+      scout_look.tick(cid, s)
     elseif s.queue and u.body(cid) and not walker then
       yield_walk(cid, c, s) -- (a scout no more: her spiral's walk ends with her part)
     end
   end
 end
 
+-- The counters of a spiral, as status tells them.
+local COUNTS = { "no_path", "late", "detours", "water", "nest", "no_way_home", "fled", "ungenerated", "out" }
+
 local function status(cid, s)
   local body = u.body(cid)
-  return {
+  local out = {
     id = cid,
     on = s.on,
     theta = s.theta,
     radius = radius_at(s.theta),
     waypoints = s.waypoints,
     skipped = s.skipped,
-    no_path = s.no_path or 0,
-    late = s.late or 0,
-    detours = s.detours or 0,
-    water = s.water or 0,
-    nest = s.nest or 0,
-    no_way_home = s.no_way_home or 0,
-    fled = s.fled or 0,
-    ungenerated = s.ungenerated or 0,
-    out = s.out or 0,
     target = s.target,
     bound = s.bound or "none",
     camp_since = s.camp_since,
@@ -493,7 +488,12 @@ local function status(cid, s)
     builds = scout_builds.works(cid),
     at_work = scout_builds.at_work(cid),
     wave = body and scout_wave.ground(body.surface),
+    looked = s.looked,
   }
+  for _, name in ipairs(COUNTS) do
+    out[name] = s[name] or 0
+  end
+  return out
 end
 
 -- /fac_scout_spiral <cid> on [cx cy]: her spiral on (made with its centre the first time).
@@ -514,6 +514,7 @@ local function spiral_on(id, c, s, w)
     storage.scout_spiral[id] = s
   end
   s.on, s.hold, s.looks = true, true, nil
+  scout_look.ends(id, s)
   -- (a walk of the spiral's own still running, from a saved game, goes on as hers)
   if not walks.is_mine(id, s.queue) then
     s.target, s.queue = nil, nil
@@ -558,8 +559,12 @@ local function spiral_look(id, c, s, which)
     return
   end
   turn_off(id, c, s, which == "first")
+  local short = arms_ready.waits(id, c, "a look") and arms_ready.short(c) or nil
+  if not short then -- (short of magazines she sets out later: her way home goes on)
+    scout_look.begins(id, s)
+  end
   local reply = status(id, s)
-  reply.arms = arms_ready.waits(id, c, "a look") and arms_ready.short(c) or nil
+  reply.arms = short
   u.json_response(reply)
 end
 

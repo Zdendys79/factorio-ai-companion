@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.389
+  Changes:
+    - A companion who holds out at a gun turret is now helped there: the others walk to her turret and fight round it
+      with her, as long as the turrets and all of them together can hold the attack.
+    - A way home that no danger calls for now waits for a step aside from a crowd that has not seen her yet.
+    - The scout goes home by herself once she has looked at a place she was sent to; before, she stood there until
+      she was told more.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.388
   Changes:
     - A gun turret of the base that stands empty now gets magazines a companion only keeps for a build of a lower

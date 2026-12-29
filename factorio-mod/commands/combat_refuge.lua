@@ -14,6 +14,8 @@
 --   to it, their rounds enough (nest_units_judge.hold_alone);
 -- - holds_at(cid, e, at, group, kit, nums): whether she alone wins there with the turrets that stand: another
 --   may be called off them any time, and a step aside too many costs less than a fight lost;
+-- - stand_with(party, at, group): the fight of the members `party` with `group` at `at` once they are all
+--   there, by the same bar as saves_at, or nil: who is called to a flight that ends there (combat_allies);
 -- - settle(cid, e, at, group, kit, nums): what makes it so, at every look at the place: the turrets she
 --   carries set down (combat_stand.set_beside), each turret there loaded with its share of the rounds the
 --   fight takes, and what a companion lacks for her own gun put into the turret nearest to `at`, out of which
@@ -137,6 +139,10 @@ end
 function M.holds_at(cid, e, at, group, kit, nums)
   local her = { cid = cid, e = flight_way.at_bay(e, group), kit = kit, nums = nums }
   return fight_at(e.surface, { her }, group, at, 0) ~= nil
+end
+
+function M.stand_with(party, at, group)
+  return stand_of(party[1].e, party, group, at)
 end
 
 function M.saves_at(cid, e, at, group, kit, nums)

@@ -32,6 +32,8 @@
 --                         `armed`), else her home ({x, y, spread, id, deadline, home = true, why}), or nil
 --   nears(cid, e)      -- whether the place of the fight she is called to still lies ahead of her (a walk
 --                         home always: its end is at_home's)
+--   may_wait(cid, e)   -- whether nothing that calls her presses: no companion's fight, no danger at the base
+--                         (a way home alone waits while she steps aside from a group: combat_loop)
 --   post(e)            -- where one idle at the base waits (commands/guard_post.lua): against the
 --                         danger that calls her home, else against the base's last threat; or nil
 --   camp_in_base(e)    -- whether a camp sits in the base on `e`'s surface (its spiral holds for it)
@@ -182,6 +184,10 @@ function M.goal(cid, e, armed)
   local danger = danger_for(e, work_place(cid, e))
   local why = home_why(cid, e, danger)
   return why and home_goal(e, danger, why) or nil
+end
+
+function M.may_wait(cid, e)
+  return not allies.call_of(cid) and danger_for(e, work_place(cid, e)) == nil
 end
 
 function M.nears(cid, e)

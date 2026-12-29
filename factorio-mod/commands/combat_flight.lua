@@ -141,6 +141,7 @@ M.nest_danger, M.keep_off, M.in_danger = ground.nest_danger, ground.keep_off, gr
 M.known_margin, M.known, M.way_clear = ground.known_margin, ground.known, ground.way_clear
 M.exposure, M.way_enters, M.nest_on_leg = ground.exposure, ground.way_enters, ground.nest_on_leg
 M.bends, M.crosses_nest, M.nest_at = ground.bends, ground.crosses_nest, ground.nest_at
+M.leg_enters = ground.leg_enters
 local nest_at, threat_to = ground.nest_at, ground.threat_to
 M.wave_safe = havens.wave_safe
 local failed_at, saved_at = havens.failed_at, havens.saved_at
@@ -447,7 +448,8 @@ local function guard_refuge(cid, e, reach, may_arm, group)
 end
 
 function M.to_a_turret(e, flight)
-  return flight.armed_refuge ~= nil and u.distance(e.position, flight.armed_refuge) <= flight.limit
+  local at = flight.armed_refuge
+  return at ~= nil and u.distance(e.position, at) <= flight.limit and at or nil
 end
 
 -- The armed turret the companion who flees from the units of `group` too runs to, or nil where it is none for

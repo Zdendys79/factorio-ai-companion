@@ -342,8 +342,9 @@ function M.saves(cid, e, group, kit, nums)
   end
 end
 
--- Whether she stays to fight at her refuge or beside the turrets she carries (module header).
-function M.stays(cid, rec, e, group, kit, nums, refuge)
+-- Whether she stays to fight at her refuge or beside the turrets she carries (module header). `held`: she
+-- holds that place with a companion (combat_allies.holds).
+function M.stays(cid, rec, e, group, kit, nums, refuge, held)
   if not (kit and nums) then
     return nil
   end
@@ -354,7 +355,7 @@ function M.stays(cid, rec, e, group, kit, nums, refuge)
     end
     local near = backed or M.in_reach(e, group, nums, threat.LOOK_TICKS)
     local answer = refuge_wait(cid, e, group, near, function()
-      return fled_it(rec, group) or place.holds_at(cid, e, refuge, group, kit, nums)
+      return held or fled_it(rec, group) or place.holds_at(cid, e, refuge, group, kit, nums)
     end)
     if answer then
       return answer
