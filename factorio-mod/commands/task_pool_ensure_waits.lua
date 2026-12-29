@@ -5,6 +5,7 @@
 -- (step_cause.lua) -- a craft is queued behind them; over
 -- tells whether what a parked step waits for is there, move_on gives a step left for another its time back.
 
+local CraftingQueue = require("commands.crafting_queue")
 local Stores = require("commands.supply_stores")
 local Fetch = require("commands.task_pool_fetch")
 local Room = require("commands.upkeep_room")
@@ -22,6 +23,8 @@ local ROOM_WAIT_TICKS = RAW_WAIT_TICKS
 -- CRAFT_WAIT_TICKS: how long a step's craft lets the crafts of others in her queue go first; past it
 -- it is queued behind them, so that a queue others keep filling never shuts it out
 local CRAFT_WAIT_TICKS = 3600
+-- a wait for them at least this long is logged
+local BARRED_LOG_TICKS = 300
 -- the start of a step's failure after the drills' wait ran out (a drill of it with a
 -- chest stands -- no hand mining: the controller does not mine either)
 local DRILL_WAIT_REASON = "no store of "
@@ -125,6 +128,19 @@ function M.room_wait(t, need, inv)
     step_cause.no_room(need.item, true)
 end
 
+-- Why: how long the crafts of others hold a step's own craft back, and which, is told nowhere else. What:
+-- the wait of `need` for them, over now, logged with what her queue made when it began and what of the
+-- queue is left (its craft goes behind that); a short one is not worth a line.
+local function tell_barred(c, need)
+  local behind = need.craft_behind
+  need.craft_behind = nil
+  if behind and game.tick - behind.since >= BARRED_LOG_TICKS then
+    local line = "[ai-companion] [CRAFT-WAIT] %s (of %d) waited %d ticks behind her %s, %d of her queue left"
+    local waited, left = game.tick - behind.since, CraftingQueue.ticks(c)
+    log(string.format(line, need.item, need.count, waited, behind.recipe or "a part", left))
+  end
+end
+
 -- Why: her crafting queue is first in, first out, so a step's craft queued behind others' (a pack
 -- chain's, the controller's) held her with nothing to do until all of them were made. What: "wait"
 -- while her queue holds the crafts of others -- the step's own earlier ones are made by then --, so
@@ -134,11 +150,17 @@ end
 -- @return string|nil kind
 function M.craft_wait(c, need, yields)
   if need.arms and not yields or c.entity.crafting_queue_size == 0 then
+    tell_barred(c, need)
     need.craft_wait_until = nil
     return nil
   end
   need.craft_wait_until = need.craft_wait_until or game.tick + CRAFT_WAIT_TICKS
-  return game.tick < need.craft_wait_until and "wait" or nil
+  need.craft_behind = need.craft_behind or { recipe = CraftingQueue.next_of(c), since = game.tick }
+  if game.tick < need.craft_wait_until then
+    return "wait"
+  end
+  tell_barred(c, need)
+  return nil
 end
 
 -- the waits of a step by their item (its ctx): when each ends
@@ -171,6 +193,9 @@ function M.move_on(t, ticks)
   end
   for _, need in ipairs(ctx.ensure_stack or {}) do
     need.craft_wait_until = need.craft_wait_until and need.craft_wait_until + ticks
+    if need.craft_behind then
+      need.craft_behind.since = need.craft_behind.since + ticks
+    end
   end
 end
 

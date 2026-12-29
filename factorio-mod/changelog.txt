@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.386
+  Changes:
+    - The log now tells when a part a companion crafts for a build waited a long time behind another craft in her own
+      crafting queue. Nothing she does changes.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.385
   Changes:
     - A companion who stands still where another one is about to build steps aside to the nearest free spot; before, the
