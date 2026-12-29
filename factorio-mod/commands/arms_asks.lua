@@ -24,11 +24,13 @@
 -- - fixed(target, group): the record of the whole kit booked for `target` and just the bodies of `group`,
 --   its order not given yet; or nil: none is, one of them fell or joined, or it knows not the arms it was
 --   counted for;
--- - missing(record, group, held): of a fixed kit why the group does not go yet: every member's part of every
---   item she holds less of than booked (`held(m, item)`), as the words of the first and their records
---   (step_cause.need, also) -- but not of one the group holds as many of as its kit has of it together, where
---   the others' hands serve hers (`own`: the least she holds herself); nil: the kit is whole. It is what the
---   members' m.asks tell then;
+-- - missing(record, group, held, strict): of a fixed kit why the group does not go yet: every member's part
+--   of every item she holds less of than booked (`held(m, item)`), as the words of the first and their
+--   records (step_cause.need, also) -- but not of one the group holds as many of as its kit has of it
+--   together, where the others' hands serve hers (`own`: the least she holds herself), nor of magazines she
+--   had whole while the kit was made and holds KEPT of still: what she loaded or shot since was made over and
+--   over, and the group never went (not `strict`: where the bare fight is lost with them); nil: the kit is
+--   whole. It is what the members' m.asks tell then;
 -- - used(target): its order is given: what they hold is spent from now on, the next order's kit is counted
 --   anew; until then it asks what it asked;
 -- - booked(target, group): what `target` asks of each of `group` ({[cid] = {[item] = count}});
@@ -43,7 +45,8 @@
 -- - keep(stands): the records whose target stands no more (`stands(target)` false) dropped.
 -- storage.arms_keep.asks =
 --   {{units | camp | attack, body, whole = its kit was judged whole, arms = the arms it was counted for (nil:
---     its order is given), of = {[body's unit number] = {[item] = count}}}, ...}
+--     its order is given), of = {[body's unit number] = {[item] = count}}, had = {[body's unit number] =
+--     true: she held all her magazines of it at a look} (nil: none yet)}, ...}
 local step_cause = require("commands.step_cause")
 local SHARE = require("commands.fight_kit").SHARE
 
@@ -51,6 +54,9 @@ local M = {}
 
 M.AMMO = "firearm-magazine"
 M.TURRET = "gun-turret"
+-- of a member's magazines, twice the fight's (fight_kit), what is left of them once whole goes too: one and a
+-- half times a fight whose enemies proved no harder than reckoned
+local KEPT = 0.75
 
 -- what a refusal calls the lack of an item, in the order it names them, and which share of her part of it
 -- a member is to hold herself (`own`): every member throws her grenades; whoever holds a turret
@@ -222,7 +228,15 @@ local function in_hand(record, group, held)
   return enough, holds
 end
 
-function M.missing(record, group, held)
+-- Whether the magazines `have` of the member of body `unit` serve for the `count` that `record` books of her:
+-- all of them, or KEPT of them once she had all.
+local function rounds_serve(record, unit, count, have)
+  record.had = record.had or {}
+  record.had[unit] = record.had[unit] or have >= count or nil
+  return record.had[unit] ~= nil and have >= KEPT * count
+end
+
+function M.missing(record, group, held, strict)
   local enough, holds = in_hand(record, group, held)
   local why, need
   for _, m in ipairs(group) do
@@ -231,7 +245,8 @@ function M.missing(record, group, held)
     for _, said in ipairs(in_turn(of_her)) do
       local item, count, have = said.item, of_her[said.item], holds[m.cid][said.item]
       M.want(m, item, count, have)
-      if have < count and not (enough[item] and have >= said.own * count) then
+      local serves = item == M.AMMO and not strict and rounds_serve(record, m.e.unit_number, count, have)
+      if have < count and not serves and not (enough[item] and have >= said.own * count) then
         local text = "%s: #%d needs %d %s, holds %d"
         why = why or string.format(text, said.kind, m.cid, count, said.called, have)
         need = step_cause.also(need, step_cause.need(said.kind, m.cid, item, count, have))

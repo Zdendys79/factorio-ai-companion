@@ -86,8 +86,9 @@
 --                               path first: wave_way.side_ways; TURNS round that
 --                               direction, then straight to her base) the first safe one -- on
 --                               known ground, off every seen nest and wave, no unit of the group
---                               near -- else the least threatened; nil at her base with every way
---                               threatened (she holds there)
+--                               near -- else the least threatened, one through a seen nest's
+--                               reach only with none that leads clear of it and of the units;
+--                               nil at her base with every way threatened (she holds there)
 --   leg_goal(cid, e, flight, group, may_join, left) -- the goal of a flight's next leg: nil under
 --                               LEG_MIN left (at the flight's bound); its goal kept while not
 --                               reached, its way crossing no seen nest's reach, not on the
@@ -101,7 +102,8 @@
 --                               her place): MATE_LEG toward her, round the units (combat_chasers.round)
 --   off_mass(e, units, reach) -- a free spot `reach` tiles from her away from the densest side of
 --                               `units` (their mean place; turned up to 90 degrees to known
---                               ground off a seen nest's reach, wave_safe), or nil: where a
+--                               ground off a seen nest's reach, wave_safe; a way through such a
+--                               reach only with no other as far off the units), or nil: where a
 --                               flight with no safe way on goes
 --   escaped(e, flight, group) -- whether the flight went its bounds (the group's pursuit distance
 --                               and time) with no unit left in her watch and no worm in reach
@@ -273,13 +275,35 @@ local function goal_before(a, b)
   return a.cost < b.cost or (a.cost == b.cost and a.order < b.order)
 end
 
+-- The first of `goals` whose straight way her body walks in its first stretch (combat_way_walk.blocked,
+-- looked at lazily: none after the first walkable), only those that `suits(goal)` holds for, or nil.
+local function first_walkable(e, goals, suits)
+  for _, one in ipairs(goals) do
+    if (not suits or suits(one)) and not way_walk.blocked(e, e.position, one.q) then
+      return one
+    end
+  end
+  return nil
+end
+
+-- How near her straight way to `q` leads to `units`: their part of its threat.
+local function units_on_way(e, q, units)
+  return threat_to(e, q, units, true) - threat_to(e, q, {}, true)
+end
+
+-- Whether a way to `q` that enters no seen structure's keep-off (its worms' fire kills her) may take the
+-- place of the one to `crossing`, which does: it leads no nearer to `units`.
+local function takes_its_place(e, q, crossing, units)
+  return not M.crosses_nest(e, q) and units_on_way(e, q, units) <= units_on_way(e, crossing, units)
+end
+
 -- The flee goal (module header): of the candidate ways' goals -- a wave's side ways (on known
 -- ground) before every other way, whatever their threat -- the least threatened (way_threat),
 -- the candidate order breaking ties -- never a goal in a wave unless it leads out of it (wave_safe)
--- nor in a worm's range; the first of them in that order whose straight way her body walks in its
--- first stretch (combat_way_walk.blocked, looked at lazily: the best first, none after the first
--- walkable), else the best; nil when every way is threatened and she stands at her base -- she
--- holds there.
+-- nor in a worm's range; the first of them in that order that she walks (first_walkable) -- where its way
+-- enters a seen structure's keep-off, the first that leads clear of it and no nearer to the units instead
+-- (unseen ground may be empty, a worm is there), if any --, else the best; nil when every way is
+-- threatened and she stands at her base -- she holds there.
 function M.goal(cid, e, group, may_join, reach, flight)
   local p = e.position
   local goals = {}
@@ -288,19 +312,22 @@ function M.goal(cid, e, group, may_join, reach, flight)
     if not (barred(e, p, q, way, flight) or (toward_units(p, q, group) and not way.across)) then
       q.across = way.across
       local class = way.side and 1 or 2
-      goals[#goals + 1] = { q = q, cost = M.cost(e, q, group), order = i, class = class }
+      local crosses = M.crosses_nest(e, q)
+      goals[#goals + 1] = { q = q, cost = M.cost(e, q, group), order = i, class = class, crosses = crosses }
     end
   end
   table.sort(goals, goal_before)
   if #goals == 0 or (every_threatened(goals) and u.distance(p, havens.home(cid, e)) <= u.ARRIVE) then
     return nil
   end
-  for _, one in ipairs(goals) do
-    if not way_walk.blocked(e, p, one.q) then
-      return one.q, one.cost
-    end
+  local best = first_walkable(e, goals) or goals[1]
+  if best.crosses then
+    local crossing = best.q
+    best = first_walkable(e, goals, function(one)
+      return not one.q.across and takes_its_place(e, one.q, crossing, group.units)
+    end) or best
   end
-  return goals[1].q, goals[1].cost
+  return best.q, best.cost
 end
 
 -- Whether the flight's goal `goal` is kept (module header).
@@ -381,14 +408,21 @@ function M.off_mass(e, units, reach)
   end
   local p = e.position
   local dx, dy = geometry.heading({ x = sx / n, y = sy / n }, p)
+  local crossing -- (the first whose way enters a seen structure's keep-off: only with no other)
   for _, degrees in ipairs({ 0, 30, -30, 60, -60, 90, -90 }) do
     local tx, ty = u.turned(dx, dy, math.rad(degrees))
     local q = M.free_end(e, p, { tx, ty, reach })
     if q and M.known(e, q) and not nest_at(e, q) and M.wave_safe(e, q, p) then
-      return q
+      if not crossing and not M.crosses_nest(e, q) then
+        return q
+      end
+      if crossing and takes_its_place(e, q, crossing, units) then
+        return q
+      end
+      crossing = crossing or q
     end
   end
-  return nil
+  return crossing
 end
 
 -- Whether refuge turret `a` comes before `b`: the more covered one, then the nearer one.

@@ -170,6 +170,11 @@ local function with_whole_kit(target, group, judge)
   end
   local fighters = arms_asks.apart(group)
   local lost, more, technique, backline = judge(fighters, false)
+  if lost and more then -- (what serves of her magazines loses the bare fight: the booked kit is made whole)
+    if arms_asks.missing(kit, arms_asks.apart(group), held_for(target), true) then
+      return true, arms_asks.missing(kit, group, held_for(target), true)
+    end
+  end
   if lost and (more or arms_asks.asks_none(fighters)) then
     return false, why, first, second, third
   end

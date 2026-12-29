@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.392
+  Changes:
+    - The turrets, magazines and armour gathered for an attack on a nest are kept for that attack while a companion does
+      other work, instead of being used elsewhere and gathered again.
+    - A companion who retreats goes round the worms of a neighbouring nest when a way round them leads clear.
+    - A companion who was to put something into a chest and no longer carries it says so; it is no failure.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.391
   Changes:
     - A companion who takes parts from a store for a build now also fills her own stock of belts, inserters, splitters,

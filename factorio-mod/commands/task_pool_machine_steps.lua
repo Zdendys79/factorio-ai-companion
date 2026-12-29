@@ -41,7 +41,7 @@ end
 -- Not a need of the task (derive_needs): it loads what she holds FREE, up to N -- what
 -- she holds less what other tasks reserved (free_stock.givable, as the fuel and insert
 -- steps since 0.16.173 -- factorio-ai STATUS item 8h: a fill took another task's
--- reserved items). Result {inserted, item, into}.
+-- reserved items). Result {inserted, item, into}; with none free the third value is the cause (step_cause).
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_fill(c, t, step)
   local pos, item, count, err = resolve(t, step)
@@ -50,7 +50,10 @@ function M.run_fill(c, t, step)
   end
   local raw = c.entity.get_main_inventory().get_item_count(item)
   local have, others = Free.givable(t, c, item, raw)
-  if raw > 0 and have <= 0 then
+  if raw == 0 then
+    return false, "fill: no " .. item .. " in inventory", step_cause.short(item, count)
+  end
+  if have <= 0 then
     return false,
       string.format(
         "fill: no %s free in inventory (%d held, %d reserved by "
@@ -58,9 +61,10 @@ function M.run_fill(c, t, step)
         item,
         raw,
         others
-      )
+      ),
+      step_cause.short(item, count)
   end
-  local r = machine_fill.fill(c, pos, item, math.min(count, math.max(have, 0)), step.entity)
+  local r = machine_fill.fill(c, pos, item, math.min(count, have), step.entity)
   if r.error then
     return false, r.error
   end
