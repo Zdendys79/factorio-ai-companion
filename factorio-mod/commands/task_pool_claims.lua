@@ -313,21 +313,41 @@ local function gathered(t, item)
   return false
 end
 
+-- Whether helper `cid`'s task `task_id` may lend `item` (lend's rule).
+local function may_lend(cid, task_id, item, at_gather)
+  local t = storage.tasks[task_id]
+  if not t or gathered(t, item) then
+    return false
+  end
+  local active = storage.active_step and storage.active_step[cid]
+  local acting = active and active.task_id == task_id
+  return not acting or at_gather and (t.steps[t.cursor] or {}).type == "ensure_item"
+end
+
+-- How many of `item` lend gives at the most.
+function M.lendable(cid, item, short, at_gather)
+  local total = 0
+  for _, claimer in ipairs(short or {}) do
+    if may_lend(cid, claimer.task_id, item, at_gather) then
+      total = total + Free.own_of(storage.tasks[claimer.task_id], item)
+    end
+  end
+  return total
+end
+
 -- Up to `n` of `item` the claimers `short` (short_of's) of helper `cid` hold as their own given back to
--- her free stock for a burner about to go dry (module header) -- the task she is acting on and
+-- her free stock for a burner about to go dry (module header) or an empty turret (upkeep_turret_lend) -- the
+-- task she is acting on (`at_gather`: but in a gather of its own, which counts anew what it has) and
 -- a task past its gather of the item (a restart waiting for its turn keeps its coal) excepted;
 -- each owes it again as its need. Returns how many.
-function M.lend(cid, item, n, short)
-  local active = storage.active_step and storage.active_step[cid]
+function M.lend(cid, item, n, short, at_gather)
   local lent = 0
   for _, claimer in ipairs(short or {}) do
     if lent >= n then
       break
     end
-    local t = storage.tasks[claimer.task_id]
-    local acting = active and active.task_id == claimer.task_id
-    if t and not acting and not gathered(t, item) then
-      lent = lent + ledger.unreserve(t, item, n - lent)
+    if may_lend(cid, claimer.task_id, item, at_gather) then
+      lent = lent + ledger.unreserve(storage.tasks[claimer.task_id], item, n - lent)
     end
   end
   return lent

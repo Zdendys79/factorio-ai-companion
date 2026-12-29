@@ -68,13 +68,14 @@ local Feeds = require("commands.upkeep_feeds")
 local links = require("commands.machine_links")
 local ClearingTurrets = require("commands.clearing_turrets")
 local R = require("commands.reservations")
+local Gathered = require("commands.task_pool_ensure_gathered")
 local step_cause = require("commands.step_cause")
 local attack_hot = require("commands.attack_hot")
 local Need = require("commands.upkeep_need")
 local task_book = require("commands.task_book")
-local Policy = require("commands.hand_craft_policy")
-local Fit = require("commands.recipe_fit")
 local tools = require("commands.combat_tools")
+local Lend = require("commands.upkeep_turret_lend")
+local Reach = require("commands.upkeep_turret_reach")
 
 local M = {}
 
@@ -235,46 +236,6 @@ local function fillable(s, cid, c)
   return out
 end
 
-local to_be_had
-
--- The `magazine`s her hands make now of what is at hand for the `fill`; while the hand-craft rule lets them
--- wait, only those of a step that may craft them all the same (`keep`), a first load at most.
-local function craftable(fill, magazine, keep)
-  local cid, c, rank = fill.cid, fill.c, fill.rank
-  local recipe = c.entity.force.recipes[magazine]
-  local waits = Policy.reason(magazine) == "waits"
-  if not (recipe and recipe.enabled) or waits and not keep then
-    return 0
-  end
-  for _, ingredient in pairs(recipe.ingredients) do -- (one not there at all: no place is judged for the rest)
-    if AtHand.at_most(cid, c, ingredient.name, rank) < ingredient.amount
-      and not ArmsKept.is_ammo(ingredient.name) then
-      return 0
-    end
-  end
-  local crafts = math.huge
-  for _, ingredient in pairs(recipe.ingredients) do
-    local name, amount = ingredient.name, ingredient.amount
-    local ready = ArmsKept.is_ammo(name) and to_be_had(fill, name, math.huge, false)
-      or AtHand.at_hand(cid, c, name, amount, rank)
-    crafts = math.min(crafts, math.floor(ready / amount))
-  end
-  local made = crafts * Fit.yield_of(recipe, magazine)
-  return waits and math.min(made, ArmsKept.first_fill()) or made
-end
-
--- How many of `lack` `magazine`s can be had now beyond her own arms (P28), 0 for none, for the `fill`
--- {cid, c, rank, steps (arms_kept.fill_steps)}; `keep`: its step crafts them past the hand-craft rule's
--- "waits", as it does the magazine it asks for an empty turret and never what that one is crafted of.
-to_be_had = function(fill, magazine, lack, keep)
-  local ready = AtHand.at_hand(fill.cid, fill.c, magazine, 1, fill.rank)
-    - ArmsKept.kept(fill.c, magazine, fill.steps)
-  if ready < lack then
-    ready = ready + craftable(fill, magazine, keep)
-  end
-  return math.max(0, math.min(lack, ready))
-end
-
 -- The magazine the side of `turret` asks for (module header), and how many turrets it needs with the
 -- rounds `turret` holds.
 local function asked_at(turret)
@@ -302,7 +263,7 @@ local function fill_of(cid, c, turret, rank)
   local fill = { cid = cid, c = c, rank = rank, steps = ArmsKept.fill_steps(turret) }
   for _, magazine in ipairs(ArmsKept.MAGAZINES) do
     local has = loaded == magazine and count or 0
-    local ready = to_be_had(fill, magazine, M.KEEP - has, count == 0)
+    local ready = Reach.to_be_had(fill, magazine, M.KEEP - has, count == 0)
     if magazine == asked and ready > 0 and has + ready >= (loaded == asked and 1 or M.KEEP) then
       return magazine, ready
     end
@@ -311,6 +272,26 @@ local function fill_of(cid, c, turret, rank)
     end
   end
   return kind, gets
+end
+
+-- Why: magazines a build only keeps for later are no reason to craft a load for minutes. What: those the
+-- `fill` {cid, c, rank, steps} of an empty turret lacks (`lack`) lent by her builds below it
+-- (upkeep_turret_lend), of the first of `kinds` that makes it whole, else of the one it gets the most of --
+-- none where her own arms would keep them all: the build would only take them back. Returns the magazine lent
+-- and how many the fill gets of it, nil for none.
+local function borrow(fill, lack, kinds)
+  local best, most, lies, lent = nil, 0, 0, 0
+  for _, magazine in ipairs(kinds) do
+    local ready, lendable = Reach.lies_ready(fill, magazine), Lend.lendable(fill.cid, magazine, fill.rank)
+    local gets = math.min(lack, ready + lendable)
+    if gets > most then
+      best, most, lies, lent = magazine, gets, ready, lendable
+    end
+  end
+  if lent == 0 or Lend.lend(fill.cid, best, lack - lies, fill.rank) == 0 then
+    return nil
+  end
+  return best, most
 end
 
 -- Of `turrets` the one to be loaded with `magazine`, which its side asks for and is stronger than what it
@@ -334,7 +315,7 @@ local function to_load_anew(cid, c, turrets)
   for rank = #ArmsKept.MAGAZINES, 2, -1 do
     local magazine = ArmsKept.MAGAZINES[rank]
     if tools.enabled(c.entity.force, magazine)
-      and to_be_had(fill, magazine, M.KEEP, false) == M.KEEP then
+      and Reach.to_be_had(fill, magazine, M.KEEP, false) == M.KEEP then
       local turret = first_without(turrets, magazine)
       if turret then
         return turret, magazine
@@ -395,7 +376,7 @@ local function why_ended(t, turret, low)
 end
 
 -- Whether her open fill `t` goes on, judged by what `turrets` hold now (module header).
-local function goes_on(s, cid, t, turrets, low, acting, attacked)
+local function goes_on(s, cid, c, t, turrets, low, acting, attacked)
   local turret
   for _, one in ipairs(turrets) do
     turret = one.unit_number == s.turret[cid] and one or turret
@@ -407,6 +388,11 @@ local function goes_on(s, cid, t, turrets, low, acting, attacked)
   end
   if turret and not loads_anew(t) then
     judge_open(t, turret, turrets, attacked)
+    if t.steps[2].empty then
+      local magazine = t.steps[2].item
+      local fill = { cid = cid, c = c, rank = t.priority, steps = ArmsKept.fill_steps(turret) }
+      borrow(fill, Gathered.open_needs(t)[magazine] or 0, { magazine })
+    end
   end
   return true
 end
@@ -449,7 +435,7 @@ function M.scan(cid, c, acting, log_once)
   local turrets = fillable(s, cid, c)
   tell_empty(turrets)
   local low = first_low(turrets)
-  if open and goes_on(s, cid, open, turrets, low, acting, attacked) or #turrets == 0 then
+  if open and goes_on(s, cid, c, open, turrets, low, acting, attacked) or #turrets == 0 then
     return
   end
   if not low then
@@ -460,7 +446,14 @@ function M.scan(cid, c, acting, log_once)
     return
   end
   local rank = rank_now(turrets, attacked)
-  local magazine, count = fill_of(cid, c, low, rank)
+  local magazine, count
+  if ArmsKept.loaded(low) == 0 then
+    local fill = { cid = cid, c = c, rank = rank, steps = ArmsKept.fill_steps(low) }
+    magazine, count = borrow(fill, M.KEEP, { asked_at(low), ArmsKept.AMMO })
+  end
+  if not magazine then -- (what is lent goes in before a stronger kind is crafted: empty, it guards nothing)
+    magazine, count = fill_of(cid, c, low, rank)
+  end
   if count > 0 then
     submit(s, cid, low, magazine, count, rank, attacked)
     return
