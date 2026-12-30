@@ -7,8 +7,8 @@
 -- the turrets that face such units fire the stronger one as soon as it can be had.
 -- What:
 -- - scan(cid, c, acting, log_once): with no open fill of hers, the turret of her force on her surface
---   nearest to her holding under LOW_SHARE of KEEP magazines (an empty one before any that fires), not
---   taken by another companion's task nor held off, gets ONE task of the upkeep's kind: an ensure_item of
+--   nearest to her of the emptiest that hold under LOW_SHARE of KEEP magazines, not taken by
+--   another companion's task nor held off, gets ONE task of the upkeep's kind: an ensure_item of
 --   the magazines it lacks, or as many as can be had now (fill_of), and an insert of them -- with
 --   `arms`: it never waits for a furnace. With none to be had now nothing is submitted, logged with
 --   [WHY], and the next scan looks again: a shortage is no failure of the turret and holds it off for no
@@ -17,8 +17,8 @@
 --   one: it is set down loaded (task_pool_place.lua), so none should ever stand so;
 -- - that fill's rank (rank_now): while an attack hits her surface (attack_hot.hot)
 --   upkeep_carry.ARMS_PRIORITY, above every build, and it gives her to nobody; with no attack the one law
---   of the upkeep's needs by the emptiest turret she may fill (upkeep_need.priority_of: half of LOW_SHARE of
---   KEEP ranks as half the time left of any other, an empty one above the builds), its craft going on in her
+--   of the upkeep's needs by the emptiest turret she may fill (upkeep_need.priority_of: half of KEEP ranks as
+--   half the time left of any other, 3 magazines above the ores' first lines), its craft going on in her
 --   queue while she builds (`yields`: P2, P3). Every scan judges an open fill anew (judge_open); one whose
 --   turret is not hers to fill, or still fires while another is empty, ends unless she is at it (why_ended);
 -- - an empty turret goes before what a companion has for a nest (arms_kept.kept) and, its first load alone,
@@ -81,6 +81,8 @@ local M = {}
 
 M.KEEP = 20 -- magazines a turret is filled to (docs/combat.md 3.6)
 M.LOW_SHARE = 0.5 -- under this share of KEEP: a fill
+-- the next wave empties a turret with this few: it ranks as an empty one, still below what an attack asks
+local LAST_MAGAZINES = 2
 local DRY_SCANS = 3 -- scan intervals with no magazine at its inserter: a belt-fed turret is dry
 local dry_ticks -- DRY_SCANS of the upkeep's scan intervals (configure)
 local FEEDER_SEARCH_TICKS = 3600 -- a turret with no inserter dropping into it searched again after
@@ -244,14 +246,17 @@ local function asked_at(turret)
   return need.magazine or ArmsKept.AMMO, need.turrets or 0
 end
 
--- The rank of a fill of one of `turrets` now (module header; `attacked`: an attack hits).
+-- Why: ranked above the builds with its last magazine alone, a load waited up to 90,000 ticks in her hands
+-- and the turret stood empty in the next wave (factorio-ai P28). What: the rank of a fill of one of
+-- `turrets` now (module header; `attacked`: an attack hits).
 local function rank_now(turrets, attacked)
   if attacked then
     return Carry.ARMS_PRIORITY
   end
   local rank = Need.MIN_P
   for _, turret in ipairs(turrets) do
-    rank = math.max(rank, Need.priority_of((ArmsKept.loaded(turret)), M.LOW_SHARE * M.KEEP, 0) or rank)
+    local holds = math.max(LAST_MAGAZINES, (ArmsKept.loaded(turret)))
+    rank = math.max(rank, Need.priority_of(holds, M.KEEP, 0) or rank)
   end
   return rank
 end
@@ -325,14 +330,15 @@ local function to_load_anew(cid, c, turrets)
   return nil
 end
 
--- The one of `turrets` (nearest first) to fill first: the nearest empty one, else the nearest low, or nil.
+-- The one of `turrets` (nearest first) to fill first, the one its rank goes by (rank_now): the emptiest of
+-- the low ones, the nearest of those alike, or nil.
 local function first_low(turrets)
-  local low
+  local low, least = nil, M.LOW_SHARE * M.KEEP
   for _, turret in ipairs(turrets) do
-    if ArmsKept.loaded(turret) == 0 then
-      return turret
+    local holds = ArmsKept.loaded(turret)
+    if holds < least then
+      low, least = turret, holds
     end
-    low = low or is_low(turret) and turret or nil
   end
   return low
 end

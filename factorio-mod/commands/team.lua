@@ -6,7 +6,8 @@
 -- before it left alike:
 --   1. the fewest builds that go before the new one in her line -- those of its rank or a higher one: rank
 --      decides what she builds next (P25). Where the task's parts lie counts here (parts_held.lua): a helper
---      without them has the whole gather to do as well, counted as open work of hers (GATHER_LOAD);
+--      without them has the whole gather to do as well, counted as open work of hers (GATHER_LOAD), and so
+--      do the crafts still in her queue, which its parts would wait behind (CRAFT_LOAD_TICKS);
 --   2. the fewest builds of its very rank: what is asked for together (the plant, the first lab, the
 --      packs) is shared out, not given to one pair of hands;
 --   3. the fewest builds at all;
@@ -40,6 +41,7 @@ local recall = require("commands.home_recall")
 local task_book = require("commands.task_book")
 local scout_builds = require("commands.scout_builds")
 local parts_held = require("commands.parts_held")
+local crafting_queue = require("commands.crafting_queue")
 local priority = require("commands.priority")
 local half_built = require("commands.half_built")
 
@@ -49,6 +51,7 @@ M.WORD = "team"
 M.AREA_R = 14 -- tiles: the same area (their reach, a build's footprint and routes)
 M.PART = 32 -- tiles: a chunk, one place of a task's places
 M.GATHER_LOAD = 1.5 -- builds a gather still to do counts as: one more, and the holder on a tie
+M.CRAFT_LOAD_TICKS = 3600 -- crafts in her queue that count as one more build, by halves
 M.HAND_OVER_EVERY = 60 -- ticks between two looks of an idle helper at the others' tasks
 
 -- The first place a step list works at ({x, y}), or nil: the first step with a position, the
@@ -182,6 +185,15 @@ local function before_rank(builds, rank)
   return before, alike
 end
 
+-- How many builds the crafts in the queue of companion `c` count as for a task that `needs` parts (module
+-- header, 1.): whole halves, so that a few crafts decide nothing.
+local function craft_load(c, needs)
+  if next(needs) == nil then
+    return 0
+  end
+  return math.floor(2 * crafting_queue.ticks_for_builds(c) / M.CRAFT_LOAD_TICKS) / 2
+end
+
 -- What companion `cid` (record `c`, her tasks `hers`) has to do before a new task, the least the best (the
 -- pick's points, module header, after put_off): numbers compared one after the other.
 local function claim_of(cid, c, hers, task)
@@ -190,7 +202,7 @@ local function claim_of(cid, c, hers, task)
   local near = task.anchor and works_near(c, task.anchor, hers.builds)
   return {
     put_off(cid, c, task.places),
-    before + (holds and 0 or M.GATHER_LOAD),
+    before + (holds and 0 or M.GATHER_LOAD + craft_load(c, task.needs)),
     alike,
     #hers.builds,
     near and 0 or 1,

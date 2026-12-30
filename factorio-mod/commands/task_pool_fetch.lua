@@ -29,7 +29,7 @@
 -- walked to every holder taking 0), never from a furnace output a stock task of the
 -- upkeep is about to take from (item_sources.share_there). While no place holds it, the
 -- places are searched again every RESCAN_TICKS only (the step's smelt wait calls this
--- every tick). A take for a build fills her stock of the parts she lays too (stock_along).
+-- every tick). A take for a build fills her stock of the parts she lays or crafts with too (stock_along).
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local Sources = require("commands.item_sources")
@@ -162,7 +162,9 @@ end
 
 -- Take up to `want` of `item` out of the place `e` into her inventory (machine_empty.move, a belt's
 -- end: from_belt); judged again first (an inserter set up meanwhile). Returns the count.
-local function take(c, e, item, want)
+-- `t`: the task whose step takes it (nil: none): with a build's lift off a belt comes her stock's
+-- (stock_along.off_belt), not counted.
+local function take(c, t, e, item, want)
   if not (e and e.valid) then
     return 0
   end
@@ -171,7 +173,8 @@ local function take(c, e, item, want)
     return 0
   end
   if e.type == "transport-belt" then
-    return machine_empty.from_belt(c, e, item, n)
+    local along = t and StockAlong.off_belt(c, t, e, item, n) or 0
+    return math.min(n, machine_empty.from_belt(c, e, item, n + along))
   end
   local inv = Sources.source_inv(e)
   return (machine_empty.move(c, inv, e, item, n))
@@ -301,7 +304,7 @@ function M.start(c, t, item, want, far_ok)
   end
   t.ctx.fetch_next_scan = nil
   if d <= M.FETCH_REACH then
-    local got = take(c, e, item, want)
+    local got = take(c, t, e, item, want)
     if got <= 0 then
       give_up(t, e, item, "nothing could be taken", left_ticks(true, e.type == "transport-belt"))
       return nil
@@ -371,7 +374,7 @@ function M.take_near(c, item, want)
     end
     local inv = e.valid and Sources.source_inv(e)
     if inv and inv.get_item_count(item) > 0 then
-      got = got + take(c, e, item, want - got)
+      got = got + take(c, nil, e, item, want - got)
     end
   end
   return got
@@ -392,9 +395,9 @@ end
 
 -- The take on arrival: from the place nearest the fetch's spot (never the first match).
 -- @return number how many were taken
-local function take_at(c, f)
+local function take_at(c, t, f)
   local place = base_map.nearest(c.entity.surface, f, 0.6, Sources.PLACE_TYPES, c.entity.force)
-  return take(c, place, f.item, f.want)
+  return take(c, t, place, f.item, f.want)
 end
 
 -- Why a fetch walk ended with nothing taken, for the log: missed (`missed`: past its deadline or
@@ -473,7 +476,7 @@ function M.poll(c, cid, active, t)
   if not f then
     return false
   end
-  local got = near and take_at(c, f) or 0
+  local got = near and take_at(c, t, f) or 0
   if got > 0 then
     took(t, f, got)
     StockAlong.top_up(c, t, M.FETCH_REACH)

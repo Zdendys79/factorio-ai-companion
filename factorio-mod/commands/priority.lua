@@ -137,6 +137,20 @@ function M.runs_dry_within(chore, due)
   return chore.dry_tick <= game.tick + pace * (#due.steps - cursor + 1)
 end
 
+-- Why: a turret without a magazine guards nothing, and its load of a minute waited behind take-downs and
+-- begun builds till the next wave came (factorio-ai P28). What: whether the task `t` loads such a turret
+-- (upkeep_turret's fill, `empty` on its insert).
+function M.loads_empty(t)
+  return t.kind == M.UPKEEP_KIND and t.steps ~= nil and #t.steps > 0 and t.steps[#t.steps].empty == true
+end
+
+-- Whether the load of an empty turret goes before the task `t`, no chore: any but the restart of an item
+-- nobody makes, the defence in an attack and the plant's repair.
+function M.load_before(t)
+  local build = (t.kind or M.DEFAULT_KIND) == M.DEFAULT_KIND
+  return t.restarts == nil and not (build and M.task_rank(t) >= M.FIRST_RANK)
+end
+
 -- The one order of her upkeep chores against a task whose turn is due (/fac_task_turn: it waited
 -- for its turn past its submitter's bound; factorio-ai src/rl/power_first.py): first a burner
 -- about to go dry (t.comes_first "dry", P25) -- never held, unless it feeds neither the plant nor
@@ -160,6 +174,9 @@ end
 function M.chore_below(chore, due)
   if chore.kind ~= M.UPKEEP_KIND then
     return false, "is no upkeep chore"
+  end
+  if M.loads_empty(chore) and M.load_before(due) then
+    return false, "loads an empty turret", true
   end
   local first, over = chore.comes_first, due.turn_over_chores == true
   local yields = first == M.FIRST_DRY_YIELDS and over and due.restarts ~= nil

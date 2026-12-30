@@ -60,8 +60,9 @@
 --   priority PRIORITY, below every need of the upkeep and her surplus put-away; its wait gives
 --   way to any other ready step (task_pool_pick.wait_preempted); a task that failed, as one that would
 --   get none, holds its item off (upkeep_part.hold_off), logged, the FAULT_AFTER-th since one succeeded
---   reported short once (hold_off); an open task no longer wanted (the stock filled, a build ready) cancelled
---   unless being acted on;
+--   reported short once (hold_off); an open task no longer wanted (the stock filled, a build ready) or that
+--   would get none any more (it waits behind every need: what gave it is taken by then; none
+--   that has begun: begun) cancelled unless being acted on;
 -- - status(cid): her open task and the items held off, for /fac_upkeep;
 -- - stop(cid, acting), has_tasks(cid): the upkeep's switch-off of a part.
 local faults = require("commands.faults")
@@ -81,6 +82,8 @@ local ArmsKept = require("commands.arms_kept")
 local ArmsReady = require("commands.arms_ready")
 local FirstGroup = require("commands.first_group")
 local step_cause = require("commands.step_cause")
+local Gathered = require("commands.task_pool_ensure_gathered")
+local LeftCraft = require("commands.task_pool_left_craft")
 local PartStock = require("commands.part_stock")
 
 local M = {}
@@ -204,10 +207,10 @@ end
 
 -- What she holds free of an item beyond the builds' fetched stocks, as a stock step's ensure_item
 -- counts it -- which leaves the claims of the short tasks ranked above it too
--- (task_pool_claims.above).
-local function free_counter(cid, c)
+-- (task_pool_claims.above); `task`: her open top-up, what it reserved is its own.
+local function free_counter(cid, c, task)
   return function(item)
-    return Free.free(cid, c, item, { hold = "stock" })
+    return Free.free(cid, c, item, { hold = "stock", task = task })
   end
 end
 
@@ -250,12 +253,12 @@ makes = function(cid, c, item, held, seen)
 end
 
 -- Whether a top-up of `want` more of `item` gets any now (module header): wood (she fells it),
--- a place holding it, or a craft her surplus makes.
-function M.gets_any(cid, c, item, want)
+-- a place holding it, or a craft her surplus makes (`task`: her open top-up of it).
+function M.gets_any(cid, c, item, want, task)
   if item == "wood" or Fetch.held_by_place(c, item, want) then
     return true
   end
-  return makes(cid, c, item, free_counter(cid, c), {})
+  return makes(cid, c, item, free_counter(cid, c, task), {})
 end
 
 -- The want of her own arms `item` of which she has `have`, under the share `low` of its `keep`: the
@@ -432,10 +435,17 @@ local function submit(s, cid, w, only_carried)
   s.target[cid] = { count = w.keep, urgent = w.urgent, rest = w.rest }
 end
 
+-- Whether her open top-up `task_id` holds what it got or its craft runs in her queue: what gave it is spent,
+-- its end is near.
+local function begun(task_id)
+  return Gathered.holds_any(storage.tasks[task_id]) or LeftCraft.under_way(task_id)
+end
+
 -- Why her open top-up is no longer wanted now, or nil (`building`: a build of hers is ready).
 local function no_longer_wanted(s, cid, c, building)
   local item, target = s.item[cid], s.target[cid] or {}
-  if item and ArmsKept.carried(c.entity, item) >= (target.count or M.keep_of(c, item)) then
+  local lack = item and (target.count or M.keep_of(c, item)) - ArmsKept.carried(c.entity, item)
+  if lack and lack <= 0 then
     return "upkeep carry: filled"
   end
   if building and not target.urgent then -- (her own arms are no stock: a build waits)
@@ -444,7 +454,14 @@ local function no_longer_wanted(s, cid, c, building)
   if target.rest and rest_gives_way(s, cid, c) then
     return "upkeep carry: her gun's magazines and the first turret group go first"
   end
-  return nil
+  local task_id = s.tasks[cid]
+  if not lack or M.ARMS[item] or begun(task_id) then
+    return nil
+  end
+  if M.gets_any(cid, c, item, lack, storage.tasks[task_id]) then
+    return nil
+  end
+  return "upkeep carry: what gave it is gone"
 end
 
 -- The carry scan of one companion (module header).

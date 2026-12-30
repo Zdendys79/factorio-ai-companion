@@ -9,7 +9,8 @@
 -- broken by task_id (older task wins -- Zdendys: "stari kroku odpovida cca poradi
 -- taskID"). A build that waited its patience goes before every build of a lower rank, however
 -- near and old those are (goes_after); of builds of one rank the one she began goes on until it
--- ends (before_equal). One half built goes before every other whatever their ranks (half_built.lua).
+-- ends (before_equal). One half built goes before every other whatever their ranks (half_built.lua), the load
+-- of a turret that holds nothing before that one too (priority.loads_empty).
 -- Every task's priority ages (priority.task_aged: times log2 of the ticks since it was
 -- given -- Zdendys: every command and task; a put-away of her surplus by its own exponential
 -- rule), and the controller's pending direct
@@ -110,9 +111,9 @@ local function ends_here(t, c)
 end
 
 -- Whether the turn of task `t` counts against her chores: a build's of a rank (factorio-ai P25: rank
--- decides), any task's that is due.
+-- decides), any task's that is due, the load of an empty turret.
 local function has_turn(t)
-  return (t.kind or priority.DEFAULT_KIND) == priority.DEFAULT_KIND or turn_due(t)
+  return (t.kind or priority.DEFAULT_KIND) == priority.DEFAULT_KIND or turn_due(t) or priority.loads_empty(t)
 end
 
 -- Whether the ready task `t` takes its turn before others: it has one, or is half built and lacks nothing
@@ -164,10 +165,14 @@ local function rank_below(t, first)
 end
 
 -- Whether the task `t`, no chore, goes after the task `first`: a take-down by repair_over, and then never
--- the other way round; any where one of the two is half built by half_built.before, of two half built the
+-- the other way round; any by priority.load_before for the load of an empty turret; any where
+-- one of the two is half built by half_built.before, of two half built the
 -- one begun later, once she began either; else a build by its rank (rank_below). Never the restart of an item
 -- nobody makes (t.restarts: dead_restart), the first failing link.
 local function build_below(t, first)
+  if priority.loads_empty(first) then
+    return priority.load_before(t)
+  end
   if repair_over(t, first) or t.restarts ~= nil or repair_over(first, t) then
     return repair_over(t, first)
   end
@@ -231,12 +236,17 @@ end
 -- Why: a build that goes after another one does not go now, and a chore that waits for it waits for nothing:
 -- with two builds open her upkeep got no turn beside the first (P4). But a turn marked over her chores
 -- (M.mark_turn_due: the first lab, the plant's coal line) holds them behind a higher build too: a stream of
--- them, the plant's hand-mining first, would keep her from both for good (P15, P23). What: `firsts` (tasks
+-- them, the plant's hand-mining first, would keep her from both for good (P15, P23) -- not while it waits for
+-- the load of an empty turret, or the plant's fuel would wait for both. What: `firsts` (tasks
 -- in_line) as {all, next}, `next` those that go after no other of them or whose due turn is over her chores.
 local function order_of(firsts, c)
-  local next_ones = {}
+  local next_ones, loading = {}, false
   for _, first in ipairs(firsts) do
-    local over_chores = turn_due(first) and first.turn_over_chores
+    loading = loading or priority.loads_empty(first)
+  end
+  for _, first in ipairs(firsts) do
+    local held = loading and priority.load_before(first)
+    local over_chores = turn_due(first) and first.turn_over_chores and not held
     next_ones[#next_ones + 1] = (over_chores or not after_any(first, firsts, c)) and first or nil
   end
   return { all = firsts, next = next_ones }

@@ -128,8 +128,17 @@ local function credit_time(rec, cid, entity, tick, all_fight)
   add(rec, "craft_only", state == "craft_only", dt)
 end
 
--- What companion `cid` walks for now: a fight, the kind and step of the task in hand, or nothing of the
--- pool's (her charting, a command's walk).
+-- What the step `step` of the task `t` has her walk for: its kind and type, a build's item with it -- the
+-- ways for a build's items are her longest, and only the item tells which store or line shortens them.
+local function step_purpose(t, step)
+  local purpose = t.kind .. "/" .. step.type
+  local stack = step.type == "ensure_item" and t.ctx and t.ctx.ensure_stack
+  local need = stack and stack[#stack]
+  return need and purpose .. ":" .. need.item or purpose
+end
+
+-- What companion `cid` walks for now: a fight, the step of the task in hand (step_purpose), or nothing of
+-- the pool's (her charting, a command's walk).
 local function what_for(cid)
   if M.fighting(cid) then
     return "fight"
@@ -137,7 +146,7 @@ local function what_for(cid)
   local active = storage.active_step and storage.active_step[cid]
   local t = active and storage.tasks and storage.tasks[active.task_id]
   local step = t and t.steps[t.cursor]
-  return step and t.kind .. "/" .. step.type or "off the pool"
+  return step and step_purpose(t, step) or "off the pool"
 end
 
 -- Add the tiles she walked (her moves between samples up to MAX_STEP_TILES), in all and by purpose.

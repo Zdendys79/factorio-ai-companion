@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.396
+  Changes:
+    - A gun turret's load goes before the builds from three magazines left on, no longer with the last one alone, and
+      the emptiest turret is filled first. The load of an empty turret goes before half-built builds and take-downs.
+    - Who fetches a build's part takes what she lacks of her own stock of gears, cables and the like along, off a full
+      belt too.
+    - A new build whose parts a companion lacks counts the crafts waiting in her queue: it goes to the one with free hands.
+    - A top-up of what she carries ends once nothing gives the item any more, instead of failing.
+    - The record of a companion's walks names the item she goes for.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.395
   Changes:
     - A companion on her way home whom the straight way and one turn round a danger do not serve looks for a safe way

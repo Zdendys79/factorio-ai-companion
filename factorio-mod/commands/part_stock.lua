@@ -11,6 +11,9 @@ M.PARTS = {
   ["transport-belt"] = 100,
   ["burner-inserter"] = 50,
 }
+-- the parts her hand crafts take that she stocks only where a build takes some, one stack (the cables a
+-- circuit takes: made on belts, never ahead by hand)
+M.TAKEN_ALONG = { ["copper-cable"] = 200 }
 -- the count of any other part she lays: a few builds' worth
 M.LAID_KEEP = 10
 local LAID_TYPES = {
@@ -23,14 +26,18 @@ local LAID_TYPES = {
   ["pipe-to-ground"] = true,
 }
 
--- The count of `item` she keeps for her builds, 0 for what she does not lay.
-function M.laid_keep(item)
+-- The count of `item` she keeps for her builds, 0 for what she neither lays nor makes parts of.
+function M.keep(item)
+  local made_ahead = M.PARTS[item] or M.TAKEN_ALONG[item]
+  if made_ahead then
+    return made_ahead
+  end
   local proto = prototypes.item[item]
   local laid = proto and proto.place_result
   if not (laid and LAID_TYPES[laid.type]) then
     return 0
   end
-  return M.PARTS[item] or M.LAID_KEEP
+  return M.LAID_KEEP
 end
 
 return M
