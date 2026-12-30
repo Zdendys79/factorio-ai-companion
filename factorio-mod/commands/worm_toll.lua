@@ -27,7 +27,8 @@
 --   stands) past every booked worm and has more left than one spit of the hardest takes: the run is reckoned
 --   by the share that lands, a spit whole or not at all (`nums` nil, unarmed: no armour on);
 -- - hold(e, nums, worms): the place of the worm of `worms` (entities) she is deepest in the range of (nil: in
---   none's) and her leaves_at there (`nums` nil: a worm's cost not known, her reserve).
+--   none's) and her leaves_at there (`nums` nil: a worm's cost not known, her reserve);
+-- - booked(e): the booked worms whose range she may stand in, as hold takes them.
 local u = require("commands.init")
 local geometry = require("commands.geometry")
 local nest_book = require("commands.nest_book")
@@ -140,6 +141,14 @@ function M.hold(e, nums, worms)
     end
   end
   return deepest, M.leaves_at(e, rows)
+end
+
+function M.booked(e)
+  local p, out = e.position, {}
+  nest_book.each_near(e.surface.index, p.x, p.y, threat.widest_reach(e), function(rec)
+    out[#out + 1] = rec.type == "turret" and { name = rec.name, position = { x = rec.x, y = rec.y } } or nil
+  end)
+  return out
 end
 
 return M

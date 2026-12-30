@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.397
+  Changes:
+    - A companion fleeing from faster units that would overtake her before her refuge sets all her turrets down where
+      she is, while they still unfold in time; she runs on where the turrets of the refuge serve her better.
+    - On her way home past worms she turns back out of their range when the rest of the way would kill her.
+    - A companion's surplus goes to a store that takes a load worth the walk, not to one with room for a few pieces.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.396
   Changes:
     - A gun turret's load goes before the builds from three magazines left on, no longer with the last one alone, and

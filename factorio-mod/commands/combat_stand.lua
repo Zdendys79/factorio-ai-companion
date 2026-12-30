@@ -9,6 +9,8 @@
 --   (at a camp she clears -- nest_clear.camp_members -- her part of what the order's own judge plans:
 --   nest_camp_judge.judge, camp_stand; so too with those who walk to their order's gather point beside
 --   her: party)
+--   -- in a flight units faster than her cut off from its refuge, else the stand of its last ground:
+--   combat_last_ground.plan --
 --   ({seconds, rounds, magazines, new}: `new` turrets still to set down), or false -- nothing set
 --   down (a flight's turn asks it: combat_engage_rule.turns); none in a clearing with a backline
 --   (nest_clear.lined: its turrets, set beforehand off the trigger distance, are her refuge once
@@ -58,6 +60,7 @@ local u = require("commands.init")
 local geometry = require("commands.geometry")
 local tools = require("commands.combat_tools")
 local flight_way = require("commands.combat_flight")
+local last_ground = require("commands.combat_last_ground")
 local combat_log = require("commands.combat_log")
 local spots = require("commands.nest_turret_spots")
 local turret_place = require("commands.turret_place")
@@ -257,6 +260,22 @@ local function record_of(cid)
   return st
 end
 
+-- The plan of a stand against `group` now of `me` ({cid, e, kit, nums}) and those who share it (party), its
+-- `near` turrets beside her and `off` ones counted; or nil and why.
+local function planned(cid, group, me, turret, near, off, reach)
+  local members = M.party(cid, me.e, group)
+  local plan, why
+  if members then -- (one stand of all of them: the order's own judge)
+    plan, why = camp_plan(cid, group, members)
+  else
+    -- (a fight's turrets standing anywhere count towards MAX_TURRETS: her kiting scatters none)
+    local most = math.min(judge.MAX_TURRETS - off, #near + backline.free_turrets(me))
+    plan, why = fewest(me.e, group, me.kit, me.nums, turret, near, most)
+  end
+  plan = plan or last_ground.plan(cid, me.e, group, me.kit, me.nums)
+  return plan, why or string.format("spent: %d turret(s) of this fight stand beyond %d tiles", off, reach)
+end
+
 function M.check(cid, e, group, kit, nums, reach)
   local st = record_of(cid)
   if nest_clear.lined(cid) and not walks_for(cid) then
@@ -276,18 +295,11 @@ function M.check(cid, e, group, kit, nums, reach)
     return refuse(cid, e, st, group, "far", string.format("its nearest unit %.0f tiles off does not "
       .. "see her (%.0f)", nearest.distance, threat.sight_of(e, nearest.entity) or 0))
   end
-  local members = M.party(cid, e, group)
-  if members then -- (one stand of all of them: the order's own judge)
-    local plan, why = camp_plan(cid, group, members)
-    return plan or refuse(cid, e, st, group, why:match("^%a+"), why)
-  end
-  -- (a fight's turrets standing anywhere count towards MAX_TURRETS: her kiting scatters none)
-  local most = math.min(judge.MAX_TURRETS - off, #near + carried)
-  local plan, why = fewest(e, group, kit, nums, turret, near, most)
+  local me = { cid = cid, e = e, kit = kit, nums = nums }
+  local plan, why = planned(cid, group, me, turret, near, off, reach)
   if plan then
     return plan
   end
-  why = why or string.format("spent: %d turret(s) of this fight stand beyond %d tiles", off, reach)
   return refuse(cid, e, st, group, why:match("^%a+"), why)
 end
 

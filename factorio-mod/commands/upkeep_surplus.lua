@@ -125,7 +125,7 @@ end
 -- from first; a better rank anywhere before a worse one near: relief_for).
 function M.relief_chest(cid, c, item, count, near, least)
   local chest, closed = Target.relief_for(c, item, near, least)
-  chest = chest or (M.ORES[item] and Target.ore_furnace(c, item, near))
+  chest = chest or (M.ORES[item] and Target.ore_furnace(c, item, near, nil, least))
   if chest then
     Ask.found(cid, item)
     return chest

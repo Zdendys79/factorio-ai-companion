@@ -12,8 +12,8 @@
 -- store_anywhere the same on the whole surface; central_for the nearest central chest of any item,
 -- for an inventory at its floor alone (before an emergency chest is set up);
 -- relief_for(c, item, near, least) the same for what her relief takes out of a full output, by
--- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near, off) the nearest
--- furnace smelting the ore with room in its input, open to her and not held off. Her wood
+-- relief_rank (a chest the builds fetch from first); ore_furnace(c, item, near, off, least) the nearest
+-- furnace smelting the ore with room worth the walk in its input, open to her and not held off. Her wood
 -- (Zdendys's answer B, P8) goes by wood_rank: the small pole cell's wood chest (a side feed: chest_roles)
 -- first, then any surplus chest of fuel -- wood's own, or coal's at a belt's start or at a boiler
 -- (wood burns there as coal does) --, then wood's store;
@@ -254,11 +254,12 @@ function M.relief_for(c, item, near, least)
   return close, closed
 end
 
--- The nearest furnace within RADIUS of `near` (default her) smelting the ore `item` with
--- room in its input (ore_furnace.lua, P16), open to her and not held off in `off` -- nil when
--- none.
-function M.ore_furnace(c, item, near, off)
-  return OreFurnace.nearest(c, item, near or c.entity.position, M.RADIUS, function(e)
+-- The nearest furnace within RADIUS of `near` (default her) smelting the ore `item` with room for
+-- `least` (default: what is worth her walk) in its input (ore_furnace.lua, P16), open to her and not
+-- held off in `off` -- nil when none.
+function M.ore_furnace(c, item, near, off, least)
+  local pos = near or c.entity.position
+  return OreFurnace.nearest(c, item, pos, M.RADIUS, least or worth(c, item), function(e)
     return BackOff.held(off, pos_key(e.position) .. "|" .. item) ~= nil or not Sources.open_place(e)
   end)
 end

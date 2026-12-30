@@ -33,6 +33,11 @@
 --   BOUND_TICKS (then the units' camp record, if any, is their
 --   danger), and with no way on her way is looked for again once she stands elsewhere, is healed or that
 --   bound has passed -- the pool's steps with a clear way go on meanwhile;
+-- - turns_back(cid, e, nums): asked at every look, before any other answer to a worm: on that way, in a
+--   worm's range, she gives it up when she no longer survives the rest of it from where she stands
+--   (worm_toll.survives), or when something bars her there (STOOD_TICKS in place: the way was reckoned as a
+--   run) and she is below the health at which one leaves that range (worm_toll.hold); the range is kept as a
+--   place, she goes out of it as from any worm, and heals before the next way;
 -- - way_point(cid): the waypoint of that way she walks to now, nil in any fight of hers (its rules
 --   answer a worm as ever); walking(cid): whether there is one: no flight from a structure ahead
 --   on it (combat_unseen.threat), and neither a worm's spit nor a stop in its reach turns her
@@ -58,6 +63,7 @@ local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local arrival = require("commands.nest_arrival")
 local ground = require("commands.combat_flight_ground")
+local numbers = require("commands.combat_numbers")
 local roam_members = require("commands.roam_members")
 local recall = require("commands.home_recall")
 local safe_way = require("commands.safe_way")
@@ -72,6 +78,7 @@ local M = {}
 -- held longer, the member stalls the work she is for; within it the controller orders the barring
 -- nest at its next poll
 M.BOUND_TICKS = gathering.BUSY_BOUND_TICKS
+M.STOOD_TICKS = 60 -- ticks in place in a worm's range on her way: it is no run any more
 
 local function records()
   storage.combat_stranded = storage.combat_stranded or {}
@@ -146,10 +153,21 @@ tell = function(cid, e, kind, text, why)
   )
 end
 
+-- The places of `rec` past their bound dropped.
+local function drop_past(rec)
+  local kept = {}
+  for _, at in ipairs(rec.fled or {}) do
+    if game.tick < (at.until_tick or 0) then
+      kept[#kept + 1] = at
+    end
+  end
+  rec.fled = kept
+end
+
 -- The place `at` (radius `radius`) kept for BOUND_TICKS, off every way of hers; her way dropped
 -- (planned again from where she stands).
 local function keep(rec, at, radius)
-  rec.fled = rec.fled or {}
+  drop_past(rec)
   rec.fled[#rec.fled + 1] = { x = at.x, y = at.y, radius = radius, until_tick = game.tick + M.BOUND_TICKS }
   rec.ways = nil
 end
@@ -237,6 +255,42 @@ function M.way_point(cid)
   return on_way and waypoint(cid) or nil
 end
 
+-- The worm of `worms` whose place is `at` as a place to keep: its range.
+local function range_at(worms, at)
+  for _, worm in ipairs(worms) do
+    if worm.position == at then
+      return numbers.reach(worm.name)
+    end
+  end
+  return 0
+end
+
+function M.turns_back(cid, e, nums)
+  local rec, worms = records()[cid], M.way_point(cid) and toll.booked(e)
+  if not worms then
+    if rec then
+      rec.stood = nil -- (in a fight she stands for other reasons)
+    end
+    return
+  end
+  local at, leaves_at = toll.hold(e, nums, worms)
+  if not at then
+    rec.stood = nil
+    return
+  end
+  rec.stood = rec.stood or {}
+  walks.moved_since(rec.stood, e.position, u.ARRIVE)
+  local barred = game.tick - rec.stood.since >= M.STOOD_TICKS and e.health < leaves_at
+  if not barred and toll.survives(e, nums, { e.position, table.unpack(rec.ways) }) then
+    return
+  end
+  rec.stood = nil
+  keep(rec, at, range_at(worms, at))
+  local why = string.format("the worm at (%.0f,%.0f) on her way home", at.x, at.y)
+  local text = barred and "stands barred in a worm's range" or "would not survive the rest of her way"
+  tell(cid, e, "WHY", string.format("turns back at %.0f health: %s", e.health, text), why)
+end
+
 function M.walking(cid)
   return M.way_point(cid) ~= nil
 end
@@ -263,13 +317,7 @@ function M.fled(cid, e, group)
   if not (rec and rec.ways and group.x and group.units and #group.units > 0) then
     return
   end
-  local kept = {}
-  for _, at in ipairs(rec.fled or {}) do
-    if game.tick < (at.until_tick or 0) then
-      kept[#kept + 1] = at
-    end
-  end
-  rec.fled = kept
+  drop_past(rec)
   for _, at in ipairs(rec.fled) do
     if u.distance(at, group) <= at.radius then
       fault(rec, e, "again", "fled again from the same units on her way home: another way taken")

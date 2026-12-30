@@ -508,6 +508,7 @@ local function look(cid, c)
   check.books(cid, e, rec, M.HOLD_BOUND)
   check.outlives(cid, rule.survives(e, group, kit, nums)) -- (arcs only round units she outlives)
   local hit = unseen.hit(cid, e, #wide.units)
+  stranded.turns_back(cid, e, nums)
   local way = stranded.way_point(cid)
   if way then
     worm_hit.take(cid) -- (her least exposed way home crosses a worm's range on purpose: walked on)
