@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.395
+  Changes:
+    - A companion on her way home whom the straight way and one turn round a danger do not serve looks for a safe way
+      with as many turns as it takes.
+    - One who is stranded no longer runs home through the reach of worms that would leave her next to no health: she
+      stays, it is told, and the nest that bars her way is the next target.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.394
   Changes:
     - A companion standing in the burning acid of a worm walks out of it: the burns no longer turn her flight round at

@@ -14,7 +14,9 @@
 --   nil while the hold runs (told once: "[WHY] stranded: ..."), past its bound {walk = point} along
 --   the least exposed way (cheapest: straight, or round the danger it enters -- the group in
 --   whose sight she stands, too -- by the points nest_gather.detours tries; combat_flight.exposure
---   summed over the legs), told once ("[WHY] stranded: ... past its bound: ...": the hold over, she walks) --
+--   summed over the legs; before them a safe one of any number of turns, safe_way; none whose worms she
+--   would not survive, worm_toll.survives), told once ("[WHY] stranded: ... past its bound: ...": the hold
+--   over, she walks) --
 --   from an outlying building of the base too (home is the one home test, combat_defend.at_home);
 --   a waypoint counts as reached at the spot the walker moved it to (nest_arrival.reached); a walk
 --   given up drops its way (its waypoint, its last one too, kept as a place, below: the next least
@@ -26,9 +28,10 @@
 --   roam_book: its exposure counted) -- never a way whose leg enters a kept place; units fled
 --   from again within a kept place are told once as a [HOLD FAULT] (the same units again:
 --   another way taken); with no way left she stands off their sight, told once as a [HOLD FAULT]
---   (no way on), the blocking camp or nest the controller's clearing target -- never the same walk
---   into them again; a place is kept BOUND_TICKS (then the units' camp record, if any, is their
---   danger), and with no way on her way is looked for again once she stands elsewhere or that
+--   (no way on, worms she would not survive among the bars), the blocking camp or nest the
+--   controller's clearing target -- never the same walk into them again; a place is kept
+--   BOUND_TICKS (then the units' camp record, if any, is their
+--   danger), and with no way on her way is looked for again once she stands elsewhere, is healed or that
 --   bound has passed -- the pool's steps with a clear way go on meanwhile;
 -- - way_point(cid): the waypoint of that way she walks to now, nil in any fight of hers (its rules
 --   answer a worm as ever); walking(cid): whether there is one: no flight from a structure ahead
@@ -46,16 +49,20 @@
 --   clearing owns her).
 -- storage.combat_stranded[cid] = {cid, since, bound (tick), x, y, name (the structure her straight
 -- way home enters first, when one does), ways = {points}, fled = {{x, y, radius, until_tick}},
--- none_at = {x, y, tick}, told = {[kind] = true}, over = whether the hold ended at its bound (false
+-- none_at = {x, y, tick, health}, told = {[kind] = true}, over = whether the hold ended at its bound (false
 -- again with no way on)} -- read by /fac_nests (nests_told.lua) for the controller (`over`: "walking"):
 -- the hold on its [WHY] path until she walks, the blocking nest a clearing target (P28).
 local u = require("commands.init")
+local arms = require("commands.combat_arms")
 local flight_way = require("commands.combat_flight")
 local gathering = require("commands.nest_gather")
 local arrival = require("commands.nest_arrival")
 local ground = require("commands.combat_flight_ground")
 local roam_members = require("commands.roam_members")
 local recall = require("commands.home_recall")
+local safe_way = require("commands.safe_way")
+local toll = require("commands.worm_toll")
+local threat = require("commands.combat_threat")
 local walks = require("commands.walk")
 
 local M = {}
@@ -87,12 +94,21 @@ local function meets_fled(p, way, fled)
 end
 
 -- The waypoints of her least exposed way from where she stands to `goal`, `goal` last -- off
--- every place of `fled` (module header) -- or nil with none.
-local function cheapest(e, goal, fled)
+-- every place of `fled` and one she survives (module header) -- or nil with none, nil and true
+-- while the safe way is not looked for yet (safe_way: another's search in this tick).
+local function cheapest(cid, e, goal, fled)
   local p = e.position
+  local safe, later = safe_way.points(cid, e, p, goal, { purpose = "home", goal = goal })
+  if safe and not meets_fled(p, safe, fled) then
+    return safe
+  elseif later then
+    return nil, true
+  end
+  local _, nums = arms.armed(e)
   local best, least = nil, math.huge
   local function weigh(way, cost)
-    if cost < least and not meets_fled(p, way, fled) then
+    local free = cost < least and not meets_fled(p, way, fled)
+    if free and toll.survives(e, nums, { p, table.unpack(way) }) then
       best, least = way, cost
     end
   end
@@ -112,7 +128,7 @@ local function fault(rec, e, kind, text)
   rec.told = rec.told or {}
   if not rec.told[kind] then
     rec.told[kind] = true
-    tell(rec.cid, e, "HOLD FAULT", text, "units she fled from on her way home")
+    tell(rec.cid, e, "HOLD FAULT", text)
   end
 end
 
@@ -154,6 +170,16 @@ local function follow(cid, e, rec)
   return { walk = at }
 end
 
+-- Whether the last search from here that found no way (`none`) still answers: no way is looked for again
+-- until she stands elsewhere, is healed or a bound has passed.
+local function looked_here(none, e)
+  if not none or u.distance(none, e.position) > u.ARRIVE or game.tick >= none.tick + M.BOUND_TICKS then
+    return false
+  end
+  local whole = threat.HEAL_SHARE * e.max_health
+  return e.health < whole or (none.health or whole) >= whole
+end
+
 function M.move(cid, e, goal, why)
   local rec = records()[cid]
   if not rec then
@@ -171,14 +197,16 @@ function M.move(cid, e, goal, why)
   end
   if not rec.ways then
     rec.over = false -- (she stands until a way is found)
-    local none = rec.none_at
-    if none and u.distance(none, e.position) <= u.ARRIVE and game.tick < none.tick + M.BOUND_TICKS then
+    if looked_here(rec.none_at, e) then
       return nil -- (no way from here: looked for again once she stands elsewhere or a bound on)
     end
-    rec.ways = cheapest(e, goal, rec.fled or {})
-    if not rec.ways then
-      rec.none_at = { x = e.position.x, y = e.position.y, tick = game.tick }
-      fault(rec, e, "none", "no way on: every way home meets units she fled from; she stands off their sight")
+    local later
+    rec.ways, later = cheapest(cid, e, goal, rec.fled or {})
+    if later then
+      return nil
+    elseif not rec.ways then
+      rec.none_at = { x = e.position.x, y = e.position.y, tick = game.tick, health = e.health }
+      fault(rec, e, "none", "no way on: every way home meets units she fled or worms that would kill her")
       return nil
     end
     rec.over = true

@@ -65,6 +65,7 @@
 local u = require("commands.init")
 local arms = require("commands.combat_arms")
 local nest_book = require("commands.nest_book")
+local safe_way = require("commands.safe_way")
 local threat = require("commands.combat_threat")
 local flight_way = require("commands.combat_flight")
 local numbers = require("commands.combat_numbers")
@@ -259,7 +260,8 @@ end
 
 -- The waypoints of member `m`'s way to the gather point, the gather point last: straight or round
 -- one danger (way), else home first (the base, each leg so), else out of the order's own nest she
--- stands in and round it (nest_way_out) -- or nil and why not.
+-- stands in and round it (nest_way_out), on a walk home by as many turns as it takes (safe_way) -- or nil
+-- and why not.
 local function member_way(m, base, gather)
   local p = m.at or m.e.position
   local far = u.distance(p, base) > u.distance(gather, base) + threat.WATCH
@@ -271,7 +273,8 @@ local function member_way(m, base, gather)
   local home = way(m, p, base, far)
   local on = home and way(m, base, gather, false)
   if not on then
-    local out = way_out.points(m, gather)
+    local homeward = m.walk and m.walk.purpose == "home"
+    local out = homeward and safe_way.points(m.cid, m.e, p, gather, m.walk) or way_out.points(m, gather)
     return out, not out and why or nil
   end
   home[#home + 1] = base

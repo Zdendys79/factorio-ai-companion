@@ -70,6 +70,7 @@ M.BOOKS = {
   "crafts_waiting",
   "refuge_wait",
   "reserved_by",
+  "safe_way",
   "scout_spiral",
   "stand_holds",
   "stock_surplus",

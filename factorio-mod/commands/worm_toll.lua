@@ -23,9 +23,14 @@
 --   them) that reach her there do to her, needs = the health she goes in with at least: thrown, she has what
 --   she leaves with, one spit of the hardest at least taken off: it lands whole or not at all} -- the judge's
 --   bar for the fight and her own for each go in it;
+-- - survives(e, nums, points): whether her body `e` runs along `points` ({x, y}..., the first where she
+--   stands) past every booked worm and has more left than one spit of the hardest takes: the run is reckoned
+--   by the share that lands, a spit whole or not at all (`nums` nil, unarmed: no armour on);
 -- - hold(e, nums, worms): the place of the worm of `worms` (entities) she is deepest in the range of (nil: in
 --   none's) and her leaves_at there (`nums` nil: a worm's cost not known, her reserve).
 local u = require("commands.init")
+local geometry = require("commands.geometry")
+local nest_book = require("commands.nest_book")
 local numbers = require("commands.combat_numbers")
 local threat = require("commands.combat_threat")
 
@@ -93,6 +98,34 @@ function M.throw(e, nums, worm, worms, grenade)
   end
   local needs = math.max(hardest, fire * inside) + M.leaves_at(e, rows)
   return { out = out, inside = inside, fire = fire, needs = needs }
+end
+
+-- The tiles of the leg `a` -> `b` within `reach` of `s`.
+local function tiles_inside(a, b, s, reach)
+  local ux, uy, length = geometry.unit(b.x - a.x, b.y - a.y)
+  local along = (s.x - a.x) * ux + (s.y - a.y) * uy
+  local off = (s.x - a.x) * uy - (s.y - a.y) * ux
+  local half = math.sqrt(math.max(0, reach * reach - off * off))
+  return math.max(0, math.min(length, along + half) - math.max(0, along - half))
+end
+
+function M.survives(e, nums, points)
+  nums = nums or numbers.for_her("pistol", "firearm-magazine", nil, e.force)
+  local hardest, damage = 0, 0
+  for i = 2, #points do
+    local a, b = points[i - 1], points[i]
+    local mid = geometry.point_on(a, b, 0.5)
+    local span = u.distance(a, b) / 2 + threat.widest_reach(e)
+    nest_book.each_near(e.surface.index, mid.x, mid.y, span, function(rec)
+      local tiles = rec.type == "turret" and tiles_inside(a, b, rec, numbers.reach(rec.name)) or 0
+      if tiles > 0 then
+        local row = nums and nums.by_name[rec.name] or {}
+        damage = damage + M.on_the_run(row) * tiles / (threat.run_speed(e) * 60)
+        hardest = math.max(hardest, landed(row, ON_THE_RUN.acid))
+      end
+    end)
+  end
+  return damage == 0 or e.health - damage > hardest
 end
 
 function M.hold(e, nums, worms)
