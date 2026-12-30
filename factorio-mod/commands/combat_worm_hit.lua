@@ -6,7 +6,10 @@
 -- renewal; the hit itself is the first and surest sign. So the moment a worm hits her she leaves
 -- its range by the shortest way: straight away from it, never on along her line.
 -- What:
--- - note(cid, worm): the hit booked (combat_log.on_hit; the worm's name and place, the tick);
+-- - burns(source): whether the entity `source` that hurt her directly is acid that burns on -- the
+--   puddle she stands in, what sticks to her --, not the spit itself;
+-- - note(cid, worm, burn): the hit booked (combat_log.on_hit; the worm's name and place, the tick,
+--   whether it is only a `burn`: never over a spit's not answered yet);
 -- - take(cid, skip): the hit booked since her last look, cleared -- nil when none, when it is
 --   older than one look (she missed a look: dead since), or when the worm is one `skip` holds
 --   by unit number (the one worm her technique's step fights: its fire; a neighbour's is a hit);
@@ -15,20 +18,34 @@
 --   (combat_threat.structure_reach, plus u.ARRIVE);
 -- - answer(cid, e, rec, skip, flee): at her look (combat_loop, `rec` her fight's record, `flee`
 --   its flight), a hit booked (take) within the worm's keep-off answered by a new flight (a
---   flight under way dropped) to way_out's goal; whether one was.
+--   flight under way dropped) to way_out's goal; whether one was. A burn drops no flight under way:
+--   it hurts her every few ticks, and a flight begun anew for each asked for a new route at every
+--   look, went back to that route's start and never left the puddle.
 local u = require("commands.init")
 local threat = require("commands.combat_threat")
 
 local M = {}
 
-function M.note(cid, worm)
+-- the types of what an acid spit leaves behind that hurts her on
+local BURNS = { fire = true, sticker = true }
+
+function M.burns(source)
+  return source ~= nil and source.valid and BURNS[source.type] == true
+end
+
+function M.note(cid, worm, burn)
   storage.worm_hits = storage.worm_hits or {}
+  local booked = storage.worm_hits[cid]
+  if burn and booked and not booked.burn and game.tick - booked.tick <= threat.LOOK_TICKS then
+    return
+  end
   storage.worm_hits[cid] = {
     name = worm.name,
     unit = worm.unit_number,
     x = worm.position.x,
     y = worm.position.y,
     tick = game.tick,
+    burn = burn,
   }
 end
 
@@ -62,8 +79,12 @@ function M.answer(cid, e, rec, skip, flee)
   if u.distance(e.position, hit) >= threat.structure_reach(hit.name, e) then
     return false -- (out of its range already)
   end
+  local flees = rec ~= nil and rec.state == "flee"
+  if flees and hit.burn then
+    return false -- (she runs already: on, out of the acid)
+  end
   local from, goal = M.way_out(e, hit)
-  if rec and rec.state == "flee" then
+  if flees then
     rec.flight = nil -- (a new flight, from the worm)
   end
   flee(cid, e, from, "worm hit", nil, { goal = goal, cost = math.huge })

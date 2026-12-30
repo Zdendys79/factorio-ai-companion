@@ -102,7 +102,12 @@ function M.state(cid, entity)
   return "idle"
 end
 
--- Credit the ticks since the last sample to busy, idle, craft_only, fight and together.
+-- Add `dt` ticks to the counter `name` of `rec` when `holds`.
+local function add(rec, name, holds, dt)
+  rec[name] = (rec[name] or 0) + (holds and dt or 0)
+end
+
+-- Credit the ticks since the last sample to busy, idle, craft_only, crafts, fight and together.
 -- @param rec table her activity record (mutated)
 -- @param cid number the companion id
 -- @param entity LuaEntity her character
@@ -110,20 +115,17 @@ end
 -- @param all_fight boolean every companion that stands fights
 local function credit_time(rec, cid, entity, tick, all_fight)
   local dt = tick - (rec.last or tick)
-  if dt > 0 and dt <= MAX_CREDIT_TICKS then
-    rec.fight = (rec.fight or 0) + (M.fighting(cid) and dt or 0)
-    rec.together = (rec.together or 0) + (all_fight and dt or 0)
-    local state = M.state(cid, entity)
-    if state == "idle" then
-      rec.idle = (rec.idle or 0) + dt
-    else
-      rec.busy = (rec.busy or 0) + dt
-      if state == "craft_only" then
-        rec.craft_only = (rec.craft_only or 0) + dt
-      end
-    end
-  end
   rec.last = tick
+  if dt <= 0 or dt > MAX_CREDIT_TICKS then
+    return
+  end
+  local state = M.state(cid, entity)
+  add(rec, "fight", M.fighting(cid), dt)
+  add(rec, "together", all_fight, dt)
+  add(rec, "crafts", (entity.crafting_queue_size or 0) > 0, dt)
+  add(rec, "idle", state == "idle", dt)
+  add(rec, "busy", state ~= "idle", dt)
+  add(rec, "craft_only", state == "craft_only", dt)
 end
 
 -- What companion `cid` walks for now: a fight, the kind and step of the task in hand, or nothing of the
@@ -221,8 +223,8 @@ end
 
 -- The companion's counters for a reply.
 -- @param cid number
--- @return table|nil {busy, idle, craft_only, fight, together = ticks, walked = tiles, walked_for = {purpose
---   = tiles}}, nil before her first sample
+-- @return table|nil {busy, idle, craft_only, crafts (her queue made something), fight, together = ticks,
+--   walked = tiles, walked_for = {purpose = tiles}}, nil before her first sample
 function M.counters(cid)
   local rec = storage.activity and storage.activity[cid]
   if not rec then
@@ -236,6 +238,7 @@ function M.counters(cid)
     busy = rec.busy or 0,
     idle = rec.idle or 0,
     craft_only = rec.craft_only or 0,
+    crafts = rec.crafts or 0,
     fight = rec.fight or 0,
     together = rec.together or 0,
     walked = math.floor(rec.walked or 0),

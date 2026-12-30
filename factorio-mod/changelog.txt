@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.394
+  Changes:
+    - A companion standing in the burning acid of a worm walks out of it: the burns no longer turn her flight round at
+      every look.
+    - The combat log marks the damage of such a puddle with "(burn)".
+    - The record of a companion's time tells how long she crafted by hand.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.393
   Changes:
     - A turret whose magazines were shot in a fight before it was set down gets new ones, and its build goes on.

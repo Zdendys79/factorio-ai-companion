@@ -113,13 +113,14 @@ function M.on_hit(ev)
   if not cid then
     return
   end
-  worm_hit.note(cid, cause) -- (her next look leaves its range: combat_loop)
+  local burn = worm_hit.burns(ev.source)
+  worm_hit.note(cid, cause, burn) -- (her next look leaves its range: combat_loop)
   local p, w = entity.position, cause.position
   local distance = math.sqrt((p.x - w.x) ^ 2 + (p.y - w.y) ^ 2)
   log(
     string.format(
       "[ai-companion] [combat] #%d hit tick=%d at (%.1f,%.1f) by=%s@(%.1f,%.1f) distance=%.1f"
-        .. " damage=%.1f health=%d/%d",
+        .. " damage=%.1f%s health=%d/%d",
       cid,
       game.tick,
       p.x,
@@ -129,6 +130,7 @@ function M.on_hit(ev)
       w.y,
       distance,
       ev.final_damage_amount or 0,
+      burn and " (burn)" or "",
       entity.health,
       entity.max_health
     )
