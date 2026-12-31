@@ -30,7 +30,9 @@
 --   together, where the others' hands serve hers (`own`: the least she holds herself), nor of magazines she
 --   had whole while the kit was made and holds KEPT of still: what she loaded or shot since was made over and
 --   over, and the group never went (not `strict`: where the bare fight is lost with them); nil: the kit is
---   whole. It is what the members' m.asks tell then;
+--   whole. It is what the members' m.asks tell then. A
+--   stronger kind of magazine booked beside the plain ones is told as itself alone, not once more as those
+--   plain ones it counts for (plain_part);
 -- - used(target): its order is given: what they hold is spent from now on, the next order's kit is counted
 --   anew; until then it asks what it asked;
 -- - booked(target, group): what `target` asks of each of `group` ({[cid] = {[item] = count}});
@@ -47,6 +49,7 @@
 --   {{units | camp | attack, body, whole = its kit was judged whole, arms = the arms it was counted for (nil:
 --     its order is given), of = {[body's unit number] = {[item] = count}}, had = {[body's unit number] =
 --     true: she held all her magazines of it at a look} (nil: none yet)}, ...}
+local combat_arms = require("commands.combat_arms")
 local step_cause = require("commands.step_cause")
 local SHARE = require("commands.fight_kit").SHARE
 
@@ -236,6 +239,22 @@ local function rounds_serve(record, unit, count, have)
   return record.had[unit] ~= nil and have >= KEPT * count
 end
 
+-- The plain magazines `count` booked of member `m` and `have` she has of them (both count a stronger kind as
+-- plain ones) without the stronger ones `of_her` books by themselves: what is made as plain ones.
+local function plain_part(m, of_her, count, have, held)
+  for item, booked in pairs(of_her) do
+    local kind = item ~= M.AMMO and prototypes.item[item]
+    if kind and kind.type == "ammo" then
+      local function worth(wielded)
+        return combat_arms.magazine_rounds(item, wielded) / combat_arms.magazine_rounds(M.AMMO, wielded)
+      end
+      count = count - booked * worth(item)
+      have = have - math.min(booked, held(m, item)) * worth(m.kit.ammo)
+    end
+  end
+  return math.ceil(count), math.max(0, math.ceil(have))
+end
+
 function M.missing(record, group, held, strict)
   local enough, holds = in_hand(record, group, held)
   local why, need
@@ -246,7 +265,11 @@ function M.missing(record, group, held, strict)
       local item, count, have = said.item, of_her[said.item], holds[m.cid][said.item]
       M.want(m, item, count, have)
       local serves = item == M.AMMO and not strict and rounds_serve(record, m.e.unit_number, count, have)
-      if have < count and not serves and not (enough[item] and have >= said.own * count) then
+      local short = have < count and not serves and not (enough[item] and have >= said.own * count)
+      if short and item == M.AMMO then
+        count, have = plain_part(m, of_her, count, have, held)
+      end
+      if short and have < count then
         local text = "%s: #%d needs %d %s, holds %d"
         why = why or string.format(text, said.kind, m.cid, count, said.called, have)
         need = step_cause.also(need, step_cause.need(said.kind, m.cid, item, count, have))

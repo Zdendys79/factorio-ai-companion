@@ -6,8 +6,7 @@
 local u = require("commands.init")
 local targeting = require("commands.task_pool_targeting")
 local ledger = require("commands.task_pool_ledger")
-local Free = require("commands.free_stock")
-local R = require("commands.reservations")
+local load_step = require("commands.load_step")
 local give_back = require("commands.give_back")
 local machine_empty = require("commands.machine_empty")
 local machine_fill = require("commands.machine_fill")
@@ -145,7 +144,7 @@ end
 -- for a build. With swap=true (commands/upkeep_turret.lua: a gun turret has one slot, which takes no other
 -- magazine than the one it holds) what else its ammo inventory holds comes out first, once she holds
 -- the step's whole count free, so the target is never left emptier than it was.
--- @return boolean ok, string|nil err
+-- @return boolean ok, string|nil err, table|nil cause
 function M.run_insert(c, t, step)
   local pos = step_target_pos(t, step)
   if not pos then
@@ -155,27 +154,9 @@ function M.run_insert(c, t, step)
   if not count then
     return false, bad
   end
-  local inv = c.entity.get_main_inventory()
-  local raw = inv.get_item_count(step.item)
-  if raw == 0 then
-    return false, "no " .. step.item .. " in inventory"
-  end
-  -- what she holds less what OTHER tasks reserved (free_stock.givable): an optional
-  -- insert runs without its own full reservation since 0.16.173 and must not take
-  -- another task's (review: an upkeep fuel task's coal went into a plan's fill)
-  local have, others = Free.givable(t, c, step.item, raw)
-  if step.brought then
-    have = math.min(have, R.own_unused(t, step.item))
-  end
-  if have <= 0 then
-    return false,
-      string.format(
-        "no %s free in inventory (%d held, %d reserved by other "
-          .. "tasks, the rest held for a build or her own arms)",
-        step.item,
-        raw,
-        others
-      )
+  local have, none, cause = load_step.to_give(c, t, step)
+  if not have then
+    return false, none, cause
   end
   local target = nearest.hand_target(c, pos, step.entity)
   if not target then

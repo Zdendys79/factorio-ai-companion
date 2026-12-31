@@ -22,6 +22,7 @@
 --     WAYPOINT of her way round to it, the START where she stands shut in --, nil: her time ran out
 --   {kind = "gone"}                         the building the step was for does not stand any more
 --   {kind = "fuelled"}                      the burner the step was to fuel burns other fuel
+--   {kind = "no_chest", item, count}        no chest of ours has room for what she took out of another
 -- and `need`: what a member lacks for the fight a clearing's judge refused (`more`: the further needs of
 -- the same fight, of every member and item: also), beside that refusal's words
 -- in /fac_clear's reply and beside those of an order's end in its status (its reader:
@@ -118,6 +119,10 @@ end
 
 function M.gone()
   return { kind = "gone" }
+end
+
+function M.no_chest(item, count)
+  return { kind = "no_chest", item = item, count = count }
 end
 
 function M.fuelled()

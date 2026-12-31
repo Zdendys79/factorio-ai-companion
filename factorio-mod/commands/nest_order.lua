@@ -189,7 +189,9 @@ local function book_kit(target, group, stands, whole)
     return ArmsKeep.note_hands(group)
   end
   local before = arms_asks.in_words(arms_asks.booked(target, group))
-  ArmsKeep.note_asks(target, group, whole and not safety.unarmed(group) and spent.arms(group))
+  -- (counted for the arms it asks too: those made make it no new one)
+  local arms = whole and not safety.unarmed(group) and spent.arms(group.armed or group)
+  ArmsKeep.note_asks(target, group, arms)
   local now = arms_asks.in_words(arms_asks.booked(target, group))
   if before ~= "" and now ~= before then
     local text = "[ai-companion] clearing: tick=%d the kit for (%.0f,%.0f) counted anew: %s (before: %s)"

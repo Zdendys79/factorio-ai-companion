@@ -9,7 +9,9 @@
 -- - those whose recipe is unlocked win it: "arms: #cid needs N item (why)" and the records of the fewest of
 --   them that still win, the cheapest kept first (the order of UPGRADES), for every member who lacks one
 --   (step_cause.need, also), asked of her as her part of the fight's kit (arms_asks.want): one kit holds
---   them all, beside what else the fight takes of her;
+--   them all, beside what else the fight takes of her; third nil, fourth the group so armed: its judge counts
+--   what the fight takes besides (nest_safety.arms_short), each member's `coming`: the rounds of the stronger
+--   magazines asked with her arms, which are no more of her kit's plain ones;
 -- - else nil, nil and the recipes still locked -- of the gun turret, the grenade (TOOLS) and the upgrades --
 --   among the fewest arms with which it is won: the research to wish; nil: no arms win it.
 -- research(group, lost, nest) -- those recipes alone, for a fight known as lost that nobody ordered;
@@ -20,6 +22,7 @@
 -- stays on the book's record of its first structure (nest_book: arms_judged = {key, items, research}), gone
 -- with it, and is taken from there while what can change it (key_of) is the same.
 local ArmsKept = require("commands.arms_kept")
+local combat_arms = require("commands.combat_arms")
 local Asks = require("commands.arms_asks")
 local numbers = require("commands.combat_numbers")
 local spent_rule = require("commands.nest_spent")
@@ -69,29 +72,44 @@ local function lacking(group, unlocked)
   return out
 end
 
--- Member `m` as she fights with those of `upgrades` she lacks: a copy, its numbers of the better kit.
+-- Member `m` as she fights with those of `upgrades` she lacks: a copy, its numbers of the better kit;
+-- `coming`: the rounds of the magazines among them, those of that kind she has counted there alone.
 local function armed_with(m, upgrades)
+  local coming = 0
   local kit = { gun = m.kit.gun, ammo = m.kit.ammo, armor = m.kit.armor, rounds = m.kit.rounds }
   for _, upgrade in ipairs(upgrades) do
     local item = upgrade.item
     if not upgrade.tool and lacked(m, upgrade) then
       if ArmsKept.is_ammo(item) then
-        kit.ammo = ArmsKept.stronger(item, kit.ammo)
+        local better = ArmsKept.stronger(item, kit.ammo)
+        local worth = combat_arms.magazine_rounds(kit.ammo, better) / prototypes.item[kit.ammo].magazine_size
+        local size = combat_arms.magazine_rounds(item, better)
+        local has = ArmsKept.carried(m.e, item)
+        kit.ammo, kit.rounds = better, math.max(0, math.floor(kit.rounds * worth - has * size))
+        coming = coming + lacked(m, upgrade) * size
       else
         kit[prototypes.item[item].type] = item -- (a gun or an armor: the kit's own names)
       end
     end
   end
   local nums = numbers.for_her(kit.gun, kit.ammo, kit.armor, m.e.force)
-  return { cid = m.cid, c = m.c, e = m.e, kit = nums and kit or m.kit, nums = nums or m.nums }
+  return { cid = m.cid, c = m.c, e = m.e, kit = nums and kit or m.kit, nums = nums or m.nums,
+    coming = nums and coming or 0 }
+end
+
+-- The members of `group` so armed.
+local function all_armed(group, upgrades)
+  local armed = {}
+  for i, m in ipairs(group) do
+    armed[i] = armed_with(m, upgrades)
+  end
+  return armed
 end
 
 -- Whether the group wins with `upgrades` (none: the refused fight itself).
 local function wins(group, upgrades, lost)
-  local armed = { researched = {} }
-  for i, m in ipairs(group) do
-    armed[i] = armed_with(m, upgrades)
-  end
+  local armed = all_armed(group, upgrades)
+  armed.researched = {}
   for _, upgrade in ipairs(upgrades) do
     armed.researched[upgrade.item] = upgrade.tool
   end
@@ -194,7 +212,9 @@ function M.short(group, why, lost, nest)
     return nil, nil, found.research
   end
   local words, short
+  local taken = {}
   for _, upgrade in ipairs(ArmsKept.UPGRADES) do
+    taken[#taken + 1] = found.items[upgrade.item] and upgrade or nil
     for _, m in ipairs(group) do
       local keep = found.items[upgrade.item] and lacked(m, upgrade)
       if keep then
@@ -205,7 +225,7 @@ function M.short(group, why, lost, nest)
       end
     end
   end
-  return words, short
+  return words, short, nil, words and all_armed(group, taken)
 end
 
 return M

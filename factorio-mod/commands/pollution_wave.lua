@@ -12,8 +12,10 @@
 -- - the units it buys: the kinds the spawner makes now (spawn_mix), each at its prototype's
 --   absorptions_to_join_attack by the map's own modifier of that price.
 -- A floor under what was seen (guard_need), rounded down: more is only ever seen, never guessed.
--- unseen_nest(surface) -> whether a nest nobody saw absorbs the pollution now: spawners of a kind absorb some
--- while none seen of that kind stands in any;
+-- unseen_nest(surface) -> whether a nest nobody saw absorbs the pollution now: spawners of a kind absorbed
+-- some in the last minute while no seen one of that kind can have: a spawner takes all a chunk at the edge of
+-- the pollution gets, so at one look there is often none left at its feet, and what it took between the look
+-- that saw some there and the next one counts in the flow for a minute from that next one;
 -- unseen_crowd(surface) -> as crowd: the wave that nest sends, all its kinds absorb being its own;
 -- clouded(surface, centre) -> where that nest lies: the chunks nobody saw beside those seen ones the
 -- pollution lies on (a player reads it on the seen map), as seen_map.unseen_near lists them (`gap` from
@@ -101,16 +103,35 @@ function M.crowd(surface, parts)
   return whole(units)
 end
 
+-- Whether a seen spawner of the kind `name` can have absorbed pollution in the last minute (module header).
+-- Each look is noted in its record: polluted, pollution stood there at the last look; drained, the tick up to
+-- which it can have absorbed any.
+local function seen_absorbed(surface, name)
+  local found = false
+  for _, chunk in pairs((storage.nest_book or {})[surface.index] or {}) do
+    for _, rec in pairs(chunk) do
+      if rec.name == name then
+        local polluted = surface.get_pollution({ rec.x, rec.y }) > 0
+        if polluted or rec.polluted then
+          rec.drained = game.tick
+        end
+        rec.polluted = polluted or nil
+        found = found or (rec.drained ~= nil and game.tick - rec.drained <= TICKS_PER_MIN)
+      end
+    end
+  end
+  return found
+end
+
 -- The kinds of spawner of which one nobody saw absorbs the pollution now (module header).
 local function unseen_kinds(surface)
   local kinds = {}
   if not surface.pollutant_type then
     return kinds
   end
-  local at_seen = pollution_at_all(surface)
   for name in pairs(prototypes.get_entity_filtered({ { filter = "type", type = "unit-spawner" } })) do
     -- (the last minute: what a nest destroyed since took before is no sign of another)
-    if (at_seen[name] or 0) == 0 and absorbed_a_minute(surface, name, "one_minute") > 0 then
+    if not seen_absorbed(surface, name) and absorbed_a_minute(surface, name, "one_minute") > 0 then
       kinds[#kinds + 1] = name
     end
   end

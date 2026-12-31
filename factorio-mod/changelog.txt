@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.402
+  Changes:
+    - Every side of the base toward polluted ground nobody has seen is told to the controller, no longer only one.
+    - A nest or camp the companions need better arms for is refused with all that fight takes (arms, magazines,
+      turrets, repair packs), so one kit is gathered instead of a second one once the arms are made.
+    - What stands at the full end of a belt is lifted from the back, so its end stays full for the companion who comes
+      for the rest of it.
+    - A companion sets out to load a machine or a chest only while she has something to give it, and with what she took
+      out of a chest only while a chest has room.
+    - A clearing that put its load into a chest is told as a usual event, no longer as an error.
+  Bugfixes:
+    - A seen nest that has just absorbed its pollution no longer counts as an unseen one.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.401
   Changes:
     - The side of the base a nest is expected to strike first is the nearest working building, no longer a radar or a

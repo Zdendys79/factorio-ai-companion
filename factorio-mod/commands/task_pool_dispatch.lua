@@ -148,7 +148,8 @@ end
 -- The step of task `task_id` started for `c`: a walk to its target first when it is out
 -- of the step's reach or she stands where she may not stop (a belt, a rail: stand_spot) -- the
 -- walk's stop within the step's reach of its target, a wire step's anywhere within her reach of
--- all its ends (targeting.in_reach) --, else acted on at once. False when its
+-- all its ends (targeting.in_reach) --, else acted on at once. One with nothing to give, or no chest
+-- to give it to, ends here (fill_place.refused). False then, and when its
 -- place or her way to it lies in a wave at the base (not started: she waits off it); past a
 -- camp's hold her walk goes round its sight where a way round was found (camp_hold.round), else
 -- the step is refused (failed with its cause: never walked into that camp's sight); her walk
@@ -158,7 +159,12 @@ end
 local function start_step(cid, c, task_id)
   local t = storage.tasks[task_id]
   local step = t.steps[t.cursor]
-  fill_place.aim(c, t)
+  local nothing, cause_of_it = fill_place.refused(c, t)
+  if nothing then
+    task_book.release(t)
+    ledger.step_failed(task_id, nothing, game.tick, activity.walked(cid), cause_of_it)
+    return false
+  end
   local pos = step_target_pos(t, step)
   local reach = pos and targeting.step_reach(c.entity, step)
   local wave = wave_guard.blocks(cid, c.entity, pos, reach, nil, task_id)

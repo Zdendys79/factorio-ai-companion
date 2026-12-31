@@ -5,7 +5,7 @@
 
 local targeting = require("commands.task_pool_targeting")
 local step_cause = require("commands.step_cause")
-local Free = require("commands.free_stock")
+local load_step = require("commands.load_step")
 local base_map = require("commands.base_map")
 local machine_fill = require("commands.machine_fill")
 local machine_empty = require("commands.machine_empty")
@@ -38,32 +38,18 @@ end
 
 -- {type="fill", x=, y=, entity=NAME|nil, item=NAME, count=N}: up to N of the item from her
 -- inventory into the entity (of that name) at (x, y) -- fac_building_fill's load (machine_fill.fill).
--- Not a need of the task (derive_needs): it loads what she holds FREE, up to N -- what
--- she holds less what other tasks reserved (free_stock.givable, as the fuel and insert
--- steps since 0.16.173 -- factorio-ai STATUS item 8h: a fill took another task's
--- reserved items). Result {inserted, item, into, full}; of a failure the third value is its cause
--- (step_cause; nil: none known).
+-- Not a need of the task (derive_needs): it loads what she holds FREE, up to N (load_step.to_give).
+-- Result {inserted, item, into, full}; of a failure the third value is its cause (step_cause; nil: none
+-- known).
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_fill(c, t, step)
   local pos, item, count, err = resolve(t, step)
   if err then
     return false, err
   end
-  local raw = c.entity.get_main_inventory().get_item_count(item)
-  local have, others = Free.givable(t, c, item, raw)
-  if raw == 0 then
-    return false, "fill: no " .. item .. " in inventory", step_cause.short(item, count)
-  end
-  if have <= 0 then
-    return false,
-      string.format(
-        "fill: no %s free in inventory (%d held, %d reserved by "
-          .. "other tasks, the rest held for a build or her own arms)",
-        item,
-        raw,
-        others
-      ),
-      step_cause.short(item, count)
+  local have, none, cause = load_step.to_give(c, t, step)
+  if not have then
+    return false, none, cause
   end
   local r = machine_fill.fill(c, pos, item, math.min(count, have), step.entity)
   if r.error then
@@ -116,9 +102,9 @@ end
 
 -- Up to `count` of `item` off the full ends of the belts at `pos` and next to it, of each what the task
 -- `t` may take there now (item_sources.share_there: less may stand there than when it was planned).
--- Returns how many.
+-- Returns how many, and how many stand there in all.
 local function take_ends(c, t, pos, item, count)
-  local got = 0
+  local got, stands = 0, 0
   local near = base_map.find {
     surface = c.entity.surface,
     force = c.entity.force,
@@ -128,11 +114,12 @@ local function take_ends(c, t, pos, item, count)
   }
   for _, b in ipairs(nearest_first(near, pos)) do
     if got < count then
+      stands = stands + Sources.held(b, item)
       local share = Sources.share_there(b, item, t.id)
       got = got + machine_empty.from_belt(c, b, item, math.min(count - got, share))
     end
   end
-  return got
+  return got, stands
 end
 
 -- {type="take_belt", x=, y=, item=NAME, count=N, reach=R|nil}: up to N of the item taken off the
@@ -156,9 +143,12 @@ function M.run_take_belt(c, t, step)
     return false, "take_belt: no room in her inventory for " .. item, step_cause.no_room(item)
   end
   local from = step.purge and purge or take_ends
-  local got = from(c, t, pos, item, count)
+  local got, stands = from(c, t, pos, item, count)
   if got < 1 and not step.purge then
     local why = "take_belt: no belt end with a full lane of " .. item .. " there (nothing taken)"
+    if stands > 0 then
+      why = string.format("take_belt: the %d %s at the belt's end are the boilers' or claimed", stands, item)
+    end
     return false, why, step_cause.short(item, count)
   end
   return true, nil, { extracted = got, item = item }

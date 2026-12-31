@@ -56,14 +56,16 @@
 -- - a refusal for the group's guns, or for a worm no technique covers by her arms, asks for the
 --   fewest arms with which the same judge lets them win (nest_arms.lua: "arms: #cid needs N item
 --   (gun: ...)", SMG, light, heavy armour, piercing rounds); only locked ones do: its own words, the need's
---   place taken by the research that wins it (step_cause.research); none: "unwinnable: ...", nothing asked;
+--   place taken by the research that wins it (step_cause.research); none: "unwinnable: ...", nothing asked.
+--   With the arms it names all that the same fight takes of the group so armed (magazines, turrets, ...): one
+--   kit gathers the whole; a second refusal, told once the arms were made, came after the crowd outgrew them;
 -- - held(m, item): how many of `item` member `m` has for a fight, the one count of it for its judge and for a
 --   kit booked: of the turrets those no other task of hers reserved, of the magazines, whatever their kind,
 --   as many as her rounds fill of the kind a kit is made of (arms_kept.AMMO), as every need of them is
 --   counted -- needs told in the stronger kind in her gun were never met with what is made --, one shot into
 --   counted as the item it is: one part-fired magazine asked for a new one;
 -- - unarmed(group), ammo_short(group, fight), holds_rounds(group, fight) (whether that is nil),
---   arms_short(group, why, lost, nest), dry_of(group, plain, loads): what the judge of a camp
+--   arms_short(group, why, lost, nest, rest), dry_of(group, plain, loads): what the judge of a camp
 --   (commands/nest_camp_judge.lua) shares with it.
 local nest_book = require("commands.nest_book")
 local combat_arms = require("commands.combat_arms")
@@ -228,10 +230,16 @@ local function rounds_of(m)
   return M.held(m, ArmsKept.AMMO) * rounds_each(m)
 end
 
--- The need of member `m` for `rounds` in the words of a refusal ("ammo: #cid needs N magazines ...") and
--- its record (step_cause.need).
+-- ... and those of the stronger magazines asked with her arms (nest_arms.short: `coming`).
+local function rounds_to_be(m)
+  return rounds_of(m) + (m.coming or 0)
+end
+
+-- The need of member `m` for `rounds`, but those coming, in the words of a refusal ("ammo: #cid needs N
+-- magazines ...") and its record (step_cause.need).
 local function ammo_need(m, rounds)
   local text = "ammo: #%d needs %d magazines (%d rounds), holds %d (%d rounds)"
+  rounds = rounds - (m.coming or 0)
   local magazines, held = math.ceil(rounds / rounds_each(m)), M.held(m, ArmsKept.AMMO)
   return string.format(text, m.cid, magazines, rounds, held, m.kit.rounds),
     step_cause.need("ammo", m.cid, ArmsKept.AMMO, magazines, held)
@@ -249,8 +257,9 @@ local function rounds_held(group, fight)
   for _, m in ipairs(group) do
     local loads = backline_rule.magazines(fight.backline, m.cid) * m.nums.magazine
     needs[m.cid] = M.rounds_for(m, kit * fight.seconds, fight.loads) + loads
-    together = together + rounds_of(m) - needs[m.cid]
-    each = each and rounds_of(m) >= M.rounds_for(m, fight.shared and 0 or fight.seconds, fight.loads) + loads
+    together = together + rounds_to_be(m) - needs[m.cid]
+    local bare = M.rounds_for(m, fight.shared and 0 or fight.seconds, fight.loads) + loads
+    each = each and rounds_to_be(m) >= bare
   end
   return needs, each and together >= 0, together
 end
@@ -270,10 +279,10 @@ function M.ammo_short(group, fight)
   local why, short, spare = nil, nil, {}
   for _, m in ipairs(group) do
     local need, magazine = needs[m.cid], m.nums.magazine
-    spare[m.cid] = math.max(0, math.floor(math.min(rounds_of(m) - need, beyond) / magazine))
+    spare[m.cid] = math.max(0, math.floor(math.min(rounds_to_be(m) - need, beyond) / magazine))
     beyond = beyond - spare[m.cid] * magazine
     Asks.want(m, ArmsKept.AMMO, math.ceil(need / rounds_each(m)), M.held(m, ArmsKept.AMMO))
-    if not holds and rounds_of(m) < need then
+    if not holds and rounds_to_be(m) < need then
       local words, record = ammo_need(m, need)
       why, short = why or words, step_cause.also(short, record)
     end
@@ -339,18 +348,27 @@ end
 -- the arms with which the fight is won (nest_arms.short: `lost(group)`, the same fight judged for a group;
 -- `nest`: whose answer is kept; made for them, clearing_kit); `why` with the research that wins it
 -- (step_cause.research) where those arms are still locked; "unwinnable: ..." where none win -- but a lure,
--- won from another gather point too; else `why` (no_item).
-function M.arms_short(group, why, lost, nest)
+-- won from another gather point too; else `why` (no_item). `rest(fighters)`: what the group with those arms
+-- in hand still lacks for the fight: whether that fight came to an answer, and the need's record (or nil),
+-- told and asked with them -- without an answer the arms alone are, for what it began to count is not told;
+-- group.armed: that group, for whose arms the kit is counted (nest_order.book_kit).
+function M.arms_short(group, why, lost, nest, rest)
   local lure = why:sub(1, 5) == "lure:"
   local by_arms = why:sub(1, 4) == "gun:" or why:sub(1, 5) == "worm:"
     or (why:sub(1, 9) == "backline:" and why:find("(gun:", 1, true) ~= nil)
     or (lure and why:find("(range ", 1, true) ~= nil) -- (a unit outranges her gun)
-  if not by_arms then
+  if not by_arms or group.with_arms then -- (with them in hand already: no better ones win it)
     return no_item(group, why)
   end
-  local words, short, research = nest_arms.short(group, why, lost, nest)
+  local words, short, research, fighters = nest_arms.short(group, why, lost, nest)
   if words then
-    return words, short
+    fighters.with_arms = true
+    local answered, more = rest(fighters)
+    if answered then
+      group.armed = fighters
+      Asks.join(group, fighters)
+    end
+    return words, step_cause.also(short, more)
   elseif research then
     return no_item(group, why), step_cause.research(research)
   end
@@ -447,6 +465,24 @@ function M.research(group, parts, evo, area)
   return lost(fighters) and nest_arms.research(fighters, lost, nest) or nil
 end
 
+-- The fight of `group` against `parts`, the units `near` it (met_of's): {seconds, technique, backline, spare}
+-- (`spare`: ammo_short's), with `why` and `need` where the members lack something for it -- all of it --, or
+-- {unwon = why no item they lack wins it}.
+local function fight_of(group, parts, evo, gather, near)
+  local technique, backline, why, need, lacking = plan_of(group, parts, evo, gather, near)
+  local seconds, unwon
+  if need or not why then
+    seconds, unwon = M.fight_seconds(group, parts, evo, near.strength, technique)
+  end
+  if not seconds then
+    return { unwon = unwon or why }
+  end
+  local no_rounds, rounds, spare = M.ammo_short(group,
+    { seconds = seconds, backline = backline or lacking, kit = near.kit })
+  return { seconds = seconds, technique = technique, backline = backline, spare = spare,
+    why = why or no_rounds, need = step_cause.also(need, rounds) }
+end
+
 function M.judge(group, parts, evo, gather, area, starts)
   local cannot = M.unarmed(group)
   if cannot then
@@ -457,26 +493,24 @@ function M.judge(group, parts, evo, gather, area, starts)
     return no_item(group, aside)
   end
   local near = met_of(group, parts, evo, area, starts)
-  local technique, backline, why, need, lacking = plan_of(group, parts, evo, gather, near)
-  local seconds, unwon
-  if need or not why then
-    seconds, unwon = M.fight_seconds(group, parts, evo, near.strength, technique)
-  end
-  if not seconds then
-    unwon = unwon or why
+  local fight = fight_of(group, parts, evo, gather, near)
+  local unwon = fight.unwon
+  if unwon then
     -- (a lure is won by her gun's range alone: nothing worth keeping)
     local nest = unwon:sub(1, 5) ~= "lure:" and { parts = parts, evo = evo, near = near } or nil
-    return M.arms_short(group, unwon, lost_by(parts, evo, near, unwon, group[1].nums.range), nest)
+    local lost = lost_by(parts, evo, near, unwon, group[1].nums.range)
+    return M.arms_short(group, unwon, lost, nest, function(fighters)
+      local armed = fight_of(fighters, parts, evo, gather, near)
+      return not armed.unwon, armed.need
+    end)
   end
-  local no_rounds, rounds, spare = M.ammo_short(group,
-    { seconds = seconds, backline = backline or lacking, kit = near.kit })
-  if why or no_rounds then
-    return why or no_rounds, step_cause.also(need, rounds)
+  if fight.why then
+    return fight.why, fight.need
   end
-  if backline then
-    forward_rule.forward(group, parts, backline, spare)
+  if fight.backline then
+    forward_rule.forward(group, parts, fight.backline, fight.spare)
   end
-  return nil, seconds, technique, backline
+  return nil, fight.seconds, fight.technique, fight.backline
 end
 
 return M

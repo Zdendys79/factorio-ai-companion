@@ -21,8 +21,10 @@
 -- attacks tell the same, attack_book.lua), their need the one asked at that place (asked_at), until its
 -- nest is known and has them. A nest nobody saw that absorbs the base's pollution
 -- (pollution_wave.unseen_nest) sends its wave within minutes, sooner than a look finds it and a group
--- stands: it has one front (unseen = true) at the side toward the nearest ground nobody saw beside the
--- polluted one, until it is seen. None before the first research from packs (AFTER): the opening's plates
+-- stands: it has a front (unseen = true) at each working building nearest some ground nobody saw beside the
+-- polluted one, that beside the most pollution first, until that ground is seen; the controller asks turrets
+-- for one of them at a time (factorio-ai unseen_side.py).
+-- None before the first research from packs (AFTER): the opening's plates
 -- and hands go into that, her look alone into the nest. The base's turrets are no side: a group would
 -- move its own side outward;
 -- - nearest(surface, p) -> the side of the base toward the seen spawner nearest `p`, {x, y, turrets} (the
@@ -80,24 +82,40 @@ local function polluted_near(surface, at)
   return false
 end
 
--- The base's building on `surface` nearest (x, y) (base_map's entries) -- of the types `among`, all but the
--- turrets with none named --, or nil: none yet.
-local function edge_toward(surface, x, y, among)
-  local best, nearest = nil, math.huge
+-- For each of `places` ({x, y}) the base's building on `surface` nearest it (base_map's entries) -- of the
+-- types `among`, all but the turrets with none named --, by its place in the list; none yet: empty. One pass
+-- over the base for all of them.
+local function edges_toward(surface, places, among)
+  local best, nearest = {}, {}
   for _, entry in pairs((storage.base_map or {}).entries or {}) do
-    local d = (entry.x - x) ^ 2 + (entry.y - y) ^ 2
     local counts = entry.surface == surface.index and entry.type ~= "ammo-turret"
-    if counts and (not among or among[entry.type]) and d < nearest then
-      best, nearest = entry, d
+    if counts and (not among or among[entry.type]) then
+      for i, place in ipairs(places) do
+        local d = (entry.x - place.x) ^ 2 + (entry.y - place.y) ^ 2
+        if d < (nearest[i] or math.huge) then
+          best[i], nearest[i] = entry, d
+        end
+      end
     end
   end
   return best
 end
 
--- Where a wave from (x, y) comes at the base (module header): the working building nearest it, while none
--- stands any building, or nil.
+-- The one of (x, y), or nil: none yet.
+local function edge_toward(surface, x, y)
+  return edges_toward(surface, { { x = x, y = y } })[1]
+end
+
+-- Where a wave from each of `places` comes at the base (module header): the working building nearest it,
+-- while none stands any building; empty with nothing standing.
+local function goals_from(surface, places)
+  local working = edges_toward(surface, places, M.WORKING)
+  return next(working) and working or edges_toward(surface, places)
+end
+
+-- The one of (x, y), or nil.
 local function goal_from(surface, x, y)
-  return edge_toward(surface, x, y, M.WORKING) or edge_toward(surface, x, y)
+  return goals_from(surface, { { x = x, y = y } })[1]
 end
 
 -- Whether one of `places` lies within `reach` of `p`.
@@ -126,9 +144,21 @@ function M.nearest(surface, p)
   return edge and { x = edge.x, y = edge.y, turrets = (guard_need.guards_at(surface, edge)) } or nil
 end
 
--- The side of the base nearest `place` as a front of `source`, {x, y, waves (how many it sent), need(fired)
--- (its need with turrets firing `fired`)}, added to `fronts` once a chunk of `taken`, its place's and its
--- building's; its number (`wave`) or `unseen` told with it: its nest not known.
+-- The base's building `edge` as a front of `source`, {x, y, waves (how many it sent), need(fired) (its
+-- need with turrets firing `fired`)}, added to `fronts`; its number (`wave`) or `unseen` told with it: its
+-- nest not known.
+local function tell(fronts, surface, source, edge)
+  local side = { x = source.x, y = source.y, ex = edge.x, ey = edge.y }
+  side.waves, side.wave, side.unseen = source.waves, source.wave, source.unseen
+  local guards, need = guard_need.guard_of(surface, edge, source.need)
+  side.turrets, side.loaded = guards, need.loaded
+  side.needs, side.least = need.turrets, need.least
+  side.magazine, side.research = need.magazine, need.research
+  fronts[#fronts + 1] = side
+end
+
+-- The side of the base nearest `place` told as a front of `source` (tell) once a chunk of `taken`, its
+-- place's and its building's.
 local function add(fronts, taken, surface, source, place)
   local chunk = chunk_key(place.x, place.y)
   local edge = not taken[chunk] and edge_toward(surface, place.x, place.y)
@@ -138,16 +168,9 @@ local function add(fronts, taken, surface, source, place)
   local own = chunk_key(edge.x, edge.y)
   local told = taken[own]
   taken[chunk], taken[own] = true, true
-  if told then
-    return
+  if not told then
+    tell(fronts, surface, source, edge)
   end
-  local side = { x = source.x, y = source.y, ex = edge.x, ey = edge.y }
-  side.waves, side.wave, side.unseen = source.waves, source.wave, source.unseen
-  local guards, need = guard_need.guard_of(surface, edge, source.need)
-  side.turrets, side.loaded = guards, need.loaded
-  side.needs, side.least = need.turrets, need.least
-  side.magazine, side.research = need.magazine, need.research
-  fronts[#fronts + 1] = side
 end
 
 -- The fronts of the nest whose structure is `at` added to `fronts` (module header); `sides`: by each
@@ -183,18 +206,27 @@ local function add_unknown(fronts, surface, waves)
   end
 end
 
--- The front of the nest nobody saw that absorbs the pollution added to `fronts` (module header).
+-- The fronts of the nest nobody saw that absorbs the pollution added to `fronts` (module header).
 local function add_unseen(fronts, surface)
-  local hole = pollution_wave.clouded(surface, CENTRE)[1]
-  if not (hole and game.forces.player.technologies[AFTER].researched) then
+  local told, holes = {}, pollution_wave.clouded(surface, CENTRE)
+  if not (holes[1] and game.forces.player.technologies[AFTER].researched) then
     return
   end
-  local place = { x = hole.cx * 32 + 16, y = hole.cy * 32 + 16 }
-  local source = { x = place.x, y = place.y, waves = 0, unseen = true }
-  function source.need(fired)
-    return guard_need.of_unseen(surface, fired)
+  local sources = {}
+  for i, hole in ipairs(holes) do
+    sources[i] = { x = hole.cx * 32 + 16, y = hole.cy * 32 + 16, waves = 0, unseen = true }
+    sources[i].need = function(fired)
+      return guard_need.of_unseen(surface, fired)
+    end
   end
-  add(fronts, {}, surface, source, goal_from(surface, place.x, place.y) or place)
+  local goals = goals_from(surface, sources)
+  for i, source in ipairs(sources) do
+    local edge = goals[i]
+    if edge and not told[edge] then
+      told[edge] = true
+      tell(fronts, surface, source, edge)
+    end
+  end
 end
 
 function M.list(surface)

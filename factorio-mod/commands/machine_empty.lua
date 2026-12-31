@@ -8,8 +8,8 @@
 -- - share(source, item, task_id): how much of it a store still gives on her arrival;
 -- - empty(c, pos, item, count, from): the take from the machine or chest at a position;
 -- - from_lane(c, lane, item, count): off one lane of a belt, whatever stands on it (a belt cleared of
---   a wrong item); from_belt(c, last, item, count): off a belt's full end `last`, as far back as she
---   reaches from where she stands (belt_stock: what is hers there).
+--   a wrong item); from_belt(c, last, item, count): off a belt's full end `last`, what stands farthest
+--   back within her reach first (belt_stock: what is hers there).
 local belt_stock = require("commands.belt_stock")
 local command_args = require("commands.command_args")
 local Sources = require("commands.item_sources")
@@ -124,11 +124,15 @@ function M.from_lane(c, lane, item, count)
   return lifted
 end
 
+-- Why from the back of what stands: a belt's end is hers only while its lanes are full from the last tile
+-- on (belt_stock), so one lift there closed all that stood behind it to the companion who comes next for
+-- her part of it (item_sources: the claims).
 -- @return number how many she got
 function M.from_belt(c, last, item, count)
   local got = 0
-  local reach = command_args.reach(c.entity)
-  for _, lane in ipairs(belt_stock.standing_lanes(last, c.entity.position, reach)) do
+  local lanes = belt_stock.standing_lanes(last, c.entity.position, command_args.reach(c.entity))
+  for i = #lanes, 1, -1 do
+    local lane = lanes[i]
     if got < count and lane.get_item_count(item) > 0 then
       got = got + M.from_lane(c, lane, item, count - got)
     end

@@ -10,7 +10,10 @@
 -- reason in the journal. A failure that is no fault of the task is told as the usual event it is, by its
 -- cause alone -- one line for all tasks it ends: a danger or a fight held the step (what stands there is the
 -- clearing's; a hold past its bound is told as a fault), her arms' iron not there yet, a burner that burns
--- other fuel, the building her upkeep came to gone since; a piece to take down gone already is counted alone.
+-- other fuel, the building her upkeep came to gone since, what her upkeep was to bring used up before she
+-- set out (a fight shot it, a build took it, the take before it brought none: its next scan judges the need
+-- anew), no chest with room for what a removal took out (the surplus asks for one); a piece to take down
+-- gone already is counted alone.
 local faults = require("commands.faults")
 local priority = require("commands.priority")
 local step_cause = require("commands.step_cause")
@@ -18,6 +21,7 @@ local u = require("commands.init")
 
 local M = {}
 
+local LOADS = { fill = true, insert = true }
 local GROUPS_TOLD = 6 -- the failed steps are told by this many kinds of cause, the rest counted
 
 -- Whether `step`, failed for `why`, was a piece to take down that is not there any more.
@@ -34,6 +38,10 @@ local function usual_context(t, step, cause)
     return "arms_wait"
   elseif kind == "fuelled" then
     return "burner_fuelled"
+  elseif kind == "no_chest" then
+    return "no_chest_room"
+  elseif t.kind == priority.UPKEEP_KIND and LOADS[step.type] and step_cause.merely_short(cause) then
+    return "upkeep_load_gone"
   elseif kind == "gone" and t.kind == priority.UPKEEP_KIND then
     return "upkeep_target_gone"
   end

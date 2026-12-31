@@ -67,7 +67,7 @@ end
 -- failed step of the task (task_end_line.lua), whose piece stands.
 function M.load(c, t, step, position)
   for _, load in ipairs(step.loads or {}) do
-    local fill = { entity = step.entity, item = load.item, count = load.count }
+    local fill = { type = "insert", entity = step.entity, item = load.item, count = load.count }
     fill.x, fill.y = position.x, position.y
     local ok, why, cause = steps.run_insert(c, t, fill)
     if not ok then

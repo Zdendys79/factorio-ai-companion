@@ -12,6 +12,7 @@
 -- skipped after a bound, so the build then fails its collision check as before). A caller that
 -- ends or leaves the clearing before "done" stops it by commands/job_release.lua.
 local u = require("commands.init")
+local faults = require("commands.faults")
 local Surplus = require("commands.upkeep_surplus")
 local Room = require("commands.upkeep_room")
 local rail_parts = require("commands.rail_parts")
@@ -151,7 +152,8 @@ local function put_away(c, offer)
   local chest = offer.box
   local put = machine_fill.put(c, chest, offer.item, offer.count) or 0
   local text = "clearing: her inventory was full -- %d %s put into the chest at (%.1f,%.1f)"
-  u.log_error(string.format(text, put, offer.item, chest.position.x, chest.position.y), "clearing")
+  local tell = put > 0 and faults.usual or u.log_error
+  tell(string.format(text, put, offer.item, chest.position.x, chest.position.y), "clearing")
   return put
 end
 

@@ -104,8 +104,9 @@ local function camp_lost(names, beside)
 end
 
 -- Why the group does not win a camp of `names` while no gun turret is to be had, or nil: its guns lose
--- alone -- a hurt member heals first where they win at the members' max health.
-local function guns_only(group, names, beside)
+-- alone -- a hurt member heals first where they win at the members' max health. `fight`: as camp_in_hand's.
+local function guns_only(group, fight)
+  local names, beside = fight.names, fight.beside
   local lose = not backline_rule.usable(group) and M.at(group, names, 0, false, beside) or nil
   if not lose then
     return nil
@@ -113,7 +114,7 @@ local function guns_only(group, names, beside)
     return heals_first(group, lose)
   end
   local why = string.format("%s (%s)", safety.NO_BACKLINE, lose)
-  return safety.arms_short(group, why, camp_lost(names, beside))
+  return safety.arms_short(group, why, camp_lost(names, beside), nil, fight.rest)
 end
 
 -- The magazines each of the `turrets` of the members' own is loaded with for `kit` fights of `rounds` fired
@@ -151,9 +152,10 @@ local function stands_short(group, count, fight)
   return why, step_cause.also(need, magazines)
 end
 
--- The camp's `fight` ({names, kit, beside}: judge's) with its turrets at the members' stands or in their
--- hands: nil, the turrets and its seconds; or why not -- one lost, or short of turrets, only for a hurt
--- member's health now: she heals first (short of even those it takes at her max health: their kit).
+-- The camp's `fight` ({names, kit, beside}: judge's; rest: safety.arms_short's) with its turrets at the
+-- members' stands or in their hands: nil, the turrets and its seconds; or why not -- one lost, or short of
+-- turrets, only for a hurt member's health now: she heals first (short of even those it takes at her max
+-- health: their kit).
 local function camp_in_hand(group, fight)
   local names, beside = fight.names, fight.beside
   local turrets, seconds = M.fight(group, names, false, beside)
@@ -164,7 +166,7 @@ local function camp_in_hand(group, fight)
     if seconds:sub(1, 4) == "gun:" and healed() then
       return heals_first(group, seconds)
     end
-    return safety.arms_short(group, seconds, camp_lost(names, beside))
+    return safety.arms_short(group, seconds, camp_lost(names, beside), nil, fight.rest)
   end
   local why, need = stands_short(group, turrets, fight)
   local fewer = why and healed()
@@ -213,6 +215,11 @@ end
 
 -- judge's answers (module header) with the turrets `beside` counted.
 local function camp_judged(group, names, kit, beside)
+  local fight = { names = names, kit = kit, beside = beside }
+  function fight.rest(fighters)
+    local short, need = camp_judged(fighters, names, kit, beside)
+    return not short or need ~= nil, short and need or nil
+  end
   local why = safety.unarmed(group)
   if why then
     return why
@@ -221,11 +228,11 @@ local function camp_judged(group, names, kit, beside)
     return "the camp's units are not known by name: no fight is judged on none"
   end
   local least, seconds, need
-  why, need = guns_only(group, names, beside)
+  why, need = guns_only(group, fight)
   if why then
     return why, need
   end
-  why, least, seconds = camp_in_hand(group, { names = names, kit = kit, beside = beside })
+  why, least, seconds = camp_in_hand(group, fight)
   if why then
     return why, least -- (refused: the second value is what a member lacks)
   end
