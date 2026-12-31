@@ -235,7 +235,8 @@ end
 -- `claim`: what decides its right to her stock, known before its needs are reserved -- {stock_owners: the
 -- fetched stocks it takes over or borrows (controller_hold); comes_first, dry_tick: the burner it feeds
 -- (upkeep_need); makes, later, restarts: what it makes, the parts of the build after it, the dead items
--- it restarts (task_pool_claims, dead_restart)} -- and given_tick: the tick the build ages from
+-- it restarts (task_pool_claims, dead_restart);
+-- along: what she takes along (stock_along)} -- and given_tick: the tick the build ages from
 -- (priority.task_aged; nil: from its own submit).
 function M.submit_task(cid, steps, kind, p, claim)
   local c = u.get_companion(cid)
@@ -276,6 +277,7 @@ function M.submit_task(cid, steps, kind, p, claim)
     dry_tick = claim.dry_tick,
     makes = claim.makes,
     later = claim.later,
+    along = claim.along,
     goes_on = claim.goes_on,
     reserved = {},
     needs = {},
@@ -303,6 +305,7 @@ function M.get_task_status(task_id)
   local step = (t.steps or {})[t.cursor] or t.last_step or {}
   return {
     active = t.status == "active",
+    cid = t.cid, -- who has it now (it may have passed to a partner since its submit)
     status = t.status,
     error = t.error,
     cause = t.cause, -- (why in fields: step_cause.lua; nil: none known)

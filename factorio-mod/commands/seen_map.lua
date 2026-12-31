@@ -2,21 +2,19 @@
 -- companions walking on it and the radars discovered; every companion reveals the map in a circle
 -- round her).
 --
--- The game charts only for a force with a connected player, and a headless run has none: the
--- force's own chart stays empty. So the mod keeps the record a player's game would make
--- (storage.seen_chunks[surface index]["cx,cy"] = tick last seen by a companion or a radar -- what stands
--- there is looked into then: nest_book), by the game's own rules:
+-- A companion is a character no player has: the game tells nobody what she sees. So the mod keeps
+-- the record a player's game would make (storage.seen_chunks[surface index]["cx,cy"] = tick last seen
+-- by a companion or a radar -- what stands there is looked into then: nest_book), by the game's own rules:
 --   * a companion sees the 5x5 chunks centred on her chunk (as a player's character), and the
 --     chunks within GENERATE_RADIUS round her are generated (as round a player) so she can walk on;
---   * a working radar sees its 7x7 chunks (max_distance_of_nearby_sector_revealed 3) and scans one
---     further chunk out to 14 (max_distance_of_sector_revealed) every SECTOR_TICKS (10 MJ a sector
---     at 300 kW), nearest first, once all were seen the one seen longest ago; at low power at half that rate.
+--   * a working radar sees its 7x7 chunks (max_distance_of_nearby_sector_revealed 3); each far sector
+--     it scans, out to 14 (max_distance_of_sector_revealed), the game tells itself, with no player
+--     connected too (on_sector_scanned): which one and when is the game's, never reckoned here.
 -- The map is shared (Zdendys: what the companions and the radars have found is shown to every
 -- player, and what a player has found counts as seen for them): a chunk newly seen by a
--- companion or a radar is also charted for the force "player" (a player's map shows it) -- the
--- game keeps a chart only while a player is connected, so the record is charted in batches
--- whenever someone is, and a player who joins later gets the whole of it -- and a chunk charted
--- round a connected player is booked seen.
+-- companion or a radar is also charted for the force "player", in batches, whether a player is
+-- connected or not: a player's map shows it, and a radar passes over it, for the game picks the
+-- sector to scan by that chart -- and a chunk charted round a connected player is booked seen.
 -- Each chunk newly booked is also queued in storage.seen_new ({surface index, "cx,cy"}) for the
 -- readers that look into a chunk once, when it is first seen (commands/nest_book.lua).
 -- Read by Python's map reads through the remote interface "fac_seen" (is_seen(surface, x, y)),
@@ -31,9 +29,9 @@ M.CHARACTER_R = 2 -- chunks round a companion's chunk (5x5)
 M.GENERATE_RADIUS = 5 -- chunks round a companion generated (a player: 20, slowly)
 M.RADAR_NEAR_R = 3 -- chunks round a radar's chunk (7x7)
 M.RADAR_FAR_R = 14 -- chunks a radar's sector scan reaches
-M.SECTOR_TICKS = 2000 -- ticks a sector scan takes (10 MJ / 300 kW)
 M.PLAYER_R = 6 -- chunks round a connected player looked at for charted ones (13x13)
-M.CHART_BATCH = 150 -- seen chunks charted for the players' map per update
+M.OURS = "player" -- the force of the companions and the players
+M.CHART_BATCH = 150 -- seen chunks charted for that force per update
 M.EVERY = 60 -- ticks between two updates
 M.RADAR_LIST_TICKS = 600 -- the radars looked up again this often
 
@@ -51,9 +49,8 @@ local function note_seen(seen, si, k)
 end
 
 -- the chunks round (cx, cy) booked seen now -- only those generated (an empty chunk not yet made is
--- no "nothing here"); returns whether all of them were
+-- no "nothing here")
 local function mark(surf, seen, cx, cy, r)
-  local all = true
   for x = cx - r, cx + r do
     for y = cy - r, cy + r do
       local k = x .. "," .. y
@@ -62,57 +59,27 @@ local function mark(surf, seen, cx, cy, r)
       elseif surf.is_chunk_generated({ x, y }) then
         note_seen(seen, surf.index, k)
         storage.seen_chart_dirty = true
-      else
-        all = false
       end
     end
   end
-  return all
 end
 
--- the far sector chunks of a radar, nearest first (relative chunk offsets)
-local far_offsets = nil
-local function offsets()
-  if far_offsets then
-    return far_offsets
-  end
-  far_offsets = {}
-  for dx = -M.RADAR_FAR_R, M.RADAR_FAR_R do
-    for dy = -M.RADAR_FAR_R, M.RADAR_FAR_R do
-      if math.max(math.abs(dx), math.abs(dy)) > M.RADAR_NEAR_R then
-        far_offsets[#far_offsets + 1] = { dx, dy, dx * dx + dy * dy }
-      end
-    end
-  end
-  table.sort(far_offsets, function(a, b)
-    return a[3] < b[3]
-  end)
-  return far_offsets
-end
-
+-- the radars of the companions' force (an enemy's shows us nothing)
 local function radars()
   if storage.seen_radars and game.tick < (storage.seen_radars_next or 0) then
     return storage.seen_radars
   end
   local list = {}
   for _, s in pairs(game.surfaces) do
-    for _, e in pairs(s.find_entities_filtered { type = "radar" }) do
+    for _, e in pairs(s.find_entities_filtered { type = "radar", force = M.OURS }) do
       list[#list + 1] = e
     end
   end
   storage.seen_radars, storage.seen_radars_next = list, game.tick + M.RADAR_LIST_TICKS
-  -- (the scan state of a radar gone is dropped)
-  local keep = {}
-  for _, e in pairs(list) do
-    if e.valid and storage.radar_scan and storage.radar_scan[e.unit_number] then
-      keep[e.unit_number] = storage.radar_scan[e.unit_number]
-    end
-  end
-  storage.radar_scan = keep
   return list
 end
 
--- the chunks of the record not yet charted for the players' map, up to a batch (a chunk charted
+-- the chunks of the record not yet charted for the force, up to a batch (a chunk charted
 -- is remembered in storage.seen_charted, so each is charted once)
 function M.chart_seen()
   if not storage.seen_chart_dirty then
@@ -189,59 +156,41 @@ local function scans(r)
   return r.status == defines.entity_status.working or r.status == defines.entity_status.low_power
 end
 
--- the ticks radar `r` takes for one sector now
-local function sector_ticks(r)
-  return M.SECTOR_TICKS * (r.status == defines.entity_status.low_power and 2 or 1)
+-- The game's word that a radar has scanned a sector (on_sector_scanned): one of ours, on the map, kept
+-- until the next update books it (book_scanned; storage.scanned[surface index]["cx,cy"] = {cx, cy}).
+function M.on_scanned(event)
+  local radar, at = event.radar, event.chunk_position
+  if not radar.valid or radar.force.name ~= M.OURS or not M.on_map(radar.surface, at.x, at.y) then
+    return
+  end
+  local si = radar.surface.index
+  storage.scanned = storage.scanned or {}
+  storage.scanned[si] = storage.scanned[si] or {}
+  storage.scanned[si][at.x .. "," .. at.y] = { at.x, at.y }
 end
 
--- the far sector of a radar at the chunk (cx, cy) seen longest ago seen again, and queued for the readers:
--- what stands there may be new
-local function scan_again(r, seen, cx, cy)
-  local oldest
-  for _, o in ipairs(offsets()) do
-    local k = (cx + o[1]) .. "," .. (cy + o[2])
-    if seen[k] and seen[k] < (oldest and seen[oldest] or math.huge) then
-      oldest = k
-    end
-  end
-  if oldest then
-    note_seen(seen, r.surface.index, oldest)
-  end
-end
-
--- a radar's sector scan: the next far chunk not yet seen (the next one is generated first, then booked:
--- the scan moves on when it is), with none left the one seen longest ago
-local function scan_sector(r, seen, cx, cy, st)
-  local offs = offsets()
-  st.next = game.tick + sector_ticks(r)
-  for _ = 1, #offs do
-    local o = offs[(st.i % #offs) + 1]
-    local k = (cx + o[1]) .. "," .. (cy + o[2])
-    if not seen[k] and M.on_map(r.surface, cx + o[1], cy + o[2]) then
-      if mark(r.surface, seen, cx + o[1], cy + o[2], 0) then
-        st.i = (st.i % #offs) + 1
-      else
-        r.surface.request_to_generate_chunks({ (cx + o[1]) * 32 + 16, (cy + o[2]) * 32 + 16 }, 0)
-        st.next = game.tick -- (booked once it is generated: the same sector, no second scan)
+-- The sectors the radars scanned booked seen and queued for the readers, one seen before too: what
+-- stands there may be new. One the game has not generated yet waits until it has.
+local function book_scanned()
+  for si, sectors in pairs(storage.scanned or {}) do
+    local surface, charted = game.surfaces[si], (storage.seen_charted or {})[si] or {}
+    for k, sector in pairs(sectors) do
+      if surface and surface.is_chunk_generated(sector) then
+        note_seen(book(si), si, k)
+        storage.seen_chart_dirty = storage.seen_chart_dirty or not charted[k]
+        sectors[k] = nil
       end
-      return
     end
-    st.i = (st.i % #offs) + 1
+    if not surface or next(sectors) == nil then
+      storage.scanned[si] = nil
+    end
   end
-  scan_again(r, seen, cx, cy)
 end
 
--- a scanning radar sees its near chunks and, every SECTOR_TICKS, one far sector
-local function see_by_radar(r)
-  local seen = book(r.surface.index)
+-- a working radar sees the chunks near it
+local function see_near_radar(r)
   local cx, cy = math.floor(r.position.x / 32), math.floor(r.position.y / 32)
-  mark(r.surface, seen, cx, cy, M.RADAR_NEAR_R)
-  local id = r.unit_number
-  local st = storage.radar_scan[id] or { i = 0, next = game.tick + M.SECTOR_TICKS }
-  storage.radar_scan[id] = st
-  if game.tick >= st.next then
-    scan_sector(r, seen, cx, cy, st)
-  end
+  mark(r.surface, book(r.surface.index), cx, cy, M.RADAR_NEAR_R)
 end
 
 function M.tick()
@@ -257,15 +206,13 @@ function M.tick()
       see_round_player(pl)
     end
   end
-  if #game.connected_players > 0 then
-    M.chart_seen()
-  end
-  storage.radar_scan = storage.radar_scan or {}
+  book_scanned()
   for _, r in pairs(radars()) do
     if r.valid and scans(r) then
-      see_by_radar(r)
+      see_near_radar(r)
     end
   end
+  M.chart_seen()
 end
 
 -- the squares of chunks in sight now, {surface, cx, cy, r (chunks round it), radar (a radar's,

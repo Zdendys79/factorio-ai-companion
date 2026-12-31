@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.404
+  Changes:
+    - A purge of a belt empties only the lane the foreign item lies on.
+    - The far sectors a radar scans are booked from the game's own event, no longer reckoned; only the companions' own
+      radars count.
+    - What the companions saw is charted at once, with no player connected too, so a radar scans other ground.
+    - /fac_task_status names the companion that holds a task.
+    - A build may name what the build that goes on with it takes ("along" of /fac_task_submit): a companion takes it on
+      from the stores she stands at anyway and makes no walk for it.
+    - What a companion takes along for her stock is at most half of what a place gives once a build, however often the
+      build takes something there.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.403
   Changes:
     - Buildings are set down over loose items as a player does: the items go into her inventory in the same tick, what

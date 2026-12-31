@@ -86,13 +86,15 @@ local function nearest_first(belts, pos)
   return belts
 end
 
--- Up to `count` of `item` off every lane of the belts covering `pos`. Returns how many.
-local function purge(c, _, pos, item, count)
+-- Up to `count` of `item` off the belts covering `pos`: off their left (`side` 1) or right (2) lanes alone,
+-- an underground's hidden ones too (the game numbers its lanes left, right, left, right), nil: off every
+-- lane. Returns how many.
+local function purge(c, _, pos, item, count, side)
   local got = 0
   local covering = base_map.covering(c.entity.surface, pos, PURGE_HALF, kinds.BELTS, c.entity.force)
   for _, b in ipairs(nearest_first(covering, pos)) do
     for i = 1, b.get_max_transport_line_index() do
-      if got < count then
+      if got < count and (not side or (i - side) % 2 == 0) then
         got = got + machine_empty.from_lane(c, b.get_transport_line(i), item, count - got)
       end
     end
@@ -131,8 +133,8 @@ end
 -- (task_pool_targeting.step_reach). Result {extracted, item}.
 -- purge=true (factorio-ai's belt auditor: an item no consumer of the belt takes, stuck on
 -- it): the item off every lane of the belt, underground or splitter covering the tile at
--- (x, y), wherever on the run and however few -- taking none is no failure then (the
--- lanes moved on since the read).
+-- (x, y) -- lane=1 off its left one alone, 2 its right: the other's is on its way --,
+-- wherever on the run and however few -- taking none is no failure then (the lanes moved on since the read).
 -- @return boolean ok, string|nil err, table|nil result
 function M.run_take_belt(c, t, step)
   local pos, item, count, err = resolve(t, step)
@@ -143,7 +145,7 @@ function M.run_take_belt(c, t, step)
     return false, "take_belt: no room in her inventory for " .. item, step_cause.no_room(item)
   end
   local from = step.purge and purge or take_ends
-  local got, stands = from(c, t, pos, item, count)
+  local got, stands = from(c, t, pos, item, count, step.lane)
   if got < 1 and not step.purge then
     local why = "take_belt: no belt end with a full lane of " .. item .. " there (nothing taken)"
     if stands > 0 then

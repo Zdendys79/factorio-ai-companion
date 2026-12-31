@@ -256,7 +256,8 @@ end
 -- item holds it (task_pool_claims -- it raises the supply the claim waits for) --, and those of them nobody
 -- makes now ("restarts": dead_restart); and the parts of the build that follows it ("later":
 -- factorio-ai BuildRequest.follow_parts), claimed at its rank beside its own needs (task_pool_claims); and
--- whether an earlier stage of the build stands, no use without this one ("goes_on": half_built).
+-- whether an earlier stage of the build stands, no use without this one ("goes_on": half_built); and the
+-- parts of what she goes on with, brought along from the stores she stands at ("along": stock_along).
 -- With it the rank, by which the team's pick counts the parts a helper holds for it (parts_held.lua).
 -- @param raw table the parsed JSON
 -- @param rank number|nil the task's priority (nil: an unknown kind, refused at the submit)
@@ -268,6 +269,7 @@ local function claim_of(raw, rank)
     given_tick = given_tick_of(raw),
     makes = type(raw.makes) == "table" and strings_of(raw.makes) or nil,
     later = type(raw.later) == "table" and counts_of(raw.later) or nil,
+    along = type(raw.along) == "table" and counts_of(raw.along) or nil,
     goes_on = raw.goes_on == true or nil,
     restarts = type(raw.restarts) == "table" and strings_of(raw.restarts) or nil,
   }
@@ -312,7 +314,8 @@ end
 -- finite number, clamped to [2, 2.9], commands/priority.lua build_request) raises a
 -- build above the plain build; anything else is refused. Echoed by fac_task_status. An optional
 -- "makes": [item, ...] names what the build makes and "restarts": [item, ...] what of it nobody makes
--- now, "later": {item: count} the parts of the build that follows it (claim_of); an optional
+-- now, "later": {item: count} the parts of the build that follows it (claim_of), "along":
+-- {item: count} what she brings along from the stores for the build she goes on with (claim_of); an optional
 -- "resumes": task_id the
 -- try it resumes, ended whatever its end -- cancelled, failed (task_resumes: only what is missing of
 -- the plan is gathered and built); an optional
