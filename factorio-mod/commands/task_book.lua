@@ -24,6 +24,8 @@
 -- A step that would walk her out of the base while she is called home is passed over
 -- (pass_over(task_id, t), told once a step, until it is taken_up): kept with its place, it may
 -- go to a partner meanwhile (passed_over: commands/team.lua, task_pool_ledger.movable).
+-- turn_waited(t) -- the ticks since its wait for its items was over (unpark), told once: at its step's next
+-- look they are the wait for its turn, no time of the step's own (task_pool_ensure_step.count_on).
 -- waits(t) -- whether `t` waits for one of these three: she can do no step of it now.
 -- waits_since(t) -- since when `t` waits for its turn: it was given, she acted on it last, or what it was
 -- parked for came; end_turn(t) -- its turn came: she acts on its step (the mark of its submitter is over:
@@ -181,11 +183,22 @@ function M.park(t, ticks)
   t.parked, t.wait_held_until = true, game.tick + ticks
 end
 
+local function end_park(t)
+  t.parked, t.wait_held_until = nil, nil
+  t.waits_from = game.tick
+end
+
 function M.unpark(t)
   if t.parked then
-    t.parked, t.wait_held_until = nil, nil
-    t.waits_from = game.tick
+    end_park(t)
+    t.turn_from = game.tick
   end
+end
+
+function M.turn_waited(t)
+  local from = t.turn_from
+  t.turn_from = nil
+  return from and game.tick - from or 0
 end
 
 function M.waits_since(t)
@@ -226,7 +239,9 @@ end
 
 -- Task `t` taken up, by a step's start or by another helper: neither parked nor passed over any more.
 function M.taken_up(t)
-  M.unpark(t)
+  if t.parked then
+    end_park(t) -- (it waited for its items till now, not for its turn)
+  end
   t.passed_over = nil
 end
 

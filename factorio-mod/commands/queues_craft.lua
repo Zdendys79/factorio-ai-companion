@@ -240,10 +240,19 @@ local function lacks(t, c, item, step, stack)
   return 0
 end
 
+-- Whether `t` (nil: gone) is an open task of companion `cid`.
+local function is_hers(t, cid)
+  return t ~= nil and t.status == "active" and t.cid == cid
+end
+
 -- How many of the `crafts` of `recipe` that gave way task `t` of companion `cid` still wants: none once the
--- step they are for (`labs`: step_for) is over, no more than that step lacks by now.
+-- step they are for (`labs`: step_for) is over, no more than that step lacks by now. All of the packs of a
+-- task that passed to another: she makes only the rest (task_pool_ensure_step.more_count).
 local function still_wanted(t, cid, recipe, crafts, labs)
-  local step = t and t.status == "active" and t.cid == cid and step_for(t, recipe, labs)
+  if labs and t and t.status == "active" and t.cid ~= cid then
+    return crafts
+  end
+  local step = is_hers(t, cid) and step_for(t, recipe, labs)
   if not step then
     return 0
   end
@@ -288,8 +297,10 @@ local function go_on(cid)
     local had = held_in(inv)
     local begun = crafts > 0 and M.start_craft(cid, recipe, crafts, owner)
     if begun and begun.target then -- (else the task's own step begins them)
-      book_change(t, inv, had)
-      LeftCraft.leave(owner.task, cid, c, recipe, begun.target)
+      if is_hers(t, cid) then
+        book_change(t, inv, had)
+        LeftCraft.leave(owner.task, cid, c, recipe, begun.target)
+      end
       local pieces = begun.target * Fit.yield_of(prototypes.recipe[recipe], recipe)
       Policy.note(recipe, pieces, owner.why)
     end
@@ -372,6 +383,12 @@ function M.stop_craft(cid)
   return { stopped = true, crafted = crafted }
 end
 
+-- How many crafts of `recipe` for task `task_id` gave way in companion `cid`'s queue and wait for it.
+function M.waiting_of(cid, task_id, recipe)
+  local record = ((storage.crafts_waiting or {})[cid] or {})[recipe]
+  return record and record.owner.task == task_id and record.crafts or 0
+end
+
 -- What cancelling the queue of body `e` brings back, item -> count: what each craft left in it took, less
 -- the intermediates not made yet.
 local function refund(e)
@@ -409,18 +426,23 @@ function M.make_way(cid, recipe)
   return M.crafts_first(c.entity, recipe) >= 1 and M.stop_craft(cid).stopped
 end
 
--- The run `run` crafted for task `t` taken out of her queue: what is made is booked, what the rest took
--- comes back and stays the task's, and the rest waits for her queue (go_on).
-local function take_back(cid, c, run, t)
+-- The run `run` crafted for a task taken out of her queue: what is made is booked, what the rest took
+-- comes back and stays the task's while it is hers, and the rest waits for her queue (go_on: none of a task
+-- that ended).
+local function take_back(cid, c, run)
+  local t = storage.tasks[run.owner.task]
+  local hers = is_hers(t, cid)
   see(c, run)
-  LeftCraft.cut_short(c, t, run.recipe)
+  if hers then
+    LeftCraft.cut_short(c, t, run.recipe)
+  end
   book(cid, run)
   local inv = c.entity.get_main_inventory()
   local had = held_in(inv)
   cancel(c, { [run.recipe] = run })
-  local back = book_change(t, inv, had)
+  local back = hers and book_change(t, inv, had) or "free stock"
   local text = "[ai-companion] [WHY] #%d: %d %s of task %d make way for another task's craft (back: %s)"
-  log(string.format(text, cid, run.target, run.recipe, t.id, back))
+  log(string.format(text, cid, run.target, run.recipe, run.owner.task, back))
   storage.crafts_waiting = storage.crafts_waiting or {}
   storage.crafts_waiting[cid] = storage.crafts_waiting[cid] or {}
   storage.crafts_waiting[cid][run.recipe] = { owner = run.owner, crafts = run.target }
@@ -438,12 +460,14 @@ local function more_than_one(c, runs)
   return left > 1
 end
 
--- Whether every one of the `runs` of companion `cid` is crafted for an open task of hers whose owner record
--- and task pass `test`.
+-- Whether every one of the `runs` of companion `cid` makes packs for the labs -- her task's, or one's that
+-- ended or passed to another: they give way alike -- or is crafted for an open task of hers whose owner
+-- record and task pass `test` (nil: packs alone).
 local function all_for(cid, runs, test)
   for _, run in pairs(runs) do
-    local t = run.owner and storage.tasks[run.owner.task]
-    if not t or t.status ~= "active" or t.cid ~= cid or not test(run.owner, t) then
+    local owner = run.owner or {}
+    local t = storage.tasks[owner.task]
+    if not owner.labs and not (test and is_hers(t, cid) and test(owner, t)) then
       return false
     end
   end
@@ -465,9 +489,7 @@ end
 local function yield_to(c, cid, runs, task_id, ticks)
   if place_taken(cid, runs) then
     return false
-  elseif all_for(cid, runs, function(owner)
-    return owner.labs
-  end) then
+  elseif all_for(cid, runs) then
     return true
   end
   local asks = storage.tasks[task_id]
@@ -475,8 +497,7 @@ local function yield_to(c, cid, runs, task_id, ticks)
   return CraftingQueue.ticks(c) >= LONGER * ticks
     and all_for(cid, runs, function(owner, t)
       local recent = game.tick - (owner.since or game.tick) < GIVES_WAY_TICKS
-      local yields = not owner.stays and owner.task ~= task_id and priority.task_rank(t) <= rank
-      return owner.labs or yields and recent
+      return recent and not owner.stays and owner.task ~= task_id and priority.task_rank(t) <= rank
     end)
 end
 
@@ -492,7 +513,7 @@ function M.give_way(cid, task_id, recipe, crafts)
     return false
   end
   for _, run in pairs(runs) do
-    take_back(cid, c, run, storage.tasks[run.owner.task])
+    take_back(cid, c, run)
   end
   storage.craft_queues[cid] = nil
   return true

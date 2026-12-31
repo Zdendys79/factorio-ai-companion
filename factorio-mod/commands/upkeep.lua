@@ -98,6 +98,7 @@ local DarkFuel = require("commands.upkeep_dark_fuel")
 local ScanTasks = require("commands.upkeep_scan_tasks")
 local StandIn = require("commands.upkeep_stand_in")
 local ScoutSurplus = require("commands.scout_surplus")
+local scout_builds = require("commands.scout_builds")
 
 local M = {}
 
@@ -354,12 +355,15 @@ local function scan(cid, c)
   end
 end
 
+-- What an arms-only upkeep keeps besides a scout's put-away (scan_arms), by the parts' names.
+local ARMS_ONLY_PARTS = { carry = true, lab_fill = true }
+
 -- The tasks of the part `name` stopped for every companion whose upkeep is off -- her arms'
--- top-ups kept while her upkeep keeps only her arms (set_arms_only).
+-- top-ups and her packs' fill kept while her upkeep keeps only her arms (set_arms_only).
 local function stop_part(name, part)
   local book = storage.upkeep[name]
   for cid in pairs((book and book.tasks) or {}) do
-    local kept = name == "carry" and storage.upkeep.arms_only[cid]
+    local kept = ARMS_ONLY_PARTS[name] and storage.upkeep.arms_only[cid]
     if not serving(cid) and not kept and part.has_tasks(cid) then
       part.stop(cid, acting_of(cid))
     end
@@ -426,8 +430,14 @@ local function scan_due(cid, now, run)
 end
 
 -- The scan of a companion whose upkeep keeps only her arms (set_arms_only): the carry part's
--- urgent arms alone, and what a scout gathered on her way put away.
+-- urgent arms alone, the packs she made brought into a lab -- they count as had, so nobody makes
+-- them again -- but not during a look an attack waits for, and what a scout gathered on her way put away.
 local function scan_arms(cid, c)
+  if scout_builds.undisturbed(cid) then
+    LabFill.stop(cid, acting_of(cid))
+  else
+    guarded("lab_fill", LabFill.scan, cid, c, acting_of(cid), log_once)
+  end
   guarded("carry", Carry.scan, cid, c, acting_of(cid), log_once, true)
   if scouts(cid) then
     guarded("scout_surplus", ScoutSurplus.scan, cid, c, log_once)
@@ -505,8 +515,9 @@ end
 -- Why: P28 -- every companion carries her gun, ammo and armour before the first nest, the scout
 -- too, whose upkeep is off (she fuels and feeds nothing of the base). What: her upkeep switched
 -- off (set_enabled) but for her arms -- the carry part's urgent ARMS top-ups (upkeep_carry.scan
--- with arms_only), scanned as an enabled companion's --, and a scout's put-away of what she gathers
--- (scout_surplus); switching it on or off ends that.
+-- with arms_only), scanned as an enabled companion's --, the fill of the labs with the packs she
+-- holds (upkeep_lab_fill) and a scout's put-away of what she gathers (scout_surplus); switching
+-- it on or off ends that.
 function M.set_arms_only(cid)
   M.set_enabled(cid, false)
   storage.upkeep.arms_only[cid] = true

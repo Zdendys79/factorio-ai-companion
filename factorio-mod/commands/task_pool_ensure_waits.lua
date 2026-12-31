@@ -176,13 +176,17 @@ function M.forget(ctx, item)
   end
 end
 
--- Why: a step left for a task that goes before it waits for nothing meanwhile; its waits run out while it was
--- away failed it at her first look back, and a dig cut short tells nothing of the patch. What: every open
--- wait of task `t`'s step ends `ticks` later, and its digs so far are not counted against it; the
--- slot a wait for room asked for is asked for again, as the request may have ended meanwhile.
+-- Why: a dig cut short by a task that goes before the step tells nothing of the patch. What: the digs of task
+-- `t`'s step so far are not counted against it.
+function M.forget_digs(t)
+  t.ctx.gather_attempts = nil
+end
+
+-- Why: a step that waits for its turn waits for nothing else meanwhile; its waits run out while it was away
+-- failed it at her first look back. What: every open wait of task `t`'s step ends `ticks` later; the slot a
+-- wait for room asked for is asked for again, as the request may have ended meanwhile.
 function M.move_on(t, ticks)
   local ctx = t.ctx
-  ctx.gather_attempts = nil
   for item in pairs(ctx.room_wait_deadline or {}) do
     ask_for_slot(t, item)
   end

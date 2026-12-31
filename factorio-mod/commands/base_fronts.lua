@@ -1,34 +1,37 @@
 -- The fronts of the base (factorio-ai docs/combat.md 3.6; P28): the sides a wave comes at.
 --
 -- Why: a nest the pollution reaches sends a wave soon. It comes at the base where its way ends: at the
--- building nearest the nest as long as nothing else is known, and where that nest's waves were seen to
--- strike. What sent a wave sends the next one, whether anybody saw the nest or not: a side known by its open
--- attack alone was forgotten as that one closed, no turret there. A turret stands for every side it reaches,
--- so its magazine is the one those sides are reckoned with, whatever nest lies nearest to it.
+-- working building nearest the nest as long as nothing else is known -- it goes for what pollutes, past
+-- the radars and poles far out --, and where that nest's waves were seen to strike. What sent a wave
+-- sends the next one, whether anybody saw the nest or not: a side known by its open attack alone was
+-- forgotten as that one closed, no turret there. A turret stands for every side it reaches, so its
+-- magazine is the one those sides are reckoned with, whatever nest lies nearest to it.
 -- What:
 -- - list(surface) -> how many chunks of seen nests the pollution reaches or nears within FRONT, and the
 -- fronts, one {x, y, ex, ey, turrets, loaded, needs, least, magazine, research, waves} each: the nest, the
 -- base's building of that side (ex, ey), the turrets that guard it, how many of them had their first load,
 -- those it needs against that nest with the rounds in them and once they fire the magazine they are to
 -- (guard_need.guard_of), that magazine, what makes even that one hurt the crowd and how many waves the nest
--- was seen to send (nest_waves.lua). A nest's
--- sides are the building nearest the first hit of each of its waves, one a chunk of the base, the latest
--- struck first, then the building nearest it, for each of its chunks the pollution nears: the order its
--- wall goes to them (factorio-ai defence_sides.asking). All of them name the nest by one structure of it
--- (named). A nest that sent waves has its fronts wherever the pollution is. A wave whose nest is not known
--- yet (nest_waves.lua) has its own, one a chunk where it struck first, named by its first hit and told with
--- its number (wave: its attacks tell the same, attack_book.lua), their need the one asked at that place
--- (asked_at), until its nest is known and has them. A nest nobody saw that absorbs the base's pollution
--- (pollution_wave.unseen_nest) sends its wave within minutes, sooner than a look finds it and a group stands:
--- it has one front (unseen = true) at the side toward the nearest ground nobody saw beside the polluted one,
--- until it is seen. None before the first research from packs (AFTER): the opening's plates and hands go into
--- that, her look alone into the nest. The base's turrets are no side: a group would move its own side
--- outward;
+-- was seen to send (nest_waves.lua). A nest's sides are the building nearest the first hit of each of its
+-- waves, one a chunk of the base, the latest struck first, then the working building (WORKING) nearest
+-- it, for each of its chunks the pollution nears: the order its wall goes to them (factorio-ai
+-- defence_sides.asking). All of them name the nest by one structure of it (named). A nest that sent waves
+-- has its fronts wherever the pollution is. A wave whose nest is not known yet (nest_waves.lua) has its
+-- own, one a chunk where it struck first, named by its first hit and told with its number (wave: its
+-- attacks tell the same, attack_book.lua), their need the one asked at that place (asked_at), until its
+-- nest is known and has them. A nest nobody saw that absorbs the base's pollution
+-- (pollution_wave.unseen_nest) sends its wave within minutes, sooner than a look finds it and a group
+-- stands: it has one front (unseen = true) at the side toward the nearest ground nobody saw beside the
+-- polluted one, until it is seen. None before the first research from packs (AFTER): the opening's plates
+-- and hands go into that, her look alone into the nest. The base's turrets are no side: a group would
+-- move its own side outward;
 -- - nearest(surface, p) -> the side of the base toward the seen spawner nearest `p`, {x, y, turrets} (the
---   base's building there, the turrets that guard it), or nil: none seen, or nothing stands -- where
---   turrets go before any front is known;
--- - works(surface) -> the places her burner units mine at, {x, y, turrets (that guard it)}, one for all
---   within a turret's reach of it: a deposit without a line, so without a line's guard ring, is guarded too;
+--   base's working building there, the turrets that guard it), or nil: none seen, or nothing stands --
+--   where turrets go before any front is known;
+-- - works(surface) -> the places to guard that no nest needs to face, {x, y, turrets (that guard it), plant}:
+--   the boilers once the first electric drill stands (plant = true: the base lives on their power, whoever
+--   strikes them), and where her burner units mine: a deposit without a line has no line's guard ring. One
+--   for all of a kind within a turret's reach of it, the first built of them;
 -- - faces(si, part) -> the front of the last list the nest of the seen structure `part` on surface `si` has
 --   (its book entry), or nil;
 -- - asked_at(surface, p, fired) -> the need of the place `p` of the base with turrets firing `fired`, as
@@ -51,6 +54,18 @@ local M = {}
 
 local AFTER = "automation" -- the research that ends the opening
 
+-- What works for the base, by its type: its edge, as the principle checker's rim has it (factorio-ai
+-- principle_check_read.RIM_LUA).
+M.WORKING = {
+  ["mining-drill"] = true,
+  furnace = true,
+  ["assembling-machine"] = true,
+  lab = true,
+  boiler = true,
+  generator = true,
+  ["offshore-pump"] = true,
+}
+
 M.FRONT = 64 -- tiles: a nest this near the pollution's edge (two chunks) is reached within minutes
 
 -- Whether the pollution stands within FRONT tiles of the place `at`: one look a chunk.
@@ -65,16 +80,24 @@ local function polluted_near(surface, at)
   return false
 end
 
--- The base's building on `surface` nearest (x, y) (base_map's entries), or nil: none yet.
-local function edge_toward(surface, x, y)
+-- The base's building on `surface` nearest (x, y) (base_map's entries) -- of the types `among`, all but the
+-- turrets with none named --, or nil: none yet.
+local function edge_toward(surface, x, y, among)
   local best, nearest = nil, math.huge
   for _, entry in pairs((storage.base_map or {}).entries or {}) do
     local d = (entry.x - x) ^ 2 + (entry.y - y) ^ 2
-    if entry.surface == surface.index and entry.type ~= "ammo-turret" and d < nearest then
+    local counts = entry.surface == surface.index and entry.type ~= "ammo-turret"
+    if counts and (not among or among[entry.type]) and d < nearest then
       best, nearest = entry, d
     end
   end
   return best
+end
+
+-- Where a wave from (x, y) comes at the base (module header): the working building nearest it, while none
+-- stands any building, or nil.
+local function goal_from(surface, x, y)
+  return edge_toward(surface, x, y, M.WORKING) or edge_toward(surface, x, y)
 end
 
 -- Whether one of `places` lies within `reach` of `p`.
@@ -99,7 +122,7 @@ end
 
 function M.nearest(surface, p)
   local spawner = nest_book.closest(surface.index, p, nest_book.SPAWNER)
-  local edge = spawner and edge_toward(surface, spawner.x, spawner.y)
+  local edge = spawner and goal_from(surface, spawner.x, spawner.y)
   return edge and { x = edge.x, y = edge.y, turrets = (guard_need.guards_at(surface, edge)) } or nil
 end
 
@@ -143,7 +166,7 @@ local function add_nest(fronts, sides, surface, at)
   for _, first in ipairs(firsts) do
     add(fronts, taken, surface, source, first)
   end
-  add(fronts, taken, surface, source, edge_toward(surface, at.x, at.y) or at)
+  add(fronts, taken, surface, source, goal_from(surface, at.x, at.y) or at)
 end
 
 -- The fronts of the `waves` whose nest is not known yet added to `fronts` (module header).
@@ -171,7 +194,7 @@ local function add_unseen(fronts, surface)
   function source.need(fired)
     return guard_need.of_unseen(surface, fired)
   end
-  add(fronts, {}, surface, source, place)
+  add(fronts, {}, surface, source, goal_from(surface, place.x, place.y) or place)
 end
 
 function M.list(surface)
@@ -202,14 +225,44 @@ function M.list(surface)
   return count, fronts
 end
 
-function M.works(surface)
-  local places, reach = {}, guard_need.reach()
-  for _, entry in pairs((storage.base_map or {}).entries or {}) do
-    local mines = entry.type == "mining-drill" and entry.surface == surface.index
-    if mines and prototypes.entity[entry.name].burner_prototype and not any_within(places, entry, reach) then
-      places[#places + 1] = { x = entry.x, y = entry.y, turrets = (guard_need.guards_at(surface, entry)) }
+-- The base's buildings of the type `kind` on `surface`, the first built first.
+local function built(surface, kind)
+  local found = {}
+  for unit, entry in pairs((storage.base_map or {}).entries or {}) do
+    if entry.surface == surface.index and entry.type == kind then
+      found[#found + 1] = { unit = unit, entry = entry }
     end
   end
+  table.sort(found, function(a, b)
+    return a.unit < b.unit
+  end)
+  return found
+end
+
+-- The places of the buildings `found` (built) added to `places`, one for all within a turret's reach of it;
+-- `plant`: told with each.
+local function add_places(places, surface, found, plant)
+  local own, reach = {}, guard_need.reach()
+  for _, one in ipairs(found) do
+    local at = one.entry
+    if not any_within(own, at, reach) then
+      own[#own + 1] = { x = at.x, y = at.y, turrets = (guard_need.guards_at(surface, at)), plant = plant }
+      places[#places + 1] = own[#own]
+    end
+  end
+end
+
+function M.works(surface)
+  local places, burners, drills = {}, {}, built(surface, "mining-drill")
+  for _, drill in ipairs(drills) do
+    if prototypes.entity[drill.entry.name].burner_prototype then
+      burners[#burners + 1] = drill
+    end
+  end
+  if #burners < #drills then
+    add_places(places, surface, built(surface, "boiler"), true)
+  end
+  add_places(places, surface, burners)
   return places
 end
 

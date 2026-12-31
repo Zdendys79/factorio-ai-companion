@@ -44,6 +44,7 @@ M.stop_craft = craft.stop_craft
 M.make_way = craft.make_way
 M.give_way = craft.give_way
 M.queued_of = craft.queued_of
+M.waiting_of = craft.waiting_of
 
 function M.init()
   storage.harvest_queues = storage.harvest_queues or {}

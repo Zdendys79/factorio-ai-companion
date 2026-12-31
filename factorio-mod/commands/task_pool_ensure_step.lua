@@ -25,6 +25,7 @@ local Needs = require("commands.task_pool_needs")
 local step_cause = require("commands.step_cause")
 local wait_log = require("commands.task_pool_wait_log")
 local Waits = require("commands.task_pool_ensure_waits")
+local parts_held = require("commands.parts_held")
 
 local M = {}
 
@@ -32,10 +33,11 @@ local M = {}
 local CRAFT_QUEUE_WAIT_TICKS = 1800
 -- how long a step stands by the short rest of her queue: twice what is short (task_pool_left_craft)
 local SHORT_REST_TICKS = 600
--- An ensure_item step ends within this many ticks from its first pick (kept in its task's ctx:
--- a wait it yields and takes up again counts on): each of its gathers, crafts, fetches and
--- waits is bounded, a cycle of them is not (point 3 of the pre-commit checklist). Above its
--- longest healthy sum: two raw waits and a smelt wait (3 x 14400) with their gathers and crafts.
+-- An ensure_item step ends within this many ticks from its first pick (kept in its task's ctx: a wait it
+-- yields and takes up again counts on, the wait for its turn after it does not: count_on): each of its
+-- gathers, crafts, fetches and waits is bounded, a cycle of them is not (point 3 of the pre-commit
+-- checklist). Above its longest healthy sum: two raw waits and a smelt wait (3 x 14400) with their gathers
+-- and crafts.
 local ENSURE_STEP_MAX_TICKS = 108000
 -- a waiting step that gave way is left out of the picks this long (task_book.park)
 local WAIT_YIELD_TICKS = 600
@@ -61,18 +63,24 @@ local function timeout_why(active, t)
   return why
 end
 
--- The time task `t`'s step was left for a task that goes before it (leave_for_rank) is no time of its own:
--- the start its bound counts from and the ends of its waits moved on by it.
+-- Why: the time task `t`'s step only waited for its turn is no time of its own: a build others went before
+-- failed at its bound the moment she came back to it. What: the ticks since it was left for a task that goes
+-- before it (leave_for_rank), or since what it gave her away for was there (task_book.turn_waited): the start
+-- its bound counts from and the ends of its waits moved on by them.
 local function count_on(t)
   local ctx = t.ctx
-  if not ctx.left_tick then
+  local waited = task_book.turn_waited(t)
+  local ticks = ctx.left_tick and game.tick - ctx.left_tick or waited
+  if ticks == 0 then
     return
   end
-  local ticks = game.tick - ctx.left_tick
   if ctx.ensure_since then
     ctx.ensure_since.tick = ctx.ensure_since.tick + ticks
   end
   Waits.move_on(t, ticks)
+  if ctx.left_tick then
+    Waits.forget_digs(t)
+  end
   ctx.left_tick = nil
 end
 
@@ -106,9 +114,25 @@ local function had_of(c, step)
   return ArmsKept.for_step(c, step.item, step) + (step.to_labs and queues.queued_of(c, step.item) or 0)
 end
 
+-- How many of the `left` packs of `step` she makes now (more_count).
+local function in_reach(c, t, step, left)
+  if not step.least or left <= step.least then
+    return left
+  end
+  local count = parts_held.makeable(c, step, left, t)
+  if count == left or count < step.least then
+    return left
+  end
+  local text = "[ai-companion] [WHY] #%d makes %d of %d %s: she reaches the raw items of no more"
+  log(string.format(text, t.cid, count, left, step.item))
+  return count
+end
+
 -- The count a `more` step asks her to hold: fixed at its first start (step.fixed) and kept across
 -- a fight's hold that clears the stack while her crafting queue runs on; on another companion (a
--- task moved to her partner) what was left to make of it, added to what that one has.
+-- task moved to her partner) what was left to make of it, added to what that one has -- the first one's
+-- crafts, queued or waiting there, are made all the same. Of packs only what she reaches the plates of, if
+-- that is a useful part (`least`): waiting for the rest would keep the labs empty and the next ask away.
 local function more_count(c, t, step)
   local fixed = step.fixed
   if fixed and fixed.cid == t.cid then
@@ -116,8 +140,10 @@ local function more_count(c, t, step)
   end
   local left = step.more
   if fixed and u.body(fixed.cid) then
-    left = math.max(0, fixed.count - had_of(storage.companions[fixed.cid], step))
+    local had = had_of(storage.companions[fixed.cid], step)
+    left = math.max(0, fixed.count - had - queues.waiting_of(fixed.cid, t.id, step.item))
   end
+  left = in_reach(c, t, step, left)
   local had = had_of(c, step)
   -- (packs another task of hers carries to a lab now are gone before these are made)
   step.fixed = { cid = t.cid, count = (step.to_labs and Free.of_step(t, step.item, had) or had) + left }

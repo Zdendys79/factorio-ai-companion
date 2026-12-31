@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.401
+  Changes:
+    - The side of the base a nest is expected to strike first is the nearest working building, no longer a radar or a
+      pole; the power plant counts as a place to guard.
+    - A task that needs no parts goes to the companion whose crafting queue is the shortest.
+    - A hand-made pack task goes to the companion who reaches the plates it takes; a scout brings the packs she holds to
+      the labs.
+  Bugfixes:
+    - A gather that gave a companion away and then waited for its turn behind other builds no longer fails at its time
+      bound the moment she comes back to it.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.400
   Changes:
     - A burner machine a companion is about to pick up gets no more fuel by hand, and its full output no trip of its

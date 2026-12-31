@@ -4,6 +4,8 @@
 -- (/fac_task_submit team ...): the mod picks the helper at submit time, the task stays with
 -- that helper (its reservations, its inventory). The pick, each point deciding only between those the one
 -- before it left alike:
+--   0. she reaches what a useful part of the hand packs is made of (parts_held.reaches: her bag and the
+--      places she may take from): plates in one bag are out of the others' reach;
 --   1. the fewest builds that go before the new one in her line -- those of its rank or a higher one: rank
 --      decides what she builds next (P25). Where the task's parts lie counts here (parts_held.lua): a helper
 --      without them has the whole gather to do as well, counted as open work of hers (GATHER_LOAD), and so
@@ -185,10 +187,10 @@ local function before_rank(builds, rank)
   return before, alike
 end
 
--- How many builds the crafts in the queue of companion `c` count as for a task that `needs` parts (module
--- header, 1.): whole halves, so that a few crafts decide nothing.
-local function craft_load(c, needs)
-  if next(needs) == nil then
+-- How many builds the crafts in the queue of companion `c` count as for `task`, which needs parts or gets
+-- its item itself (module header, 1.): whole halves, so that a few crafts decide nothing.
+local function craft_load(c, task)
+  if next(task.needs) == nil and not task.gathers then
     return 0
   end
   return math.floor(2 * crafting_queue.ticks_for_builds(c) / M.CRAFT_LOAD_TICKS) / 2
@@ -202,7 +204,8 @@ local function claim_of(cid, c, hers, task)
   local near = task.anchor and works_near(c, task.anchor, hers.builds)
   return {
     put_off(cid, c, task.places),
-    before + (holds and 0 or M.GATHER_LOAD + craft_load(c, task.needs)),
+    parts_held.reaches(cid, c, task.steps, task.rank) and 0 or 1,
+    before + (holds and 0 or M.GATHER_LOAD + craft_load(c, task)),
     alike,
     #hers.builds,
     near and 0 or 1,
@@ -252,6 +255,8 @@ function M.pick(anchor, surface, primary, places, steps, asks)
     anchor = anchor,
     places = places or { anchor },
     needs = parts_held.needs_of(steps),
+    gathers = parts_held.gathers(steps),
+    steps = steps,
     asks = asks,
     rank = asks and asks.priority,
   }
@@ -277,7 +282,8 @@ end
 
 -- Whether task `t` (id `task_id`) of another helper may pass to idle companion `cid` on
 -- `surface`: its helper has more to do (has_more), fights (no step of hers runs then, so her tasks do not
--- tell it), is recalled or passes it over for a call, and ledger.movable holds.
+-- tell it), is recalled or passes it over for a call, ledger.movable holds, and she reaches what its packs
+-- are made of (parts_held.reaches).
 local function may_take(cid, surface, task_id, t, open, ledger)
   return t.cid ~= cid
     and (
@@ -288,6 +294,7 @@ local function may_take(cid, surface, task_id, t, open, ledger)
     )
     and (not t.surface or t.surface == surface)
     and ledger.movable(task_id, t)
+    and parts_held.reaches(cid, storage.companions[cid], t.steps, t.priority)
 end
 
 -- The distance from companion `c` to where a task works first (its `anchor`); without one the

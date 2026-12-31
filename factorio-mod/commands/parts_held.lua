@@ -14,6 +14,41 @@ function M.needs_of(steps)
   return steps and ledger.derive_needs(steps) or {}
 end
 
+-- Whether `steps` (nil: none) get an item, so that they wait behind the crafts in a helper's queue: the
+-- packs for the labs are such a task, though it takes nothing out of her inventory (needs_of).
+function M.gathers(steps)
+  for _, step in ipairs(steps or {}) do
+    if step.type == "ensure_item" then
+      return true
+    end
+  end
+  return false
+end
+
+-- What gather_reach.lua answers of the packs for the labs, made known by it (it reads the stores, which stand
+-- above this module): whether a helper reaches what a useful part of them is made of, and how many she can
+-- make.
+local reach = {
+  reaches = function()
+    return true
+  end,
+  makeable = function(_, _, most)
+    return most
+  end,
+}
+
+function M.know_reach(answers)
+  reach = answers
+end
+
+function M.reaches(cid, c, steps, priority)
+  return reach.reaches(cid, c, steps, priority)
+end
+
+function M.makeable(c, step, most, task)
+  return reach.makeable(c, step, most, task)
+end
+
 -- Whether companion `cid` (record `c`) holds most of `needs` (needs_of) for the task to come: every kind of
 -- part weighs alike, so a stack of belts does not stand for the machines. False with no needs: there is
 -- nothing to hold. `asks` (nil: not known): what decides the task's right to her stock, as its submit books
