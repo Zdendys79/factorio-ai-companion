@@ -67,11 +67,13 @@
 --                                                       -> up to N out of the chest of
 --                                                          that name (the upkeep's
 --                                                          coal store; run_take)
---   {type="fill", x=, y=, entity=NAME|nil, item=NAME, count=N}
+--   {type="fill", x=, y=, entity=NAME|nil, item=NAME, count=N, not_into={NAME, ...}|nil}
 --                                                       -> up to N of what she holds into
 --                                                          the entity (of that name) at
 --                                                          (x, y) (fac_building_fill's load;
---                                                          run_fill) -- its result
+--                                                          run_fill); what the task took
+--                                                          out before goes to a chest with
+--                                                          room (fill_place.aim) -- its result
 --                                                          {inserted, item, into} in the
 --                                                          task's step_results
 --   {type="fuel", x=, y=, item=NAME, count=N}            -> up to N into the burners round

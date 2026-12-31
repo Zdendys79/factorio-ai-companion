@@ -12,6 +12,8 @@
 --   them all, beside what else the fight takes of her;
 -- - else nil, nil and the recipes still locked -- of the gun turret, the grenade (TOOLS) and the upgrades --
 --   among the fewest arms with which it is won: the research to wish; nil: no arms win it.
+-- research(group, lost, nest) -- those recipes alone, for a fight known as lost that nobody ordered;
+-- research_kept(parts) -- as last judged there.
 -- More arms never lose a fight fewer win: all of them are judged first, then each is left out in turn.
 -- Each such judgement is as dear as the refused one, and the clearing asks for the same nest again and again:
 -- the answer for a nest (`nest`: {parts, evo, near} its judge took; nil: a fight kept nowhere, as a camp's)
@@ -174,6 +176,16 @@ local function answer(group, lost, nest)
     record.arms_judged.key = key
   end
   return record.arms_judged
+end
+
+function M.research(group, lost, nest)
+  return answer(group, lost, nest).research
+end
+
+-- ... as last judged for the nest of `parts`, or nil: never, or no arms win it.
+function M.research_kept(parts)
+  local kept = parts[1] and parts[1].arms_judged
+  return kept and kept.research or nil
 end
 
 function M.short(group, why, lost, nest)

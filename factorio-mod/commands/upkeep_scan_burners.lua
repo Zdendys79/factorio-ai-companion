@@ -130,10 +130,11 @@ local function mark_giving_way(needs)
 end
 
 -- Whether the burner (or fuel chest) is held off after its task failed (upkeep.lua prune, back_off),
--- another companion's upkeep task serves it, or its fuel is on its way (open_fills).
+-- another companion's upkeep task serves it, its fuel is on its way, or a task is about to pick it up
+-- (open_fills): what a machine that goes still holds comes back with it.
 local function is_off(s, e)
   local key = pos_key(e.position)
-  if s.others[key] or open_fills.comes(s.fills, e, Fuel.is_chemical) then
+  if s.others[key] or open_fills.comes(s.fills, e, Fuel.is_chemical) or open_fills.goes(s.removals, e) then
     return true
   end
   return back_off.held(s.off, key) ~= nil
@@ -517,6 +518,7 @@ function M.collect(cfg, cid, c, off)
     seen_feeds = feeds_book(cfg, cid),
     chests = chests,
     fills = open_fills.read(),
+    removals = open_fills.removals(),
     others = Served.by_others(storage.upkeep.tasks or {}, cid),
   }
   s.period = cfg.SCAN_TICKS
@@ -539,7 +541,6 @@ function M.collect(cfg, cid, c, off)
   with_kept(s, slice, cur)
   -- each fuel chest she supplies: one need for all the burners it feeds (commands/upkeep_chests.lua);
   -- one a take-down is about to pick up gets no more, its burners are fed by hand once it is empty
-  local removals = open_fills.removals()
   Chests.judge(chests, {
     surface = c.entity.surface,
     recheck = cfg.FEEDS_RECHECK_TICKS,
@@ -548,7 +549,7 @@ function M.collect(cfg, cid, c, off)
     target_s = cfg.TARGET_S,
     fill = fill,
     is_off = function(e)
-      return is_off(s, e) or open_fills.goes(removals, e)
+      return is_off(s, e)
     end,
     add = function(need, e)
       add(s, need, e)

@@ -68,8 +68,8 @@ M.ROOM_TICKS = 3600 -- the longest she waits for a chest (the planner asked for 
 -- the longest walk to a chest (a deadline scaled by its distance, u.approach_deadline): one
 -- within upkeep_surplus.RADIUS always fits; a farther one is left to her upkeep
 M.RELIEF_WALK_TICKS = Surplus.RADIUS * u.APPROACH_TICKS_PER_TILE
--- the longest the work on one target lasts in all: its walk, its mining, a relief
-M.TARGET_TICKS = M.WALK_TICKS + felling.MINE_TICKS + M.ROOM_TICKS + M.RELIEF_WALK_TICKS
+-- the longest the work on one target lasts in all: its walk, its mining, a relief and the walk back
+M.TARGET_TICKS = 2 * M.WALK_TICKS + felling.MINE_TICKS + M.ROOM_TICKS + M.RELIEF_WALK_TICKS
 
 -- Her walk toward a target (an obstacle, a chest) stops.
 local function stop_walk(cid, e, st)
@@ -218,6 +218,7 @@ local function prelude(cid, c, st)
       stop_walk(cid, c.entity, st) -- (a walk to a chest given up stops with it)
     end
     st.relief, st.room_since, st.room_walk_until, st.offer = nil, nil, nil, nil
+    st.target = nil -- (she stands at a chest now: the walk back has a clock of its own)
     return true
   end
   if st.target and not st.target.valid then

@@ -86,21 +86,11 @@ local function deliver(c, step, es, have)
   return delivered
 end
 
--- Whether `burner`'s fuel inventory holds `item` and has no room for one more: fuelled with
--- the step's own fuel to full (a wrong fuel is swapped out first, when the step asks).
-local function full_of(burner, item)
-  local fi = burner.get_fuel_inventory()
-  if not fi then
-    return false
-  end
-  return fi.get_item_count(item) > 0 and not fi.can_insert({ name = item, count = 1 })
-end
-
 -- Why the burner the step is for, `burner`, takes none of `item`, or nil: its fuel slots hold others. Asked
 -- before the hand-over, whose items then go to its neighbours alone.
 local function refuses(burner, item)
   local fi = burner.get_fuel_inventory()
-  if not fi or fi.can_insert({ name = item, count = 1 }) or full_of(burner, item) then
+  if not fi or fi.can_insert({ name = item, count = 1 }) or machine_fill.full_of(burner, item) then
     return nil
   end
   local text = "fuel: the %s at (%.1f,%.1f) took no %s: its slots hold other fuel"
@@ -177,7 +167,7 @@ function M.run(c, t, step)
   -- "succeeded" with delivered=0 -- the caller (_build_coal_row_refuel,
   -- belt_connect_ops.py) logged "topped up unit" every single attempt
   -- while the real fuel count never moved, hiding the failure completely.
-  if delivered == 0 and full_of(es[1], step.item) then
+  if delivered == 0 and machine_fill.full_of(es[1], step.item) then
     -- (its burner already holds a full slot of the item: what the step is for stands)
     return true, nil, { inserted = 0, item = step.item, full = true }
   end

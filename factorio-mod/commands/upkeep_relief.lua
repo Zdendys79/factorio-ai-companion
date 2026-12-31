@@ -28,13 +28,15 @@
 -- trip of theirs holds a build up (P13, P2), and a build short of plates takes them from these very
 -- outputs (item_sources). What the task is to take is no reservation of it before
 -- she holds it (task_pool_ledger), so the plates a build's step fetches meanwhile are the build's.
--- An output another companion's relief is about to empty is left to her; a failed task holds its
+-- An output another companion's relief is about to empty is left to her, one whose machine a task is
+-- about to pick up (open_fills) to that task, which brings what it holds; a failed task holds its
 -- output off (upkeep_part.hold_off), logged.
 local u = require("commands.init")
 local ledger = require("commands.task_pool_ledger")
 local Part = require("commands.upkeep_part")
 local Served = require("commands.upkeep_served")
 local BackOff = require("commands.back_off")
+local open_fills = require("commands.open_fills")
 local Sources = require("commands.item_sources")
 local base_map = require("commands.base_map")
 local Surplus = require("commands.upkeep_surplus")
@@ -193,11 +195,13 @@ local function relieve_nearest(cid, c, s, fulls)
     return s.from[other]
   end)
   local no_chest, tries = {}, 0
+  local removals = open_fills.removals()
   for _, full in ipairs(fulls) do
     if tries >= M.MAX_TRIES then
       return
     end
-    if not others[full.key] and not no_chest[full.item] then
+    local passed = others[full.key] or no_chest[full.item] or open_fills.goes(removals, full.e)
+    if not passed then
       tries = tries + 1
       local trip = trip_of(full)
       local box = Surplus.relief_chest(cid, c, full.item, trip, full.e.position, math.min(trip, M.MIN_TAKE))

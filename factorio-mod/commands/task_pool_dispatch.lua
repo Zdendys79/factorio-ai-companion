@@ -33,6 +33,7 @@ local recall = require("commands.home_recall")
 local threat = require("commands.combat_threat")
 local walks = require("commands.walk")
 local defend = require("commands.combat_defend")
+local fill_place = require("commands.fill_place")
 local task_book = require("commands.task_book")
 
 local M = {}
@@ -157,6 +158,7 @@ end
 local function start_step(cid, c, task_id)
   local t = storage.tasks[task_id]
   local step = t.steps[t.cursor]
+  fill_place.aim(c, t)
   local pos = step_target_pos(t, step)
   local reach = pos and targeting.step_reach(c.entity, step)
   local wave = wave_guard.blocks(cid, c.entity, pos, reach, nil, task_id)

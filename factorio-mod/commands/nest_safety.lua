@@ -35,6 +35,10 @@
 --   (nest_backline_forward.forward); after a lost fight the units, the worms and the seconds count at the
 --   strength they proved there (nest_strength), so what lost it wins it no more, and a nest lost as spent is
 --   refused, no kit asked, while it is set aside ("spent: ...": nest_strength.set_aside);
+-- - research(group, parts, evo, area): the recipes whose research wins the nest `parts` for the group as
+--   it is armed now (nest_arms.research; as last judged while a member's gun is empty), nil where it wins
+--   without, or no arms win: judge's own fight by the numbers alone, nothing ordered, no ground searched
+--   and nothing asked of a member;
 -- - fight_seconds(group, parts, evo, strength, technique), rounds_for(m, seconds, loads): that fight's
 --   seconds (of a worm fought in goes by `technique` the guns' for what it regrows between them too) and what
 --   it takes of one member's rounds;
@@ -431,6 +435,16 @@ local function met_of(group, parts, evo, area, starts)
   near.strength, near.whole = strengths.of(parts, evo), strengths.won(evo, surface, area)
   near.kit = starts and fight_kit.over(near.strength) or 1
   return near
+end
+
+function M.research(group, parts, evo, area)
+  if M.unarmed(group) then
+    return nest_arms.research_kept(parts) -- (a gun empty for a moment says nothing of the nest)
+  end
+  local near, fighters = met_of(group, parts, evo, area), Asks.apart(group)
+  local lost = lost_by(parts, evo, near, "", group[1].nums.range)
+  local nest = { parts = parts, evo = evo, near = near }
+  return lost(fighters) and nest_arms.research(fighters, lost, nest) or nil
 end
 
 function M.judge(group, parts, evo, gather, area, starts)

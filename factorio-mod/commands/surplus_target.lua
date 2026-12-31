@@ -21,6 +21,9 @@
 -- one last, whatever its item: Python empties a chest it removes by it, into the central store too
 -- (factorio-ai chest_removal.py; P9).
 --
+-- chest_for_taken(c, item, count, chest, barred): where what a take-down took out of a chest goes, her
+-- walk to `chest` just beginning: that one while it takes the whole of it, else the best other that does.
+--
 -- /fac_chests -- {count, chests = [{x, y, role, kind, item, at, name, count, slots, stack, room,
 --   rank, also}]}: the chest register (chest_roles.rows); `room` counts what still fits, `rank` is
 --   put_away_rank of the chest's own item, `also` = {item, rank, room} the same of her wood where the
@@ -234,6 +237,50 @@ function M.central_for(c, item, off)
   return best_chest(role_chests(c, item, pos, nil), item, off, pos, function(chest)
     return is_central(chest) and 1 or nil
   end, 1)
+end
+
+-- Whether the chest `chest` is among the `barred` ones (chest_for_taken).
+local function is_barred(chest, barred)
+  local r = roles.get(chest)
+  return barred[pos_key(chest.position)] or (r and (barred[r.role] or barred[r.at])) or false
+end
+
+-- How many of `count` of `item` go into `chest` now (nil: 0).
+local function part_in(chest, item, count)
+  local inv = chest and chest.get_inventory(defines.inventory.chest)
+  return inv and math.min(inv.get_insertable_count(item), count) or 0
+end
+
+-- The chest for `count` of the `item` she carries out of a chest that is emptied, meant for `chest` (nil:
+-- gone): `chest` itself while it takes all of them she holds, else the best other one that does by
+-- put_away_rank's order -- the central store too (P9) --; where none does, the one that takes the most
+-- (another than `chest` only with room worth the walk); nil when none takes any. None of the `barred`
+-- ({<pos_key, a role or a surplus chest's `at`> = true}): the places the items came from, and what their
+-- removal may not fill.
+-- Why: the chest was chosen when the task was asked for; its belt or its limit may have filled it since.
+function M.chest_for_taken(c, item, count, chest, barred)
+  local wanted = math.min(count, c.entity.get_main_inventory().get_item_count(item))
+  local here = part_in(chest, item, wanted)
+  if wanted <= 0 or here >= wanted then
+    return chest
+  end
+  local pos = c.entity.position
+  local chests = role_chests(c, item, pos, nil)
+  local function rank_of(other, of_item)
+    return not is_barred(other, barred) and rank_for(other, of_item) or nil
+  end
+  local whole = best_chest(chests, item, nil, pos, rank_of, wanted)
+  if whole then
+    return whole
+  end
+  local least = math.min(wanted, worth(c, item))
+  local best = here > 0 and chest or nil
+  local more = best_chest(chests, item, nil, pos, rank_of, math.max(here + 1, least))
+  while more do
+    best = more
+    more = best_chest(chests, item, nil, pos, rank_of, part_in(best, item, wanted) + 1)
+  end
+  return best
 end
 
 -- The chest for what her relief takes out of a full output of `item` at `near`: best_chest by

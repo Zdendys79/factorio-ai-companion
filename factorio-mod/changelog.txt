@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.400
+  Changes:
+    - A burner machine a companion is about to pick up gets no more fuel by hand, and its full output no trip of its
+      own: what it holds comes back with it.
+    - What is taken out of a chest being removed goes to a chest that takes the whole of it, never into one its
+      removal may not fill.
+    - The controller is told for each seen nest with worms which research wins it, before any attack on it is
+      ordered.
+  Bugfixes:
+    - A companion who brought her load to a chest amid a take-down has the time of a whole walk for the way back; she
+      no longer gives the machine up.
+    - A burner already full of the fuel she brings is no failed fill.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.399
   Changes:
     - Nests with worms are attacked with grenades by the group sizes, worms and units the combat arena won with nobody

@@ -6,10 +6,12 @@
 -- What:
 -- - put(c, target, item, count): the hand-over itself;
 -- - put_fuel(c, burner, item, count): the same into a burner's fuel slots;
+-- - full_of(burner, item): whether a burner burns the item and takes no more of it;
 -- - fill(c, pos, item, count, name): the load into the machine or chest at a position.
 local u = require("commands.init")
 local faults = require("commands.faults")
 local nearest = require("commands.nearest")
+local step_cause = require("commands.step_cause")
 
 local M = {}
 
@@ -54,9 +56,34 @@ function M.put_fuel(c, burner, item, count)
   return settle(c, item, slots.insert { name = item, count = count }, slots.remove)
 end
 
+-- Whether `burner`'s fuel inventory holds `item` and has no room for one more: fuelled with it to full,
+-- so a load of it finds its work done.
+function M.full_of(burner, item)
+  local slots = burner.get_fuel_inventory()
+  if not slots then
+    return false
+  end
+  return slots.get_item_count(item) > 0 and not slots.can_insert({ name = item, count = 1 })
+end
+
+-- What the load of `item` that `target` took nothing of came to: done where its fuel slots are full of
+-- it; else refused, with its cause where they hold other fuel (step_cause.fuelled).
+local function took_none(target, item, taken)
+  if M.full_of(target, item) then
+    return { inserted = 0, item = item, into = target.name, full = true }
+  end
+  local slots = prototypes.item[item].fuel_value > 0 and target.get_fuel_inventory()
+  local text = "Could not insert (%s was ready for %d %s, 0 went in)"
+  return {
+    error = string.format(text, target.name, taken, item),
+    cause = slots and not slots.is_empty() and step_cause.fuelled() or nil,
+  }
+end
+
 -- Up to `count` of `item` from her inventory into the machine or chest at `pos`
 -- (nearest.hand_target; `name`: the name it must have, nil: any). The caller has checked her reach.
--- @return table {inserted = n, item = item, into = name} or {error = reason}
+-- @return table {inserted = n, item = item, into = name, full = true|nil: a burner that holds all it
+--   takes of it already} or {error = reason, cause = step_cause|nil}
 function M.fill(c, pos, item, count, name)
   local have = c.entity.get_main_inventory().get_item_count(item)
   if have == 0 then
@@ -74,8 +101,7 @@ function M.fill(c, pos, item, count, name)
     return { error = "Could not insert (" .. target.name .. " takes no " .. item .. ": " .. why .. ")" }
   end
   if put <= 0 then
-    local text = "Could not insert (%s was ready for %d %s, %d went in)"
-    return { error = string.format(text, target.name, taken, item, put) }
+    return took_none(target, item, taken)
   end
   return { inserted = put, item = item, into = target.name }
 end
