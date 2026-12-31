@@ -197,16 +197,9 @@ local function steps_aside(cid, q)
   return walk ~= nil and not walk_path.no_route(walk) and game.tick < q.step_away_deadline + u.walk_grace(cid)
 end
 
--- ESCAPING (factorio-ai P7): she walks onto the spot from which the piece keeps her way out, then the
--- build goes on from where she stands -- or, led out of its reach by a walk that found no way, from a
--- fresh approach.
-local function escaping(cid, q, c, _surf, reach)
-  if steps_aside(cid, q) then
-    return
-  end
-  walks.stop(cid, c.entity)
-  -- (a walk that found no spot to stop on is this state's end, no failure of the approach)
-  stand_spot.no_stand_of(cid)
+-- Her walk to a spot of the build's own choice (step_to) is over: the build goes on from where she stands --
+-- or, led out of its reach, from a fresh approach.
+local function go_on(cid, q, c, reach)
   if u.distance(c.entity.position, q.position) > reach then
     spots.reapproach(cid, c, q, reach)
     return
@@ -217,15 +210,45 @@ local function escaping(cid, q, c, _surf, reach)
   q.approach_deadline = u.approach_deadline(c.entity.position, q.position)
 end
 
--- STEPPING_AWAY: she walks off the build's footprint, until her body is STEP_CLEAR off it, her walk ended or
--- its deadline passed; then she walks back within reach and the placement is tried afresh.
-local function stepping_away(cid, q, c, _surf, reach)
-  local near = body_collision.blocks(c.entity, q.entity, q.position, q.direction, STEP_CLEAR)
-  if near and steps_aside(cid, q) then
+-- ESCAPING (factorio-ai P7): she walks onto the spot from which the piece keeps her way out, then the
+-- build goes on from where she stands -- or, led out of its reach by a walk that found no way, from a
+-- fresh approach.
+local function escaping(cid, q, c, _surf, reach)
+  if steps_aside(cid, q) then
     return
   end
   walks.stop(cid, c.entity)
-  spots.reapproach(cid, c, q, reach)
+  -- (a walk that found no spot to stop on is this state's end, no failure of the approach)
+  stand_spot.no_stand_of(cid)
+  go_on(cid, q, c, reach)
+end
+
+-- How her step aside ended, for the failure of a build she still stands on (own_body_blocks).
+local function step_end(cid, near)
+  if not near then
+    return "off it"
+  end
+  local walk = walks.get(cid)
+  return walk == nil and "its walk over" or walk_path.no_route(walk) or "out of time"
+end
+
+-- STEPPING_AWAY: she walks off the build's footprint, until her body is STEP_CLEAR off it on a spot she may
+-- stop on (from a belt beside it the walk to a better spot led her over the footprint again), her walk ended
+-- or its deadline passed; then the placement is tried afresh from there: no walk leads back over it.
+local function stepping_away(cid, q, c, _surf, reach)
+  local near = body_collision.blocks(c.entity, q.entity, q.position, q.direction, STEP_CLEAR)
+  if (near or not stand_spot.may_stop(c.entity)) and steps_aside(cid, q) then
+    return
+  end
+  q.step_ends = (q.step_ends and q.step_ends .. ", then " or "")
+    .. string.format("%s at (%.1f,%.1f)", step_end(cid, near), c.entity.position.x, c.entity.position.y)
+  walks.stop(cid, c.entity)
+  stand_spot.no_stand_of(cid) -- (a walk aside that found no spot is no failure of the approach)
+  if near then -- (no way off by that spot: another walk, not the same one again)
+    spots.reapproach(cid, c, q, reach)
+    return
+  end
+  go_on(cid, q, c, reach)
 end
 
 -- In reach and on a spot she may stop on (commands/stand_spot.lua: never a belt -- it carried

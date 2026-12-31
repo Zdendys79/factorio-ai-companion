@@ -29,7 +29,9 @@ local SMG, LIGHT, HEAVY = "submachine-gun", "light-armor", "heavy-armor"
 -- judge counts them (none named: any number). The medium worms with no units were played beside spawners
 -- alone, the harder scene, with nobody fallen: two in light armour, three in heavy; to small ones alone the
 -- grenades were thrown with no round fired, so any gun does.
--- Nine small worms among units have no row: in either armour one of the fights played cost a companion.
+-- Nine small worms among 28 standing units have no row: in either armour one of the fights played cost a
+-- companion; by three they won beside a small guard too, one down to 14 health: too near to be a row.
+local SMALL_GUARD = 14 -- the units that stood beside two spawners: so many seen, or one spawner's to keep
 local THREE_SPAWNERS = 42 -- the units three biter spawners keep, as the judge counts them (28 stood there)
 local WON = {
   { kind = "circle", worm = SMALL, most = 1, gun = "pistol", ammo = PLAIN },
@@ -43,12 +45,12 @@ local WON = {
     members = 2, units = THREE_SPAWNERS },
   { kind = "grenade", worm = SMALL, most = 6, gun = SMG, ammo = PLAIN, armour = LIGHT,
     members = 3, units = THREE_SPAWNERS },
-  { kind = "grenade", worm = SMALL, most = 6, gun = SMG, ammo = PLAIN, armour = LIGHT,
-    members = 2, units = 0 },
   { kind = "grenade", worm = SMALL, most = 6, gun = SMG, ammo = PIERCING, armour = HEAVY,
     members = 2, units = THREE_SPAWNERS },
+  { kind = "grenade", worm = SMALL, most = 7, gun = SMG, ammo = PLAIN, armour = LIGHT,
+    members = 2, units = SMALL_GUARD },
   { kind = "grenade", worm = SMALL, most = 9, gun = SMG, ammo = PLAIN, armour = LIGHT,
-    members = 4, units = 0 },
+    members = 4, units = SMALL_GUARD },
   { kind = "grenade", worm = SMALL, most = 3, gun = "pistol", ammo = PLAIN, armour = LIGHT, units = 0 },
   { kind = "grenade", worm = MEDIUM, most = 2, gun = SMG, ammo = PIERCING, armour = HEAVY },
   { kind = "grenade", worm = MEDIUM, most = 2, gun = SMG, ammo = PIERCING, armour = LIGHT, members = 3 },

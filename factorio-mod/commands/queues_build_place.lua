@@ -66,13 +66,15 @@ local function own_body_blocks(cid, c, q)
     or "no dry step-away spot"
   u.log_error(
     string.format(
-      "build queue: %s at (%.1f,%.1f): her own body is on the " .. "footprint, %s (she at (%.1f,%.1f))",
+      "build queue: %s at (%.1f,%.1f): her own body is on the footprint, %s "
+        .. "(she at (%.1f,%.1f); her steps aside ended: %s)",
       q.entity,
       q.position.x,
       q.position.y,
       why,
       c.entity.position.x,
-      c.entity.position.y
+      c.entity.position.y,
+      q.step_ends or "none made"
     ),
     "build_queue"
   )

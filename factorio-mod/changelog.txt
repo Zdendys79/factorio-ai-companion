@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.398
+  Changes:
+    - Seven small worms by two companions and nine by four, among at most 14 units, are attacked with grenades: the
+      combat arena won all these fights with nobody fallen.
+  Bugfixes:
+    - A companion who stands where a machine is to be built steps aside to a spot she may stay on and builds from there;
+      she no longer walks back over the machine's place, which failed the build again and again.
+    - A build that fails for her own body tells how her steps aside ended.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.397
   Changes:
     - A companion fleeing from faster units that would overtake her before her refuge sets all her turrets down where
