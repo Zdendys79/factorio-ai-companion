@@ -32,7 +32,8 @@
 -- - mend(cid, e): a damaged turret in her reach repaired while she fights and no unit is within its of her;
 -- - sweep(): every open order's bounds kept at each look of the loop (combat_loop.tick);
 -- - deadline(cid) (the tick her order's stretch with nothing gained ends), owns(cid) (the order's structures
---   by unit number: her errand), defends(cid) (whether her order is the base's defence),
+--   by unit number: her errand), defends(cid) (whether her order is the base's defence), gathers(cid)
+--   (whether its members still walk to its gather point, each free to go to a fight of another of them),
 --   interrupt(cid, c, why),
 --   fled(cid, c, why), expected(cid, group) (the one rule of every step whether she goes on or fetches: the
 --   units in her watch no more than the order reckoned with -- a camp's, or the spawners' defenders and the
@@ -105,6 +106,11 @@ end
 function M.defends(cid)
   local order = storage.nest_clear and storage.nest_clear[cid]
   return order ~= nil and order.defends == true
+end
+
+function M.gathers(cid)
+  local order = storage.nest_clear and storage.nest_clear[cid]
+  return order ~= nil and order.phase == "gather"
 end
 
 function M.deadline(cid)
@@ -440,7 +446,7 @@ local function gather_step(order, cid, c)
   elseif move.stand and not arrival.note(order, cid, c.entity) then
     gather_where_she_stands(order, cid, c)
   end
-  return orders()[cid] and move or nil
+  return orders()[cid] and (together.hold(order, cid, c.entity, move.barred) or move) or nil
 end
 
 -- Her move while the backline is set: her turrets placed and repaired, then her wait at its home till the

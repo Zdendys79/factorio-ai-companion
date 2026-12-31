@@ -8,6 +8,14 @@
 -- What:
 -- - MAX_TURRETS: the most turrets one stand sets down (his order: one or two);
 -- - fires(ammo): whether a gun turret fires `ammo` (its ammo category);
+-- - holds_out(e, group, nums, guns): the seconds in which another can still help her against `group`: until
+--   it is at her and has bitten her down to what she may lose (bar) beside `guns` turrets, its bites shared
+--   as in judge, or she alone has killed it;
+-- - bitten(group, guns, run): what it has bitten her beside `guns` turrets when, after `run` seconds, the
+--   last who helps her is there;
+-- - spread(group, kit, nums, turret, stand): judge's plan whoever wins: the rounds the fight takes, or,
+--   where she holds fewer, those, shared by her gun and the turrets at their rates; nil: no gun hurts a
+--   unit, or not a magazine for each turret;
 -- - judge(e, group, kit, nums, turret, stand): with the turrets `stand.healths` beside her (each
 --   turret's health: a placed one's live, a carried one's max), the first #`stand.loads` of them
 --   standing already with those rounds in each --
@@ -95,6 +103,46 @@ local function rounds_of(fight, turret, stand)
   return needed + turret.magazine, per_turret, tops
 end
 
+-- What she may lose in a fight with `group`, and whether its units outrun her: no flight succeeds then, the
+-- stand is where she loses least -- her whole health the bar, not what is above her reserve.
+local function bar(e, group)
+  local outrun = not flight_way.escapes(e, group)
+  return outrun and e.health or math.max(0, safety.spare_health(e)), outrun
+end
+
+-- The seconds until `group` is at her.
+local function run_up(group)
+  return group.speed > 0 and group.nearest.distance / (group.speed * 60) or 0
+end
+
+function M.bitten(group, guns, run)
+  return group.dps / (1 + guns) * math.max(0, run - run_up(group))
+end
+
+function M.holds_out(e, group, nums, guns)
+  local bites, alone = group.dps / (1 + guns), group.rounds / nums.rate
+  return run_up(group) + (bites > 0 and math.min(alone, bar(e, group) / bites) or alone)
+end
+
+function M.spread(group, kit, nums, turret, stand)
+  local fight = sums(group, nums, turret, #stand.healths)
+  if not fight then
+    return nil
+  end
+  local needed, magazines, tops = rounds_of(fight, turret, stand)
+  if needed > kit.rounds then
+    local held = kit.rounds
+    for _, load in ipairs(stand.loads) do
+      held = held + load
+    end
+    magazines = math.floor(held * turret.rate / fight.rate / turret.magazine)
+    for i, load in ipairs(stand.loads) do
+      tops[i] = math.max(0, magazines - math.ceil(load / turret.magazine))
+    end
+  end
+  return magazines > 0 and { seconds = fight.seconds, magazines = magazines, tops = tops } or nil
+end
+
 function M.judge(e, group, kit, nums, turret, stand)
   local guns, count = #stand.healths, #group.units
   local fight, why = sums(group, nums, turret, guns)
@@ -103,10 +151,7 @@ function M.judge(e, group, kit, nums, turret, stand)
   end
   local share = 1 / (1 + guns)
   local on_her = safety.swarm_damage(fight.on_her, fight.seconds, count) * share
-  -- (units that outrun her: no flight succeeds, the stand is where she loses least -- her whole
-  -- health its bar, not her reserve)
-  local outrun = not flight_way.escapes(e, group)
-  local above = outrun and e.health or math.max(0, safety.spare_health(e))
+  local above, outrun = bar(e, group)
   if on_her >= above then
     return false,
       string.format(

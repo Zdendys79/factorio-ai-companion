@@ -31,7 +31,7 @@
 --   point `toward` first; first_of(places, count, taken, fits): up to `count` of `places`, the first of them,
 --   each a turret's side off every spot of `taken` and of its own and one `fits(spot)` accepts;
 -- - whole(p): the point on a gun turret's grid (its centre a whole tile);
--- - blockers(surface, spot): the trees, rocks and lying items a turret on a spot collides with (hers
+-- - blockers(surface, spot): the trees and rocks a turret on a spot collides with (hers
 --   to clear), {} when none -- or when no clearing makes it a spot (state nil);
 -- - mine_ticks(e, target, look): the ticks she mines `target` in -- its mining time (its prototype's
 --   mineable_properties) at her mining speed (her prototype's, with the force's manual and her own

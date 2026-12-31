@@ -88,7 +88,7 @@ function M.run(t)
 end
 
 -- What the gathers of `t`'s run ask her to hold, [{item = count}] in their order, each item once.
-local function wanted(t)
+function M.wanted(t)
   local wants, of_item = {}, {}
   for _, gather in ipairs(M.run(t)) do
     local want = of_item[gather.item]
@@ -111,7 +111,7 @@ function M.push(c, t)
     local places = Claims.hand_recipe(item) and Fetch.held_in_places(c, item) or 0
     return math.max(0, held(item)) + LeftCraft.coming(t, item) + places
   end
-  local _, lacks = Claims.of_free(wanted(t), had)
+  local _, lacks = Claims.of_free(M.wanted(t), had)
   for item, lack in pairs(lacks) do
     local count = math.max(0, held(item)) + lack
     t.ctx.ensure_stack[#t.ctx.ensure_stack + 1] = { item = item, count = count, ahead = true }

@@ -246,7 +246,7 @@ function M.cancel_task(task_id, reason)
   end
   local active = storage.active_step[t.cid]
   if active and active.task_id == task_id then
-    common.drop_step(t.cid, u.get_companion(t.cid), active, t)
+    common.drop_step(t.cid, u.get_companion(t.cid), active, t, "cancelled")
   end
   ledger.cancel_task(task_id, reason)
   return { cancelled = true }
@@ -291,7 +291,7 @@ local function hold_for_fight(cid, c, active, t, step)
   if active.state == "building" and act.poll_building(cid, active, t, step) then
     return
   end
-  common.drop_step(cid, c, active, t)
+  common.drop_step(cid, c, active, t, "fight")
   -- (a clearing order's hold, or her few steps out of a group's way: not counted)
   local ordered = nest_clear.owns(cid) ~= nil or combat_loop.state(cid) == "aside"
   local place = targeting.step_target_pos(t, step)
@@ -320,7 +320,7 @@ local function tick_one(cid, active)
   local c = u.get_companion(cid)
   local t = storage.tasks[active.task_id]
   if not (c and t and t.status == "active") then
-    common.drop_step(cid, c, active, t)
+    common.drop_step(cid, c, active, t, "gone")
     return
   end
   local step = t.steps[t.cursor]

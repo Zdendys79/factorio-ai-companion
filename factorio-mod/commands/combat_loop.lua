@@ -170,6 +170,7 @@ local function engage(cid, e, group, nums, seconds, why, shared)
     return stalemate(cid, e, group, nums, why)
   end
   check.told(cid, e, rec, "engaged", "why=" .. why, group)
+  allies.call_others(cid, e, group, seconds)
   aim_and_step(cid, e, rec, group, nums, shared, why == "killable")
 end
 
@@ -524,8 +525,9 @@ local function look(cid, c)
   end
   group = still.read_of(stood, rec, group, hers, refuge) -- (units that come for her: her fight's)
   group.threat = wide.threat -- (the look's one answer: combat_look_read)
-  -- (its judges of a turret's and of a companion's place: combat_flight)
+  -- (its judges of a turret's and of a companion's place, combat_flight, and of who shares her stand)
   group.saves, group.beside = rule.saves(cid, e, group, kit, nums), allies.beside(cid, e, group, kit, nums)
+  group.comers = allies.comers(cid, e, kit, nums)
   if rec and rec.state == "flee" then
     came(cid, wide)
     flee_on(cid, e, rec, group, nums, kit)

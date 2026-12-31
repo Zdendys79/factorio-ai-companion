@@ -2,21 +2,20 @@
 -- side, trees stood where the generator was to go -- farther than 5 tiles -- and were
 -- removed without her moving and clearing the area herself" -- the mod's instant
 -- obs.mine{} from any distance was cheating, no mining time, no walking):
--- she WALKS to each tree / rock / loose item of the footprint until it is within REACH
+-- she WALKS to each tree / rock of the footprint until it is within REACH
 -- tiles, STANDS there and mines it with the engine's own mining (mining_state: the
 -- real mining time, her own mining speed), one after another, nearest first.
 --
 -- The caller keeps one state table per footprint (`st`, a fresh {} for each) and calls
 -- M.step every cycle while it answers "busy"; "done" means nothing is left that can be
 -- cleared (an obstacle she cannot reach or cannot mine -- a full inventory -- is
--- skipped after a bound, so the build then fails its collision check as before). A caller that
+-- skipped after a bound, so the build then fails its collision check as before). A loose item is not
+-- walked to: the piece is set down over it and she has it (piece_place.lua). A caller that
 -- ends or leaves the clearing before "done" stops it by commands/job_release.lua.
 local u = require("commands.init")
 local faults = require("commands.faults")
 local Surplus = require("commands.upkeep_surplus")
 local Room = require("commands.upkeep_room")
-local rail_parts = require("commands.rail_parts")
-local body_collision = require("commands.body_collision")
 local walks = require("commands.walk")
 local walk_end = require("commands.walk_end")
 local nest_way = require("commands.walk_nest_way")
@@ -24,7 +23,6 @@ local stand_spot = require("commands.stand_spot")
 local hand_mining = require("commands.hand_mining")
 local clearable = require("commands.clearable")
 local felling = require("commands.felling")
-local ground_pick = require("commands.ground_pick")
 local machine_fill = require("commands.machine_fill")
 
 local M = {}
@@ -44,23 +42,16 @@ M.PATH_STUCK_TICKS = 200
 local NEARER_TILES = 0.3
 local key = clearable.key
 
--- The entity's collision box on the build's direction, padded by half a tile (the area
--- queues_build.clear_build_area always used); a rail, signal or stop's by its
--- sixteen-way box (rail_parts.box).
+-- The area the entity covers on the build's direction (clearable.covered), padded by half a tile.
 local function footprint(entity_name, position, direction)
   local proto = prototypes.entity[entity_name]
   if not proto or not proto.collision_box then
     return nil
   end
-  local x1, y1, x2, y2
-  if rail_parts.TYPES[proto.type] then
-    x1, y1, x2, y2 = rail_parts.box(entity_name, { x = 0, y = 0 }, rail_parts.index(direction))
-  else
-    x1, y1, x2, y2 = body_collision.box_at(proto, { x = 0, y = 0 }, direction)
-  end
+  local box = clearable.covered(entity_name, position, direction)
   return {
-    { x = position.x + math.min(x1, x2) - 0.5, y = position.y + math.min(y1, y2) - 0.5 },
-    { x = position.x + math.max(x1, x2) + 0.5, y = position.y + math.max(y1, y2) + 0.5 },
+    { x = box[1][1] - 0.5, y = box[1][2] - 0.5 },
+    { x = box[2][1] + 0.5, y = box[2][2] + 0.5 },
   }
 end
 
@@ -337,19 +328,6 @@ local function walk_closer(cid, c, st, best, spot, best_d, waited)
   return "busy"
 end
 
--- A loose item within reach: picked up (instant in the game too); one that does not fit whole is
--- left, her inventory is full (told).
-local function pick_up(e, st, best)
-  local _, gone = ground_pick.take(e.get_main_inventory(), best)
-  if gone then
-    return
-  end
-  st.skip[key(best)] = true
-  local text = "clearing: %d %s at (%.1f,%.1f) left on the ground: her inventory is full"
-  local at = best.position
-  u.log_error(string.format(text, best.stack.count, best.stack.name, at.x, at.y), "clearing")
-end
-
 -- The clearing's cycle of mining `best` from `spot` (from the stuck spot only a while: the task
 -- pool's no-progress backstop is 600 ticks): with her inventory full she makes room and goes on -- a
 -- build planned right does not fail for want of a slot (Zdendys); one that does not come down is
@@ -382,8 +360,7 @@ local function mine(cid, c, st, best, spot)
   return "busy"
 end
 
--- One cycle of work on `best`: the walk to it, then its mining (or the pick-up of a loose
--- item).
+-- One cycle of work on `best`: the walk to it, then its mining.
 -- @return string "busy"
 local function work(cid, c, st, best)
   local e = c.entity
@@ -398,14 +375,10 @@ local function work(cid, c, st, best)
   if not hands_free(cid, st, e, best) then
     return "busy"
   end
-  if best.type == clearable.LYING then
-    pick_up(e, st, best)
-    return "busy"
-  end
   return mine(cid, c, st, best, spot)
 end
 
--- How many trees, rocks and loose items lie on the footprint of `entity_name` at
+-- How many trees and rocks stand on the footprint of `entity_name` at
 -- `position` now (what a clearing of it has to work through).
 function M.count_on(surf, entity_name, position, direction)
   local area = footprint(entity_name, position, direction)
@@ -415,42 +388,16 @@ function M.count_on(surf, entity_name, position, direction)
   return clearable.count(surf, area)
 end
 
--- The loose items on the footprint of `entity_name` now.
-local function lying_on(surf, entity_name, position, direction)
-  local area = footprint(entity_name, position, direction)
-  return area and surf.find_entities_filtered({ area = area, type = clearable.LYING }) or {}
-end
-
--- Where loose items lie on the footprint of `entity_name` now, entered in `lain`: what laid one there -- an
--- inserter or a drill whose machine is gone -- lays the next one on the same spot.
-function M.note_lying(surf, lain, entity_name, position, direction)
-  for _, item in ipairs(lying_on(surf, entity_name, position, direction)) do
-    lain[key(item)] = { x = item.position.x, y = item.position.y }
-  end
-end
-
--- Why: picked up any tick before the placement, such an item lies there again when the piece is tried.
--- What: the loose items on the footprint of `entity_name` within the reach of `e` (her character) picked up
--- now, for a placement in this very tick; what lies farther off or does not fit into her inventory stays.
-function M.take_lying(e, entity_name, position, direction)
-  for _, item in ipairs(lying_on(e.surface, entity_name, position, direction)) do
-    if u.distance(e.position, item.position) <= felling.REACH then
-      ground_pick.take(e.get_main_inventory(), item)
-    end
-  end
-end
-
 -- One cycle of the clearing of `area`: the one loop over what stands in a way.
 -- @param st table the caller's state for this area (a fresh {} per area); st.cleared: how many
 --   came down so far
--- @param opts table|nil {leave_items = true}: loose items stay where they lie
 -- @return string "busy" (call again next cycle) or "done"
-function M.step_area(cid, c, st, area, opts)
+function M.step_area(cid, c, st, area)
   if prelude(cid, c, st) then
     return "busy"
   end
   local e = c.entity
-  local best = clearable.nearest(e.surface, e.position, area, st.skip, opts and opts.leave_items)
+  local best = clearable.nearest(e.surface, e.position, area, st.skip)
   if not best then
     stand_down(cid, c, st)
     return "done"

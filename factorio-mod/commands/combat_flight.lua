@@ -158,7 +158,7 @@ function M.at_bay(e, group)
   if not (group.nearest and threat.sees(e, group.nearest)) or M.escapes(e, group) then
     return e
   end
-  return setmetatable({ health = e.health + threat.RESERVE_SHARE * e.max_health }, { __index = e })
+  return threat.with_health(e, e.health + threat.RESERVE_SHARE * e.max_health)
 end
 
 function M.faster(e, group)

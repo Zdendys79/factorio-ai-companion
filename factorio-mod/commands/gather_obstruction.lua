@@ -11,8 +11,6 @@ local M = {}
 
 M.CLEAR_TICKS = 1500 -- the longest the whole clearing of one ore tile runs
 local PAD = 0.5 -- the padding round the ore tile's box (as clear_build_area's)
--- (loose items on the tile do not keep it from being selected)
-local ONLY_OBSTACLES = { leave_items = true }
 
 -- Starts the clearing of the ore tile `res` when a tree or rock stands on or beside it.
 -- @param c table the companion record
@@ -54,7 +52,7 @@ function M.step(cid, c, q)
   if game.tick - oc.started >= M.CLEAR_TICKS then
     return finish(cid, c, q, oc, "clearing not finished in " .. M.CLEAR_TICKS .. " ticks")
   end
-  if clearing.step_area(cid, c, oc.st, oc.area, ONLY_OBSTACLES) == "busy" then
+  if clearing.step_area(cid, c, oc.st, oc.area) == "busy" then
     return "busy"
   end
   return finish(cid, c, q, oc, nil)

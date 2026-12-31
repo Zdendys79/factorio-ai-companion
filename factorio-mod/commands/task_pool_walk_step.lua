@@ -137,7 +137,7 @@ end
 -- a better step takes over (walk_preempted): the walk dropped, the task keeps its
 -- cursor; the idle pick starts the better one this same tick
 local function preempt(cid, c, active, t)
-  common.drop_step(cid, c, active, t)
+  common.drop_step(cid, c, active, t, "turn")
   storage.walk_preempts = storage.walk_preempts or {}
   storage.walk_preempts[cid] = (storage.walk_preempts[cid] or 0) + 1
 end

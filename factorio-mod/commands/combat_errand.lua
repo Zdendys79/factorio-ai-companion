@@ -1,6 +1,7 @@
 -- A companion's errands in her combat loop (factorio-ai docs/combat.md 3.5, 3.6;
 -- commands/combat_loop.lua), while no threat is on her and she is out of any fight but her
--- errand's: unless the group's order holds her, first what calls her elsewhere (commands/combat_defend.lua:
+-- errand's: unless the group's order holds her -- while it gathers, a fight of another of its members calls
+-- her still --, first what calls her elsewhere (commands/combat_defend.lua:
 -- the fight of a companion who needs her -- its units in her sight are the engage rule's --, or home), then
 -- the group's nest clearing, every member's (commands/nest_clear.lua: her next
 -- move -- walk to the gather point or her stand, shoot a structure, wait, flee, or a step in
@@ -293,6 +294,12 @@ local function called_from_rest(cid, e, rec)
   return allies.call_of(cid) ~= nil
 end
 
+-- Whether the order `owned` that holds her (nil: none) lets her answer a call: while it gathers, that of a
+-- fight (P28: all of it fight together).
+local function may_answer(cid, owned, nums)
+  return not owned or (nums ~= nil and nest_clear.gathers(cid) and allies.call_of(cid) ~= nil)
+end
+
 function M.run(cid, c, e, rec, nums, loop)
   recall.pause(cid, nest_clear.owns(cid) ~= nil) -- (a clearing's time is the order's, not her call's)
   if not (gives_way(rec) or called_from_rest(cid, e, rec)) then
@@ -302,7 +309,7 @@ function M.run(cid, c, e, rec, nums, loop)
   if owned then
     stranded.clear(cid) -- (the group's order goes before every call: no stranding of hers stands)
   end
-  local defends = not owned and defend_errand(cid, e, nums, loop)
+  local defends = may_answer(cid, owned, nums) and defend_errand(cid, e, nums, loop)
   if defends or clear_errand(cid, c, e, nums, loop) then
     return true
   end
@@ -315,7 +322,7 @@ end
 
 function M.joins(cid, e, rec, shared, nums, loop)
   local goal = shared.goal
-  if not goal or nest_clear.owns(cid) then
+  if not goal or (nest_clear.owns(cid) and not nest_clear.gathers(cid)) then
     return false
   elseif not goal.turret and rule.in_reach(e, shared.units, nums, threat.LOOK_TICKS) then
     return false -- (to a turret she goes on, firing: in the open the fight is not the one reckoned)

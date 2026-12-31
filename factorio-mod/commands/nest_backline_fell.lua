@@ -9,16 +9,14 @@
 --   units' sight (nest_backline_way.stand), at a spot inside the nest straight at it; nil once she is
 --   within STEP_FROM of it;
 -- - move(order, cid, e, obstacle): her next move there: her steps straight at it, the last tiles the
---   walker does not take her ({step}), then the one mining act (felling.mine) or a lying item
---   picked up ({still}: she stands while she mines) -- or nil and why it does not come away: not
+--   walker does not take her ({step}), then the one mining act (felling.mine)
+--   ({still}: she stands while she mines) -- or nil and why it does not come away: not
 --   reached within STEP_TICKS, not down in the act's time (both without a break: a fight, a lure or a
 --   heal between two looks starts them afresh), her inventory full (its slots are asked of her upkeep,
 --   for the order after this one);
 -- - order.felling[cid] = {steps, mining}: the clocks (felling.ran) of her work on an obstacle.
 local u = require("commands.init")
-local clearable = require("commands.clearable")
 local felling = require("commands.felling")
-local ground_pick = require("commands.ground_pick")
 local Room = require("commands.upkeep_room")
 local way = require("commands.nest_backline_way")
 
@@ -47,15 +45,12 @@ function M.move(order, cid, e, obstacle)
   local work = order.felling[cid] or { steps = {}, mining = {} }
   order.felling[cid] = work
   local at = felling.reach_point(obstacle, e.position)
-  local lies = obstacle.type == clearable.LYING
   local answer
-  if u.distance(e.position, at) > (lies and ground_pick.PICK_R or felling.REACH) then
+  if u.distance(e.position, at) > felling.REACH then
     if felling.ran(work.steps, obstacle) < STEP_TICKS then
       return { step = u.get_direction(e.position, at) }
     end
     answer = "far"
-  elseif lies then
-    answer = ground_pick.pick_near(e) > 0 and "mining" or "full"
   else
     answer = felling.mine(cid, e, work.mining, obstacle, at)
   end
@@ -64,8 +59,8 @@ function M.move(order, cid, e, obstacle)
   end
   order.felling[cid] = nil
   if answer == "full" then
-    local slots = lies and 1 or Room.slots_for(e.get_main_inventory(), obstacle)
-    Room.request(cid, slots, M.ROOM_TICKS, "a tree or an item on a backline's spot")
+    local slots = Room.slots_for(e.get_main_inventory(), obstacle)
+    Room.request(cid, slots, M.ROOM_TICKS, "a tree or a rock on a backline's spot")
   end
   return nil, string.format("%s: %s", obstacle.name, WHY[answer])
 end

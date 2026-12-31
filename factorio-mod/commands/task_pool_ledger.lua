@@ -42,6 +42,9 @@ end
 -- and it is the task's.
 function M.put_down(t, piece, adopted)
   stock.consume(t, rail_parts.item_of(piece.name))
+  if not adopted then
+    activity.put_down(t.cid)
+  end
   M.record_piece(t, piece, adopted)
 end
 

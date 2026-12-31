@@ -28,9 +28,10 @@ local function key_of(task_id, item)
   return task_id .. "/" .. item
 end
 
--- Whether enough of her queue is left for another task's step.
-function M.worth_leaving(c)
-  return queue.ticks(c) >= WORTH_LEAVING_TICKS
+-- Whether enough of her queue is left for another task's step, `way_ticks` of it (nil: none) being spent on
+-- a walk of its own task.
+function M.worth_leaving(c, way_ticks)
+  return queue.ticks(c) - (way_ticks or 0) >= WORTH_LEAVING_TICKS
 end
 
 -- `crafts` more of `item` that task `task_id` queued left to her queue.

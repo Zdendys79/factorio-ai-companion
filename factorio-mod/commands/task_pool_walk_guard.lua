@@ -12,10 +12,12 @@
 --   and the pool goes on with her next; no fight held it, so none is counted: the hold's bound is
 --   the camp's (camp_hold) or the waves' (wave_guard);
 -- - refused past that bound: the step fails with that cause; a fetch's walk is one store's, so that store is
---   given up and the step goes on without it (task_pool_fetch.refuse);
+--   given up and the step goes on without it (task_pool_fetch.refuse), a way to the site beside her crafts
+--   is not walked (task_pool_site_way);
 -- - out of the base while she is called home (combat_defend.may_work_at): the step dropped and passed
 --   over as the dispatch passes one over whose place is known (task_book.pass_over);
 -- - past it with a way round: a walk just set is led by it, one she is on starts afresh from here.
+local activity = require("commands.activity")
 local camp_hold = require("commands.camp_hold")
 local common = require("commands.task_pool_tick_common")
 local defend = require("commands.combat_defend")
@@ -46,18 +48,21 @@ end
 
 -- The step dropped with the walk `q` it set, whatever job of the step set it.
 local function drop(cid, c, active, t, q)
-  common.drop_step(cid, c, active, t)
+  common.drop_step(cid, c, active, t, "barred")
   walks.drop(cid, q, c.entity)
 end
 
 -- The step refused with `why` and its `cause` (step_cause.lua), its walk `q` dropped; of a fetch the store
--- alone (module header).
+-- alone (module header), of the way to the site of a build whose parts are still made that way alone (she
+-- waits where she is: task_pool_site_way).
 local function refuse(cid, c, active, t, q, why, cause)
-  local fetching = active.state == "ensuring" and active.ensuring_kind == "fetch_walk"
+  local ensuring = active.state == "ensuring" and active.ensuring_kind
   drop(cid, c, active, t, q)
   log(string.format("[ai-companion] [combat] #%d refuses task %d: %s", cid, active.task_id, why))
-  if fetching then
+  if ensuring == "fetch_walk" then
     fetch.refuse(t, why, cause)
+  elseif ensuring == activity.SITE_WALK then
+    t.no_site_way = true
   else
     common.fail_step(cid, active, why, cause)
   end

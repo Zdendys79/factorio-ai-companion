@@ -26,6 +26,8 @@
 -- stronger(magazine, other): the stronger of two of FIRED, either may be nil;
 -- armed(c): she keeps her arms by the book (not on a peaceful surface, the force researched by
 --   labs: storage.arms_keep.researched);
+-- researched(force): whether the force has researched a technology by labs (one with unit ingredients): the
+--   opening's plates and hands go into that first;
 -- in_slots(e, item): what her body `e` has of `item` in its gun, ammo and armour slots;
 -- worn(e): all those slots hold ({[item] = count});
 -- carried(e, item): what it carries of `item` in all: its main inventory and those slots;
@@ -113,6 +115,15 @@ end
 function M.armed(c)
   local book = storage.arms_keep
   return not c.entity.surface.peaceful_mode and book ~= nil and book.researched == true
+end
+
+function M.researched(force)
+  for _, tech in pairs(force.technologies) do
+    if tech.researched and #tech.research_unit_ingredients > 0 then
+      return true
+    end
+  end
+  return false
 end
 
 function M.is_gear(item)

@@ -134,15 +134,11 @@ end
 -- One tick of the collision retry's clearing of the footprint (within its 60-tick
 -- window): she goes on clearing, or the clearing ends and the placement is tried again.
 local function retry_clearing(cid, c, q, surf)
-  -- Re-sweep the footprint on every retry tick (2026-07-27), not just once
-  -- during the earlier CLEARING state -- a dropped item can reappear on the
-  -- same tile between retries (e.g. a full-inventory mine dropping the
-  -- excess right back where it was picked up), and a passive wait alone
-  -- would never clear it before the 60-tick budget runs out.
+  -- (swept again on every retry tick: a tree left at the clearing state may come down now)
   q.clear_skip = q.clear_skip or {}
   q.clear = q.clear or { skip = q.clear_skip }
   -- (she is still clearing: the window grows by the clearing's own bound of one
-  -- target -- clearing.TARGET_TICKS -- for each tree, rock or loose item that lay on
+  -- target -- clearing.TARGET_TICKS -- for each tree or rock that stood on
   -- the footprint when the retry began, so a clearing that stays busy ends here)
   if not q.collision_clear_until then
     -- (+1: the first target's start renews the window too)
@@ -197,20 +193,17 @@ local function collision_stays(cid, c, q)
   spots.fail(q, "Cannot place (collision) " .. spot, cause)
 end
 
+-- The piece of the build `q` as piece_place takes it.
+local function spec_of(q)
+  return { name = q.entity, position = q.position, direction = q.direction, mirror = q.mirror, type = q.ug }
+end
+
 -- Whether the piece cannot be placed now (a collision): retried in place with its footprint
 -- cleared for 60 ticks -- longer while another companion on it makes room (make_room.lua) --, then
 -- collision_stays. True when the tick ends. Asked before the placing's own test (piece_place.put),
 -- because a passing thing on the footprint is no reason to fail a build.
 local function collides(cid, c, q, surf)
-  if
-    surf.can_place_entity {
-      name = q.entity,
-      position = q.position,
-      direction = q.direction,
-      force = c.entity.force,
-      mirror = q.mirror,
-    }
-  then
+  if piece_place.may_stand(c.entity, spec_of(q)) then
     return false
   end
   q.collision_retry_deadline = q.collision_retry_deadline or (game.tick + 60)
@@ -261,13 +254,7 @@ local function place(cid, c, q)
     job_release.release(cid, c.entity, "build")
     q.clear = nil
   end
-  local placed, err, cause = piece_place.put(c.entity, {
-    name = q.entity,
-    position = q.position,
-    direction = q.direction,
-    mirror = q.mirror,
-    type = q.ug,
-  }, q.item or q.entity, q.item_count or 1)
+  local placed, err, cause = piece_place.put(c.entity, spec_of(q), q.item or q.entity, q.item_count or 1)
   if not placed then
     spots.fail(q, err, cause)
     return
@@ -327,11 +314,9 @@ function M.tick(cid, q, c, surf, reach)
     log(string.format("[ai-companion] build queue: %s at (%.1f,%.1f) stands already, not taken: %s",
       q.entity, q.position.x, q.position.y, not_taken))
   end
-  spots.note_lain(surf, q)
   if closes_her_in(cid, c, q, reach) then
     return
   end
-  clearing.take_lying(c.entity, q.entity, q.position, q.direction)
   if collides(cid, c, q, surf) then
     return
   end

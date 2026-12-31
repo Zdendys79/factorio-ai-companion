@@ -396,6 +396,12 @@ function M.look_run(e)
   return M.run_speed(e) * M.LOOK_TICKS
 end
 
+-- Her body `e` as a fight's reckoning reads it, of that `health`: read only -- no call of the game takes it
+-- for a body --, and never kept.
+function M.with_health(e, health)
+  return setmetatable({ health = health }, { __index = e })
+end
+
 function M.sight_of(e, entity)
   local proto = entity.valid and prototypes.entity[entity.name]
   return proto and (proto.vision_distance or 0) + M.look_run(e) or nil

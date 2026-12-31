@@ -155,7 +155,7 @@ function M.forget(cid)
   local c = record and record.entity and record.entity.valid and record or nil
   local active = entry("active_step", cid)
   if active then
-    step_end.drop_step(cid, c, active, storage.tasks[active.task_id])
+    step_end.drop_step(cid, c, active, storage.tasks[active.task_id], "stopped")
   end
   stop_jobs(cid, c, {})
   drop_signs(cid, record)

@@ -26,6 +26,7 @@ local step_cause = require("commands.step_cause")
 local wait_log = require("commands.task_pool_wait_log")
 local Waits = require("commands.task_pool_ensure_waits")
 local parts_held = require("commands.parts_held")
+local SiteWay = require("commands.task_pool_site_way")
 
 local M = {}
 
@@ -300,7 +301,7 @@ local function leave_for_rank(cid, c, active, t)
     return false
   end
   note_stretch(cid, active, t)
-  common.drop_step(cid, c, active, t)
+  common.drop_step(cid, c, active, t, "turn")
   t.ctx.left_tick = game.tick
   log(string.format("[ai-companion] [TURN] #%d leaves the gather of task %d (rank %g) for a task that goes "
     .. "before it", cid, active.task_id, t.priority))
@@ -314,7 +315,7 @@ local function give_away(cid, c, active, t)
     return false
   end
   note_stretch(cid, active, t)
-  common.drop_step(cid, c, active, t)
+  common.drop_step(cid, c, active, t, "turn")
   -- (held out of the picks: else its full priority picked it again at once and the other step never
   -- started)
   task_book.park(t, WAIT_YIELD_TICKS)
@@ -408,6 +409,36 @@ local function rests_shortly(c, t)
   return game.tick < t.ctx.rest_until -- (a craft ahead of it whose result finds no room stands still)
 end
 
+-- Why: she need not stand beside a craft her queue makes while she walks. What: the step's own craft just
+-- begun left to her queue (task_pool_left_craft) and her walk to the build's site begun
+-- (task_pool_site_way), where nothing is left to be got.
+local function craft_on_the_way(cid, c, active, t)
+  local need = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+  if not SiteWay.set_out(cid, c, active, t, need.item) then
+    return
+  end
+  Gathered.finish(active, t, c.entity.get_main_inventory())
+  LeftCraft.leave(active.task_id, cid, c, need.item, queues.queued_of(c, need.item))
+end
+
+-- The step waits: her way to the site goes on meanwhile, else a short rest is stood out, else it may give her
+-- away (on_wait).
+local function wait_on(cid, c, active, t)
+  if not SiteWay.set_out(cid, c, active, t) and not rests_shortly(c, t) then
+    on_wait(cid, c, active, t)
+  end
+end
+
+-- What the step mines or crafts (`kind`) begun: it is the step's (task_pool_ensure_gathered).
+local function begin_making(cid, c, active, t, kind)
+  active.state, active.ensuring_kind = "ensuring", kind
+  local top = t.ctx.ensure_stack[#t.ctx.ensure_stack]
+  Gathered.start(active, top.item, c.entity.get_main_inventory())
+  if kind == "craft" then
+    craft_on_the_way(cid, c, active, t)
+  end
+end
+
 -- The next action of the step (task_pool_ensure_item), a raw item got ahead given up where it can be had no
 -- more now (task_pool_ensure_ahead).
 local function next_action(c, cid, t)
@@ -447,15 +478,9 @@ function M.act(cid, c, active, t, step)
     local why = string.format("%s (it would wait: %d short)", short.item, short.count)
     common.fail_step(cid, active, reason .. why, short)
   elseif kind == "wait" then
-    if not rests_shortly(c, t) then
-      on_wait(cid, c, active, t)
-    end
+    wait_on(cid, c, active, t)
   elseif kind == "gather" or kind == "craft" then
-    active.state = "ensuring"
-    active.ensuring_kind = kind
-    -- (what it mines or crafts is the step's: task_pool_ensure_gathered)
-    local top = t.ctx.ensure_stack[#t.ctx.ensure_stack]
-    Gathered.start(active, top.item, c.entity.get_main_inventory())
+    begin_making(cid, c, active, t, kind)
   elseif kind == "fetch" then
     -- a walk to the place holding the item (task_pool_fetch.lua)
     fetch.begin_walk(c, cid, active, t)
@@ -533,6 +558,10 @@ function M.poll(cid, c, active, t)
       active.state = "acting"
     else
       leave_craft(cid, c, active, t)
+    end
+  elseif kind == activity.SITE_WALK then
+    if not leave_for_rank(cid, c, active, t) then
+      SiteWay.poll(cid, c, active, t)
     end
   elseif kind == "fetch_walk" then
     fetch.poll(c, cid, active, t)

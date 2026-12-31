@@ -31,13 +31,21 @@
 --   first, and the way of each there ([cid] = its points): of the middle of the two farthest apart, the
 --   members' places and `places` ({x, y}) the one whose longest `way`(member, point) (its points, or nil) is
 --   the shortest; nil with none all of them have a way to;
--- - meet(cid): the point `cid`'s order meets at now, or nil.
+-- - meet(cid): the point `cid`'s order meets at now, or nil;
+-- - hold(order, cid, e, barred): the move of her body `e` while a group on its way bars the walk of a member
+--   to the gather point (`barred`: hers, now): all who are on that walk wait at one place out of its sight
+--   (before), never each where it came upon her; nil: nobody's is barred, no such place or only one on the
+--   walk, she is at the gather point out of its sight, or the base's defence, which looks itself for where
+--   its members meet (base_defence.follow).
 -- order.own_work = {[cid] = {does, tick}}; order.sets = {[cid] = tick}; order.turned: what their circles were
 -- turned for last (turn).
 local u = require("commands.init")
 local arms = require("commands.combat_arms")
 local dodge = require("commands.combat_dodge")
 local flight_way = require("commands.combat_flight")
+local ground = require("commands.combat_flight_ground")
+local gathering = require("commands.nest_gather")
+local arrival = require("commands.nest_arrival")
 local lures = require("commands.nest_lure")
 local home_way = require("commands.nest_way_home")
 local nearest = require("commands.nearest")
@@ -345,6 +353,68 @@ function M.before(order, members, places, way)
     end
   end
   return best, best_ways
+end
+
+-- Whether member `m` is at the gather point of `order`, out of the sight of every group that bars its `walk`.
+local function is_safe_there(order, m, walk)
+  return arrival.there(order, m.e) and not ground.group_at(m.e, m.e.position, walk)
+end
+
+-- The members of `order` on its `walk` now: none who fetches for it, fights, goes to a fight, flees, rests or
+-- is there already.
+local function walkers(order, walk)
+  local out = {}
+  for _, m in ipairs((standing(order))) do
+    local state = state_of(m.cid)
+    local walks_on = not (OUT[state] or state == "engage" or state == "defend")
+    if walks_on and storage.nest_clear[m.cid] == order and not is_safe_there(order, m, walk) then
+      out[#out + 1] = m
+    end
+  end
+  return out
+end
+
+-- The place where the `members` of `order` on its `walk` wait (hold): the one they are on their way to while
+-- each still has a way there, else a new one; or nil.
+local function hold_point(order, members, walk)
+  local function way(m, point)
+    return not flight_way.way_enters(m.e, { m.e.position, point }, walk) and { point } or nil
+  end
+  if #members < 2 then
+    return nil
+  elseif order.hold and ways_to(members, order.hold, way) then
+    return order.hold
+  end
+  return (M.before(order, members, {}, way))
+end
+
+-- Whether her body `e` waits at the place `hold`: there, or where her walk to it ended (hold.ends[cid]),
+-- given up too.
+local function waits_at(hold, cid, e)
+  hold.ends = hold.ends or {}
+  if arrival.ended_at(cid, hold) then
+    hold.ends[cid] = { x = e.position.x, y = e.position.y }
+  end
+  return u.distance(e.position, hold.ends[cid] or hold) <= u.ARRIVE
+end
+
+function M.hold(order, cid, e, barred)
+  if order.defends then
+    return nil
+  elseif barred then
+    order.barred = game.tick
+  elseif not order.barred or game.tick - order.barred > threat.LOOK_TICKS then
+    order.barred, order.hold = nil, nil
+    return nil
+  end
+  local walk = gathering.walk_of(order)
+  order.hold = hold_point(order, walkers(order, walk), walk)
+  if not order.hold or is_safe_there(order, { e = e }, walk) then
+    return nil
+  elseif waits_at(order.hold, cid, e) then
+    return { kind = "wait" }
+  end
+  return { walk = order.hold, kind = "to the others" }
 end
 
 function M.meet(cid)

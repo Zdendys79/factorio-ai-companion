@@ -41,6 +41,9 @@ M.JOB_BOOKS = {
 -- a queue entry's states after its job ended
 local ENDED = { done = true, failed = true }
 
+-- what an ensure_item step does while she walks to its build's site (commands/task_pool_site_way.lua)
+M.SITE_WALK = "site_walk"
+
 -- a gap longer than this between two samples of a companion (her entity was invalid --
 -- dead, respawning -- so she was not sampled) is credited to neither side
 local MAX_CREDIT_TICKS = 60
@@ -51,7 +54,8 @@ local MAX_STEP_TILES = 3
 function M.init()
   -- storage.activity[cid] = {busy = ticks, idle = ticks, craft_only = ticks (a part of
   -- busy), fight = ticks, together = ticks, last = tick of the last sample, walked = tiles,
-  -- walked_for = {[purpose] = tiles} (what_for),
+  -- walked_for = {[purpose] = tiles} (what_for), pieces = pieces she put down (M.put_down),
+  -- cut_short = {[why] = {ticks, tiles}}, her walks ended before their place (M.cut_short),
   -- x, y = her last position}
   storage.activity = storage.activity or {}
 end
@@ -130,8 +134,11 @@ end
 
 -- What the step `step` of the task `t` has her walk for: its kind and type, a build's item with it -- the
 -- ways for a build's items are her longest, and only the item tells which store or line shortens them.
-local function step_purpose(t, step)
+local function step_purpose(active, t, step)
   local purpose = t.kind .. "/" .. step.type
+  if active.ensuring_kind == M.SITE_WALK then
+    return t.kind .. "/" .. M.SITE_WALK
+  end
   local stack = step.type == "ensure_item" and t.ctx and t.ctx.ensure_stack
   local need = stack and stack[#stack]
   return need and purpose .. ":" .. need.item or purpose
@@ -146,7 +153,7 @@ local function what_for(cid)
   local active = storage.active_step and storage.active_step[cid]
   local t = active and storage.tasks and storage.tasks[active.task_id]
   local step = t and t.steps[t.cursor]
-  return step and step_purpose(t, step) or "off the pool"
+  return step and step_purpose(active, t, step) or "off the pool"
 end
 
 -- Add the tiles she walked (her moves between samples up to MAX_STEP_TILES), in all and by purpose.
@@ -230,10 +237,42 @@ function M.walked(cid)
   return rec and rec.walked or 0
 end
 
+-- Companion `cid` put a piece down.
+function M.put_down(cid)
+  local rec = storage.activity and storage.activity[cid]
+  if rec then
+    rec.pieces = (rec.pieces or 0) + 1
+  end
+end
+
+-- Why: a walk ended before its place is time nothing came of, and no step of the task journal tells it.
+-- What: her walk since the tick `since`, `walked_from` tiles walked then, ended for `why`.
+function M.cut_short(cid, why, since, walked_from)
+  local rec = storage.activity and storage.activity[cid]
+  if not rec then
+    return
+  end
+  rec.cut_short = rec.cut_short or {}
+  local sum = rec.cut_short[why] or { ticks = 0, tiles = 0 }
+  sum.ticks = sum.ticks + math.max(0, game.tick - since)
+  sum.tiles = sum.tiles + math.max(0, (rec.walked or 0) - (walked_from or 0))
+  rec.cut_short[why] = sum
+end
+
+-- The walks cut short of the record `rec` for a reply, tiles in whole numbers.
+local function cut_short_of(rec)
+  local out = {}
+  for why, sum in pairs(rec.cut_short or {}) do
+    out[why] = { ticks = sum.ticks, tiles = math.floor(sum.tiles) }
+  end
+  return out
+end
+
 -- The companion's counters for a reply.
 -- @param cid number
 -- @return table|nil {busy, idle, craft_only, crafts (her queue made something), fight, together = ticks,
---   walked = tiles, walked_for = {purpose = tiles}}, nil before her first sample
+--   walked = tiles, walked_for = {purpose = tiles}, pieces, cut_short = {why = {ticks, tiles}}}, nil before
+--   her first sample
 function M.counters(cid)
   local rec = storage.activity and storage.activity[cid]
   if not rec then
@@ -252,6 +291,8 @@ function M.counters(cid)
     together = rec.together or 0,
     walked = math.floor(rec.walked or 0),
     walked_for = walked_for,
+    pieces = rec.pieces or 0,
+    cut_short = cut_short_of(rec),
   }
 end
 

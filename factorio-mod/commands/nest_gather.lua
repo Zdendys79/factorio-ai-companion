@@ -44,7 +44,7 @@
 --   move(cid, e, order)                -- a member's move along her way (planned anew at any look
 --                                        it enters a keep-off that bars her walk -- order.walk, else
 --                                        the gather walk --, a gather walk standing while a group on
---                                        its way is on it; a route the
+--                                        its way is on it, `barred` told where it walks; a route the
 --                                        pathfinder gives into a danger walked round; a waypoint
 --                                        reached at the spot the walker moved it to), or nil, why
 --                                        (a walk to it given up: nest_arrival.ended_at -- the
@@ -453,8 +453,8 @@ end
 -- anew (member_way) once it enters a keep-off that bars her walk (walk_of: combat_flight.bars) --
 -- a group booked on it meanwhile, or one on its way that came onto it: the one place every walk
 -- of an order looks at it, every look. With no way round a group on its way, a gather walk waits
--- for it (`true` second: a wait too long is the order's standstill, planned anew); nil and why when no way
--- is left.
+-- for it (that group second: a wait too long is the order's standstill, planned anew); nil and why when no
+-- way is left.
 local function way_now(cid, e, order)
   order.ways = order.ways or {}
   order.ways[cid] = order.ways[cid] or { order.gather }
@@ -474,7 +474,7 @@ local function way_now(cid, e, order)
     order.ways[cid] = fresh
     return fresh
   elseif rec.passing and walk.purpose == "gather" then
-    return points, true
+    return points, rec.on
   end
   return nil, why
 end
@@ -487,7 +487,7 @@ function M.move(cid, e, order)
   if not planned then
     return nil, waits, true
   elseif waits then
-    return {} -- (she stands until the group on its way is off it)
+    return { barred = waits.heading ~= nil } -- (until it is off her way: nest_together.hold)
   end
   local points = planned
   local goal = #points > 1 and points[1] or order.gather

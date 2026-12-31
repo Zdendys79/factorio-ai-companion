@@ -14,9 +14,10 @@
 --   cornered(rec, e, group, kit, nums) -- whether units that outrun her, once she fled the fight,
 --                                       are fought (stands_ground; combat_loop's decide)
 --   foes(cid, e, group, nums) -- what of the look's `group` her fight now is with, a read of its own
---                                       with the look's answers (threat, saves, beside), or nil: what is
---                                       upon her (threat_course.upon) and the units that join its fight
---                                       (combat_threat.joined); a clearing's member fights the whole of it
+--                                       with the look's answers (threat, saves, beside, comers), or nil:
+--                                       what is upon her (threat_course.upon) and the units that join its
+--                                       fight (combat_threat.joined); a clearing's member fights
+--                                       the whole of it
 --   fallen(units)                    -- how many of the entities `units` (a flight's, a look's) are dead
 --   judged(cid, rec, e, group, kit, nums) -- whether she fights `group`, its seconds and why:
 --                                       "killable" alone, else taken's reason; false with none
@@ -159,6 +160,7 @@ function M.foes(cid, e, group, nums)
   end
   foes.worms, foes.spawners = group.worms, group.spawners
   foes.threat, foes.saves, foes.beside = group.threat, group.saves, group.beside
+  foes.comers = group.comers
   return foes
 end
 
@@ -375,7 +377,7 @@ function M.stays(cid, rec, e, group, kit, nums, refuge, held)
 end
 
 function M.sets_stand(cid, e, group, kit, nums, alone)
-  if nest_clear.camp_members(cid, group) or (not alone and stand.party(cid, e, group)) then
+  if nest_clear.camp_members(cid, group) or (not alone and stand.party(cid, group)) then
     stand.ready(cid, e, group, kit, nums, flight_way.STAND)
   end
 end

@@ -11,6 +11,7 @@
 --                  build it started stop
 --   release     -- what the step has her hands and feet do stops, the step itself goes on
 --   end_gather  -- her hand gather ended: its mining, its own walk
+local activity = require("commands.activity")
 local ledger = require("commands.task_pool_ledger")
 local job_release = require("commands.job_release")
 local queues = require("commands.queues")
@@ -73,8 +74,16 @@ end
 
 -- The active step dropped halfway: what it left running stops and the active step is released.
 -- `c` is nil when the companion is gone (only her queues are left to end), `t` when its task is.
--- A craft queue a step started ends by itself.
-function M.drop_step(cid, c, active, t)
+-- A craft queue a step started ends by itself. `why`: what ended it, in a word, for the count of the walks
+-- that led nowhere (activity.cut_short).
+function M.drop_step(cid, c, active, t, why)
+  -- (dropped before by who fails it now: counted once)
+  local standing = storage.active_step[cid] == active
+  if standing and active.state == "walking" then
+    activity.cut_short(cid, why, active.step_start_tick, active.step_start_walked)
+  elseif standing and active.state == "ensuring" and active.ensuring_kind == activity.SITE_WALK then
+    activity.cut_short(cid, why, active.site_start_tick, active.site_start_walked)
+  end
   M.release(cid, c)
   if active.state == "ensuring" and active.ensuring_kind == "gather" then
     M.end_gather(cid, c)
@@ -88,7 +97,7 @@ end
 -- The step of `active` failed with `why`, in words, and its `cause` in fields (step_cause.lua; nil:
 -- none known): dropped, then the task's own failure handling (ledger.step_failed).
 function M.fail_step(cid, active, why, cause)
-  M.drop_step(cid, { entity = u.body(cid) }, active, storage.tasks[active.task_id])
+  M.drop_step(cid, { entity = u.body(cid) }, active, storage.tasks[active.task_id], "failed")
   ledger.step_failed(active.task_id, why, active.step_start_tick, active.step_start_walked, cause)
 end
 

@@ -4,15 +4,19 @@
 -- Why: every executor that puts a building down -- the build queue, the lay, the belt swap, a
 -- fight's turret, the direct command -- owes the same things: never on a spot the game refuses a
 -- player, never a building for nothing (no cheating), never an item lost over a refusal, and the
--- mod's own map told, because a create_entity raises no event.
+-- mod's own map told, because a create_entity raises no event. A player builds over loose items and has them:
+-- so does she, for the engine leaves them under a piece a script makes.
 -- What:
 -- - put(char, spec, item, count): the piece stands and its items are gone, or nothing stands and
 --   she holds what she held, the reason and its cause with it;
+-- - may_stand(char, spec): whether the ground takes the piece there now (clearable.fits);
 -- - put_back(char, spec, item, count): the same for a building of hers taken off that spot this very
 --   tick: the ground is not asked, because what refuses its successor there would refuse it too, and
 --   the plant would lose what it had;
 -- - take(char, item, count), create(char, args), hand_back(char, item, count): the parts of that promise,
---   for the one placement the engine does in its own way (task_pool_replace.lua: a fast replace);
+--   for the one placement the engine does in its own way (task_pool_replace.lua: a fast replace); every
+--   piece is made by create, which takes the loose items under it into her inventory in the same tick and
+--   lays what has no room beside the piece, as the game does it for a player;
 -- - refused_spot(char, name, position, direction): what stands where a piece is refused, in words and
 --   as the refusal's cause (step_cause.lua).
 -- The build area's bound (build_area.lua) is not asked here: the scout's chest, the rails and a
@@ -20,7 +24,9 @@
 local u = require("commands.init")
 local faults = require("commands.faults")
 local base_map = require("commands.base_map")
+local clearable = require("commands.clearable")
 local give_back = require("commands.give_back")
+local ground_pick = require("commands.ground_pick")
 local body_collision = require("commands.body_collision")
 local step_cause = require("commands.step_cause")
 
@@ -86,6 +92,17 @@ local function body_on(around, hers)
   return nil
 end
 
+-- What the character `char` builds as of `spec`, for the game's check.
+local function ask_of(char, spec)
+  return {
+    name = spec.name,
+    position = spec.position,
+    direction = spec.direction,
+    mirror = spec.mirror,
+    force = char.force,
+  }
+end
+
 -- The refused spot in words -- the piece, its place, the tile, whether her body lies on it and what
 -- stands there (a tile alone may refuse it: water, the map's edge) -- and its cause.
 function M.refused_spot(char, name, position, direction)
@@ -123,11 +140,34 @@ function M.take(char, item, count)
     step_cause.short(item, count - got)
 end
 
+function M.may_stand(char, spec)
+  return clearable.fits(char.surface, ask_of(char, spec))
+end
+
+-- The loose items under the standing `piece` in her inventory, told; what has no room there laid beside it.
+local function take_from_under(char, piece)
+  local at, taken, beside = piece.position, 0, 0
+  for _, item in ipairs(clearable.under(char.surface, piece)) do
+    local moved, gone = ground_pick.take(char.get_main_inventory(), item)
+    taken = taken + moved
+    if not gone then
+      beside = beside + item.stack.count
+      give_back.give(char, item.stack, at, "piece_place")
+      item.destroy()
+    end
+  end
+  if taken + beside > 0 then
+    local text = "[ai-companion] %s at (%.1f,%.1f) set down over %d loose item(s): %d hers, %d laid beside it"
+    log(string.format(text, piece.name, at.x, at.y, taken + beside, taken, beside))
+  end
+end
+
 -- The entity the engine makes of `args` (create_entity's), or nil, why -- its own error, else what stands
 -- at the place -- and the cause in fields (nil: none known).
 function M.create(char, args)
   local ok, piece = faults.try("piece_place", "create_entity " .. args.name, char.surface.create_entity, args)
   if ok and piece and piece.valid then
+    take_from_under(char, piece)
     return piece, nil, nil
   end
   local failed = "the " .. args.name .. " was not built: "
@@ -184,14 +224,7 @@ end
 -- @param count number how many of it one placement takes
 -- @return LuaEntity|nil, string|nil, table|nil the piece standing, or nil, why and its cause
 function M.put(char, spec, item, count)
-  local free = char.surface.can_place_entity {
-    name = spec.name,
-    position = spec.position,
-    direction = spec.direction,
-    mirror = spec.mirror,
-    force = char.force,
-  }
-  if not free then
+  if not M.may_stand(char, spec) then
     local spot, cause = M.refused_spot(char, spec.name, spec.position, spec.direction)
     return nil, "Cannot place " .. spot, cause
   end

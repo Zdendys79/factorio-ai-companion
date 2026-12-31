@@ -5,7 +5,7 @@
 -- answer to an attack: both carry their gun, ammo and armour before the first nest; magazines are
 -- made steadily, from the first iron on (two pistols with 6 magazines beat about 17 small
 -- biters, two submachine guns with 10 about 31 -- the first waves' size). Her gear waits for the
--- force's first research by labs (P23: power, the lab and 'automation' first) unless a threat is
+-- force's first research by labs (P23: power, the lab and its packs first) unless a threat is
 -- in sight.
 -- What: magazines(c, full) --
 -- - none on a peaceful surface;
@@ -85,16 +85,6 @@ local function threat_in_sight(e)
       ~= nil
 end
 
--- Whether the force has researched a technology by labs (one with unit ingredients).
-local function researched(force)
-  for _, tech in pairs(force.technologies) do
-    if tech.researched and #tech.research_unit_ingredients > 0 then
-      return true
-    end
-  end
-  return false
-end
-
 -- Whether the base was attacked: the attack book holds an attack.
 local function base_attacked()
   return storage.attack_book ~= nil and #(storage.attack_book.order or {}) > 0
@@ -137,7 +127,7 @@ local function arms_level(c, full)
   end
   local book = book_of()
   local now = threat_in_sight(e)
-  book.researched = book.researched or researched(e.force)
+  book.researched = book.researched or Kept.researched(e.force)
   book.met[e.unit_number] = book.met[e.unit_number] or now or base_attacked()
   return (now or armed(c)) and full or 0
 end

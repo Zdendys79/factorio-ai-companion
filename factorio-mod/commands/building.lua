@@ -55,12 +55,7 @@ commands.add_command("fac_building_can_place", nil, function(cmd)
       u.json_response({ id = id, can_place = false, reason = refusal })
       return
     end
-    local can = c.entity.surface.can_place_entity {
-      name = name,
-      position = pos,
-      direction = dir,
-      force = c.entity.force,
-    }
+    local can = piece_place.may_stand(c.entity, { name = name, position = pos, direction = dir })
     u.json_response({ id = id, can_place = can, entity = name })
   end)
 end)
@@ -68,8 +63,8 @@ end)
 -- Why the footprint at `pos` is no site for `name` of hers: her own body on it, or outside the
 -- build area; nil when it is one (piece_place.put asks whether the ground is free).
 local function site_refusal(c, name, pos, dir)
-  -- A direct placement builds only where the footprint is free: trees, rocks and lying
-  -- items are cleared by her own hands in real time (commands/clearing.lua, through the
+  -- A direct placement builds only where the footprint is free: trees and rocks
+  -- are cleared by her own hands in real time (commands/clearing.lua, through the
   -- task pool's place step), never from afar here. Her own body on the
   -- footprint is refused: the caller (which walked here) stands off it first.
   local proto = prototypes.entity[name]

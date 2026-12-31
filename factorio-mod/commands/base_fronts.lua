@@ -24,7 +24,7 @@
 -- stands: it has a front (unseen = true) at each working building nearest some ground nobody saw beside the
 -- polluted one, that beside the most pollution first, until that ground is seen; the controller asks turrets
 -- for one of them at a time (factorio-ai unseen_side.py).
--- None before the first research from packs (AFTER): the opening's plates
+-- None before the first research from packs (arms_kept.researched): the opening's plates
 -- and hands go into that, her look alone into the nest. The base's turrets are no side: a group would
 -- move its own side outward;
 -- - nearest(surface, p) -> the side of the base toward the seen spawner nearest `p`, {x, y, turrets} (the
@@ -53,8 +53,6 @@ local nest_waves = require("commands.nest_waves")
 local pollution_wave = require("commands.pollution_wave")
 
 local M = {}
-
-local AFTER = "automation" -- the research that ends the opening
 
 -- What works for the base, by its type: its edge, as the principle checker's rim has it (factorio-ai
 -- principle_check_read.RIM_LUA).
@@ -209,7 +207,7 @@ end
 -- The fronts of the nest nobody saw that absorbs the pollution added to `fronts` (module header).
 local function add_unseen(fronts, surface)
   local told, holes = {}, pollution_wave.clouded(surface, CENTRE)
-  if not (holes[1] and game.forces.player.technologies[AFTER].researched) then
+  if not (holes[1] and arms_kept.researched(game.forces.player)) then
     return
   end
   local sources = {}

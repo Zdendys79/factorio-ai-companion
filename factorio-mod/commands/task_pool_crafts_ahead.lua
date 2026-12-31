@@ -27,14 +27,18 @@ local QUEUE_TICKS = 1800
 -- while the step waits for its own craft the run is looked at again after this
 local LOOK_TICKS = 60
 
--- Whether `item` is crafted by her hands now: nothing but her hands gives it.
-local function by_hand(c, item)
+-- Whether her hands can craft `item` and no place holds any.
+local function hands_alone(c, item)
   local unlocked = c.entity.force.recipes[item]
   return Claims.hand_recipe(item) ~= nil
     and unlocked ~= nil
     and unlocked.enabled
-    and Policy.reason(item) == "free"
     and Fetch.held_in_places(c, item) == 0
+end
+
+-- Whether `item` is crafted by her hands now: nothing but her hands gives it, and freely.
+local function by_hand(c, item)
+  return Policy.reason(item) == "free" and hands_alone(c, item)
 end
 
 -- The items `lack` of `item` is crafted of, item -> what she holds of it now, or nil where the craft is not
@@ -116,6 +120,39 @@ local function may_look(c, task_id, t)
     end
   end
   return c.entity.crafting_queue_size == 0 or LeftCraft.under_way(task_id)
+end
+
+-- Why: with nothing left to fetch she need not stand where she got it until it is crafted
+-- (task_pool_site_way). What: whether all that the plain gathers of the build `t` from its cursor on ask for
+-- is in her hands, in her queue for `t` (`making`: the item of the step's own craft that still runs there,
+-- nil: none), or made by her hands alone of what is; false where the step at the cursor is no such gather.
+function M.at_hand(c, t, making)
+  local asked = Ahead.wanted(t)
+  if #asked == 0 then
+    return false
+  end
+  local held = Held.counter(c, c.entity.get_main_inventory(), t, t.ctx.ensure_stack[1])
+  local _, yield = Claims.hand_recipe(making or "")
+  local function has(item)
+    local queued = item == making and yield and crafting_queue.queued_of(c, item) * yield or 0
+    return math.max(0, held(item)) + LeftCraft.coming(t, item) + queued
+  end
+  local wants = {}
+  for _, want in ipairs(asked) do
+    local item, count = next(want)
+    if has(item) < count then
+      wants[#wants + 1] = { [item] = count }
+    end
+  end
+  local claims, lacks = Claims.of_free(wants, has)
+  for item, claimed in pairs(claims) do
+    -- (she has no more of it than is asked for: the rest, if any, is made by hand)
+    local short = Claims.hand_recipe(item) and claimed >= has(item)
+    if short and (Policy.reason(item) == "waits" or not hands_alone(c, item)) then
+      return false
+    end
+  end
+  return next(lacks) == nil
 end
 
 -- The crafts of the run of the build `t` queued as far as they can be (module header).

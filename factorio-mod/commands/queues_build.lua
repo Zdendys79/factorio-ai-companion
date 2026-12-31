@@ -229,12 +229,12 @@ local function step_end(cid, near)
 end
 
 -- STEPPING_AWAY: she walks off the build's footprint, until her body is spots.STEP_CLEAR off it on a spot
--- she may stop on (from a belt beside it the walk to a better spot led her over the footprint again) and,
--- sent to where she reaches what lay on it, in that reach, her walk ended or its deadline passed; then the
--- placement is tried afresh from there: no walk leads back over it.
+-- she may stop on (from a belt beside it the walk to a better spot led her over the footprint again), her
+-- walk ended or its deadline passed; then the placement is tried afresh from there: no walk leads back over
+-- it.
 local function stepping_away(cid, q, c, _surf, reach)
   local near = body_collision.blocks(c.entity, q.entity, q.position, q.direction, spots.STEP_CLEAR)
-  local on = near or spots.steps_on_for_lain(q, c.entity.position) or not stand_spot.may_stop(c.entity)
+  local on = near or not stand_spot.may_stop(c.entity)
   if on and steps_aside(cid, q) then
     return
   end
@@ -331,21 +331,20 @@ end
 
 -- CLEARING: remove trees/rocks from build footprint
 local function clearing_state(cid, q, c, surf)
-  -- she clears the footprint herself (commands/clearing.lua: walks to each tree, rock
-  -- or loose item, stands within reach and mines it in real time -- Zdendys: the
+  -- she clears the footprint herself (commands/clearing.lua: walks to each tree or rock,
+  -- stands within reach and mines it in real time -- Zdendys: the
   -- trees were removed from afar without her moving: cheating)
   q.clear_skip = q.clear_skip or {} -- (what she gave up on stays given up)
   if not q.clear then
     q.clear = { skip = q.clear_skip }
     -- (the step-offs a clearing that walked her onto the footprint may cost without
-    -- counting: one for each tree, rock or loose item on it at the build's first
+    -- counting: one for each tree or rock on it at the build's first
     -- clearing -- each is cleared or given up once)
     q.free_step_offs = q.free_step_offs or clearing.count_on(surf, q.entity, q.position, q.direction)
   end
   if q.clear.target then
     q.clear_worked = true
   end
-  spots.note_lain(surf, q)
   if clearing.step(cid, c, q.clear, q.entity, q.position, q.direction) == "busy" then
     -- (she is making room in her inventory for what she mines: a wait the clearing
     -- itself bounds -- clearing.ROOM_TICKS -- not a stall for the stale backstop)

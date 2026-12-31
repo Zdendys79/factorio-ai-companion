@@ -12,6 +12,8 @@
 --   each keeps what she must when the pack goes for her (commands/combat_pair_cost.lua): her reserve, or --
 --   `life`: the fight costs the one it is at less than her flight does (dearer) -- her life;
 -- - beside(caller, helper, group): the same with the two side by side from the first shot on;
+-- - in_time(caller, helpers, group, seconds): her party in the fight with `group`: she, and those of
+--   `helpers` whose guns reach it within `seconds` (arrival), the soonest first, each with her `run` there;
 -- - dearer(member, group, damage): whether a flight of `member` from `group` costs her more than `damage`:
 --   its units see her and outrun her and no armed turret of ours is in her flight's reach, or their bites on
 --   the rest of her way there, once they caught her, come to more;
@@ -197,6 +199,24 @@ function M.winner(caller, helpers, group)
     end
   end
   return nil
+end
+
+function M.in_time(caller, helpers, group, seconds)
+  local party = { caller }
+  for _, helper in ipairs(helpers) do
+    helper.run = arrival(helper, caller, group)
+    if helper.run and helper.run <= seconds then
+      party[#party + 1] = helper
+    end
+  end
+  caller.run = 0
+  table.sort(party, function(a, b)
+    if a == caller or b == caller then
+      return a == caller and b ~= caller
+    end
+    return a.run < b.run or (a.run == b.run and a.cid < b.cid)
+  end)
+  return party
 end
 
 function M.beside(caller, helper, group)
