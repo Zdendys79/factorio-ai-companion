@@ -15,7 +15,7 @@
 --                              with no consumer: nobody's, so it may be taken from.
 --              (a store has no `at`)
 --
--- storage.chest_roles[unit_number] = {entity, role, item, at, fed}. A chest with a role is
+-- storage.chest_roles[unit_number] = {entity, role, item, at, fed, most}. A chest with a role is
 -- judged by it for its item (another item by the old rule), not by the inserters round
 -- it: a store and a central surplus chest give everything (even with an inserter taking
 -- from them -- the old rule read such a chest as giving nothing) and are stores; a
@@ -28,6 +28,8 @@
 -- mall: before the mall's circuit chain holds, a fed side chest fills its loop without limits.
 -- Once given it is the chest's, as its role is: a chest replaced in place, put back or built
 -- again after an attack takes it over (words_of, apply).
+-- `most` (a count or nil) is what a bulk material's store may hold while its belt leads on past it
+-- to a machine that takes the item (set_passing); nil at a belt's end: no limit.
 --
 -- /fac_chest_role <x> <y> <store|surplus|none> [item] [at] -- set (or clear) the role
 --   of the chest at (x, y) -> {role, kind, item, at, unit} or {error}
@@ -35,6 +37,11 @@
 --   next growth's need, factorio-ai store_size_ops; game rule 74, P9: "every building the next
 --   growth needs gets a store sized to that growth"), 0 back to BUFFER_SLOTS
 --   -> {item, count, slots, stores} or {error}
+-- /fac_passing_stores <json [{x, y, count}, ...]> -- the stores the belt leads on past to a machine
+--   that takes their item, the whole list each time: a bulk material's holds `count` pieces there
+--   (never under BUFFER_SLOTS), and one no longer named has no limit again (factorio-ai
+--   passing_stores.py; P9: a store takes only what the consumers leave)
+--   -> {stores, changed, missing} or {error}
 local u = require("commands.init")
 local base_map = require("commands.base_map")
 local links = require("commands.machine_links")
@@ -87,6 +94,12 @@ local function store_count(item)
   return n
 end
 
+-- The slots `count` pieces of `item` take in a store, never fewer than BUFFER_SLOTS.
+local function slots_for(item, count)
+  local proto = prototypes.item[item]
+  return math.max(M.BUFFER_SLOTS, math.ceil(count / (proto and proto.stack_size or 1)))
+end
+
 -- The slots a store of `item` may fill: its share of the target (the target split across the
 -- item's stores) at the item's stack size, never fewer than BUFFER_SLOTS; nil for a bulk material
 -- (no bar, whatever fills the store: P9).
@@ -94,11 +107,7 @@ function M.store_slots(item)
   if M.BULK[item] then
     return nil
   end
-  local want = targets()[item] or 0
-  local proto = prototypes.item[item]
-  local stack = proto and proto.stack_size or 1
-  local share = want / math.max(store_count(item), 1)
-  return math.max(M.BUFFER_SLOTS, math.ceil(share / stack))
+  return slots_for(item, (targets()[item] or 0) / math.max(store_count(item), 1))
 end
 
 -- The role entry of the chest with the unit number `unit`, or nil: none, or the chest is gone.
@@ -184,18 +193,19 @@ local function giving(r)
   return GIVING[r.role] or (r.role == "surplus" and r.at == "central")
 end
 
--- The bar of a store chest of `item`: a store is a BUFFER between a production and its
+-- The bar of the store of the role entry `r`: a store is a BUFFER between a production and its
 -- consumption (Zdendys: furnace > chest > belt, where she takes what her production needs),
 -- not a warehouse -- its slots limited (store_slots: BUFFER_SLOTS, or what the next growth
 -- takes), so a surplus nobody consumes backs the production up (a signal) instead of piling up
--- tons; a bulk material's store (BULK) has no limit (a bar an earlier rule left is lifted), nor
--- has a store whose target is the whole chest or more.
-local function store_bar(chest, item)
-  local inv = chest.get_inventory(defines.inventory.chest)
+-- tons; a bulk material's store (BULK) has no limit (a bar an earlier rule left is lifted) but
+-- while a machine further along its belt takes the item (`most`): unlimited there, it takes for good
+-- what that machine lacks. Nor has a store whose limit is the whole chest or more.
+local function store_bar(r)
+  local inv = r.entity.get_inventory(defines.inventory.chest)
   if not inv then
     return
   end
-  local slots = M.store_slots(item)
+  local slots = M.store_slots(r.item) or (r.most and slots_for(r.item, r.most))
   if slots and #inv > slots then
     inv.set_bar(slots + 1)
   else
@@ -222,9 +232,35 @@ end
 function M.rebar(item)
   for _, r in pairs(book()) do
     if GIVING[r.role] and r.item == item and r.entity and r.entity.valid then
-      store_bar(r.entity, item)
+      store_bar(r)
     end
   end
+end
+
+-- The stores `list` ([{x, y, count}]) names hold `count` pieces of their item while a machine further
+-- along their belt takes it, every other store has no such limit (module header): the whole list
+-- each time, so nothing is left over from a belt that ends at its store again. Returns the reply
+-- table; `missing`: the places with no store.
+function M.set_passing(surface, list)
+  local most, missing = {}, 0
+  for _, row in ipairs(list) do
+    local chest = base_map.chest_at(surface, { x = row.x, y = row.y })
+    local r = chest and M.get(chest)
+    if r and GIVING[r.role] then
+      most[chest.unit_number] = row.count
+    else
+      missing = missing + 1
+    end
+  end
+  local changed = 0
+  for unit, r in pairs(book()) do
+    if GIVING[r.role] and r.entity and r.entity.valid and r.most ~= most[unit] then
+      r.most = most[unit]
+      store_bar(r)
+      changed = changed + 1
+    end
+  end
+  return { stores = #list - missing, changed = changed, missing = missing }
 end
 
 -- on_configuration_changed: every store's bar set again by the rule of the version loaded (its slots
@@ -234,7 +270,7 @@ function M.reapply_store_bars()
   for unit, r in pairs(storage.chest_roles or {}) do
     if r.entity and r.entity.valid then
       if GIVING[r.role] then
-        store_bar(r.entity, r.item)
+        store_bar(r)
       end
     else
       storage.chest_roles[unit] = nil
@@ -261,7 +297,7 @@ function M.role_error(role, item, at)
 end
 
 -- Set `chest`'s role (`role` nil clears it); `at` for a surplus chest. The same role set again keeps
--- its feed mark, another one starts without. Returns the entry or nil, error.
+-- its feed mark and its limit, another one starts without. Returns the entry or nil, error.
 function M.set(chest, role, item, at)
   if not (chest and chest.valid and chest.unit_number) then
     return nil, "no chest"
@@ -286,6 +322,7 @@ function M.set(chest, role, item, at)
     item = item,
     at = at,
     fed = same and before.fed or nil,
+    most = same and before.most or nil,
   }
   if GIVING[role] then
     M.rebar(item)
@@ -452,6 +489,22 @@ commands.add_command("fac_store_target", nil, function(cmd)
     local args = u.parse_args("^(%S+)%s+(%d+)$", cmd.parameter)
     local r, err = M.set_target(args[1], tonumber(args[2]))
     u.json_response(r or { error = err })
+  end)
+end)
+
+commands.add_command("fac_passing_stores", nil, function(cmd)
+  u.safe_command(function()
+    local list = u.json_param(cmd.parameter, "passing stores")
+    if not list then
+      return
+    end
+    for _, row in ipairs(list) do
+      if not (tonumber(row.x) and tonumber(row.y) and tonumber(row.count)) then
+        u.json_response({ error = "a store needs x, y and count" })
+        return
+      end
+    end
+    u.json_response(M.set_passing(game.surfaces[1], list))
   end)
 end)
 

@@ -72,7 +72,7 @@ end
 -- obstacle_ahead for her walk's clearing (q.clear_skip passed over), but only an obstacle
 -- whose yield her inventory takes: with it full one never comes down (the engine keeps
 -- mining it, felling.MINE_TICKS lost) -- such an obstacle is skipped for this walk at
--- once (logged), the walk goes round it, and a slot is asked for (upkeep_room.lua: her
+-- once (logged), the walk goes round it, and the slots it takes are asked for (upkeep_room.lua: her
 -- surplus scan puts away what she holds most of) so the next walk clears its way.
 function M.minable_ahead(e, q, list, from, toward, within)
   local inv = e.get_main_inventory()
@@ -83,7 +83,7 @@ function M.minable_ahead(e, q, list, from, toward, within)
     end
     q.clear_skip = q.clear_skip or {}
     q.clear_skip[queues_core.tile_key(o.position)] = true
-    Room.request_of(e, 1, WALK_ROOM_TICKS, "a walk's obstacle")
+    Room.request_of(e, Room.slots_for(inv, o), WALK_ROOM_TICKS, "a walk's obstacle")
     u.log_error(
       string.format(
         "walk: %s at (%.1f,%.1f) not mined -- the inventory of companion %s takes nothing of it; passed",

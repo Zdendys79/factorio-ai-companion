@@ -19,6 +19,12 @@ local Held = require("commands.task_pool_ensure_held")
 
 local M = {}
 
+-- A stock's top-up of `item` ended for `why` (Gathered.top_up_over), told in the words of a stock or in
+-- `other` of its own.
+local function top_up_over(t, item, why, other, cause)
+  return Gathered.top_up_over(t, item, other or (M.STOCK_REASON .. item .. " (" .. why .. ")"), cause)
+end
+
 -- Why: a task whose first steps get what its later ones place, feed or load needs nobody to gather for it.
 -- What: the missing ingredients of an item first, down its recipe tree (ctx.ensure_stack: the needs still
 -- open, the deepest on top; an item already below it is a recipe loop and fails): a raw resource taken or
@@ -148,7 +154,7 @@ local function raw_without_store(c, cid, t, need, deficit, barred, cause)
   -- alone: never mined, no drill awaited, no shortage reported; P3: by hand she mines only what
   -- a task needs, never to stock her inventory)
   if need.stock then
-    return nil, barred or (M.STOCK_REASON .. need.item .. " (no store holds it)"), cause
+    return top_up_over(t, need.item, "no store holds it", barred, cause)
   end
   if Stores.can_be_had(cid, c, need.item) then
     return Waits.raw_drill_wait(cid, t, need, deficit)
@@ -295,7 +301,7 @@ local function ensure_smelted(c, t, need, held)
   -- (stock: her own stock's top-up awaits no furnace -- the wait would hold her for a part made
   -- ahead, P8)
   if need.stock then
-    return nil, M.STOCK_REASON .. need.item .. " (no place holds it; no furnace awaited)"
+    return top_up_over(t, need.item, "no place holds it; no furnace awaited")
   end
   -- (arms: any wait of it fails at once with its shortfall named -- task_pool_ensure_step.act --,
   -- a message its controller reads)
@@ -382,9 +388,9 @@ local function short_ingredient(held, recipe, craft_count, need)
 end
 
 -- The crafts to start and the deeper need to push first (a short ingredient); a stock need's by
--- her surplus (stock_surplus.plan): "satisfied" once it made some and its surplus makes no more,
--- the failure when it makes none. Returns crafts, push, kind, err.
-local function plan_craft(c, cid, need, held, recipe, craft_count)
+-- her surplus (stock_surplus.plan): "satisfied" once the step got some and its surplus makes no more,
+-- the failure when it got none. Returns crafts, push, kind, err.
+local function plan_craft(c, cid, t, need, held, recipe, craft_count)
   if not need.stock then
     return craft_count, short_ingredient(held, recipe, craft_count, need)
   end
@@ -395,7 +401,7 @@ local function plan_craft(c, cid, need, held, recipe, craft_count)
   if need.crafted then
     return 0, nil, "satisfied"
   end
-  return 0, nil, nil, M.STOCK_REASON .. need.item .. " (her surplus of its ingredients makes none)"
+  return 0, nil, top_up_over(t, need.item, "her surplus of its ingredients makes none")
 end
 
 -- The booking of a craft's ingredients (need.quiet) from the craft's own booking `why`.
@@ -438,7 +444,7 @@ local function start_crafts(c, cid, t, need, held, inv, recipe, why)
   if t.steps[t.cursor].yields == false then
     queues.make_way(cid, need.item) -- (a turret's fill in an attack goes before the crafts of builds)
   end
-  local crafts, push, kind, err = plan_craft(c, cid, need, held, recipe, craft_count)
+  local crafts, push, kind, err = plan_craft(c, cid, t, need, held, recipe, craft_count)
   if kind or err then
     return kind, err
   end
@@ -495,7 +501,7 @@ local function ensure_crafted(c, cid, t, need, held, inv, recipe)
     end
   end
   if stock_refused(need, why) then
-    return nil, M.STOCK_REASON .. need.item .. " (no place holds it and hand crafting is limited)"
+    return top_up_over(t, need.item, "no place holds it and hand crafting is limited")
   end
   if need.far and why == nil then
     why = "far"

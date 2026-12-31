@@ -17,6 +17,7 @@
 --   On trial (storage.technique_trial: technique_trial.lua) no row is asked.
 local numbers = require("commands.combat_numbers")
 local toll = require("commands.worm_toll")
+local units_judge = require("commands.nest_units_judge")
 
 local M = {}
 
@@ -26,27 +27,35 @@ local SMG, LIGHT, HEAVY = "submachine-gun", "light-armor", "heavy-armor"
 
 -- won with nobody fallen: `most` worms, the hardest a `worm`, by members with these arms at least;
 -- `members`: the fewest that won so (none named: any group); `units`: the most that were among them, as the
--- judge counts them (none named: any number). The medium worms with no units were played beside spawners
--- alone, the harder scene, with nobody fallen: two in light armour, three in heavy; to small ones alone the
--- grenades were thrown with no round fired, so any gun does.
+-- judge counts them (none named: any number); `seen`: the most where more stand than the spawners there
+-- keep, for half of what those keep stood in the arena and the rest came out one by one. The medium
+-- worms with no units were played beside spawners alone, the harder scene, with nobody fallen: two in light
+-- armour, three in heavy; to small ones alone the grenades were thrown with no round fired, so any gun does.
 -- Nine small worms among 28 standing units have no row: in either armour one of the fights played cost a
 -- companion; by three they won beside a small guard too, one down to 14 health: too near to be a row.
 local SMALL_GUARD = 14 -- the units that stood beside two spawners: so many seen, or one spawner's to keep
 local THREE_SPAWNERS = 42 -- the units three biter spawners keep, as the judge counts them (28 stood there)
+local FIVE_SPAWNERS, TEN_SPAWNERS = 70, 140 -- those of five and ten (35 and 70 stood there)
 local WON = {
   { kind = "circle", worm = SMALL, most = 1, gun = "pistol", ammo = PLAIN },
   { kind = "circle", worm = SMALL, most = 3, gun = SMG, ammo = PLAIN, armour = LIGHT },
   { kind = "circle", worm = SMALL, most = 4, gun = SMG, ammo = PIERCING, armour = HEAVY,
-    members = 2, units = THREE_SPAWNERS },
+    members = 2, units = TEN_SPAWNERS, seen = FIVE_SPAWNERS },
   { kind = "circle", worm = SMALL, most = 6, gun = SMG, ammo = PIERCING, armour = HEAVY,
     members = 3, units = 0 },
   { kind = "circle", worm = MEDIUM, most = 1, gun = SMG, ammo = PIERCING, armour = LIGHT },
   { kind = "grenade", worm = SMALL, most = 4, gun = SMG, ammo = PLAIN, armour = LIGHT,
-    members = 2, units = THREE_SPAWNERS },
+    members = 2, units = FIVE_SPAWNERS, seen = THREE_SPAWNERS },
   { kind = "grenade", worm = SMALL, most = 6, gun = SMG, ammo = PLAIN, armour = LIGHT,
     members = 3, units = THREE_SPAWNERS },
-  { kind = "grenade", worm = SMALL, most = 6, gun = SMG, ammo = PIERCING, armour = HEAVY,
+  { kind = "grenade", worm = SMALL, most = 7, gun = SMG, ammo = PIERCING, armour = HEAVY,
     members = 2, units = THREE_SPAWNERS },
+  { kind = "grenade", worm = SMALL, most = 8, gun = SMG, ammo = PLAIN, armour = LIGHT,
+    members = 4, units = THREE_SPAWNERS },
+  { kind = "grenade", worm = SMALL, most = 4, gun = SMG, ammo = PIERCING, armour = HEAVY,
+    members = 2, units = TEN_SPAWNERS, seen = FIVE_SPAWNERS },
+  { kind = "grenade", worm = SMALL, most = 7, gun = SMG, ammo = PIERCING, armour = HEAVY,
+    members = 4, units = TEN_SPAWNERS, seen = FIVE_SPAWNERS },
   { kind = "grenade", worm = SMALL, most = 7, gun = SMG, ammo = PLAIN, armour = LIGHT,
     members = 2, units = SMALL_GUARD },
   { kind = "grenade", worm = SMALL, most = 9, gun = SMG, ammo = PLAIN, armour = LIGHT,
@@ -96,6 +105,12 @@ local function armed_as(won, group)
   return true
 end
 
+-- Whether `crowd` units round the worms of `parts` are no more than the row `won` was won among.
+local function so_many_met(won, parts, crowd)
+  local kept = crowd <= units_judge.defenders(parts)
+  return crowd <= ((kept and won.units or won.seen or won.units) or crowd)
+end
+
 function M.unmeasured(kind, group, parts, crowd)
   if storage.technique_trial then
     return nil
@@ -104,7 +119,7 @@ function M.unmeasured(kind, group, parts, crowd)
   local by_arms = false
   for _, won in ipairs(WON) do
     local covers = won.kind == kind and count <= won.most and max_health(hardest) <= max_health(won.worm)
-    if covers and #group >= (won.members or 0) and crowd <= (won.units or crowd) then
+    if covers and #group >= (won.members or 0) and so_many_met(won, parts, crowd) then
       if armed_as(won, group) then
         return nil
       end

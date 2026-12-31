@@ -20,6 +20,8 @@
 -- a second one keeps the larger slot count and the later deadline.
 local u = require("commands.init")
 local base_map = require("commands.base_map")
+local belt_contents = require("commands.belt_contents")
+local kinds = require("commands.entity_kinds")
 local task_book = require("commands.task_book")
 local Fit = require("commands.recipe_fit")
 
@@ -33,25 +35,63 @@ local function book()
   return storage.upkeep.room
 end
 
--- Whether her inventory takes what mining `o` yields (an ore tile, a tree, a rock): the one test of
--- every job that mines -- the gather, the harvest, the walk's and a build's clearing. Each item
--- product's amount (its most) fits -- the room left in its part stacks first, the rest in empty
--- slots counted across all the products (a huge rock's stone and coal do not both fit in one slot).
--- can_insert would answer whether SOME fit: a stack of 99 wood takes 1 of a tree's 4, and the tree
--- then never comes down.
-function M.room_for(inv, o)
-  local empty, slots = inv.count_empty_stacks(), 0
+-- The items of `contents` (an engine list of {name, count}) added to `out` (item -> count).
+local function add_items(out, contents)
+  for _, it in pairs(contents) do
+    out[it.name] = (out[it.name] or 0) + it.count
+  end
+end
+
+-- What the building `o` holds added to `out` (item -> count): its fuel, its ore, its plates, a chest's
+-- contents, what lies on a belt, an inserter's hand.
+local function add_contents(out, o)
+  for i = 1, o.get_max_inventory_index() do
+    local held = o.get_inventory(i)
+    add_items(out, held and held.get_contents() or {})
+  end
+  for _, lane in ipairs(kinds.IS_BELT[o.type] and belt_contents.by_lane(o) or {}) do
+    add_items(out, lane)
+  end
+  local hand = o.type == "inserter" and o.held_stack
+  if hand and hand.valid_for_read then
+    out[hand.name] = (out[hand.name] or 0) + hand.count
+  end
+end
+
+-- What mining `o` puts into her inventory, item -> count: its item products (the most of each) and, of a
+-- building (the one kind of thing she mines with a unit number), what lies in it. Why: the engine leaves a
+-- building standing, for ever and without a word, until all of that fits.
+local function yield_of(o)
+  local out = {}
   for _, p in ipairs(o.prototype.mineable_properties.products or {}) do
     if p.type == "item" then
-      local n = p.amount or p.amount_max or 1
-      local stack = prototypes.item[p.name].stack_size
-      local in_parts = math.max(0, inv.get_insertable_count(p.name) - empty * stack)
-      if n > in_parts then
-        slots = slots + math.ceil((n - in_parts) / stack)
-      end
+      out[p.name] = (out[p.name] or 0) + (p.amount or p.amount_max or 1)
     end
   end
-  return slots <= empty
+  if o.unit_number then
+    add_contents(out, o)
+  end
+  return out
+end
+
+-- The empty slots her inventory needs for what mining `o` yields (yield_of): the room left in the part
+-- stacks of each item first, the rest in empty slots counted across all the items (a huge rock's stone and
+-- coal do not both fit in one slot). can_insert would answer whether SOME fit: a stack of 99 wood takes 1 of
+-- a tree's 4, and the tree then never comes down.
+function M.slots_for(inv, o)
+  local empty, slots = inv.count_empty_stacks(), 0
+  for item, count in pairs(yield_of(o)) do
+    local stack = prototypes.item[item].stack_size
+    local in_parts = math.max(0, inv.get_insertable_count(item) - empty * stack)
+    slots = slots + math.ceil(math.max(0, count - in_parts) / stack)
+  end
+  return slots
+end
+
+-- Whether her inventory takes what mining `o` yields (an ore tile, a tree, a rock, a building picked up):
+-- the one test of every job that mines -- the gather, the harvest, the walk's and a build's clearing.
+function M.room_for(inv, o)
+  return M.slots_for(inv, o) <= inv.count_empty_stacks()
 end
 
 -- The words every job that ends or fails for want of room gives (its cause: step_cause.no_room).
@@ -155,9 +195,10 @@ function M.chest_slots(surface, x, y)
   return inv and (#inv - inv.count_empty_stacks()) or 0, chest ~= nil
 end
 
--- What may go to make room: [{item, free, stacks}] most stacks first (then by name) -- every item she
--- holds, with what may go of it (`spare_of(item)`: upkeep_surplus.spare_for_room).
-function M.candidates(inv, spare_of)
+-- What may go to make room: [{item, free, stacks, last}] most stacks first (then by name) -- every item she
+-- holds, with what may go of it (`spare_of(item)`: upkeep_surplus.spare_for_room); the item `last` (nil:
+-- none) after all others, marked so.
+function M.candidates(inv, spare_of, last)
   local out, seen = {}, {}
   for _, it in pairs(inv.get_contents()) do
     local proto = prototypes.item[it.name]
@@ -165,11 +206,19 @@ function M.candidates(inv, spare_of)
       seen[it.name] = true
       local free = math.min(spare_of(it.name), inv.get_item_count(it.name))
       if free > 0 then
-        out[#out + 1] = { item = it.name, free = free, stacks = free / proto.stack_size }
+        out[#out + 1] = {
+          item = it.name,
+          free = free,
+          stacks = free / proto.stack_size,
+          last = it.name == last or nil,
+        }
       end
     end
   end
   table.sort(out, function(a, b)
+    if a.last ~= b.last then
+      return b.last == true
+    end
     if a.stacks ~= b.stacks then
       return a.stacks > b.stacks
     end

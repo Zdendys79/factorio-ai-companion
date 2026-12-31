@@ -87,6 +87,20 @@ function M.own(t, item)
   return (t.gathered or {})[item] or 0
 end
 
+-- The end of a stock's top-up of `item` by task `t` that no place and no craft gives more of now (`why`,
+-- `cause`). Why: it takes what there is; one that brought a part of its count has done its work and is no
+-- failure, neither an error nor in the end a fault of the play. What: "satisfied" once the step got any,
+-- noted on the task as ended short when it is the item asked for, no ingredient of it (t.stock_short:
+-- upkeep_carry waits before it asks again), else the failure.
+-- @return string|nil kind, string|nil err, table|nil cause
+function M.top_up_over(t, item, why, cause)
+  if M.own(t, item) > 0 then
+    t.stock_short = t.stock_short or #t.ctx.ensure_stack == 1 or nil
+    return "satisfied"
+  end
+  return nil, why, cause
+end
+
 -- Whether task `t`'s step holds anything it got itself.
 function M.holds_any(t)
   for _, n in pairs(t.gathered or {}) do

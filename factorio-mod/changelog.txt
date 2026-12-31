@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.16.399
+  Changes:
+    - Nests with worms are attacked with grenades by the group sizes, worms and units the combat arena won with nobody
+      fallen.
+    - A look round the base goes on to the next unseen ground while her health and ammunition allow it, and ends at home
+      when they do not.
+    - A bulk material's store that its belt passes on the way to a machine holds only what the builds need; one at the
+      belt's end has no limit.
+  Bugfixes:
+    - What an attack left lying on the place of a machine to be rebuilt -- on the ground, on belts, laid there by an
+      inserter -- is taken up before the machine is placed, in the tick of its placement too.
+    - A companion makes room in her bag for all a step brings before she begins it, and puts away what is surplus first.
+    - A belt already lying as planned is taken over by the build instead of failing it.
+---------------------------------------------------------------------------------------------------
 Version: 0.16.398
   Changes:
     - Seven small worms by two companions and nine by four, among at most 14 units, are attacked with grenades: the

@@ -158,11 +158,12 @@ local function obtainable(c, item)
   return recipe ~= nil and recipe.enabled
 end
 
--- `item` held off after a top-up that could get none (`failed` nil) or a task of it that failed (`failed` =
--- {cause = step_cause.lua's or nil, short}), told as `why`. The FAULT_AFTER-th in a row since one succeeded,
--- however far apart they came, is reported to the controller as a shortage (supply_stores.report:
--- /fac_upkeep's shortages -- its production is wanted, P25), once until a top-up of it succeeded in between:
--- a fault when a task failed; that nothing gives any is how things stand before its production does.
+-- `item` held off after a top-up that could get none, or no more (`failed` nil), or a task of it that
+-- failed (`failed` = {cause = step_cause.lua's or nil, short}), told as `why`. The FAULT_AFTER-th in a
+-- row since one succeeded, however far apart they came, is reported to the controller as a shortage
+-- (supply_stores.report: /fac_upkeep's shortages -- its production is wanted, P25), once until a top-up of it
+-- succeeded in between: a fault when a task failed; that nothing gives any is how things stand before its
+-- production does.
 -- `short`: her arms' plates went to another between the look and the step -- it counts for neither.
 local function hold_off(s, cid, c, item, why, failed)
   local cause, short = failed and failed.cause, failed and failed.short
@@ -182,7 +183,8 @@ local function hold_off(s, cid, c, item, why, failed)
   log("[ai-companion] [WHY] upkeep carry: " .. text)
 end
 
--- Her own task's end: a failure holds its item off, a success ends the back-off; the record
+-- Her own task's end: a failure holds its item off, as does an end short of the keep (t.stock_short: the
+-- places it emptied fill again meanwhile), a success ends the back-off; the record
 -- forgotten. Returns the open task or nil.
 local function prune(s, cid, c)
   local item, target = s.item[cid], s.target[cid] or {}
@@ -195,6 +197,8 @@ local function prune(s, cid, c)
       end
       hold_off(s, cid, c, item, "failed (" .. tostring(t.error) .. ")", { cause = t.cause, short = short })
       off[item].rest = target.rest
+    elseif item and t.stock_short then
+      hold_off(s, cid, c, item, "took what its places held, less than its keep")
     elseif item and t.status == "done" then
       Part.per(s.backoff, cid)[item], Part.per(s.failures, cid)[item] = nil, nil
     end

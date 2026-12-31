@@ -9,7 +9,8 @@
 --   for one out of rounds in the fight "inside": only those of hers inside the nest that hold magazines,
 --   "loaded": any member's that hold some, those inside the nest first, for the line is the refuge) --
 --   her way to one to be set again round the arc, false and why when none leads to it --
---   her own mining at her reach (felling.mine; one that stays up: told, her others first), a damaged one
+--   her own mining at her reach (felling.mine; one that stays up: told, her others first; one she has no
+--   room for: told, its slots asked of her upkeep, first another that fits, else she waits), a damaged one
 --   repaired first while she holds a pack (commands/nest_backline_repair.lua); each pick-up checked
 --   -- the turret and its rounds back in her inventory, else a fault logged (its opened magazine and hers
 --   become one: magazines counted, every such pick-up passed for a loss; one that came down while a fight
@@ -33,8 +34,11 @@ local command_args = require("commands.command_args")
 local faults = require("commands.faults")
 local felling = require("commands.felling")
 local load = require("commands.nest_backline_load")
+local nearest = require("commands.nearest")
 local repair = require("commands.nest_backline_repair")
 local threat = require("commands.combat_threat")
+local Room = require("commands.upkeep_room")
+local fell = require("commands.nest_backline_fell")
 local tools = require("commands.combat_tools")
 local turrets_left = require("commands.nest_turret_left")
 local way = require("commands.nest_backline_way")
@@ -189,14 +193,39 @@ local function put_last(order, cid, turret)
   end
 end
 
+-- Why: with room for none of them each turret put behind the next leads her to and fro between them.
+-- What: her pick-up of `turret`, for which she has no room, ended for now: its slots asked of her upkeep, and
+-- the nearest other turret `which` asks of her that does fit comes first; none does: she stays at this one.
+local function wait_for_room(order, cid, e, turret, which)
+  local inventory, others = e.get_main_inventory(), {}
+  order.picking[cid] = nil
+  Room.request(cid, Room.slots_for(inventory, turret), fell.ROOM_TICKS, "her turret and its rounds")
+  for _, rec in ipairs(order.placed) do
+    if rec.turret ~= turret and is_asked(order, cid, rec, which) then
+      others[#others + 1] = rec.turret
+    end
+  end
+  local fitting = nearest.closest_in(others, e.position, function(other)
+    return Room.room_for(inventory, other)
+  end)
+  for i, rec in ipairs(order.placed) do
+    if rec.turret == fitting then
+      table.insert(order.placed, 1, table.remove(order.placed, i))
+      return
+    end
+  end
+end
+
 -- Her move taking `turret`, in her reach, back into her inventory; one that does not come down is told
--- and waits behind her others.
-local function take_back(order, cid, e, turret)
+-- and waits behind her others, one she has no room for as wait_for_room says.
+local function take_back(order, cid, e, turret, which)
   local p, answer = turret.position, felling.mine(cid, e, picking_of(order, cid, e, turret).clock, turret)
   if answer == "mining" then
     return { still = true }
   end
-  if answer == "spent" then
+  if answer == "full" then
+    wait_for_room(order, cid, e, turret, which)
+  else
     put_last(order, cid, turret)
   end
   local why = answer == "full" and "her inventory full" or "it does not come down"
@@ -220,7 +249,7 @@ function M.pickup(order, cid, e, which)
     return { walk = u.toward(turret.position, e.position, reach - u.ARRIVE) }
   end
   -- (a damaged one repaired before she takes it back)
-  return repair.move(order, cid, e, turret) or take_back(order, cid, e, turret)
+  return repair.move(order, cid, e, turret) or take_back(order, cid, e, turret, which)
 end
 
 function M.driven_off(order, cid)

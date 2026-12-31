@@ -2,6 +2,9 @@
 -- of a build, the step-away spot off its footprint, and her walk onto one very spot; with the
 -- bounds of those moves and the failure record.
 local u = require("commands.init")
+local body_collision = require("commands.body_collision")
+local clearing = require("commands.clearing")
+local felling = require("commands.felling")
 local job_release = require("commands.job_release")
 local stand_spot = require("commands.stand_spot")
 local walks = require("commands.walk")
@@ -9,6 +12,12 @@ local walks = require("commands.walk")
 local M = {}
 
 M.BUILD_TICKS = 60
+-- how far off the footprint a step aside ends (tiles): at its very rim the game may still refuse the piece
+-- for her body
+M.STEP_CLEAR = 0.5
+-- how far from her a spot aside in reach of what lay on the footprint is looked for (tiles): the reach on
+-- either side of it
+local LAIN_RADIUS = 2 * felling.REACH
 
 -- The ring of spots she builds from, in tiles from the build: never nearer than MIN_APPROACH -- a placed
 -- entity lands up to half a tile off its spot and must not catch her body.
@@ -134,12 +143,56 @@ function M.step_to(cid, c, q, spot, state)
   q.step_away_deadline = u.approach_deadline(c.entity.position, spot)
 end
 
+-- The spots of the build's footprint loose items lie on now, kept for the whole build (q.lain).
+function M.note_lain(surf, q)
+  q.lain = q.lain or {}
+  clearing.note_lying(surf, q.lain, q.entity, q.position, q.direction)
+end
+
+-- Whether every spot of the footprint a loose item lay on (note_lain) is in her reach from `at`.
+local function reaches_lain(q, at)
+  for _, spot in pairs(q.lain or {}) do
+    if u.distance(at, spot) > felling.REACH then
+      return false
+    end
+  end
+  return true
+end
+
+-- Whether her step aside is still to bring what lay on the footprint into her reach: its spot does
+-- (spot_by_lain), and where she is now does not.
+function M.steps_on_for_lain(q, at)
+  return q.step_away_target ~= nil and reaches_lain(q, q.step_away_target) and not reaches_lain(q, at)
+end
+
+-- Why: what laid an item on the footprint -- an inserter that fed the machine that stood here -- lays the
+-- next one while she steps aside; out of her reach there it leads her onto the footprint again, for ever.
+-- What: the free spot nearest to her off the footprint from which she reaches all that lay there, or nil:
+-- none lay there, or no such spot is free.
+local function spot_by_lain(e, q)
+  if next(q.lain or {}) == nil then
+    return nil
+  end
+  local box, at = e.bounding_box, e.position
+  return stand_spot.free(e.surface, at, LAIN_RADIUS, function(spot)
+    local dx, dy = spot.x - at.x, spot.y - at.y
+    local body = { prototype = e.prototype, bounding_box = {
+      left_top = { x = box.left_top.x + dx, y = box.left_top.y + dy },
+      right_bottom = { x = box.right_bottom.x + dx, y = box.right_bottom.y + dy },
+    } }
+    return reaches_lain(q, spot)
+      and not body_collision.blocks(body, q.entity, q.position, q.direction, M.STEP_CLEAR)
+  end, e)
+end
+
 -- Her body off the footprint before a placement (Zdendys: "the companion must never block
 -- her own construction, whatever the building is"): when her body overlaps it
--- (commands/body_collision.lua, a read of the prototypes), she walks to a step-away spot
--- (`counted`: it counts against M.MAX_SELF_COLLISION_STEP_AWAY); false when no spot exists.
+-- (commands/body_collision.lua, a read of the prototypes), she walks to a spot in reach of
+-- what lies on it (spot_by_lain), else to a step-away spot (`counted`: it counts against
+-- M.MAX_SELF_COLLISION_STEP_AWAY); false when no spot exists.
 function M.step_off_footprint(cid, c, q, counted)
-  local spot = step_away_spot(c.entity, q.position, step_away_distance(q.entity))
+  local spot = spot_by_lain(c.entity, q)
+    or step_away_spot(c.entity, q.position, step_away_distance(q.entity))
   if not spot then
     return false
   end

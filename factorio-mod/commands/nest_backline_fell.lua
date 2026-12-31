@@ -12,7 +12,7 @@
 --   walker does not take her ({step}), then the one mining act (felling.mine) or a lying item
 --   picked up ({still}: she stands while she mines) -- or nil and why it does not come away: not
 --   reached within STEP_TICKS, not down in the act's time (both without a break: a fight, a lure or a
---   heal between two looks starts them afresh), her inventory full (a slot is asked of her upkeep,
+--   heal between two looks starts them afresh), her inventory full (its slots are asked of her upkeep,
 --   for the order after this one);
 -- - order.felling[cid] = {steps, mining}: the clocks (felling.ran) of her work on an obstacle.
 local u = require("commands.init")
@@ -28,7 +28,7 @@ local M = {}
 -- a free place at most as far again)
 local STEP_FROM = felling.REACH + u.ARRIVE
 local STEP_TICKS = 200 -- the longest those last steps last: another tree or a rock holds her then
-local ROOM_TICKS = 3600 -- the longest the slot asked of her upkeep is waited for
+M.ROOM_TICKS = 3600 -- the longest the slots asked of her upkeep are waited for
 local WHY = { far = "not reached", full = "her inventory is full", spent = "it does not come down" }
 
 function M.stand(backline, e, spot, obstacle)
@@ -64,7 +64,8 @@ function M.move(order, cid, e, obstacle)
   end
   order.felling[cid] = nil
   if answer == "full" then
-    Room.request(cid, 1, ROOM_TICKS, "a tree or an item on a backline's spot")
+    local slots = lies and 1 or Room.slots_for(e.get_main_inventory(), obstacle)
+    Room.request(cid, slots, M.ROOM_TICKS, "a tree or an item on a backline's spot")
   end
   return nil, string.format("%s: %s", obstacle.name, WHY[answer])
 end

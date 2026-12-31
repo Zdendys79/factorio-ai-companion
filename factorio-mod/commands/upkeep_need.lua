@@ -30,6 +30,8 @@ M.OTHER_STACKS = 1
 -- beyond them (stock_surplus), and a room request leaves them of a stock item (upkeep_surplus) -- more
 -- than STOCK_TARGET_SHARE, so nothing is given away to be fetched back
 M.WORKING_STACKS = 1
+-- the share of her slots kept free for her builds while she carries coal for the burners (P4)
+M.FREE_SHARE = 0.25
 -- an underfed machine (its line delivering nothing) is logged at most once this long
 M.UNDERFED_LOG_TICKS = 18000
 -- the science packs are plain items, no item type marks them: their item subgroup does

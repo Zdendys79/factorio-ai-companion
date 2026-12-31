@@ -23,6 +23,7 @@ local landfill_tile = require("commands.landfill_tile")
 local ledger = require("commands.task_pool_ledger")
 local clearing = require("commands.clearing")
 local piece_place = require("commands.piece_place")
+local piece_adopt = require("commands.piece_adopt")
 local stand_spot = require("commands.stand_spot")
 local lane_check = require("commands.lane_check")
 local walks = require("commands.walk")
@@ -216,7 +217,8 @@ local function place_tile(c, t, p, done, total)
 end
 
 -- Place the piece `p` where she stands within reach. Returns nil when it stands (its
--- item used, its reservation consumed, recorded in t.placed), or the failure reason and its cause
+-- item used -- none for one of ours that stood there as planned --, its reservation consumed, recorded in
+-- t.placed), or the failure reason and its cause
 -- (nil: none known).
 local function place(cid, c, t, p, done, total, st)
   if p.tile then
@@ -227,6 +229,17 @@ local function place(cid, c, t, p, done, total, st)
   local outside = build_area.refusal(p.entity, pos, dir)
   if outside then
     return outside
+  end
+  -- (laid already, by a join along the same way or by an earlier try: taken as placed, as a place step
+  -- takes it -- queues_build_place.lua)
+  local plan = { entity = p.entity, position = pos, direction = dir, ug = p.ug }
+  local stands = piece_adopt.as_planned(c.entity.force, plan, c.entity.surface, t.id)
+  if stands then
+    if st.target or st.relief then -- (laid by another while she cleared the tile: that work ends)
+      job_release.release(cid, c.entity, "step")
+    end
+    ledger.put_down(t, stands, true)
+    return nil
   end
   -- (the tile cleared by her, in real time: commands/clearing.lua -- not from afar)
   if clearing.step(cid, c, st, p.entity, pos, dir) == "busy" then

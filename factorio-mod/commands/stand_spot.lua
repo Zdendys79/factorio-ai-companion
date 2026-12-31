@@ -503,14 +503,20 @@ local function step_off_expired(cid, c)
   return true
 end
 
+-- Whether `thing` can be mined from no spot she (`e`) may stop on: sent off, she would come back to it
+-- for ever.
+function M.only_in_passing(e, thing)
+  return M.free(e.surface, thing.position, hand_mining.REACH, nil, e) == nil
+end
+
 -- Whether what `e` mines by hand (a tree, a rock, a building picked up; an ore tile is a gather's work)
--- can be mined from no spot she may stop on: sent off, she would come back to it for ever.
+-- is mined from where she may not stop, for want of any better spot.
 local function mines_in_passing(e)
   local thing = e.mining_state.mining and e.selected
   if not (thing and thing.valid) or thing.type == "resource" then
     return false
   end
-  return M.free(e.surface, thing.position, hand_mining.REACH, nil, e) == nil
+  return M.only_in_passing(e, thing)
 end
 
 -- Whether companion `cid` stands still: no walk of hers, not walking, not fighting.

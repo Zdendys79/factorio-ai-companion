@@ -5,7 +5,8 @@
 -- she would have killed with a full keep chased her to death. The base is where her magazines are
 -- made; out on her way she only crafts what her iron makes.
 -- What:
--- - short(c): the magazines she lacks of her keep (arms_keep.magazines of MAGAZINE_KEEP; of her gun's
+-- - short(c, share): the magazines she lacks of `share` (nil: all) of her keep
+--   (arms_keep.magazines of MAGAZINE_KEEP; of her gun's
 --   alone while the base has no whole turret group: the rest is made after that one, first_group),
 --   of what she carries (arms_kept.carried);
 -- - at_base(e, place): whether `place` (nil: where she stands) is at the base proper (base_map.ours_at
@@ -36,10 +37,10 @@ M.BOUND_TICKS = 7200
 -- while the errand asks nothing
 M.KEEP_TICKS = 3600
 
-function M.short(c)
+function M.short(c, share)
   local keep = arms_kept.rest_had(c.entity) and arms_kept.first_load(c, arms_kept.AMMO)
     or arms_keep.magazines(c, arms_keep.MAGAZINE_KEEP)
-  return math.max(0, keep - arms_kept.carried(c.entity, arms_kept.AMMO))
+  return math.max(0, math.ceil((share or 1) * keep) - arms_kept.carried(c.entity, arms_kept.AMMO))
 end
 
 function M.at_base(e, place)

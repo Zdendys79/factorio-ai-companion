@@ -93,8 +93,6 @@ local NOSTORE_LOG_TICKS = Ask.LOG_TICKS
 local NOSTORE_RESEARCH_TICKS = Ask.RESEARCH_TICKS
 -- a room request tries this many of her most held items a scan (each a search)
 local ROOM_TRIES = 3
--- what a full inventory asks for in the middle of a clearing (upkeep_room.amount): one slot
-local ONE_SLOT = { slots = 1 }
 -- its log books (pruned by the upkeep with its own: commands/upkeep.lua LOG_BOOKS)
 M.LOG_BOOKS = {
   nostore = NOSTORE_LOG_TICKS,
@@ -314,11 +312,11 @@ local function judge_item(k, item)
 end
 
 -- What a room put-away leaves of `item`, or nil when none of it may go: a stock item her working stock
--- (upkeep_need.WORKING_STACKS); a fuel stays for a request -- a clearing (`k.clearing`), which fells her
--- full of wood, gives what is above its keep --; any other none.
+-- (upkeep_need.WORKING_STACKS); coal what upkeep_fuel_keep.room_keep leaves her, wood too for a clearing
+-- (`k.clearing`), which fells her full of it, while a request leaves it to her surplus; any other none.
 local function room_floor(k, item)
   if FUELS[item] then
-    return k.clearing and FuelKeep.keep(k.c, item) or nil
+    return (item == "coal" or k.clearing) and FuelKeep.room_keep(k.c, item) or nil
   end
   return Stock.is_stock_item(item) and Need.WORKING_STACKS * prototypes.item[item].stack_size or 0
 end
@@ -334,24 +332,45 @@ local function spare_for_room(k, item)
   return math.max(0, free_of(k, item) - floor - kept_back(k, item))
 end
 
--- What may go to make room, most stacks first (upkeep_room.candidates).
+-- What may go to make room, most stacks first (upkeep_room.candidates) -- the coal she feeds the burners
+-- with last: it is carried for a use, the rest is not.
 local function room_candidates(k)
+  local last = FuelKeep.feeds_with(k.c) and "coal" or nil
   return Room.candidates(k.inv, function(item)
     return spare_for_room(k, item)
-  end)
+  end, last)
 end
 
--- The first of the ROOM_TRIES most held candidates `cands` a target takes, and that target -- or nil,
--- nil and why a chest with room for the most held one is closed to her (each one's told).
+-- How much of the candidate `cand` goes for the request `r` ({slots}: the empty slots asked for): of the
+-- coal she feeds the burners with enough for the share of her slots kept free for building, so that she
+-- does not go to a chest with each stack of it.
+local function room_amount(k, cand, r)
+  local kept_free = cand.last and math.ceil(#k.inv * Need.FREE_SHARE) or 0
+  return Room.amount(cand, { slots = math.max(r.slots, kept_free) }, k.inv)
+end
+
+-- The candidate of `cands` that frees the most slots: the first, or the coal at their end.
+local function most_held(cands)
+  local first, last = cands[1], cands[#cands]
+  return last.last and last.stacks > first.stacks and last or first
+end
+
+-- The first candidate of `cands` a target takes -- of the ROOM_TRIES most held, then the coal she feeds
+-- with --, and that target -- or nil, nil and why a chest with room for the most held one is closed to her
+-- (each one's told).
 local function first_taken(k, cands)
   local first_closed
-  for i = 1, math.min(#cands, ROOM_TRIES) do
-    local box, closed = target_for(k, cands[i].item)
+  for i, cand in ipairs(cands) do
+    local tried = i <= ROOM_TRIES or cand.last
+    local box, closed
+    if tried then
+      box, closed = target_for(k, cand.item)
+    end
     if box then
-      return cands[i], box
+      return cand, box
     end
     if closed then
-      Ask.closed(k.cid, cands[i].item, closed)
+      Ask.closed(k.cid, cand.item, closed)
       first_closed = first_closed or (i == 1 and closed or nil)
     end
   end
@@ -380,12 +399,13 @@ local function judge_room(k)
   end
   local cand, box = first_taken(k, cands)
   if box then
-    submit_deposit(k, cand.item, Room.amount(cand, r, k.inv), box, "room")
+    submit_deposit(k, cand.item, room_amount(k, cand, r), box, "room")
     return
   end
   r.next_try = game.tick + NOSTORE_RESEARCH_TICKS
+  local most = most_held(cands)
   if InvWatch.tight(k.inv) then
-    to_emergency_chest(k, cands[1].item, Room.amount(cands[1], r, k.inv), "room")
+    to_emergency_chest(k, most.item, room_amount(k, most, r), "room")
   end
   k.log_once(
     "noroom",
@@ -485,35 +505,42 @@ local function still_taken(k, before)
   local box = before and before.box
   local free = box and box.valid and spare_for_room(k, before.item) or 0
   if free > 0 and M.room_in(box, before.item) > 0 then
-    return { item = before.item, free = free }, box
+    return { item = before.item, free = free, last = before.last }, box
   end
   return nil
 end
 
 -- The offer of the candidate `cand` into `box`: all that may go beyond what her stock is filled up to
 -- (upkeep_need.STOCK_TARGET_SHARE; an ore, a module: beyond none), at least a slot's worth -- she is in
--- the middle of a job, so one trip frees what it can.
-local function offer_into(k, cand, box)
+-- the middle of a job, so one trip frees what it can --, and enough for `slots` empty ones in all; of the
+-- coal she feeds the burners with what room_amount gives.
+local function offer_into(k, cand, box, slots)
+  local asked = room_amount(k, cand, { slots = slots or 1 })
+  if cand.last then
+    return { item = cand.item, count = asked, box = box, last = true }
+  end
   local stack = prototypes.item[cand.item].stack_size
   local _, target = keep_of(k, cand.item, stack)
   local left = math.min(target or 0, math.floor(Need.STOCK_TARGET_SHARE * stack))
   local above = free_of(k, cand.item) - kept_back(k, cand.item) - left
-  local count = math.min(cand.free, math.max(above, Room.amount(cand, ONE_SLOT, k.inv)))
+  local count = math.min(cand.free, math.max(above, asked))
   return { item = cand.item, count = count, box = box }
 end
 
--- What a clearing whose inventory is full puts away itself (commands/clearing.lua: its own task or
--- build runs on, no put-away task could start before it): {item, count, box} -- what may go as a room
--- request gives it, the fuels above their keeps too, into the chest it would go to, one held off after a
--- failed deposit too (P9: no further chest is wanted while it has room), or on into the chest of the
--- offer `before` (still_taken). No `box`: none takes it now (upkeep_surplus_ask.nowhere: a chest asked of
--- Python). nil: nothing she holds may go (ALL_STAYS).
-function M.room_offer(cid, c, before)
+-- What a clearing whose inventory is full puts away itself (commands/clearing.lua: its own task or build
+-- runs on, no put-away task could start before it): {item, count, box} -- what may go as a room request
+-- gives it, the fuels above their keeps too, into the chest it would go to, one held off after a failed
+-- deposit too (P9: no further chest is wanted while it has room), or on into the chest of the offer
+-- `before` (still_taken); `slots`: the empty slots its obstacle takes (nil: one). No `box`: none takes it
+-- now (upkeep_surplus_ask.nowhere: a chest asked of Python). nil: nothing she holds may go (ALL_STAYS), or
+-- only the coal she feeds the burners with and no chest takes it: her upkeep sets one up for a request
+-- (judge_room), she does not wait for the planner's.
+function M.room_offer(cid, c, before, slots)
   local k = look_at(cid, c)
   k.clearing, k.off = true, {}
   local walked_for, chest = still_taken(k, before)
   if chest then
-    return offer_into(k, walked_for, chest)
+    return offer_into(k, walked_for, chest, slots)
   end
   local cands = room_candidates(k)
   if #cands == 0 then
@@ -522,7 +549,10 @@ function M.room_offer(cid, c, before)
   local cand, box, closed = first_taken(k, cands)
   if box then
     Ask.found(cid, cand.item)
-    return offer_into(k, cand, box)
+    return offer_into(k, cand, box, slots)
+  end
+  if cands[1].last then
+    return nil
   end
   Ask.nowhere(cid, cands[1].item, cands[1].free, closed)
   return { item = cands[1].item, count = cands[1].free }

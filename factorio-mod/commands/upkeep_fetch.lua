@@ -65,10 +65,8 @@ local M = {}
 
 local WOOD = "wood"
 
--- what her coal may fill of her inventory's slots while she serves burners by hand, and the
--- share of her slots a fetch always leaves free (her builds' room)
+-- what her coal may fill of her inventory's slots while she serves burners by hand
 M.CARRY_SHARE = 0.75
-M.FREE_SHARE = 0.25
 -- coal she mines by hand in one fetch at most: ~50 s, the burners' tasks wait while she
 -- mines; a next fetch follows while she is still short
 M.MINE_CHUNK = 25
@@ -99,14 +97,14 @@ local function book(cid)
 end
 
 -- The coal a fetch may still bring (the module header): her coal up to CARRY_SHARE of her
--- slots, never into the last FREE_SHARE of them -- what a partly filled stack of it takes
+-- slots, never into the last upkeep_need.FREE_SHARE of them -- what a partly filled stack of it takes
 -- counted; 0 when she holds that much already.
 local function carry_room(inv, item, have)
   local stack = prototypes.item[item].stack_size
   local slots = #inv
   local cap = math.floor(slots * M.CARRY_SHARE) * stack - have
   local partial = (stack - have % stack) % stack
-  local free = (inv.count_empty_stacks() - math.ceil(slots * M.FREE_SHARE)) * stack + partial
+  local free = (inv.count_empty_stacks() - math.ceil(slots * Need.FREE_SHARE)) * stack + partial
   return math.max(0, math.min(cap, free))
 end
 

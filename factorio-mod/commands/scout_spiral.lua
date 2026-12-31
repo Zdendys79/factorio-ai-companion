@@ -48,14 +48,18 @@
 --                                        attack of the whole group waits for, which no chore of the base
 --                                        cuts into (scout_builds.undisturbed). With `arms`, the magazines she
 --                                        lacks, while she waits at the base for them, as before a waypoint of
---                                        the spiral (arms_ready.waits): she does not set out yet
+--                                        the spiral (arms_ready.waits), or `unfit`, why she goes home from
+--                                        where she stands first (scout_look.sends_home): she does not
+--                                        set out yet
 -- /fac_scout_spiral <cid> status      -> {id, on, theta, radius, waypoints, skipped, no_path,
 --                                         late, water, nest, no_way_home, fled, out, target, bound,
 --                                         camp_since: a base camp holds it since then, asked at each read,
 --                                         restart: a dead plate's restart keeps her at the base's work,
 --                                         builds: she takes the team's tasks, or has one to finish,
 --                                         at_work (scout_builds.at_work), wave (scout_wave.ground), looked:
---                                         where her last look ended (scout_look.lua)}
+--                                         where her last look ended (scout_look.lua), home: she is there,
+--                                         stranded: with no safe way there (combat_stranded.stands),
+--                                         fit: she may go on from one look to the next (scout_look.fit)}
 local u = require("commands.init")
 local command_args = require("commands.command_args")
 local seen_map = require("commands.seen_map")
@@ -489,6 +493,9 @@ local function status(cid, s)
     at_work = scout_builds.at_work(cid),
     wave = body and scout_wave.ground(body.surface),
     looked = s.looked,
+    home = body ~= nil and defend.is_home(cid, body),
+    stranded = stranded.stands(cid),
+    fit = body ~= nil and scout_look.fit(cid, u.get_companion(cid)),
   }
   for _, name in ipairs(COUNTS) do
     out[name] = s[name] or 0
@@ -514,7 +521,7 @@ local function spiral_on(id, c, s, w)
     storage.scout_spiral[id] = s
   end
   s.on, s.hold, s.looks = true, true, nil
-  scout_look.ends(id, s)
+  scout_look.ends(id, s, c)
   -- (a walk of the spiral's own still running, from a saved game, goes on as hers)
   if not walks.is_mine(id, s.queue) then
     s.target, s.queue = nil, nil
@@ -560,11 +567,12 @@ local function spiral_look(id, c, s, which)
   end
   turn_off(id, c, s, which == "first")
   local short = arms_ready.waits(id, c, "a look") and arms_ready.short(c) or nil
-  if not short then -- (short of magazines she sets out later: her way home goes on)
+  local unfit = not short and scout_look.sends_home(id, c) or nil
+  if not (short or unfit) then -- (else she sets out later: her way home goes on)
     scout_look.begins(id, s)
   end
   local reply = status(id, s)
-  reply.arms = short
+  reply.arms, reply.unfit = short, unfit
   u.json_response(reply)
 end
 

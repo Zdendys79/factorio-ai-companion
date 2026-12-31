@@ -327,7 +327,12 @@ function M.tick(cid, q, c, surf, reach)
     log(string.format("[ai-companion] build queue: %s at (%.1f,%.1f) stands already, not taken: %s",
       q.entity, q.position.x, q.position.y, not_taken))
   end
-  if closes_her_in(cid, c, q, reach) or collides(cid, c, q, surf) then
+  spots.note_lain(surf, q)
+  if closes_her_in(cid, c, q, reach) then
+    return
+  end
+  clearing.take_lying(c.entity, q.entity, q.position, q.direction)
+  if collides(cid, c, q, surf) then
     return
   end
   place(cid, c, q)

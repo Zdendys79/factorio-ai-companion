@@ -17,6 +17,7 @@ local Room = require("commands.upkeep_room")
 local rail_parts = require("commands.rail_parts")
 local body_collision = require("commands.body_collision")
 local walks = require("commands.walk")
+local walk_end = require("commands.walk_end")
 local nest_way = require("commands.walk_nest_way")
 local stand_spot = require("commands.stand_spot")
 local hand_mining = require("commands.hand_mining")
@@ -79,10 +80,11 @@ local function stop_walk(cid, e, st)
 end
 
 -- The room is left to her upkeep (a room request: its put-away walks her to a chest as a task of its
--- own), `ticks` the longest it is asked for, and the obstacle is left: `why` told.
+-- own) for the empty slots the obstacle takes, `ticks` the longest it is asked for, and the obstacle is
+-- left: `why` told.
 -- @return string "none"
-local function leave_room_to_upkeep(cid, ticks, why)
-  Room.request(cid, 1, ticks, "clearing: her inventory full, " .. why)
+local function leave_room_to_upkeep(cid, st, ticks, why)
+  Room.request(cid, st.relief_slots or 1, ticks, "clearing: her inventory full, " .. why)
   u.log_error(
     "clearing: her inventory is full and " .. why .. " -- left to her upkeep, the obstacle is left",
     "clearing"
@@ -111,10 +113,10 @@ local function walk_to_chest(cid, e, st, chest)
   local length = walks.way_length(e.position, ways or {}, at)
   local deadline = u.approach_deadline(e.position, at, length)
   if not ways then
-    return leave_room_to_upkeep(cid, deadline - game.tick, "no safe way leads to its chest: " .. refused)
+    return leave_room_to_upkeep(cid, st, deadline - game.tick, "no safe way leads to its chest: " .. refused)
   elseif deadline - game.tick > M.RELIEF_WALK_TICKS then
     local why = string.format("the chest with room lies %d tiles off", math.floor(length))
-    return leave_room_to_upkeep(cid, deadline - game.tick, why)
+    return leave_room_to_upkeep(cid, st, deadline - game.tick, why)
   end
   walks.set(cid, nest_way.routed(ways, { target = spot }), "clearing")
   st.walking, st.room_walk_until = true, deadline
@@ -134,7 +136,7 @@ local function offer_of(cid, c, st)
       return kept
     end
   end
-  st.offer = Surplus.room_offer(cid, c, kept)
+  st.offer = Surplus.room_offer(cid, c, kept, st.relief_slots)
   local same = stands and st.offer and st.offer.box == box
   if st.room_walk_until and not same then
     stop_walk(cid, c.entity, st)
@@ -157,8 +159,9 @@ end
 -- is only told she has nowhere to put things). What may go (offer_of) goes into its chest --
 -- inserted from where she stands within her reach, else she walks to it (walk_to_chest);
 -- with no chest with room anywhere Python is asked for one and she waits, bounded by
--- ROOM_TICKS; with nothing that may go the obstacle is left.
--- @return string "done" (room made), "busy" (walking / waiting), "none" (gave up)
+-- ROOM_TICKS; with nothing that may go the obstacle is left, the room to her upkeep.
+-- @return string "done" (the slots the obstacle takes are free: st.relief_slots), "busy" (walking /
+-- waiting / more to give), "none" (gave up)
 local function make_room(cid, c, st)
   local e = c.entity
   st.room_since = st.room_since or game.tick
@@ -170,9 +173,8 @@ local function make_room(cid, c, st)
     return "none"
   end
   if not offer then
-    local text = "clearing: her inventory is full and nothing she holds may go (%s) -- the obstacle is left"
-    u.log_error(string.format(text, Surplus.ALL_STAYS), "clearing")
-    return "none"
+    local why = "nothing she holds may go (" .. Surplus.ALL_STAYS .. ")"
+    return leave_room_to_upkeep(cid, st, M.ROOM_TICKS, why)
   end
   if offer.box and u.distance(e.position, offer.box.position) > CHEST_REACH then
     return walk_to_chest(cid, e, st, offer.box)
@@ -185,7 +187,10 @@ local function make_room(cid, c, st)
   if put_away(c, offer) == 0 then
     return "busy" -- (a full chest keeps the ROOM_TICKS clock running)
   end
-  st.room_since = nil
+  st.room_since, st.offer = nil, nil
+  if st.relief_slots and e.get_main_inventory().count_empty_stacks() < st.relief_slots then
+    return "busy" -- (the next item from where she stands, not one walk from the obstacle for each)
+  end
   return "done"
 end
 
@@ -256,6 +261,24 @@ end
 -- from a belt or a rail she passes, the target would be left half done (stand_spot.tick sends her off).
 local function walks_to_stand(cid, st, e)
   return walks.is_mine(cid, st.walk) and st.walk.stand_ok == true and not stand_spot.may_stop(e)
+end
+
+-- Why: she has one pair of hands. A walk that goes on while she stands at her target -- the lay's to its next
+-- piece, a step off a belt -- fells what stands in ITS way (walk_clearing.lua): the two take the selection
+-- from each other every cycle and neither thing ever comes down.
+-- What: whether her hands are free for the target `best` in her reach: any walk ends here, but for a step off
+-- to a spot `best` can be mined from as well, which comes to its end first (bounded: stand_spot).
+local function hands_free(cid, st, e, best)
+  local walk = walks.get(cid)
+  if walk and walk.step_off_until and not stand_spot.only_in_passing(e, best) then
+    return false
+  end
+  if walk then
+    walk_end.note_taken(cid, { by = "clearing" }) -- (the controller's waiter reads its end now)
+    walks.stop(cid, e)
+  end
+  stop_walk(cid, e, st)
+  return true
 end
 
 -- Why: a walk that gets her no nearer is left sooner than the no-progress backstop of the queues and
@@ -339,7 +362,7 @@ local function mine(cid, c, st, best, spot)
   end
   stand_down(cid, c, st)
   if answer == "full" then
-    st.relief = key(best)
+    st.relief, st.relief_slots = key(best), Room.slots_for(c.entity.get_main_inventory(), best)
     return "busy"
   end
   st.skip[key(best)] = true
@@ -369,7 +392,9 @@ local function work(cid, c, st, best)
   if best_d > reach or walks_to_stand(cid, st, e) then
     return walk_closer(cid, c, st, best, spot, best_d, waited)
   end
-  stop_walk(cid, e, st)
+  if not hands_free(cid, st, e, best) then
+    return "busy"
+  end
   if best.type == clearable.LYING then
     pick_up(e, st, best)
     return "busy"
@@ -385,6 +410,31 @@ function M.count_on(surf, entity_name, position, direction)
     return 0
   end
   return clearable.count(surf, area)
+end
+
+-- The loose items on the footprint of `entity_name` now.
+local function lying_on(surf, entity_name, position, direction)
+  local area = footprint(entity_name, position, direction)
+  return area and surf.find_entities_filtered({ area = area, type = clearable.LYING }) or {}
+end
+
+-- Where loose items lie on the footprint of `entity_name` now, entered in `lain`: what laid one there -- an
+-- inserter or a drill whose machine is gone -- lays the next one on the same spot.
+function M.note_lying(surf, lain, entity_name, position, direction)
+  for _, item in ipairs(lying_on(surf, entity_name, position, direction)) do
+    lain[key(item)] = { x = item.position.x, y = item.position.y }
+  end
+end
+
+-- Why: picked up any tick before the placement, such an item lies there again when the piece is tried.
+-- What: the loose items on the footprint of `entity_name` within the reach of `e` (her character) picked up
+-- now, for a placement in this very tick; what lies farther off or does not fit into her inventory stays.
+function M.take_lying(e, entity_name, position, direction)
+  for _, item in ipairs(lying_on(e.surface, entity_name, position, direction)) do
+    if u.distance(e.position, item.position) <= felling.REACH then
+      ground_pick.take(e.get_main_inventory(), item)
+    end
+  end
 end
 
 -- One cycle of the clearing of `area`: the one loop over what stands in a way.
